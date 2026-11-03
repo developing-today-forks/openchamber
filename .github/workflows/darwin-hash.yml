@@ -14,8 +14,8 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@main
       - name: Install GNU grep (update-hashes.sh needs grep -P)
         run: |
-          brew install grep
-          echo "/opt/homebrew/opt/grep/libexec/gnubin" >> "$GITHUB_PATH"
+          brew install grep gnu-sed coreutils
+          for d in grep gnu-sed coreutils; do echo "/opt/homebrew/opt/$d/libexec/gnubin" >> "$GITHUB_PATH"; done
       - name: Bake aarch64-darwin hash
         run: |
           git config user.email "fleet@developing.today"
