@@ -1,0 +1,21 @@
+name: darwin-hash (one-off, issue 499)
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  bake:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - name: Bake aarch64-darwin hash
+        run: |
+          git config user.email "fleet@developing.today"
+          git config user.name "repo-fleet"
+          bash nix/update-hashes.sh
+          git add nix/hashes.json
+          git diff --cached --stat
+          git commit -m "chore(nix): bake aarch64-darwin hash (one-off runner, #499)" || echo "no change"
+          git push origin HEAD:fleet/darwin-hash-499
