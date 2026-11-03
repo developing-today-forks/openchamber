@@ -1,6 +1,8 @@
 name: darwin-hash (one-off, issue 499)
 on:
   workflow_dispatch:
+  push:
+    branches: [fleet/darwin-hash-499]
 permissions:
   contents: write
 jobs:
