@@ -37,6 +37,8 @@ const localeDictionaries = {
 } as const;
 
 describe('i18n dictionaries', () => {
+  const placeholders = (text: string | undefined) => (text?.match(/\{\w+\}/g) ?? []).sort();
+
   test('repository links name either provider in every locale', () => {
     for (const dictionary of Object.values(localeDictionaries)) {
       expect(dictionary['gitView.header.openRepository']).toContain('{provider}');
@@ -68,6 +70,17 @@ describe('i18n dictionaries', () => {
 
     for (const dictionary of Object.values(localeDictionaries)) {
       expect(Object.keys(dictionary).sort()).toEqual(englishKeys);
+    }
+  });
+
+  test('all locales stay in placeholder parity with english', () => {
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      if (locale === 'en') continue;
+
+      const translations = new Map<string, string>(Object.entries(dictionary));
+      for (const [key, englishText] of Object.entries(enDict)) {
+        expect(placeholders(translations.get(key))).toEqual(placeholders(englishText));
+      }
     }
   });
 
