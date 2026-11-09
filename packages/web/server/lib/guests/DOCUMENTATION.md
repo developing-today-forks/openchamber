@@ -81,6 +81,10 @@ A missing folder is omitted from the list. Other guests stay. The renderer reads
 
 The SDK's 200-character account limit counts UTF-16 code units. Provider labels and the Basic-auth username fallback share a pair-safe clipper; when the limit falls between a surrogate pair, the stored label backs up one code unit so UTF-8 encoding cannot turn the cut into U+FFFD. ASCII labels still use the full limit.
 
+### Why guest settings values back up at a split pair
+
+Declared settings values cut at 2,000 UTF-16 code units go through the same pair-safe rule before `patchGuestAuth` persists them. A cut inside a surrogate pair backs up one code unit; without that, the guest auth store holds a lone high surrogate and every later read through UTF-8 turns the end of the value into U+FFFD. Values at or under the cap are unchanged, and ASCII values still use all 2,000 code units.
+
 ## Host shutdown
 
 `beginGuestServiceShutdown` closes service admission synchronously. Requests retain

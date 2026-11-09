@@ -433,6 +433,16 @@ export const registerGuestRoutes = (app, {
     }
   });
 
+  // A plain slice at the cap can land between the halves of a surrogate pair,
+  // and the guest auth store would then hold a lone high surrogate that encodes
+  // as U+FFFD on every later read. A cut inside a pair backs up to its boundary.
+  const clipPairSafe = (text, limit) => {
+    if (text.length <= limit) return text;
+    const clipped = text.slice(0, limit);
+    const last = clipped.charCodeAt(clipped.length - 1);
+    return last >= 0xd800 && last <= 0xdbff ? clipped.slice(0, -1) : clipped;
+  };
+
   /** Saves the declared keys of `values`; anything else in it is ignored, as on the card. */
   const saveSettings = async (id, values) => {
     const guest = await loadGuest(id);
@@ -448,7 +458,7 @@ export const registerGuestRoutes = (app, {
       if (!allowed.has(key) || typeof value !== 'string') {
         continue;
       }
-      settings[key] = value.trim().slice(0, 2000);
+      settings[key] = clipPairSafe(value.trim(), 2000);
     }
     const stored = await patchGuestAuth(guest.id, { settings }, authPath);
     return { status: 200, body: await toGuestAuthResponse(guest.integration, stored) };
