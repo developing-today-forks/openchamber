@@ -1,9 +1,26 @@
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it, mock } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { createUiPasskeys } from './ui-passkeys.js';
+
+mock.module('@simplewebauthn/server', () => ({
+  generateRegistrationOptions: async () => ({ challenge: 'registration-challenge' }),
+  verifyRegistrationResponse: async () => ({
+    verified: true,
+    registrationInfo: {
+      credential: {
+        id: 'registered-credential',
+        publicKey: new Uint8Array([1, 2, 3]),
+        counter: 0,
+        transports: [],
+      },
+      credentialDeviceType: 'singleDevice',
+      credentialBackedUp: false,
+    },
+  }),
+}));
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-ui-passkeys-test-'));
 
@@ -55,6 +72,11 @@ const readStoredPasskey = (storeFile) => {
   return store.passkeys[0];
 };
 
+const expectUtf8RoundTrip = (value) => {
+  expect(value.isWellFormed()).toBe(true);
+  expect(Buffer.from(value, 'utf8').toString('utf8')).toBe(value);
+};
+
 describe('ui-passkeys rename', () => {
   it('lists the auto-generated name with no custom label', () => {
     const storeFile = createStoreFile([passkey()]);
@@ -102,6 +124,17 @@ describe('ui-passkeys rename', () => {
 
     expect(result.passkey.customLabel.startsWith('Living room ')).toBe(true);
     expect(result.passkey.customLabel.length).toBe(120);
+  });
+
+  it('cuts a label that straddles the 120-character cap at the surrogate pair boundary', () => {
+    const storeFile = createStoreFile([passkey()]);
+    const controller = createController(storeFile);
+
+    const result = controller.renamePasskey(requestFor(), 'credential-1', `${'a'.repeat(119)}\u{1F600}x`);
+
+    expect(result.passkey.customLabel).toBe('a'.repeat(119));
+    expectUtf8RoundTrip(result.passkey.customLabel);
+    expect(readStoredPasskey(storeFile).customLabel).toBe('a'.repeat(119));
   });
 
   it('refuses a passkey that belongs to another host', () => {
@@ -163,6 +196,22 @@ describe('ui-passkeys rename', () => {
     }
 
     expect(thrown?.statusCode).toBe(400);
+  });
+});
+
+describe('ui-passkeys registration labels', () => {
+  it('stores a label that straddles the 120-character cap at the surrogate pair boundary', async () => {
+    const storeFile = createStoreFile([]);
+    const controller = createController(storeFile);
+    const { requestId } = await controller.beginRegistration(requestFor(), {
+      label: `${'r'.repeat(119)}\u{1F600}x`,
+    });
+
+    const result = await controller.finishRegistration({ requestId, response: {} });
+
+    expect(result.verified).toBe(true);
+    expect(readStoredPasskey(storeFile).label).toBe('r'.repeat(119));
+    expectUtf8RoundTrip(readStoredPasskey(storeFile).label);
   });
 });
 

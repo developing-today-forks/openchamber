@@ -42,12 +42,21 @@ const decodeUserId = (value) => {
   }
 };
 
+// A plain slice can end between a surrogate pair's halves and persist a lone
+// high surrogate. Move a cut at that boundary back by one code unit.
+const clipPairSafe = (text, limit) => {
+  if (text.length <= limit) return text;
+  const clipped = text.slice(0, limit);
+  const last = clipped.charCodeAt(clipped.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? clipped.slice(0, -1) : clipped;
+};
+
 const normalizeLabel = (value, fallback) => {
   if (typeof value !== 'string') {
     return fallback;
   }
   const normalized = value.trim().replace(/\s+/g, ' ');
-  return normalized ? normalized.slice(0, 120) : fallback;
+  return normalized ? clipPairSafe(normalized, 120) : fallback;
 };
 
 const normalizeOptionalLabel = (value) => normalizeLabel(value, '') || null;
