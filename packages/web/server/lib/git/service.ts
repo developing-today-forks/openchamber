@@ -2325,12 +2325,14 @@ const createCommandFailure = (message: string) => Object.assign(new Error(messag
 // (window-title updates and the like) into a command's captured output.
 // Those sequences are not part of what the command said, so they are
 // stripped before the output becomes a user-facing failure message.
+/* oxlint-disable no-control-regex -- these patterns match terminal control sequences on purpose */
 const stripTerminalSequences = (value: string) =>
   String(value || '')
     .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\x1b[@-Z\\-_]/g, '')
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
+/* oxlint-enable no-control-regex */
 
 const shownCommandFailure = (result: StartCommandResult, maxChars: number) => {
   const message = stripTerminalSequences(String(result.message || '')).trim();

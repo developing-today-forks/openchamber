@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { MessageSearchRouteRuntime } from './contracts.js';
 import type { Response } from '../shared/http-contracts.js';
+import { isString } from '../shared/object-guards.js';
 
 type MessageResult = NonNullable<ReturnType<MessageSearchRouteRuntime['search']>>;
 type SessionResult = NonNullable<ReturnType<MessageSearchRouteRuntime['searchSessions']>>;
@@ -101,7 +102,7 @@ export const registerMessageSearchRoutes = (app: MessageSearchApp, { messageSear
     // fall back to the widest value (all roles, all lifecycles) with a 200.
     for (const key of ['session', 'role', 'lifecycle'] as const) {
       const raw: unknown = req.query[key];
-      if (raw !== undefined && typeof raw !== 'string') {
+      if (raw !== undefined && !isString(raw)) {
         return res.status(400).json({ error: `Message search ${key} must be a single value` });
       }
     }

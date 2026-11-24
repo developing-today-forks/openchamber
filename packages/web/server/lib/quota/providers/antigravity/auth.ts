@@ -1,4 +1,4 @@
-import { isObjectLike } from '../../../shared/object-guards.js';
+import { isObjectLike, isString } from '../../../shared/object-guards.js';
 import {
   ANTIGRAVITY_ACCOUNTS_PATHS,
   readJsonFile,
@@ -133,7 +133,8 @@ export const parseAntigravityKeyringCredential = (raw: string | undefined) => {
   const token = isKeyringCredential(parsed) && isKeyringToken(parsed.token) ? parsed.token : null;
   // A whitespace-only refresh token is the unexpected-shape/absent case
   // the fork's bridge treats as no credential, not a token to present.
-  const refreshToken = typeof token?.refresh_token === 'string' ? token.refresh_token.trim() : null;
+  const storedRefreshToken = token?.refresh_token;
+  const refreshToken = isString(storedRefreshToken) ? storedRefreshToken.trim() : null;
   if (!refreshToken) {
     return null;
   }

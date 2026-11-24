@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { isString } from '../shared/object-guards.js';
 
 const hasCode = (error: unknown): error is { code?: unknown } => error != null;
 const isWindowsReplaceCode = (code: unknown): code is 'EPERM' | 'EACCES' | 'EBUSY' => code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
@@ -30,7 +31,7 @@ export function writeFileAtomic(filePath: string, content: string | ArrayBufferV
   try {
     const fd = fs.openSync(tmp, 'wx', mode ?? 0o666);
     try {
-      if (typeof content === 'string') {
+      if (isString(content)) {
         fs.writeFileSync(fd, content, 'utf8');
       } else {
         fs.writeFileSync(fd, new Uint8Array(content.buffer, content.byteOffset, content.byteLength));

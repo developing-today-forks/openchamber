@@ -1,6 +1,7 @@
 import path from 'node:path';
 import fsPromises from 'node:fs/promises';
 import { z } from 'zod';
+import { errorCodeOf } from '../shared/object-guards.js';
 import { readToolEnvelope } from './tool-envelope.js';
 
 export const SCREENSHOT_DIRECTORY = path.join('.openchamber', 'screenshots');
@@ -70,7 +71,7 @@ export const writeScreenshot = async ({
       await fs.writeFile(absolutePath, data, { flag: 'wx' });
       return { path: relativePath.split(path.sep).join('/'), absolutePath };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+      if (errorCodeOf(error) !== 'EEXIST') throw error;
     }
   }
 };
