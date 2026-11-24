@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
+import { buildServer } from '../../../scripts/build-server.mjs';
 import { LOCALES } from '../../../../ui/src/lib/i18n/runtime.ts';
 import {
   DEFAULT_INPUT_HISTORY_LIMIT,
@@ -232,16 +233,20 @@ describe('settings helpers', () => {
       mkdirSync(extractDir);
       // `npm pack` loads the whole workspace tree and runs prepack before it writes
       // anything: 14 to 19 s unloaded, and past the test budget under load. Archiving
-      // the package's own `files` list gives the same published layout in under a second.
+      // the package's own `files` list gives the same published layout in seconds.
+      // `build` is what prepack's server build writes, so it is compiled here
+      // rather than copied: a checkout that never built has none, and a stale
+      // one would test old output.
       const stageRoot = join(tempRoot, 'stage');
       const stagedPackage = join(stageRoot, 'package');
       mkdirSync(stagedPackage, { recursive: true });
       const { files } = JSON.parse(readFileSync(join(packagesWebDir, 'package.json'), 'utf8'));
       for (const entry of new Set(['package.json', ...files])) {
-        if (existsSync(join(packagesWebDir, entry))) {
+        if (entry !== 'build' && existsSync(join(packagesWebDir, entry))) {
           cpSync(join(packagesWebDir, entry), join(stagedPackage, entry), { recursive: true });
         }
       }
+      await buildServer(join(stagedPackage, 'build'));
       execFileSync('tar', ['-czf', join(packDir, 'openchamber-web.tgz'), '-C', stageRoot, 'package'], {
         stdio: 'pipe',
       });
