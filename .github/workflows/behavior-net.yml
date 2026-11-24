@@ -22,7 +22,7 @@ jobs:
     # Upstream's own distribution and monitoring; the fork has its own release feed.
     if: ${{ github.repository == 'openchamber/openchamber' }}
     name: net (${{ matrix.part }}/6)
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false

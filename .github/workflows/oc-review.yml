@@ -35,9 +35,10 @@ concurrency:
 permissions:
   contents: read
 
-# Four independent jobs on their own Blacksmith runners (same image as
-# ubuntu-24.04, faster CPUs, colocated cache; the Blacksmith GitHub App is
-# installed on the openchamber org). None of them reads another's output: the
+# Independent jobs on GitHub-hosted runners: this fork has no Blacksmith
+# installation, so a blacksmith-* label queues forever (79d32d22ee). Upstream
+# keeps adding jobs on Blacksmith labels; an upstream merge maps them back.
+# None of them reads another's output: the
 # tests and type-check need only what `bun install` prepares (postinstall
 # builds the SDK and the built-in extensions), so the wall time is the slowest
 # job, not the sum.
@@ -80,7 +81,7 @@ jobs:
   # the ratchet over the files the pull request touches, and the file size
   # limit. The checkout is the merge commit, so its first parent is the base.
   changed-gate:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,7 +103,7 @@ jobs:
   # required check: a scenario that fails and then passes is reported as flaky.
   behavior-net:
     name: behavior-net (${{ matrix.part }}/4)
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
