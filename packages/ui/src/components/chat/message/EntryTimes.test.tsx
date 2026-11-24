@@ -7,7 +7,8 @@ import type { Message, Part, Session } from '@/lib/opencode/model';
 import { getSafeStorage } from '@/stores/utils/safeStorage';
 import { recordSessionTimestampEvents, resetSessionActivityTimestamps } from '@/sync/session-activity-timestamps';
 import { SessionTimestamps } from '@/components/session/sidebar/sessions/SessionTimestamps';
-import { EntryTimes, partShowsOwnTimes } from './EntryTimes';
+import { EntryTimes } from './EntryTimes';
+import { partShowsOwnTimes } from './entryTimesParts';
 import { I18nProvider } from '@/lib/i18n';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { SessionRunDuration } from '@/components/session/sidebar/sessions/SessionRunDuration';
@@ -81,10 +82,12 @@ test('an end on a later day keeps its date', async () => {
   expect(ended?.hasAttribute('title')).toBe(false);
 });
 
-test('text, thinking and tool parts carry their own times; files and agents do not', () => {
+test('text, thinking and tool parts carry their own times; files, agents and empty text do not', () => {
   const base = { id: 'p', sessionID: 's', messageID: 'a' };
   expect(partShowsOwnTimes({ ...base, type: 'text', text: 'hi' })).toBe(true);
-  expect(partShowsOwnTimes({ ...base, type: 'reasoning', text: '' })).toBe(true);
+  expect(partShowsOwnTimes({ ...base, type: 'reasoning', text: 'thinking it over' })).toBe(true);
+  expect(partShowsOwnTimes({ ...base, type: 'text', text: '  \u200b\n' })).toBe(false);
+  expect(partShowsOwnTimes({ ...base, type: 'reasoning', text: '' })).toBe(false);
   expect(partShowsOwnTimes({ ...base, type: 'tool', callID: 'c', tool: 'shell', state: { status: 'pending', input: {} } } as Part)).toBe(true);
   expect(partShowsOwnTimes({ ...base, type: 'file', mime: 'text/plain', url: 'file:///x' } as Part)).toBe(false);
 });

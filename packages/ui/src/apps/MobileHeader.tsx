@@ -45,9 +45,6 @@ export const MobileHeader: React.FC<{
 
   const runOverviewKey = useUIStore((state) => state.runOverviewKey);
   const runTitle = useMultiRunTitle(runOverviewKey);
-  // The directory's live record is missing until that directory's first
-  // session list arrives (a worktree never opened in this browser, a slow or
-  // failed read); the global list already has the title the switcher shows.
   const globalSessionTitle = useGlobalSessionsStore((state) => (
     currentSessionId && !liveSessionTitle && !runOverviewKey
       ? selectSessionTitle(state.entityById.get(currentSessionId))

@@ -158,6 +158,11 @@ Container breakpoints cannot account for name length, and clipping a wrapped
 second line leaves holes. Refitting follows text, container and font changes;
 unchanged renders avoid the forced layout.
 
+The real model reference beside the name (`provider/model#variant`, the fork's
+pool readout) is a fact too, priority 2, after the agent's 1: the tooltip
+repeats it, so it gives way before the name truncates. Without a priority it
+stayed, and a 208 px column truncated name and reference to a letter each.
+
 ### Why copied links use runtime identity and not every window's address
 
 Desktop and Capacitor window addresses do not open their sessions elsewhere, so

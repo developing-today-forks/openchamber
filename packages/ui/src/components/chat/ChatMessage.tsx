@@ -1,5 +1,6 @@
 import React from 'react';
-import { EntryTimes, partShowsOwnTimes } from './message/EntryTimes';
+import { EntryTimes } from './message/EntryTimes';
+import { partShowsOwnTimes } from './message/entryTimesParts';
 import { MessageSliceContext } from './message/messageSliceContext';
 import { modelVariantNames } from '@/lib/modelVariants';
 import { findCatalogModel, type Message, type Part } from '@/lib/opencode/model';

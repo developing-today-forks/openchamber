@@ -12,15 +12,6 @@ const sameLocalDay = (left: number, right: number): boolean => {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 };
 
-/**
- * Parts that show their own start and end in the transcript. An assistant
- * step made of them leaves its message-level line out: it repeated the first
- * part's times, word for word when the step held one tool call.
- */
-export const partShowsOwnTimes = (part: Part): boolean => (
-  part.type === 'text' || part.type === 'reasoning' || part.type === 'tool'
-);
-
 export const EntryTimes: React.FC<{ message?: Message; part?: Part; running?: boolean }> = ({ message, part, running = false }) => {
   const { t, locale } = useI18n();
   const preference = useUIStore((state) => state.timeFormatPreference);
@@ -48,7 +39,6 @@ export const EntryTimes: React.FC<{ message?: Message; part?: Part; running?: bo
       return ending && inProgress ? t('activityTime.running') : t('activityTime.unavailable');
     }
     const full = formatActivityTimestamp(at, preference);
-    // An end on the start's day shows its time only; the date is in the line already.
     const shown = ending && start !== undefined && start > 0 && sameLocalDay(start, at)
       ? formatTimeForPreference(at, preference, { precision: 'second' })
       : full;

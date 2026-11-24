@@ -232,10 +232,6 @@ export function renderComposerForm({
             ) : null}
             <div className={cn('chat-input-column relative overflow-visible', isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}>
                 {!isMobile && !isBtwActive && !mobileCommentActive && !messageSelectionActive ? (
-                    // Its own line above the composer box: beside the box it
-                    // took part in the slot's row layout and, wrapping, shrank
-                    // the input to a sliver at narrow widths. The phone shows
-                    // it in the model and agent row instead.
                     <CurrentModelIndicator
                         sessionId={currentSessionId}
                         directory={currentSessionDirectoryForSync ?? currentDirectory}
