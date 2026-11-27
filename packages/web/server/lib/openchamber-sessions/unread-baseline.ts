@@ -1,6 +1,7 @@
 
 import fsDefault from 'node:fs';
 import pathDefault from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { hasCode, hasMessage, isTimestamp } from './contracts.js';
 import type { FileStoreOptions } from './contracts.js';
@@ -51,8 +52,8 @@ export const createUnreadBaseline = ({
     const since = now();
     try {
       await fsPromises.mkdir(dataDir, { recursive: true });
-      const tmpPath = `${filePath}.${process.pid}.tmp`;
-      await fsPromises.writeFile(tmpPath, JSON.stringify({ since }), 'utf8');
+      const tmpPath = `${filePath}.${randomUUID()}.tmp`;
+      await fsPromises.writeFile(tmpPath, JSON.stringify({ since }), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
       await fsPromises.rename(tmpPath, filePath);
     } catch (error) {
       console.warn('[openchamber-sessions] could not save the unread baseline:', (hasMessage(error) ? error.message : undefined) ?? error);

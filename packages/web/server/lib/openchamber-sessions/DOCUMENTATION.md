@@ -49,7 +49,7 @@ This module owns server-side session creation, dispatch, forking, archive and me
 
 ### Why a server-side unread baseline and not marking all old turns unread
 
-The server and VS Code extension share the data directory's `sessions-unread.json` baseline because earlier clients record no viewed watermark. Proxy responses treat turns ending by that baseline as viewed without writing OpenCode; an unreadable existing baseline stays unchanged because replacing it would silently mark newer turns seen. A save failure leaves the process using its in-memory baseline and permits another attempt on restart.
+The server and VS Code extension share the data directory's `sessions-unread.json` baseline because earlier clients record no viewed watermark. Proxy responses treat turns ending by that baseline as viewed without writing OpenCode; an unreadable existing baseline stays unchanged because replacing it would silently mark newer turns seen. A save failure leaves the process using its in-memory baseline and permits another attempt on restart. The same-directory temporary file uses a random name and exclusive creation with mode `0600`, so a planted legacy PID-based symlink cannot redirect the write.
 
 ### Why require branch naming in the task-name call and not a prose reminder
 

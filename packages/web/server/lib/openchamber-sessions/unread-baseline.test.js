@@ -30,6 +30,19 @@ describe('createUnreadBaseline', () => {
     expect(await createUnreadBaseline({ dataDir, now: () => 9000 }).get()).toBe(1000);
   });
 
+  it('does not follow a symlink planted at the legacy temporary path', async () => {
+    const dataDir = makeDataDir();
+    const victim = path.join(dataDir, 'victim');
+    const legacyTemp = `${filePath(dataDir)}.${process.pid}.tmp`;
+    fs.writeFileSync(victim, 'untouched');
+    fs.symlinkSync(victim, legacyTemp);
+
+    expect(await createUnreadBaseline({ dataDir, now: () => 1000 }).get()).toBe(1000);
+    expect(fs.readFileSync(victim, 'utf8')).toBe('untouched');
+    expect(JSON.parse(fs.readFileSync(filePath(dataDir), 'utf8'))).toEqual({ since: 1000 });
+    expect(fs.lstatSync(legacyTemp).isSymbolicLink()).toBe(true);
+  });
+
   it('leaves an unreadable file alone and answers unknown', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const dataDir = makeDataDir();
