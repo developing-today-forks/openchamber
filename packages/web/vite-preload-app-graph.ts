@@ -1,6 +1,8 @@
-import type { Plugin } from 'vite';
+import type { Plugin, Rollup } from 'vite';
 
 type Bundle = Record<string, { type: 'asset' } | { type: 'chunk'; imports: string[] }>;
+
+type ChunkModuleIndex = Rollup.OutputChunk['modules'];
 
 export const staticImportClosure = (bundle: Bundle, fileName: string): string[] => {
   const seen = new Set<string>();
@@ -15,7 +17,7 @@ export const staticImportClosure = (bundle: Bundle, fileName: string): string[] 
   return [...seen];
 };
 
-export const chunkHasModule = (modules: object, moduleId: string): boolean => {
+export const chunkHasModule = (modules: ChunkModuleIndex, moduleId: string): boolean => {
   const target = moduleId.replace(/\\/g, '/');
   return Object.keys(modules).some((id) => id.replace(/\\/g, '/') === target);
 };
