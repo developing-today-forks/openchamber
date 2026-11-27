@@ -340,9 +340,11 @@ const sourceControlCapabilitiesSchema = z.object({
 
 const FIXED_USERNAME = /^[A-Za-z0-9._-]{1,64}$/;
 
+const serviceLoginHintSchema = z.string().min(1).max(2_000);
+
 export const sourceControlServiceLoginSchema = z.object({
   kind: z.literal('service'),
-  hint: z.string().min(1).max(2_000),
+  hint: serviceLoginHintSchema,
 });
 
 const sourceControlSchema = z.object({
@@ -368,7 +370,7 @@ const sourceControlSchema = z.object({
   ),
   capabilities: sourceControlCapabilitiesSchema,
   login: sourceControlServiceLoginSchema.extend({
-    hint: z.string().trim().pipe(sourceControlServiceLoginSchema.shape.hint),
+    hint: z.string().trim().pipe(serviceLoginHintSchema),
   }).strict().optional(),
   token: z.object({
     header: z.enum(['authorization', 'private-token']),
@@ -1014,12 +1016,17 @@ const identityBlockSchema = z.looseObject({
   contributes: z.looseObject({ panel: z.looseObject({}).optional() }).optional(),
 });
 
+type LiftedIdentity = { id?: string; name?: string; icon?: string };
+
 const liftIdentity = (block: z.input<typeof identityBlockSchema>): z.input<typeof identityBlockSchema> => {
   const parsed = identityBlockSchema.safeParse(block);
   if (!parsed.success) return block;
   const { id, name, icon, contributes, ...rest } = parsed.data;
   if (id === undefined && name === undefined && icon === undefined) return block;
-  const identity = { ...(id === undefined ? {} : { id }), ...(name === undefined ? {} : { name }), ...(icon === undefined ? {} : { icon }) };
+  const identity: LiftedIdentity = {};
+  if (id !== undefined) identity.id = id;
+  if (name !== undefined) identity.name = name;
+  if (icon !== undefined) identity.icon = icon;
   return { ...rest, contributes: { ...contributes, panel: { ...contributes?.panel, ...identity } } };
 };
 
