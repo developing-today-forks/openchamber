@@ -27,8 +27,8 @@ const folderSchema = z.object({
  * and a malformed one sails through (#2738).
  */
 const dataRecord = <Value>(valueSchema: z.ZodType<Value>) => z.custom<Record<string, Value>>((value) => (
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-  && Object.values(value).every((entry) => valueSchema.safeParse(entry).success)
+  z.record(z.string(), z.unknown()).safeParse(value).success
+  && Object.values(value as Record<string, Value>).every((entry) => valueSchema.safeParse(entry).success)
 ));
 
 const folderChangeSchema = z.discriminatedUnion('type', [
