@@ -2263,8 +2263,31 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         console.warn(`Rejected /api/fs/exec outside workspace: ${resolvedForWorkspace.error}`);
         return res.status(403).json({ error: resolvedForWorkspace.error });
       }
-      const resolvedCwd = resolvedForWorkspace.resolved;
-      const stats = await fsPromises.stat(resolvedCwd);
+      const canonicalBase = await canonicalDirectoryPath(resolvedForWorkspace.base, fsPromises, path);
+      let resolvedCwd;
+      try {
+        resolvedCwd = await fsPromises.realpath(resolvedForWorkspace.resolved);
+      } catch (error) {
+        const code = errorFields(error)?.code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+          return res.status(400).json({ error: 'Specified cwd is not a directory' });
+        }
+        throw error;
+      }
+      if (!isPathWithinRoot(resolvedCwd, canonicalBase, path, os)) {
+        console.warn('Rejected /api/fs/exec cwd outside canonical workspace');
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      let stats;
+      try {
+        stats = await fsPromises.stat(resolvedCwd);
+      } catch (error) {
+        const code = errorFields(error)?.code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+          return res.status(400).json({ error: 'Specified cwd is not a directory' });
+        }
+        throw error;
+      }
       if (!stats.isDirectory()) {
         return res.status(400).json({ error: 'Specified cwd is not a directory' });
       }

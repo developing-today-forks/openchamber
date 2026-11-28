@@ -2212,6 +2212,131 @@ describe.skipIf(process.platform === 'win32')('fs reveal containment (real fs)',
   });
 });
 
+describe('fs exec canonical cwd containment (#2693)', () => {
+  const createWorkspace = async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'oc-fs-exec-cwd-'));
+    const workspace = path.join(root, 'workspace');
+    const outside = path.join(root, 'outside');
+    await mkdir(workspace);
+    await mkdir(outside);
+    return { root, workspace, outside };
+  };
+
+  const registerExecForWorkspace = ({ workspace, requestedDirectory = workspace, spawn, fsPromises = nativeFs }) => {
+    const { app, getRoute } = createRouteRegistry();
+    registerFsRoutes(app, {
+      os: { homedir: () => tmpdir() },
+      path,
+      fsPromises,
+      spawn,
+      crypto: { randomUUID: () => 'job-0' },
+      normalizeDirectoryPath: (value) => value,
+      resolveProjectDirectory: async () => ({ directory: workspace, requestedDirectory }),
+      buildAugmentedPath: () => process.env.PATH,
+      resolveGitBinaryForSpawn: () => 'git',
+      openchamberUserConfigRoot: path.join(tmpdir(), '.config', 'openchamber'),
+    });
+    return getRoute('POST', '/api/fs/exec');
+  };
+
+  it('rejects a cwd symlink that resolves outside the workspace before spawning', async () => {
+    const { root, workspace, outside } = await createWorkspace();
+    try {
+      const link = path.join(workspace, 'outside-link');
+      await nativeFs.symlink(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+      const { spawn } = createSpawn();
+      const handler = registerExecForWorkspace({ workspace, spawn });
+
+      const response = await callExec(handler, { commands: ['pwd'], cwd: link });
+
+      expect(response.statusCode).toBe(403);
+      expect(response.body).toEqual({ error: 'Access denied' });
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a missing cwd as a client error without spawning', async () => {
+    const { root, workspace } = await createWorkspace();
+    try {
+      const { spawn } = createSpawn();
+      const handler = registerExecForWorkspace({ workspace, spawn });
+
+      const response = await callExec(handler, {
+        commands: ['pwd'], cwd: path.join(workspace, 'missing'),
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toEqual({ error: 'Specified cwd is not a directory' });
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('reports a cwd that disappears before stat as a client error', async () => {
+    const { root, workspace } = await createWorkspace();
+    try {
+      const fsPromises = {
+        ...nativeFs,
+        stat: async () => { throw Object.assign(new Error('missing cwd'), { code: 'ENOENT' }); },
+      };
+      const { spawn } = createSpawn();
+      const handler = registerExecForWorkspace({ workspace, spawn, fsPromises });
+
+      const response = await callExec(handler, { commands: ['pwd'], cwd: workspace });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body).toEqual({ error: 'Specified cwd is not a directory' });
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('allows a cwd symlink that resolves inside the workspace', async () => {
+    const { root, workspace } = await createWorkspace();
+    try {
+      const target = path.join(workspace, 'target');
+      const link = path.join(workspace, 'inside-link');
+      await mkdir(target);
+      await nativeFs.symlink(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+      const { spawn } = createSpawn();
+      const handler = registerExecForWorkspace({ workspace, spawn });
+
+      const response = await callExec(handler, { commands: ['pwd'], cwd: link });
+
+      expect(response.statusCode).toBe(200);
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(spawn.mock.calls[0][2].cwd).toBe(target);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('allows a cwd inside a symlinked workspace root', async () => {
+    const { root, workspace } = await createWorkspace();
+    try {
+      const requestedDirectory = path.join(root, 'workspace-alias');
+      await mkdir(path.join(workspace, 'child'));
+      await nativeFs.symlink(workspace, requestedDirectory, process.platform === 'win32' ? 'junction' : 'dir');
+      const { spawn } = createSpawn();
+      const handler = registerExecForWorkspace({ workspace, requestedDirectory, spawn });
+
+      const response = await callExec(handler, {
+        commands: ['pwd'], cwd: path.join(requestedDirectory, 'child'),
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(spawn.mock.calls[0][2].cwd).toBe(path.join(workspace, 'child'));
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('fs exec git-read cache', () => {
   beforeEach(() => {
     delete process.env.OPENCHAMBER_GIT_READ_CACHE_TTL_MS;

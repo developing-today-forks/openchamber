@@ -76,7 +76,7 @@ The interval reopens the watcher before checking, so Linux/Windows folder deleti
   - Exec command output is capped per stream at `OPENCHAMBER_FS_EXEC_OUTPUT_MAX_BYTES` (default 4 MiB, `createExecOutputMaxBytes`). A command that exceeds the cap is killed and its result resolves with `success: false` and an `output-too-large` error, with each stream truncated to the cap. Results under the cap keep the usual shape. Each stream is decoded incrementally with a `StringDecoder`, so a multi-byte character split across pipe chunks survives; a stream cut at the cap ends on its last whole character rather than emitting a replacement character.
   - Exec commands run with the terminal's PATH plus the user's and the project's environment variables for their directory (`environmentRuntime`, see `../environment`).
   - Enforces workspace boundary checks with active project + worktree fallback support.
-  - The active project directory is validated with `fs.realpath`, so when the project root is itself a symlink the workspace base no longer matches the paths the client sends. Workspace resolution therefore retries against the raw directory the client requested (`requestedDirectory` from `resolveProjectDirectory`) before falling back to worktree roots. Symlinks are still resolved afterwards, and write/exec routes keep their canonical containment check against the resolved base.
+  - The active project directory is validated with `fs.realpath`, so when the project root is itself a symlink the workspace base no longer matches the paths the client sends. Workspace resolution therefore retries against the raw directory the client requested (`requestedDirectory` from `resolveProjectDirectory`) before falling back to worktree roots. Write routes canonicalize their targets before checking containment. Exec resolves both the authorized base and cwd and rejects a canonical cwd outside that base before spawning; an in-workspace symlink and a symlinked workspace root remain valid.
 - `createFsSearchRuntime({ fsPromises, path, spawn, resolveGitBinaryForSpawn })` from `search.js`
   - Returns `{ searchFilesystemFiles(rootPath, options) }`.
    - Supports fuzzy matching, hidden-file handling, and optional Git ignore filtering.
@@ -254,6 +254,10 @@ of the packaged JavaScript import graph.
 ### Why project discovery uses JavaScript realpath and not native realpath
 
 Project probes use the same JavaScript `fs.realpath` as settings. Native realpath also resolves Windows `subst` and mapped drives, changing the identity settings retain and preventing recognition of an already-added project.
+
+### Why exec uses the canonical working directory
+
+A lexical cwd can be inside the workspace while its symlink target is outside, so exec checks the cwd's real path against the canonical authorized base before creating or spawning a job. Missing or non-directory cwd paths return a client error; unexpected realpath failures remain server errors. The child receives the canonical cwd rather than the caller's alias, preserving valid in-workspace links while ensuring the checked location is the one used for execution.
 
 ### Why Git path reads share a bounded cache and not arbitrary exec results
 
