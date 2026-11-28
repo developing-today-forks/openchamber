@@ -26,12 +26,12 @@ const folderSchema = z.object({
  * validating it, so `.success` alone says nothing about that entry
  * and a malformed one sails through (#2738).
  */
+// SAFETY: the assertion inside dataRecord names the shape its own
+// z.record(z.string(), z.unknown()) parse has just established — value is
+// a string-keyed record — so the record's own entries can be enumerated
+// and validated in place (a parse output would drop `__proto__`, #2738).
 const dataRecord = <Value>(valueSchema: z.ZodType<Value>) => z.custom<Record<string, Value>>((value) => (
   z.record(z.string(), z.unknown()).safeParse(value).success
-  // SAFETY: the record parse on the line above has just established that
-  // value is a string-keyed record; this assertion only names that checked
-  // shape so the record's own entries can be enumerated and validated in
-  // place (a parse output would drop the `__proto__` entry, #2738).
   && Object.values(value as Record<string, Value>).every((entry) => valueSchema.safeParse(entry).success)
 ));
 
