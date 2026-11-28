@@ -28,6 +28,10 @@ const folderSchema = z.object({
  */
 const dataRecord = <Value>(valueSchema: z.ZodType<Value>) => z.custom<Record<string, Value>>((value) => (
   z.record(z.string(), z.unknown()).safeParse(value).success
+  // SAFETY: the record parse on the line above has just established that
+  // value is a string-keyed record; this assertion only names that checked
+  // shape so the record's own entries can be enumerated and validated in
+  // place (a parse output would drop the `__proto__` entry, #2738).
   && Object.values(value as Record<string, Value>).every((entry) => valueSchema.safeParse(entry).success)
 ));
 
