@@ -25,7 +25,7 @@ const goalSpecJobSchema = z.object({
 
 export type GoalSpecJob = z.infer<typeof goalSpecJobSchema>;
 
-export type GoalSpecJobFailure = 'certain' | 'cancelled' | 'uncertain' | null;
+type GoalSpecJobFailure = 'certain' | 'cancelled' | 'uncertain' | null;
 
 export const goalSpecJobFailure = (job: Pick<GoalSpecJob, 'status' | 'cancelled' | 'sendUncertain'>): GoalSpecJobFailure => {
   if (job.status !== 'failed') return null;

@@ -111,7 +111,7 @@ describe('goal spec jobs', () => {
     expect(writer.calls[0].input).toMatchObject({ request: 'build the parser', directory: DIRECTORY, writerModelID: 'haiku' });
 
     writer.calls[0].resolve({ spec: SPEC });
-    await settle();
+    await vi.waitFor(() => expect(queue.enqueued).toHaveLength(1));
     expect(queue.enqueued).toEqual([{
       sessionId: SESSION,
       directory: DIRECTORY,
@@ -152,7 +152,7 @@ describe('goal spec jobs', () => {
     await runtime.start();
     await runtime.create(createInput());
     writer.calls[0].reject(new Error('No small model available'));
-    await settle();
+    await vi.waitFor(() => expect(broadcasts.at(-1)).toMatchObject({ type: 'openchamber:goal-spec-job.updated', properties: { job: { status: 'failed' } } }));
     expect(queue.enqueued).toEqual([]);
     expect(await runtime.list()).toMatchObject([{ id: 'job-1', status: 'failed', error: 'No small model available', sendUncertain: false }]);
     expect(broadcasts.at(-1)).toMatchObject({ type: 'openchamber:goal-spec-job.updated', properties: { job: { status: 'failed' } } });
@@ -229,7 +229,7 @@ describe('goal spec jobs', () => {
     await runtime.create(createInput());
     emit({ type: 'session.updated', properties: { info: { id: SESSION, directory: '/repo-moved' } } });
     writer.calls[0].resolve({ spec: SPEC });
-    await settle();
+    await vi.waitFor(() => expect(queue.enqueued).toHaveLength(1));
     expect(queue.enqueued[0].directory).toBe('/repo-moved');
     runtime.stop();
   });
