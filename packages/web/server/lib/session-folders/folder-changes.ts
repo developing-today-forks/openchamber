@@ -20,9 +20,19 @@ const folderSchema = z.object({
  * prototype setter and the entry is silently lost before the change
  * is ever applied (#2649). Validate the incoming value in place
  * instead and pass it through untouched.
+ *
+ * The in-place check must enumerate the value's own entries itself:
+ * a z.record parse drops a `__proto__` entry from its output before
+ * validating it, so `.success` alone says nothing about that entry
+ * and a malformed one sails through (#2738).
  */
+// SAFETY: the assertion inside dataRecord names the shape its own
+// z.record(z.string(), z.unknown()) parse has just established — value is
+// a string-keyed record — so the record's own entries can be enumerated
+// and validated in place (a parse output would drop `__proto__`, #2738).
 const dataRecord = <Value>(valueSchema: z.ZodType<Value>) => z.custom<Record<string, Value>>((value) => (
-  z.record(z.string(), valueSchema).safeParse(value).success
+  z.record(z.string(), z.unknown()).safeParse(value).success
+  && Object.values(value as Record<string, Value>).every((entry) => valueSchema.safeParse(entry).success)
 ));
 
 const folderChangeSchema = z.discriminatedUnion('type', [
