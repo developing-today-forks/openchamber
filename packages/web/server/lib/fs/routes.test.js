@@ -118,13 +118,13 @@ const createDeferredSpawn = ({ stdoutByCommand = {}, exitCode = 0 } = {}) => {
   return { spawn, calls, closeNext };
 };
 
-const registerExec = ({ spawn }) => {
+const registerExec = ({ spawn, realpath }) => {
   const { app, getRoute } = createRouteRegistry();
   registerFsRoutes(app, {
     os: { homedir: () => '/home/user' },
     path,
     fsPromises: {
-      realpath: async (targetPath) => targetPath,
+      realpath: realpath ?? (async (targetPath) => targetPath),
       stat: async () => ({ isDirectory: () => true }),
     },
     spawn,
@@ -2243,6 +2243,113 @@ describe('fs exec git-read cache', () => {
     expect(res.body).toEqual({ error: 'Path is outside of active workspace' });
     expect(spawn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('rejects a cwd that escapes the workspace through a symlink (#2693)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { spawn } = createSpawn();
+    // Derive the mock through the injected path module: on Windows the
+    // route resolves '/repo/escape' to '<drive>:\repo\escape', so a
+    // POSIX-literal comparison never matches and the escape slips through.
+    const workspace = path.resolve('/repo');
+    const escapeLink = path.join(workspace, 'escape');
+    const outside = path.resolve('/outside');
+    const realpath = async (targetPath) => (targetPath === escapeLink ? outside : targetPath);
+    const handler = registerExec({ spawn, realpath });
+
+    const res = await callExec(handler, { commands: ['pwd'], cwd: '/repo/escape' });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.body).toEqual({ error: 'Path is outside of active workspace' });
+    expect(spawn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('runs a cwd whose symlink target stays inside the workspace (#2693)', async () => {
+    const { spawn, calls } = createSpawn({ stdoutByCommand: { pwd: '/repo/inner\n' } });
+    const workspace = path.resolve('/repo');
+    const innerLink = path.join(workspace, 'inner-link');
+    const inner = path.join(workspace, 'inner');
+    const realpath = async (targetPath) => (targetPath === innerLink ? inner : targetPath);
+    const handler = registerExec({ spawn, realpath });
+
+    const res = await callExec(handler, { commands: ['pwd'], cwd: '/repo/inner-link' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(calls).toEqual(['pwd']);
+  });
+
+  it('runs in a symlinked workspace root whose canonical base contains the cwd (#2693)', async () => {
+    const { spawn, calls } = createSpawn({ stdoutByCommand: { pwd: '/real-repo\n' } });
+    const workspace = path.resolve('/repo');
+    const realRoot = path.resolve('/real-repo');
+    const realpath = async (targetPath) => (
+      targetPath === workspace || targetPath.startsWith(workspace + path.sep)
+        ? path.join(realRoot, path.relative(workspace, targetPath))
+        : targetPath
+    );
+    const handler = registerExec({ spawn, realpath });
+
+    const res = await callExec(handler, { commands: ['pwd'], cwd: '/repo' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(calls).toEqual(['pwd']);
+  });
+
+  it('fails a command closed when the cwd is swapped for an outside symlink after validation (#2709)', async () => {
+    const { spawn } = createSpawn();
+    const workspace = path.resolve('/repo');
+    const jobDir = path.join(workspace, 'job');
+    const outside = path.resolve('/outside');
+    // The request-time canonicalization sees the real directory inside the
+    // workspace; every later resolution sees the symlink target outside it,
+    // which is the state the filesystem is in when spawn would run.
+    let jobResolutions = 0;
+    const realpath = async (targetPath) => {
+      if (targetPath === jobDir) {
+        jobResolutions += 1;
+        return jobResolutions === 1 ? jobDir : outside;
+      }
+      return targetPath;
+    };
+    const handler = registerExec({ spawn, realpath });
+
+    const res = await callExec(handler, { commands: ['pwd'], cwd: '/repo/job' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.success).toBe(false);
+    expect(res.body.results[0].success).toBe(false);
+    expect(res.body.results[0].error).toBe('Working directory is outside of active workspace');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('stops a multi-command job when the cwd is swapped mid-job (#2709)', async () => {
+    const { spawn, calls } = createSpawn({ stdoutByCommand: { 'echo one': 'one\n' } });
+    const workspace = path.resolve('/repo');
+    const jobDir = path.join(workspace, 'job');
+    const outside = path.resolve('/outside');
+    // Request validation and the first command's re-check see the real
+    // directory; the swap lands before the second command spawns.
+    let jobResolutions = 0;
+    const realpath = async (targetPath) => {
+      if (targetPath === jobDir) {
+        jobResolutions += 1;
+        return jobResolutions <= 2 ? jobDir : outside;
+      }
+      return targetPath;
+    };
+    const handler = registerExec({ spawn, realpath });
+
+    const res = await callExec(handler, { commands: ['echo one', 'echo two'], cwd: '/repo/job' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body.success).toBe(false);
+    expect(res.body.results[0].success).toBe(true);
+    expect(res.body.results[1].success).toBe(false);
+    expect(res.body.results[1].error).toBe('Working directory is outside of active workspace');
+    expect(calls).toEqual(['echo one']);
   });
 
   it('caches an allowlisted git rev-parse across identical requests', async () => {
