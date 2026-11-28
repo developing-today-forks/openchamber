@@ -7,20 +7,18 @@
  * discard, surfaces the §5.3 `audio_leaves_machine` notice before
  * submit, and on success the transcript lands in the composer as
  * editable draft text (§6.3) with its provenance shown here.
- *
- * UI strings are plain literals for now: this surface has no locale
- * keys yet, and a missing key would render worse than the literal.
  */
 
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import {
     DEFAULT_TRANSCRIPTION_MODEL,
+    audioLeavesMachine,
     formatClock,
-    preSubmitPrivacyNotice,
     recordingSecondsRemaining,
 } from '@/lib/dictation/facade-transcription';
 import { useFacadeVoiceCapture } from '@/lib/dictation/use-facade-voice-capture';
@@ -47,6 +45,7 @@ export const FacadeVoiceCapture: React.FC<FacadeVoiceCaptureProps> = ({
     model = DEFAULT_TRANSCRIPTION_MODEL,
 }) => {
     const capture = useFacadeVoiceCapture({ onInsert, onStart, model });
+    const { t } = useI18n();
     const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
     const openFilePicker = React.useCallback(() => {
@@ -71,14 +70,19 @@ export const FacadeVoiceCapture: React.FC<FacadeVoiceCaptureProps> = ({
     const provenance = result?.provenance;
     const provenanceLine = provenance
         ? [
-              provenance.provider ? `provider ${provenance.provider}` : null,
-              provenance.model ? `model ${provenance.model}` : null,
-              provenance.durationSeconds !== undefined ? `duration ${formatClock(provenance.durationSeconds)}` : null,
-              provenance.language ? `language ${provenance.language}` : null,
+              provenance.provider ? t('chat.facadeDictation.provenanceProvider', { value: provenance.provider }) : null,
+              provenance.model ? t('chat.facadeDictation.provenanceModel', { value: provenance.model }) : null,
+              provenance.durationSeconds !== undefined
+                  ? t('chat.facadeDictation.provenanceDuration', { value: formatClock(provenance.durationSeconds) })
+                  : null,
+              provenance.language ? t('chat.facadeDictation.provenanceLanguage', { value: provenance.language }) : null,
           ]
               .filter(Boolean)
               .join(' · ')
         : '';
+    const privacyNotice = audioLeavesMachine(model)
+        ? t('chat.facadeDictation.privacyLeaves', { model })
+        : t('chat.facadeDictation.privacyLocal', { model });
 
     return (
         <div className="flex items-center gap-1">
@@ -90,8 +94,8 @@ export const FacadeVoiceCapture: React.FC<FacadeVoiceCaptureProps> = ({
                         className={footerIconButtonClass}
                         disabled={disabled}
                         onClick={() => void capture.startRecording()}
-                        title="Record voice input for the opencode transcription façade"
-                        aria-label="Record voice input (transcription façade)"
+                        title={t('chat.facadeDictation.recordTitle')}
+                        aria-label={t('chat.facadeDictation.recordAria')}
                     >
                         <Icon name="mic" className={iconSizeClass} />
                     </button>
@@ -100,8 +104,8 @@ export const FacadeVoiceCapture: React.FC<FacadeVoiceCaptureProps> = ({
                         className={footerIconButtonClass}
                         disabled={disabled}
                         onClick={openFilePicker}
-                        title="Attach an audio file for transcription"
-                        aria-label="Attach an audio file for transcription"
+                        title={t('chat.facadeDictation.attachLabel')}
+                        aria-label={t('chat.facadeDictation.attachLabel')}
                     >
                         <Icon name="file-music" className={iconSizeClass} />
                     </button>
@@ -112,12 +116,15 @@ export const FacadeVoiceCapture: React.FC<FacadeVoiceCaptureProps> = ({
                 <div className="flex items-center gap-2" role="status">
                     <span className={cn('inline-block h-2 w-2 rounded-full bg-red-500', recordingBlink)} aria-hidden />
                     <span className="typography-micro text-muted-foreground">
-                        Recording {formatClock(capture.elapsedSeconds)} · cap in {formatClock(recordingSecondsRemaining(capture.elapsedSeconds))}
+                        {t('chat.facadeDictation.recordingStatus', {
+                            elapsed: formatClock(capture.elapsedSeconds),
+                            remaining: formatClock(recordingSecondsRemaining(capture.elapsedSeconds)),
+                        })}
                     </span>
-                    <button type="button" className={footerIconButtonClass} onClick={capture.stopRecording} title="Stop and review" aria-label="Stop recording and review">
+                    <button type="button" className={footerIconButtonClass} onClick={capture.stopRecording} title={t('chat.facadeDictation.stopTitle')} aria-label={t('chat.facadeDictation.stopAria')}>
                         <Icon name="stop" className={iconSizeClass} />
                     </button>
-                    <button type="button" className={footerIconButtonClass} onClick={capture.cancel} title="Cancel and discard" aria-label="Cancel recording and discard audio">
+                    <button type="button" className={footerIconButtonClass} onClick={capture.cancel} title={t('chat.facadeDictation.cancelTitle')} aria-label={t('chat.facadeDictation.cancelAria')}>
                         <Icon name="close" className={iconSizeClass} />
                     </button>
                 </div>
@@ -132,10 +139,10 @@ export const FacadeVoiceCapture: React.FC<FacadeVoiceCaptureProps> = ({
                         </span>
                         {state === 'reviewing' ? (
                             <>
-                                <button type="button" className={footerIconButtonClass} onClick={() => void capture.submit()} title="Submit for transcription" aria-label="Submit audio for transcription">
+                                <button type="button" className={footerIconButtonClass} onClick={() => void capture.submit()} title={t('chat.facadeDictation.submitTitle')} aria-label={t('chat.facadeDictation.submitAria')}>
                                     <Icon name="check" className={iconSizeClass} />
                                 </button>
-                                <button type="button" className={footerIconButtonClass} onClick={capture.cancel} title="Discard audio" aria-label="Discard audio">
+                                <button type="button" className={footerIconButtonClass} onClick={capture.cancel} title={t('chat.facadeDictation.discardLabel')} aria-label={t('chat.facadeDictation.discardLabel')}>
                                     <Icon name="delete-bin" className={iconSizeClass} />
                                 </button>
                             </>
@@ -143,10 +150,10 @@ export const FacadeVoiceCapture: React.FC<FacadeVoiceCaptureProps> = ({
                         {state === 'submitting' ? <Icon name="loader-4" className={cn(iconSizeClass, 'animate-spin')} /> : null}
                         {state === 'error' ? (
                             <>
-                                <button type="button" className={footerIconButtonClass} onClick={capture.retry} title="Back to review (audio kept)" aria-label="Back to review">
+                                <button type="button" className={footerIconButtonClass} onClick={capture.retry} title={t('chat.facadeDictation.retryTitle')} aria-label={t('chat.facadeDictation.retryAria')}>
                                     <Icon name="play" className={iconSizeClass} />
                                 </button>
-                                <button type="button" className={footerIconButtonClass} onClick={capture.discard} title="Discard audio" aria-label="Discard audio">
+                                <button type="button" className={footerIconButtonClass} onClick={capture.discard} title={t('chat.facadeDictation.discardLabel')} aria-label={t('chat.facadeDictation.discardLabel')}>
                                     <Icon name="delete-bin" className={iconSizeClass} />
                                 </button>
                             </>
@@ -154,15 +161,15 @@ export const FacadeVoiceCapture: React.FC<FacadeVoiceCaptureProps> = ({
                     </div>
                     <audio controls src={pendingAudio.url} className="h-8 w-full" />
                     {state === 'reviewing' ? (
-                        <p className="typography-micro text-muted-foreground">{preSubmitPrivacyNotice(model)}</p>
+                        <p className="typography-micro text-muted-foreground">{privacyNotice}</p>
                     ) : null}
                     {state === 'submitting' ? (
-                        <p className="typography-micro text-muted-foreground">Transcribing…</p>
+                        <p className="typography-micro text-muted-foreground">{t('chat.dictation.processing')}</p>
                     ) : null}
                     {state === 'error' && error ? (
                         <p className="typography-micro text-destructive" role="alert">
                             {error.message}
-                            {error.retryable ? ' You can retry — the audio is still held locally.' : ''}
+                            {error.retryable ? ` ${t('chat.facadeDictation.retryNote')}` : ''}
                         </p>
                     ) : null}
                 </div>
@@ -173,7 +180,7 @@ export const FacadeVoiceCapture: React.FC<FacadeVoiceCaptureProps> = ({
                     {error.message}{' '}
                     {error.code === 'permission_denied' ? (
                         <button type="button" className="underline" onClick={openFilePicker}>
-                            Attach an audio file
+                            {t('chat.facadeDictation.attachAction')}
                         </button>
                     ) : null}
                 </p>
@@ -181,9 +188,11 @@ export const FacadeVoiceCapture: React.FC<FacadeVoiceCaptureProps> = ({
 
             {state === 'inserted' && result ? (
                 <span className="typography-micro text-muted-foreground" role="status">
-                    Transcript inserted as draft{provenanceLine ? ` (${provenanceLine})` : ''}.{' '}
+                    {provenanceLine
+                        ? t('chat.facadeDictation.insertedWithProvenance', { provenance: provenanceLine })
+                        : t('chat.facadeDictation.insertedPlain')}{' '}
                     <button type="button" className="underline" onClick={capture.discard}>
-                        Done
+                        {t('chat.facadeDictation.done')}
                     </button>
                 </span>
             ) : null}
