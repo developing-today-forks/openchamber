@@ -16,6 +16,8 @@
  * `FacadeVoiceCapture`; everything here is testable without a DOM.
  */
 
+import { formatMessage, useI18nStore } from '@/lib/i18n/store';
+
 /** Façade route on the opencode server (design §2.1/§2.2). */
 const TRANSCRIPTION_ENDPOINT_PATH = '/v1/audio/transcriptions';
 
@@ -130,6 +132,9 @@ export class FacadeTranscriptionError extends Error {
     }
 }
 
+const t = (key: Parameters<typeof formatMessage>[1], params?: Parameters<typeof formatMessage>[2]): string =>
+    formatMessage(useI18nStore.getState().dictionary, key, params);
+
 interface AudioInputInfo {
     sizeBytes: number;
     mediaType?: string;
@@ -158,18 +163,20 @@ export const isAcceptedAudioMediaType = (mediaType?: string, filename?: string):
  */
 export const validateAudioInput = (info: AudioInputInfo): FacadeTranscriptionError | null => {
     if (!Number.isFinite(info.sizeBytes) || info.sizeBytes <= 0) {
-        return new FacadeTranscriptionError('invalid_audio', 'The audio is empty or could not be read.');
+        return new FacadeTranscriptionError('invalid_audio', t('chat.facadeDictation.errorInvalidAudio'));
     }
     if (!isAcceptedAudioMediaType(info.mediaType, info.filename)) {
         return new FacadeTranscriptionError(
             'unsupported_media_type',
-            `Unsupported audio type${info.mediaType ? ` (${info.mediaType})` : ''}. Accepted containers: wav, mp3, m4a, webm, ogg, flac.`,
+            info.mediaType
+                ? t('chat.facadeDictation.errorUnsupportedWithType', { mediaType: info.mediaType })
+                : t('chat.facadeDictation.errorUnsupportedGeneric'),
         );
     }
     if (info.sizeBytes > MAX_AUDIO_BYTES) {
         return new FacadeTranscriptionError(
             'audio_too_large',
-            `Audio is ${(info.sizeBytes / (1024 * 1024)).toFixed(1)} MiB; the limit is 25 MiB.`,
+            t('chat.facadeDictation.errorTooLarge', { size: (info.sizeBytes / (1024 * 1024)).toFixed(1) }),
         );
     }
     if (
@@ -179,7 +186,10 @@ export const validateAudioInput = (info: AudioInputInfo): FacadeTranscriptionErr
     ) {
         return new FacadeTranscriptionError(
             'duration_too_long',
-            `Audio is ${Math.round(info.durationSeconds)}s; the limit is ${MAX_AUDIO_DURATION_SECONDS}s per transcription.`,
+            t('chat.facadeDictation.errorTooLong', {
+                seconds: String(Math.round(info.durationSeconds)),
+                limit: String(MAX_AUDIO_DURATION_SECONDS),
+            }),
         );
     }
     return null;
@@ -202,8 +212,8 @@ export const audioLeavesMachine = (modelRef: string): boolean => {
 /** §5.3 pre-submit surfacing text for the review step. */
 export const preSubmitPrivacyNotice = (modelRef: string): string =>
     audioLeavesMachine(modelRef)
-        ? `Submitting sends this audio to the transcription provider for ${modelRef} through the server. Audio leaves this machine, and the provider's retention policy applies to the submitted audio. The server itself retains no audio after the call.`
-        : `Submitting transcribes this audio with the on-device model ${modelRef}. Audio does not leave this machine.`;
+        ? t('chat.facadeDictation.privacyLeaves', { model: modelRef })
+        : t('chat.facadeDictation.privacyLocal', { model: modelRef });
 
 export interface TranscriptSegment {
     text: string;
@@ -255,7 +265,7 @@ export const parseTranscriptionEnvelope = (data: unknown): TranscriptionResult =
     if (!isRecord(data) || typeof data.text !== 'string') {
         throw new FacadeTranscriptionError(
             'invalid_response',
-            'The transcription response did not carry transcript text.',
+            t('chat.facadeDictation.errorInvalidResponse'),
         );
     }
     const language = optionalString(data.language);
@@ -362,7 +372,7 @@ export const parseFacadeError = (status: number, data: unknown): FacadeTranscrip
         // 413 carries audio_too_large when the cap is detected from headers (§2.4).
         return new FacadeTranscriptionError(
             bodyCode as FacadeTranscriptionErrorCode,
-            bodyMessage ?? `Transcription failed (${bodyCode}).`,
+            bodyMessage ?? t('chat.facadeDictation.errorFailedWithCode', { code: bodyCode }),
             status,
         );
     }
@@ -380,7 +390,7 @@ export const parseFacadeError = (status: number, data: unknown): FacadeTranscrip
                     : status === 400
                       ? 'invalid_audio'
                       : 'unknown_error';
-    return new FacadeTranscriptionError(byStatus, bodyMessage ?? `Transcription failed (HTTP ${status}).`, status);
+    return new FacadeTranscriptionError(byStatus, bodyMessage ?? t('chat.facadeDictation.errorFailedHttp', { status: String(status) }), status);
 };
 
 interface TranscriptionRequestOptions {
@@ -484,8 +494,8 @@ export const transcribeViaFacade = async (input: TranscribeViaFacadeInput): Prom
         new FacadeTranscriptionError(
             'timeout',
             timedOut
-                ? `The transcription request did not finish within ${Math.round(deadlineMs / 1000)} seconds. You can retry or discard the recording.`
-                : 'The transcription request was aborted before it finished. You can retry or discard the recording.',
+                ? t('chat.facadeDictation.errorTimeoutDeadline', { seconds: String(Math.round(deadlineMs / 1000)) })
+                : t('chat.facadeDictation.errorAborted'),
         );
     const aborted = new Promise<never>((_resolve, reject) => {
         if (controller.signal.aborted) {
@@ -516,7 +526,7 @@ export const transcribeViaFacade = async (input: TranscribeViaFacadeInput): Prom
             }
             throw new FacadeTranscriptionError(
                 'network_error',
-                cause instanceof Error ? `Could not reach the transcription server: ${cause.message}` : 'Could not reach the transcription server.',
+                cause instanceof Error ? t('chat.facadeDictation.errorNetworkWithCause', { cause: cause.message }) : t('chat.facadeDictation.errorNetworkGeneric'),
             );
         }
         const data: unknown = await response.json().catch(() => undefined);
