@@ -16,6 +16,7 @@
 import React from 'react';
 
 import { opencodeClient } from '@/lib/opencode/client';
+import { formatMessage, useI18nStore } from '@/lib/i18n/store';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import {
     DEFAULT_TRANSCRIPTION_MODEL,
@@ -77,6 +78,9 @@ interface FacadeVoiceCapture {
 }
 
 const RECORDING_FILENAME = 'voice-capture.webm';
+
+const t = (key: Parameters<typeof formatMessage>[1], params?: Parameters<typeof formatMessage>[2]): string =>
+    formatMessage(useI18nStore.getState().dictionary, key, params);
 
 export const useFacadeVoiceCapture = (options: UseFacadeVoiceCaptureOptions): FacadeVoiceCapture => {
     const [state, dispatch] = React.useReducer(voiceCaptureReducer, 'idle');
@@ -149,7 +153,7 @@ export const useFacadeVoiceCapture = (options: UseFacadeVoiceCaptureOptions): Fa
             setError(
                 new FacadeTranscriptionError(
                     'capture_unsupported',
-                    'Recording is not available in this runtime. Attach an audio file instead.',
+                    t('chat.facadeDictation.errorCaptureUnsupported'),
                 ),
             );
             return;
@@ -176,8 +180,8 @@ export const useFacadeVoiceCapture = (options: UseFacadeVoiceCaptureOptions): Fa
                 new FacadeTranscriptionError(
                     denied ? 'permission_denied' : 'capture_unsupported',
                     denied
-                        ? 'Microphone permission was denied. Allow microphone access in the browser or system settings, or attach an audio file instead.'
-                        : 'The microphone could not be opened. Attach an audio file instead.',
+                        ? t('chat.facadeDictation.errorPermissionDenied')
+                        : t('chat.facadeDictation.errorMicOpenFailed'),
                 ),
             );
             return;
@@ -318,7 +322,7 @@ export const useFacadeVoiceCapture = (options: UseFacadeVoiceCaptureOptions): Fa
             setError(
                 cause instanceof FacadeTranscriptionError
                     ? cause
-                    : new FacadeTranscriptionError('unknown_error', 'Transcription failed unexpectedly.'),
+                    : new FacadeTranscriptionError('unknown_error', t('chat.facadeDictation.errorUnknown')),
             );
             dispatch({ type: 'submit_failed' });
         } finally {
