@@ -56,7 +56,11 @@ export function createTrackedItemsPersistence({ dataDir, fs = fsPromises }: { da
       try {
         await renameWithRetry((from, to) => fs.rename(from, to), tmpPath, filePath);
       } catch (error) {
-        await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+        try {
+          await fs.rm(tmpPath, { force: true });
+        } catch {
+          // Best effort only: the cleanup never masks the rename failure.
+        }
         throw error;
       }
     },

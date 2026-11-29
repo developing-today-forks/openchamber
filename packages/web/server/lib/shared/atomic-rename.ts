@@ -84,7 +84,11 @@ export const writeFileSyncExclusiveTemp = (
   throw lastExistsError;
 };
 
-/** Async exclusive temp create: `writeFile` is the caller's write function (for example `fsPromises.writeFile`). The caller supplies the write options because async callers' options differ (the tracked-items store writes without a mode); the sync helper above fixes mode 0o600 for its callers. Returns the temp path created. */
+/** Async exclusive temp create: `writeFile` is the caller's write function
+ * (for example `fsPromises.writeFile`). The caller supplies the write
+ * options because async callers' options differ (the tracked-items store
+ * writes without a mode); the sync helper above fixes mode 0o600 for its
+ * callers. Returns the temp path created. */
 export const writeFileExclusiveTemp = async (
   writeFile: (target: string, contents: string, options: { encoding: 'utf8'; flag: 'wx' }) => Promise<void>,
   filePath: string,
