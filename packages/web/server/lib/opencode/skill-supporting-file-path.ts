@@ -62,6 +62,14 @@ const resolveExistingPath = (target: string): string => {
         continue;
       }
 
+      // A `..` component cannot be climbed past lexically: it cancels the
+      // preceding component only when that component exists as a directory,
+      // and the failed realpath above proves it does not (e.g. the `..` in a
+      // dangling link to `missing/../loop`). Cancelling it anyway would
+      // resurrect the unresolvable path — here, the link itself — and judge
+      // it contained, so surface the kernel's missing-path verdict instead.
+      if (path.basename(probe) === '..') throw error;
+
       const parent = path.dirname(probe);
       if (parent === probe) throw error;
       suffix.unshift(path.basename(probe));
