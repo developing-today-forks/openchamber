@@ -5,6 +5,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { downloadVerified } from './verify-download.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sourceFile = path.join(here, 'rename_noreplace.c');
@@ -53,14 +54,12 @@ const findHeadersDir = async () => {
   const version = process.version;
   const cached = path.join(cacheRoot, `node-${version}`, 'include', 'node');
   if (fs.existsSync(path.join(cached, 'node_api.h'))) return cached;
-  const url = `https://nodejs.org/dist/${version}/node-${version}-headers.tar.gz`;
   console.log(`[no-replace-rename] downloading Node headers for ${version}...`);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`header download failed: ${response.status} ${response.statusText}`);
+  const bytes = await downloadVerified({ dist: `https://nodejs.org/dist/${version}/`, filename: `node-${version}-headers.tar.gz` });
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'oc-node-headers-'));
   try {
     const archive = path.join(tmp, 'headers.tar.gz');
-    await fsp.writeFile(archive, Buffer.from(await response.arrayBuffer()));
+    await fsp.writeFile(archive, bytes);
     const extract = spawnSync('tar', ['-xzf', archive, '-C', tmp], { stdio: 'inherit' });
     if (extract.error) throw extract.error;
     if (extract.status !== 0) throw new Error(`tar exited with ${extract.status}`);
@@ -78,10 +77,8 @@ const findHeadersDir = async () => {
 const findWindowsNodeLib = async (headersDir) => {
   const libPath = path.join(path.dirname(headersDir), `node-${process.arch}.lib`);
   if (fs.existsSync(libPath)) return libPath;
-  const url = `https://nodejs.org/dist/${process.version}/win-${process.arch}/node.lib`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`node.lib download failed: ${response.status} ${response.statusText}`);
-  await fsp.writeFile(libPath, Buffer.from(await response.arrayBuffer()));
+  const bytes = await downloadVerified({ dist: `https://nodejs.org/dist/${process.version}/`, filename: `win-${process.arch}/node.lib` });
+  await fsp.writeFile(libPath, bytes);
   return libPath;
 };
 
