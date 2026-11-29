@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { getLinearAuth, getLinearAuthFilePath, getLinearSessionCommentsEnabled } from './auth.js';
 import { createLinearIssueComment } from './issues.js';
@@ -68,8 +68,11 @@ function writeJsonFile(filePath: string, payload: Record<string, LinearSessionSt
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+  const tmpFile = writeFileSyncExclusiveTemp(
+    (target, contents, options) => fs.writeFileSync(target, contents, options),
+    filePath,
+    JSON.stringify(payload, null, 2),
+  );
   // Best-effort only: the temp file is already created 0600 above, so a
   // chmod failure here cannot leave a world-readable status file.
   try {

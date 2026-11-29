@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { isVaultReference } from '../environment/vault.js';
 import { isPlainObject, readEnv, readFiniteNumber, readTrimmedString } from './parse.js';
@@ -216,8 +216,11 @@ function readJsonFile(filePath: string, maxBytes: number) {
 
 function writeJsonFile(filePath: string, payload: { workspaces: LinearAuth[] } | LinearSettings) {
   ensureStorageDir();
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+  const tmpFile = writeFileSyncExclusiveTemp(
+    (target, contents, options) => fs.writeFileSync(target, contents, options),
+    filePath,
+    JSON.stringify(payload, null, 2),
+  );
   // Best-effort only: the temp file is already created 0600 above, so a
   // chmod failure here cannot leave a world-readable credential file.
   try {
