@@ -1,4 +1,37 @@
 export const LEAD_COMPACTION_HOOK = `
+    const LEAD_CALLBACK_MAX_BYTES = 64 * 1024
+    const readLeadCallbackJson = async (response) => {
+      const declared = Number(response.headers.get("content-length"))
+      if (Number.isFinite(declared) && declared > LEAD_CALLBACK_MAX_BYTES) {
+        await response.body?.cancel().catch(() => {})
+        return null
+      }
+      const reader = response.body?.getReader()
+      if (!reader) return null
+      const chunks = []
+      let size = 0
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > LEAD_CALLBACK_MAX_BYTES) {
+          await reader.cancel().catch(() => {})
+          return null
+        }
+        chunks.push(value)
+      }
+      const bytes = new Uint8Array(size)
+      let offset = 0
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      try {
+        return JSON.parse(new TextDecoder().decode(bytes))
+      } catch {
+        return null
+      }
+    }
     await ctx.session.hook("compaction", async (draft) => {
       if (draft.result) return
       const connection = resolveConnection()
@@ -10,7 +43,7 @@ export const LEAD_COMPACTION_HOOK = `
           body: JSON.stringify({ sessionID: draft.sessionID }),
           signal: AbortSignal.timeout(10000),
         })
-        const body = await response.json().catch(() => null)
+        const body = await readLeadCallbackJson(response).catch(() => null)
         if (response.ok && typeof body?.summary === "string" && body.summary) draft.result = { summary: body.summary }
       } catch {}
     })`;
