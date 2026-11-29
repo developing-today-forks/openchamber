@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -452,6 +452,40 @@ describe('links scopes', () => {
       await writeExtensionStore(file, { paths: ['/a'], sources: {}, gitOrigins: {}, capabilityGrants: { alpha: ['links'] }, capabilityScopes: { alpha: textOnly } });
       expect((await readExtensionStore(file)).capabilityScopes).toEqual({ alpha: textOnly });
     } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('extension persist temp files', () => {
+  test('never writes through a symlink planted at the predictable temp path', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-'));
+    const file = extensionsPersistPath(dir);
+    const victim = path.join(dir, 'victim.txt');
+    await fs.writeFile(victim, 'do not touch', 'utf8');
+    // The writer used to name its temp file
+    // <store>.tmp-<pid>-<Date.now()>-<counter>, predictable enough to
+    // plant in advance; pin the clock and plant the symlinks that
+    // prediction enables (the counter is shared across this file's
+    // writes, so cover its whole plausible range).
+    const stamp = 1_700_000_000_000;
+    const now = spyOn(Date, 'now').mockReturnValue(stamp);
+    try {
+      const planted = [];
+      for (let counter = 1; counter <= 2048; counter += 1) {
+        const candidate = `${file}.tmp-${process.pid}-${stamp}-${counter}`;
+        await fs.symlink(victim, candidate);
+        planted.push(path.basename(candidate));
+      }
+      await writeExtensionPaths(['/one'], file);
+      expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
+      for (const name of planted) {
+        expect((await fs.lstat(path.join(dir, name))).isSymbolicLink()).toBe(true);
+      }
+      expect(await readExtensionPaths(file)).toEqual(['/one']);
+      expect((await fs.readdir(dir)).sort()).toEqual(['extensions.json', 'victim.txt', ...planted].sort());
+    } finally {
+      now.mockRestore();
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
