@@ -5,6 +5,7 @@
  * `packages/core/src/model-plan.ts` in OpenCode. A malformed file is an error,
  * never an empty store, so a bad write cannot erase the user's plans.
  */
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -135,10 +136,27 @@ export const writePlanStore = (value, dataDir) => {
   const { dir, store } = planStoreFiles(dataDir);
   const valid = storeSchema.parse(value);
   fs.mkdirSync(dir, { recursive: true });
-  const temporary = `${store}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(valid, null, 2)}\n`);
-  renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporary, store);
-  return valid;
+  // The temp file is created exclusively ('wx') under an unpredictable
+  // suffix, then renamed over the store: a pre-planted symlink at any
+  // predictable path is never followed (#2765; same planted-symlink
+  // class as #2720).
+  const payload = `${JSON.stringify(valid, null, 2)}\n`;
+  let lastError;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const temporary = `${store}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(temporary, payload, { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        lastError = error;
+        continue;
+      }
+      throw error;
+    }
+    renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporary, store);
+    return valid;
+  }
+  throw lastError ?? new Error(`could not allocate a unique temp file for ${store}`);
 };
 
 const slug = (value) =>
