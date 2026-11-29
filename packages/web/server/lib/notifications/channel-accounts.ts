@@ -97,7 +97,7 @@ export const createNotificationChannelAccounts = ({ persistPath, now = Date.now,
     if (!parsed.success) throw new Error('Invalid notification channel accounts store');
     await fsImpl.mkdir(path.dirname(persistPath), { recursive: true });
     const tmp = `${persistPath}.tmp-${process.pid}-${now()}-${(writeSequence += 1)}`;
-    await fsImpl.writeFile(tmp, `${JSON.stringify(parsed.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    await fsImpl.writeFile(tmp, `${JSON.stringify(parsed.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     await fsImpl.rename(tmp, persistPath);
     await fsImpl.chmod(persistPath, 0o600);
   };
