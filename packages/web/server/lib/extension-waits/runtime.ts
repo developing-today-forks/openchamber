@@ -328,7 +328,6 @@ export function createExtensionWaitsRuntime({
     await fs.promises.mkdir(dataDir, { recursive: true });
     const tmpPath = `${filePath}.${process.pid}.tmp`;
     await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    // A failed rename must not strand the tmp sibling this call created: the path is fixed per process, so a leftover makes every later save fail with EEXIST on the exclusive create and persistence never recovers. Scoping the cleanup to the rename keeps a failed create (a leftover or a pre-planted link, not ours) fail-closed.
     await fs.promises.rename(tmpPath, filePath).catch(async (error) => { await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined); throw error; });
   };
 
