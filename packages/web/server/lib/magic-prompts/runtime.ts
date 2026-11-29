@@ -229,14 +229,32 @@ export const createMagicPromptRuntime = (dependencies: MagicPromptRuntimeDepende
 
   const writeDocument = async (document: JsonObject) => {
   await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
-  const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  try {
-    await fsPromises.writeFile(temporaryPath, JSON.stringify(document, null, 2), 'utf8');
-    await fsPromises.rename(temporaryPath, filePath);
-  } catch (error) {
-    await fsPromises.rm(temporaryPath, { force: true }).catch(() => {});
-    throw error;
+  const data = JSON.stringify(document, null, 2);
+  // Create the temp file exclusively ('wx') and retry under a fresh
+  // random name on collision: a pre-planted symlink at a guessed temp
+  // path must never be followed (#2769; same planted-symlink class as
+  // #2720 / #2744). Cleanup only ever removes a temp this call created.
+  let lastExistsError: unknown;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const temporaryPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    try {
+      await fsPromises.writeFile(temporaryPath, data, { encoding: 'utf8', flag: 'wx' });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
+        lastExistsError = error;
+        continue;
+      }
+      throw error;
+    }
+    try {
+      await fsPromises.rename(temporaryPath, filePath);
+    } catch (error) {
+      await fsPromises.rm(temporaryPath, { force: true }).catch(() => {});
+      throw error;
+    }
+    return;
   }
+  throw lastExistsError;
 };
 
   const persist = async (mutateOverrides: (overrides: MagicPromptOverrides) => MagicPromptOverrides) => {

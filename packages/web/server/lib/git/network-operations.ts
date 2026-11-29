@@ -350,7 +350,10 @@ export const createTrustedDirectoriesConfig = ({
     directory ??= await fsImpl.mkdtemp(pathImpl.join(tmpdir(), 'openchamber-git-trust-'));
     const target = pathImpl.join(directory, 'config');
     const temporary = `${target}.${crypto.randomUUID()}.tmp`;
-    await fsImpl.writeFile(temporary, content, { encoding: 'utf8', mode: 0o600 });
+    // Exclusive create ('wx'): the UUID name is unguessable, and the flag
+    // makes a pre-existing entry fail the write instead of being followed
+    // (#2769; same planted-symlink class as #2720 / #2744).
+    await fsImpl.writeFile(temporary, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     await renameWithRetry((from, to) => fsImpl.rename(from, to), temporary, target);
     return target;
   };

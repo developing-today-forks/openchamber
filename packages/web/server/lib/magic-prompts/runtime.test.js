@@ -204,6 +204,39 @@ describe('global magic prompt runtime', () => {
       await realFs.rm(tempRoot, { recursive: true, force: true });
     }
   });
+
+  it('never writes through a symlink planted at the temp path', async () => {
+    const runtime = createRuntime();
+    const victim = path.join(dataDir, 'victim.txt');
+    await fsPromises.writeFile(victim, 'do not touch', 'utf8');
+    // The writer names its temp `${filePath}.tmp-${pid}-${Date.now()}-${random}`.
+    // Pin the clock and the random draws so the first temp name is exactly
+    // the planted one; the following draws differ, so the writer's retry
+    // lands under a fresh name it created itself (#2769).
+    const stamp = 1_700_000_000_000;
+    const draws = [0.5, 0.25, 0.75, 0.125, 0.375, 0.625, 0.875, 0.0625];
+    let draw = 0;
+    const planted = `${filePath}.tmp-${process.pid}-${stamp}-${draws[0].toString(16).slice(2)}`;
+    await fsPromises.symlink(victim, planted);
+    vi.spyOn(Math, 'random').mockImplementation(() => draws[draw++ % draws.length]);
+    vi.spyOn(Date, 'now').mockReturnValue(stamp);
+    try {
+      await runtime.setOverride('alpha.visible', 'Alpha prompt');
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect(await fsPromises.readFile(victim, 'utf8')).toBe('do not touch');
+    expect((await fsPromises.lstat(planted)).isSymbolicLink()).toBe(true);
+    expect(await fsPromises.readlink(planted)).toBe(victim);
+    expect((await fsPromises.lstat(filePath)).isSymbolicLink()).toBe(false);
+    expect(JSON.parse(await fsPromises.readFile(filePath, 'utf8'))).toEqual({
+      version: 1,
+      overrides: { 'alpha.visible': 'Alpha prompt' },
+    });
+    const leftovers = (await fsPromises.readdir(dataDir))
+      .filter((name) => name.includes('.tmp-') && path.join(dataDir, name) !== planted);
+    expect(leftovers).toEqual([]);
+  });
 });
 
 describe('project magic prompt runtime', () => {

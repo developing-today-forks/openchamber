@@ -26,6 +26,14 @@ server needs none.
 
 ## Decisions
 
+### Why the temp sibling is created exclusively
+
+The global write creates its temporary sibling with `flag: 'wx'` under a
+fresh random name per attempt, retrying on `EEXIST`. A plain create follows
+a symlink planted at a guessed temp path and the rename then replaces the
+store file itself with the link (#2769). Exclusive creation fails on the
+planted entry instead, and cleanup removes only a temp the call created.
+
 ### Why the server resolves the owner and not the client
 
 The client knows projects and worktrees only as far as its stores have loaded them, so a cold start or an undiscovered worktree gave a wrong owner. The server reads the project list and git at read time, so every client gets one answer.
