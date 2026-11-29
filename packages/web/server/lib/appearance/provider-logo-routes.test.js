@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import crypto from 'crypto';
 import fsPromises from 'fs/promises';
 import os from 'os';
@@ -111,6 +111,37 @@ describe('provider logo routes', () => {
     await harness.call('PUT', { body: { dataUrl: dataUrl('image/svg+xml', SVG) } });
     expect(harness.settings.customProviderLogos.acme.mime).toBe('image/svg+xml');
     expect((await logoFiles()).map((name) => path.extname(name))).toEqual(['.svg']);
+  });
+
+  it('never writes through a symlink planted at the logo path (#2767)', async () => {
+    const harness = createHarness(dataDir);
+    const victim = path.join(dataDir, 'victim.txt');
+    await fsPromises.writeFile(victim, 'do not touch');
+    // The upload used to write the logo bytes directly to the final logo
+    // path; with the clock pinned the path is known in advance, so plant
+    // the symlink that prediction enables.
+    const stamp = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(stamp);
+    try {
+      const prefix = `provider-${crypto.createHash('sha1').update('acme').digest('hex')}-`;
+      const logoName = `${prefix}${stamp}.png`;
+      const logosDir = path.join(dataDir, 'provider-logos');
+      await fsPromises.mkdir(logosDir, { recursive: true });
+      const planted = path.join(logosDir, logoName);
+      await fsPromises.symlink(victim, planted);
+      const res = await harness.call('PUT', { body: { dataUrl: dataUrl('image/png', 'png-bytes') } });
+      expect(res.statusCode).toBe(200);
+      expect(await fsPromises.readFile(victim, 'utf8')).toBe('do not touch');
+      // The publish rename replaced the planted path: it is now a regular
+      // file holding the uploaded bytes, not the symlink.
+      const stats = await fsPromises.lstat(planted);
+      expect(stats.isSymbolicLink()).toBe(false);
+      expect(stats.isFile()).toBe(true);
+      expect(await fsPromises.readFile(planted, 'utf8')).toBe('png-bytes');
+      expect(await logoFiles()).toEqual([logoName]);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it('colours an SVG for the requested theme and serves it untouched otherwise', async () => {
