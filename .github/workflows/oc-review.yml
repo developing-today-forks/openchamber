@@ -6,8 +6,8 @@ name: pr checks
 # Main-gate triggers (Drew 2026-11-04): the nightly schedule below
 # and workflow_dispatch only. There is no push or pull_request
 # trigger and no PR tier: this workflow does not run on pull_request,
-# so nothing here gates a merge. All five jobs (lint, type-check,
-# tests, build, flake-eval) run on every trigger. Merged code is verified by the
+# so nothing here gates a merge. All the jobs (lint, type-check,
+# the three test legs, build, flake-eval) run on every trigger. Merged code is verified by the
 # next nightly run, or sooner by a manual dispatch on the exact SHA.
 # The workflow name stays
 # "pr checks" because the Phase 3 watcher (main-broken.yml) references
@@ -135,8 +135,19 @@ jobs:
             tmp/verify/**/logs/**
           retention-days: 7
 
-  tests:
-    name: "full (main tier): tests"
+  # The test legs run as separate jobs on separate runners so the wall
+  # time is the slowest leg, not the serial sum a single job pays. The ui
+  # leg alone (1,600+ files, each in its own process by design of
+  # scripts/run-isolated-tests.mjs) grew past the single job's 20-minute
+  # timeout; GitHub then cancels the job, and a cancelled job can never
+  # conclude success, which is what the main gate requires. The ui and web
+  # legs are additionally dealt across two runners each (the isolated
+  # runner's --shard flag, vitest's --shard); every ui file still runs in
+  # its own process, only fewer of them per job.
+  # Each leg runs exactly the commands the root `test` script chains, so
+  # what is tested does not change.
+  tests-core:
+    name: "full (main tier): tests (core)"
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
@@ -147,14 +158,62 @@ jobs:
           node-version: '26'
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Tests
-        run: bun run test
+      - name: Tests (scripts and sdk)
+        run: node scripts/run-isolated-tests.mjs scripts && bun run --cwd packages/sdk test
+      - name: Tests (vscode and electron)
+        run: bun run --cwd packages/vscode test && bun run --cwd packages/electron test
       - name: Electron Linux packaging unit tests
         working-directory: packages/electron
         run: |
           bun run test:architecture
           bun run test:updater
           bun run test:linux-desktop
+
+  tests-ui:
+    name: "full (main tier): tests (ui ${{ matrix.shard }}/2)"
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Tests (ui)
+        working-directory: packages/ui
+        run: node ../../scripts/run-isolated-tests.mjs src --shard ${{ matrix.shard }}/2
+
+  tests-web:
+    name: "full (main tier): tests (web ${{ matrix.shard }}/2)"
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26'
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      # The package `test` script's three commands, with the vitest run
+      # dealt across the two shards; the native build and the
+      # opencode-server node tests are cheap and run in both.
+      - name: Tests (web)
+        working-directory: packages/web
+        run: |
+          node server/native/no-replace-rename/build.mjs
+          ./node_modules/.bin/vitest run --shard ${{ matrix.shard }}/2
+          node --test opencode-server/*.test.mjs
 
   # Runs on the nightly schedule and on manual dispatch -- the
   # workflow's only triggers.
@@ -223,7 +282,7 @@ jobs:
   # best-effort only: continue-on-error keeps a dispatch problem from
   # masking the real CI result.
   ci-fix:
-    needs: [type-check, lint, tests, build, flake-eval]
+    needs: [type-check, lint, tests-core, tests-ui, tests-web, build, flake-eval]
     if: failure()
     permissions:
       id-token: write

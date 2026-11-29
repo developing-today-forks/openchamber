@@ -13,7 +13,7 @@
 //   instead of being listed here, so adding a test never requires editing a
 //   list that then rots.
 //
-// Usage: node scripts/run-isolated-tests.mjs <root> [...roots]
+// Usage: node scripts/run-isolated-tests.mjs <root> [...roots] [--shard k/n]
 
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -129,22 +129,48 @@ const run = ({ command, args }) => new Promise((resolve) => {
   });
 });
 
-const roots = process.argv.slice(2);
+const args = process.argv.slice(2);
+// `--shard k/n` runs only slice k of n of the collected files, so a large
+// suite can be split across parallel CI jobs without changing what any file
+// runs in: every file still gets its own process, only fewer of them run
+// here. Slices are dealt round-robin over the sorted list so files that sit
+// next to each other (and tend to cost alike) land in different slices.
+let shard = null;
+const roots = [];
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i] === '--shard') {
+    const spec = /^([1-9]\d*)\/([1-9]\d*)$/.exec(args[i + 1] ?? '');
+    if (!spec || Number(spec[1]) > Number(spec[2])) {
+      console.error(`run-isolated-tests: --shard expects k/n with 1 <= k <= n, got ${args[i + 1] ?? '(missing)'}`);
+      process.exit(1);
+    }
+    shard = { index: Number(spec[1]) - 1, count: Number(spec[2]) };
+    i += 1;
+    continue;
+  }
+  roots.push(args[i]);
+}
 if (roots.length === 0) {
   console.error('run-isolated-tests: expected at least one root directory');
   process.exit(1);
 }
 
-const files = [];
+const collected = [];
 for (const root of roots) {
   const resolved = path.resolve(root);
   if (!statSync(resolved).isDirectory()) {
     console.error(`run-isolated-tests: not a directory: ${root}`);
     process.exit(1);
   }
-  files.push(...collect(resolved));
+  collected.push(...collect(resolved));
 }
-files.sort();
+collected.sort();
+const files = shard
+  ? collected.filter((_, position) => position % shard.count === shard.index)
+  : collected;
+if (shard) {
+  console.log(`run-isolated-tests: shard ${shard.index + 1}/${shard.count} runs ${files.length} of ${collected.length} test files`);
+}
 
 const failures = [];
 const unknown = [];

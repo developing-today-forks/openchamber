@@ -19,8 +19,11 @@ the pipeline to match a new dividing line.
 no CI tier gates a merge.**
 
 The `pr checks` jobs in oc-review.yml are display-named
-`basic: lint`, `basic: type-check`, `full (main tier): tests`,
-`full (main tier): build`, and `full (main tier): flake eval` — those names are historical. All five run
+`basic: lint`, `basic: type-check`, `full (main tier): tests (core)`,
+`full (main tier): tests (ui 1/2)` and `(ui 2/2)`,
+`full (main tier): tests (web 1/2)` and `(web 2/2)`,
+`full (main tier): build`, and
+`full (main tier): flake eval` — those names are historical. All of them run
 automatically only on the nightly schedule; a maintainer can also
 start them manually via `workflow_dispatch` (on a ref of their
 choosing). There is no push trigger: merged code is verified by the
