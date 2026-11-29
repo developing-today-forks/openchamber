@@ -10,6 +10,7 @@ import {
   listConfiguredQuotaProviders,
   fetchQuotaForProvider,
   fetchQuotaForProviderInstances,
+  fetchQuotaPools,
 } from './index.js';
 import { listExtensionQuotaProviders } from './extension-registry.js';
 import { QuotaRouteError } from './route-error.js';
@@ -29,6 +30,7 @@ interface QuotaProviders {
   listConfiguredQuotaProviders: typeof listConfiguredQuotaProviders;
   fetchQuotaForProvider: typeof fetchQuotaForProvider;
   fetchQuotaForProviderInstances?: typeof fetchQuotaForProviderInstances;
+  fetchQuotaPools?: typeof fetchQuotaPools;
 }
 
 export interface QuotaRoutesDependencies {
@@ -43,6 +45,7 @@ const defaultQuotaProviders: QuotaProviders = {
   listConfiguredQuotaProviders,
   fetchQuotaForProvider,
   fetchQuotaForProviderInstances,
+  fetchQuotaPools,
 };
 
 const resolveQuotaProviders = async (getQuotaProviders: QuotaRoutesDependencies['getQuotaProviders']) => (
@@ -116,6 +119,23 @@ export function registerQuotaRoutes(app: Application, { getQuotaProviders }: Quo
     } catch (error) {
       console.error('Failed to list quota providers:', error);
       res.status(500).json({ error: errorMessage(error) || 'Failed to list quota providers' });
+    }
+  });
+
+  // Registered before '/api/quota/:providerId': 'pools' is a surface of
+  // its own, not a provider id — captured by the parameter route it
+  // answered "Unsupported provider" and the pools surface did not exist
+  // (code#12677).
+  app.get('/api/quota/pools', async (_req, res) => {
+    try {
+      const { fetchQuotaPools } = await resolveQuotaProviders(getQuotaProviders);
+      if (!fetchQuotaPools) {
+        return res.status(501).json({ error: 'Quota pools are not available from this provider set' });
+      }
+      res.json(await fetchQuotaPools());
+    } catch (error) {
+      console.error('Failed to fetch quota pools:', error);
+      res.status(500).json({ error: errorMessage(error) || 'Failed to fetch quota pools' });
     }
   });
 
