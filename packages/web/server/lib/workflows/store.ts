@@ -79,7 +79,7 @@ export interface WorkflowRunStore {
 }
 
 interface WorkflowRunStoreOptions {
-  fsPromises: Pick<typeof fs, 'readdir' | 'readFile' | 'rename' | 'mkdir' | 'writeFile' | 'rm'>;
+  fsPromises: Pick<typeof fs, 'readdir' | 'readFile' | 'rename' | 'mkdir' | 'writeFile' | 'rm' | 'unlink'>;
   path: Pick<typeof pathModule, 'join'>;
   dataDir: string;
   now?: () => number;
