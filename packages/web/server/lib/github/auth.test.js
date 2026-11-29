@@ -363,3 +363,28 @@ describe('bounded reads (#1651)', () => {
     expect(auth.getGitHubClientId()).toBe('Ov23customclientid');
   });
 });
+
+describe('gh-CLI settings temp files (#2761)', () => {
+  it('never writes through a symlink planted at the predictable temp path', async () => {
+    const settingsPath = path.join(directory, 'settings.json');
+    const victim = path.join(directory, 'victim.txt');
+    await fs.writeFile(victim, 'do not touch');
+    // The writer used to name its temp file <file>.<pid>.<Date.now()>.tmp,
+    // predictable enough to plant in advance; pin the clock and plant the
+    // symlink that prediction enables.
+    const stamp = 1_700_000_000_000;
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(stamp);
+    try {
+      const planted = `${settingsPath}.${process.pid}.${stamp}.tmp`;
+      await fs.symlink(victim, planted);
+      auth.setGhCliDisabled(true);
+      expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
+      expect((await fs.lstat(planted)).isSymbolicLink()).toBe(true);
+      expect(await fs.readLink(planted)).toBe(victim);
+      expect((await fs.lstat(settingsPath)).isFile()).toBe(true);
+      expect(JSON.parse(await fs.readFile(settingsPath, 'utf8'))).toEqual({ ghCliDisabled: true, ghCliActive: false, ghCliLogin: null });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

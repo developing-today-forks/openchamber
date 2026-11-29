@@ -279,3 +279,34 @@ describe('routing store', () => {
     expect(store.readAutoSessions()).toEqual([{ sessionId: 'ses_a', directory: null, at: 1 }]);
   });
 });
+
+describe('routing store temp files (#2761)', () => {
+  it('never writes through a symlink planted at the predictable temp path', async () => {
+    const dir = await tempDir();
+    const store = createRoutingStore({ dataDir: dir });
+    const victim = path.join(dir, 'victim.txt');
+    await fs.writeFile(victim, 'do not touch');
+    // The writers used to name their temp files <file>.tmp-<pid>-<Date.now()>,
+    // predictable enough to plant in advance; pin the clock and plant the
+    // symlinks that prediction enables, one per write path.
+    const stamp = 1_700_000_000_000;
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(stamp);
+    try {
+      const plantedConfig = path.join(dir, `routing.json.tmp-${process.pid}-${stamp}`);
+      await fs.symlink(victim, plantedConfig);
+      await store.writeConfig(sampleConfig());
+      const plantedSessions = path.join(dir, `auto-sessions.json.tmp-${process.pid}-${stamp}`);
+      await fs.symlink(victim, plantedSessions);
+      store.writeAutoSessions([{ sessionId: 'ses_1', directory: null, at: 1 }]);
+      expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
+      expect((await fs.lstat(plantedConfig)).isSymbolicLink()).toBe(true);
+      expect((await fs.lstat(plantedSessions)).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(await fs.readFile(path.join(dir, 'routing.json'), 'utf8'))).toBeTypeOf('object');
+      expect(store.readAutoSessions()).toEqual([{ sessionId: 'ses_1', directory: null, at: 1 }]);
+      const entries = await fs.readdir(dir);
+      expect(entries.filter((entry) => entry.includes('.tmp-') && entry !== path.basename(plantedConfig) && entry !== path.basename(plantedSessions))).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

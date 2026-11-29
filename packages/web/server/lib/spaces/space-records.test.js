@@ -175,3 +175,26 @@ describe('space records', () => {
     ]);
   });
 });
+
+describe('space record temp files (#2761)', () => {
+  it('never writes through a symlink planted at the predictable temp path', () => {
+    const dataDir = temporary();
+    const records = createSpaceRecords({ dataDir, logger: quiet });
+    const directory = path.join(dataDir, 'spaces', 'records');
+    fs.mkdirSync(directory, { recursive: true });
+    const file = path.join(directory, `${ID}.json`);
+    const victim = path.join(directory, 'victim.txt');
+    fs.writeFileSync(victim, 'do not touch');
+    // The writer used to name its temp file <file>.<pid>.tmp, predictable
+    // enough to plant in advance.
+    const planted = `${file}.${process.pid}.tmp`;
+    fs.symlinkSync(victim, planted);
+    const written = records.write(ID, { network: { mode: 'allowlist', domains: ['api.anthropic.com'] }, repository: '/home/me/project' });
+    expect(written.version).toBe(1);
+    expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+    expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(planted)).toBe(victim);
+    expect(records.read(ID).status).toBe('ok');
+    expect(fs.readdirSync(directory).sort()).toEqual([`${ID}.json`, 'victim.txt', path.basename(planted)].sort());
+  });
+});
