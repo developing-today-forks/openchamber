@@ -380,7 +380,7 @@ describe('gh-CLI settings temp files (#2761)', () => {
       auth.setGhCliDisabled(true);
       expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
       expect((await fs.lstat(planted)).isSymbolicLink()).toBe(true);
-      expect(await fs.readLink(planted)).toBe(victim);
+      expect(await fs.readlink(planted)).toBe(victim);
       expect((await fs.lstat(settingsPath)).isFile()).toBe(true);
       expect(JSON.parse(await fs.readFile(settingsPath, 'utf8'))).toEqual({ ghCliDisabled: true, ghCliActive: false, ghCliLogin: null });
     } finally {
