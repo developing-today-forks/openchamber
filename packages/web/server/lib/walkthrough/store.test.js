@@ -380,7 +380,7 @@ describe('walkthrough store exclusive temp creation (openchamber#2761)', () => {
       expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
       expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
       expect(fs.lstatSync(entryFile).isSymbolicLink()).toBe(false);
-      expect(readCachedWalkthrough(cacheKey)).toBeTruthy();
+      expect(JSON.parse(fs.readFileSync(entryFile, 'utf8')).summary).toBe('planted test');
       expect(fs.readdirSync(__testing.ENTRIES_DIR).filter((name) => name.endsWith('.tmp'))).toEqual([path.basename(planted)]);
     } finally {
       nowSpy.mockRestore();
