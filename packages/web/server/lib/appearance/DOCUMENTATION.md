@@ -82,6 +82,10 @@ The session endpoint supplies JSON without a session schema check. List members,
 
 Disk loading checks required color roles for non-empty strings and preserves the original colors and extra fields. `NormalizedTheme` describes the normalized metadata without promising a complete palette. Imports use a stricter literal-color schema; catalog sources and resolved token rules use their schema-inferred types. Requiring imported-theme validation during disk loading would reject existing hand-authored themes.
 
+### Why appearance uploads publish through exclusive-create temp files and not direct writes
+
+Both upload writers (project icons, provider logos) stage their bytes in a temp file created exclusively (`flag: 'wx'`) under an unpredictable name in the destination directory, then rename it over the canonical path. The icon staging name used to be pid + wall clock + a module counter, and the logo write landed directly on its final path; both names are predictable from the provider/project ID and the clock, so a symlink planted at the predicted path was written through, and the icon publish rename then replaced the canonical file with the link itself (#2767; the same planted-symlink class as #2720/#2761/#2766). Exclusive creation fails on any pre-existing entry instead of following it, the rename replaces a planted link rather than its target, and cleanup only ever removes a temp the call itself created.
+
 ### Why logo updates preserve unchecked sibling entries
 
 Disk settings and the queued update's current settings are unchecked documents. Replacing one provider preserves the other entries verbatim, then the settings owner sanitizes the update. The update's loose schema-derived type reflects those unchecked siblings; GET still validates MIME membership and the positive safe-integer timestamp before naming a file. Nullish field guards preserve optional property access, including inherited properties, without treating a dictionary lookup as a validated logo.

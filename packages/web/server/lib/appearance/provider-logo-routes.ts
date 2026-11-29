@@ -17,7 +17,7 @@ const logoSettingsUpdateSchema = z.object({ customProviderLogos: z.record(z.stri
 export type ProviderLogoSettingsUpdate = z.infer<typeof logoSettingsUpdateSchema>;
 
 export interface ProviderLogoDependencies {
-  fsPromises: Pick<typeof fs, 'readdir' | 'unlink' | 'readFile' | 'mkdir' | 'writeFile'>;
+  fsPromises: Pick<typeof fs, 'readdir' | 'unlink' | 'readFile' | 'mkdir' | 'writeFile' | 'rename'>;
   path: Pick<typeof nodePath, 'join'>;
   crypto: Pick<typeof nodeCrypto, 'createHash'>;
   openchamberDataDir: string;
@@ -123,6 +123,38 @@ export const registerProviderLogoRoutes = (app: Application, dependencies: Provi
     return run;
   };
 
+  // Publish the logo bytes through a temp file in the same directory:
+  // the temp is created exclusively ('wx') under an unpredictable name
+  // and renamed over the logo path. The logo path is derived from the
+  // provider ID and the updatedAt stamp, so a symlink planted there was
+  // written through by the old direct writeFile (#2767; same
+  // planted-symlink class as #2720/#2761/#2766). The rename replaces
+  // the link itself, never its target, and cleanup only ever removes
+  // a temp this call created.
+  const stageLogoFile = async (filePath: string, bytes: Buffer) => {
+    let lastExistsError: unknown;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const stagedPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      try {
+        await fsPromises.writeFile(stagedPath, bytes, { flag: 'wx' });
+      } catch (error) {
+        if (!hasErrorCode(error) || error.code !== 'EEXIST') {
+          throw error;
+        }
+        lastExistsError = error;
+        continue;
+      }
+      try {
+        await fsPromises.rename(stagedPath, filePath);
+      } catch (error) {
+        await fsPromises.unlink(stagedPath).catch(() => {});
+        throw error;
+      }
+      return;
+    }
+    throw lastExistsError;
+  };
+
   const writeLogoSetting = async (providerId: string, logo: ProviderLogo | null) => {
     const settings = await persistResolvedSettings((current) => {
       const others = Object.entries(current.customProviderLogos ?? {}).filter(([id]) => id !== providerId);
@@ -191,7 +223,7 @@ export const registerProviderLogoRoutes = (app: Application, dependencies: Provi
         const next = { mime: parsed.mime, updatedAt: nextUpdatedAt() };
         const filePath = logoPath(providerId, next);
         await fsPromises.mkdir(logosDirPath, { recursive: true });
-        await fsPromises.writeFile(filePath, parsed.bytes);
+        await stageLogoFile(filePath, parsed.bytes);
         try {
           await writeLogoSetting(providerId, next);
         } catch (error) {

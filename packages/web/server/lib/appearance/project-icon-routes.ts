@@ -306,11 +306,29 @@ export const registerProjectIconRoutes = (app: Application, dependencies: Projec
   // so a persistence failure can never leave metadata pointing at a
   // file that was already removed. The staging name never matches a
   // served candidate path, and a leftover staging file is never read.
+  // The staging file is created exclusively ('wx') under an
+  // unpredictable name, retrying on collision: the old name (pid +
+  // wall clock + counter) was predictable enough to plant a symlink
+  // on, the plain write followed it, and the publish rename then
+  // replaced the canonical icon with the link itself (#2767; same
+  // planted-symlink class as #2720/#2761/#2766). Only the file this
+  // call created is ever renamed or discarded.
   const stageProjectIconFile = async (iconPath: string, bytes: Buffer) => {
-    stagedProjectIconCounter += 1;
-    const stagedPath = `${iconPath}.tmp-${process.pid}-${Date.now()}-${stagedProjectIconCounter}`;
-    await fsPromises.writeFile(stagedPath, bytes);
-    return stagedPath;
+    let lastExistsError: unknown;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      stagedProjectIconCounter += 1;
+      const stagedPath = `${iconPath}.tmp-${process.pid}-${Date.now()}-${stagedProjectIconCounter}-${Math.random().toString(36).slice(2, 10)}`;
+      try {
+        await fsPromises.writeFile(stagedPath, bytes, { flag: 'wx' });
+        return stagedPath;
+      } catch (error) {
+        if (!hasErrorCode(error) || error.code !== 'EEXIST') {
+          throw error;
+        }
+        lastExistsError = error;
+      }
+    }
+    throw lastExistsError;
   };
 
   const discardStagedProjectIconFile = async (stagedPath: string) => {
