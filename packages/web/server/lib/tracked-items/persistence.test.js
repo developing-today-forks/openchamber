@@ -178,23 +178,46 @@ describe('tracked-items persistence', () => {
     expect(result[1].state).toBeNull();
   });
 
-  it.skipIf(process.platform === 'win32')('fails safely when a symlink is pre-planted at the tmp path', async () => {
+  it.skipIf(process.platform === 'win32')('never follows a symlink pre-planted at the old predictable tmp path', async () => {
     const filePath = join(dataDir, 'tracked-items.json');
     const targetPath = join(dataDir, 'attacker.txt');
-    const prior = JSON.stringify({ version: 1, items: [] });
-    await fs.writeFile(filePath, prior, 'utf8');
+    const plantedPath = `${filePath}.${process.pid}.tmp`;
     await fs.writeFile(targetPath, 'attacker-owned', 'utf8');
-    await fs.symlink(targetPath, `${filePath}.${process.pid}.tmp`);
+    await fs.symlink(targetPath, plantedPath);
 
     const persistence = createTrackedItemsPersistence({ dataDir, fs: fsMock });
-    await expect(persistence.save([])).rejects.toThrow();
+    await persistence.save([]);
 
-    // No payload bytes reached the link target, the store path was not
-    // replaced by the symlink, and the next load reads pre-existing content.
+    // The save writes under an unpredictable temp name, so the planted
+    // link is never followed, overwritten, or removed: no payload bytes
+    // reached its target, the link itself is untouched, and the store
+    // holds the saved envelope.
     expect(await fs.readFile(targetPath, 'utf8')).toBe('attacker-owned');
+    expect((await fs.lstat(plantedPath)).isSymbolicLink()).toBe(true);
     expect((await fs.lstat(filePath)).isSymbolicLink()).toBe(false);
-    expect(await fs.readFile(filePath, 'utf8')).toBe(prior);
+    expect(JSON.parse(await fs.readFile(filePath, 'utf8'))).toEqual({ version: 1, items: [] });
     await expect(persistence.load()).resolves.toEqual([]);
+  });
+
+  it('keeps saving after a crashed write left its temp file behind', async () => {
+    const filePath = join(dataDir, 'tracked-items.json');
+    const leftoverPath = `${filePath}.${process.pid}.tmp`;
+    await fs.writeFile(leftoverPath, 'partial write from a crashed save', 'utf8');
+
+    const persistence = createTrackedItemsPersistence({ dataDir, fs: fsMock });
+    const items = [
+      {
+        item: { owner: 'owner', repo: 'repo', number: 1, provider: 'github', kind: 'issue' },
+        state: { state: 'open' },
+        fetchedAt: 1,
+      },
+    ];
+    await persistence.save(items);
+    await persistence.save([]);
+    await expect(persistence.load()).resolves.toEqual([]);
+    // The leftover is never followed, overwritten, or removed: cleanup only
+    // ever touches the temp file a save itself created.
+    expect(await fs.readFile(leftoverPath, 'utf8')).toBe('partial write from a crashed save');
   });
 });
 
@@ -298,7 +321,11 @@ describe('tracked item persistence', () => {
     const persistence = createTrackedItemsPersistence({ dataDir: '/data', fs });
     const items = [{ key: 'linear|OPE-1', item, state: { future: true }, fetchedAt: 123 }];
     await persistence.save(items);
-    const temporary = `/data/tracked-items.json.${process.pid}.tmp`;
+    expect(fs.writeFile).toHaveBeenCalledTimes(1);
+    const temporary = fs.writeFile.mock.calls[0][0];
+    // The sibling temp name is unpredictable (#2801): the pid alone was
+    // predictable, so a leftover at that name bricked every later save.
+    expect(temporary).toMatch(/^\/data\/tracked-items\.json\.\d+\.[0-9a-f]{16}\.tmp$/);
     expect(fs.writeFile).toHaveBeenCalledWith(temporary, JSON.stringify({ version: 1, items }), { encoding: 'utf8', flag: 'wx' });
     expect(fs.rename).toHaveBeenCalledWith(temporary, '/data/tracked-items.json');
   });

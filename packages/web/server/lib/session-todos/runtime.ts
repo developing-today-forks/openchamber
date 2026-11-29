@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
@@ -258,9 +259,33 @@ export const createSessionTodosRuntime = ({
     writeChain = writeChain
       .then(async () => {
         await fs.promises.mkdir(dataDir, { recursive: true });
-        const tmpPath = `${filePath}.${process.pid}.tmp`;
-        await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', flag: 'wx' });
-        await fs.promises.rename(tmpPath, filePath);
+        // The temp file is created exclusively ('wx') under an
+        // unpredictable suffix, then renamed over the store: a leftover
+        // temp from a crashed write can never block every later persist
+        // with EEXIST, and a pre-planted symlink at a predictable path
+        // is never followed (#2801; same pattern as auto-review, #2794).
+        // Cleanup only ever removes the file this call itself created.
+        let lastError: unknown;
+        for (let attempt = 0; attempt < 8; attempt += 1) {
+          const tmpPath = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+          try {
+            await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', flag: 'wx' });
+          } catch (error) {
+            if (hasProperty(error, 'code') && error.code === 'EEXIST') {
+              lastError = error;
+              continue;
+            }
+            throw error;
+          }
+          try {
+            await fs.promises.rename(tmpPath, filePath);
+          } catch (error) {
+            await fs.promises.unlink(tmpPath).catch(() => {});
+            throw error;
+          }
+          return;
+        }
+        throw lastError ?? new Error(`could not allocate a unique temp file for ${filePath}`);
       })
       .catch((cause: unknown) => logger.warn?.('[session-todos] failed to save:', (hasProperty(cause, 'message') ? cause.message : undefined) ?? cause));
     return writeChain;

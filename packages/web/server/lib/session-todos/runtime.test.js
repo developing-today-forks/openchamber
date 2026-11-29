@@ -219,6 +219,24 @@ describe('session todos', () => {
     expect(await restarted.runtime.read(SESSION, DIRECTORY)).toMatchObject({ state: 'ready', todos });
   });
 
+  it('keeps persisting after a crashed write left its temp file behind', async () => {
+    const dataDir = makeDataDir();
+    const filePath = path.join(dataDir, 'session-todos.json');
+    const leftoverPath = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(leftoverPath, 'partial write from a crashed persist');
+
+    const { runtime } = makeRuntime({ dataDir });
+    const todos = list(['Persist me', 'pending']);
+    callTodos(runtime, todos);
+    await runtime.stop();
+
+    const stored = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    expect(stored.sessions[SESSION].todos).toEqual(todos);
+    // The leftover is never followed, overwritten, or removed: cleanup only
+    // ever touches the temp file a persist itself created.
+    expect(fs.readFileSync(leftoverPath, 'utf8')).toBe('partial write from a crashed persist');
+  });
+
   it('forgets a deleted session', async () => {
     const { runtime, messageReads } = makeRuntime({ pages: [[]] });
     callTodos(runtime, list(['A', 'pending']));
