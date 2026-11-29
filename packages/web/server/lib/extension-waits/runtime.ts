@@ -327,8 +327,18 @@ export function createExtensionWaitsRuntime({
     const payload = JSON.stringify({ version: FILE_VERSION, revision, waits: Array.from(waits.values()) });
     await fs.promises.mkdir(dataDir, { recursive: true });
     const tmpPath = `${filePath}.${process.pid}.tmp`;
-    await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    await fs.promises.rename(tmpPath, filePath);
+    try {
+      await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      await fs.promises.rename(tmpPath, filePath);
+    } catch (error) {
+      // A failed write or rename must not strand the tmp sibling: the path
+      // is fixed per process, so a leftover would make every later save
+      // fail with EEXIST on the exclusive create and persistence would
+      // never recover. Removing the path itself is safe — rm on a symlink
+      // removes the link, never its target.
+      await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
   };
 
   const enqueue = <T>(step: () => Promise<T>) => {

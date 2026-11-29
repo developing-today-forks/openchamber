@@ -302,6 +302,14 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
           break;
         }
         if (!flushed) {
+          // A full cap-worth already buffered behind a write that did not
+          // flush is the too-slow case, not a drain wait: the downstream
+          // is not reading, so 'drain' may never fire and parking here
+          // would hold the pair open past the cap indefinitely.
+          if (res.writableLength >= maxBufferedBytes) {
+            ssePeerTooSlow = true;
+            break;
+          }
           await waitForSseDrain();
         }
       }

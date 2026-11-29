@@ -9,12 +9,12 @@ const createReader = (newestFirst, { pageSize = 50, failWith = null } = {}) => {
   const requests = [];
   const fetchImpl = async (url) => {
     requests.push(url);
-    if (failWith) return { ok: false, status: failWith, json: async () => ({}) };
+    if (failWith) return new Response(JSON.stringify({}), { status: failWith });
     const query = new URL(url).searchParams;
     const offset = Number(query.get('cursor') ?? 0);
     const data = newestFirst.slice(offset, offset + pageSize);
     const next = offset + pageSize < newestFirst.length ? String(offset + pageSize) : null;
-    return { ok: true, json: async () => ({ data, cursor: { next } }) };
+    return new Response(JSON.stringify({ data, cursor: { next } }), { status: 200, headers: { 'content-type': 'application/json' } });
   };
   const reader = createTurnStartReader({
     buildOpenCodeUrl: (path) => `http://127.0.0.1:4096${path}`,
