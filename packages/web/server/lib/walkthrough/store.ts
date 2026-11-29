@@ -91,6 +91,9 @@ const writeJsonAtomic = <T extends object>(filePath: string, value: T) => {
     try {
       fs.writeFileSync(tmp, body, { encoding: 'utf8', flag: 'wx' });
     } catch (error) {
+      // SAFETY: error is the throw of the writeFileSync above, a Node
+      // ErrnoException whose `code` is a string; the assertion only reads
+      // `code`, and anything that is not EEXIST is handled below.
       if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') continue;
       console.error('[walkthrough] failed to write store file:', (isStoreError(error) && error.message) || error);
       return false;

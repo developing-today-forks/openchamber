@@ -19,7 +19,7 @@ export type ProviderLogoSettingsUpdate = z.infer<typeof logoSettingsUpdateSchema
 export interface ProviderLogoDependencies {
   fsPromises: Pick<typeof fs, 'readdir' | 'unlink' | 'readFile' | 'mkdir' | 'writeFile' | 'rename'>;
   path: Pick<typeof nodePath, 'join'>;
-  crypto: Pick<typeof nodeCrypto, 'createHash'>;
+  crypto: Pick<typeof nodeCrypto, 'createHash' | 'randomBytes'>;
   openchamberDataDir: string;
   readSettingsFromDiskMigrated: () => Promise<SettingsDocument>;
   persistResolvedSettings: (resolve: (current: SettingsDocument) => ProviderLogoSettingsUpdate) => Promise<SettingsDocument>;
@@ -195,7 +195,7 @@ export const registerProviderLogoRoutes = (app: Application, dependencies: Provi
         // exclusively, and renamed over the logo path: a symlink planted
         // at the logo path or at a predicted temp path must never be
         // written through (#2767).
-        let lastError: unknown = null;
+        let lastError: { code?: unknown } | null = null;
         let published = false;
         for (let attempt = 0; attempt < 8 && !published; attempt += 1) {
           const stagedPath = `${filePath}.tmp-${crypto.randomBytes(8).toString('hex')}`;
