@@ -345,16 +345,18 @@ describe('realtime proxy', () => {
       res.on('error', () => {});
       const timer = setInterval(() => {
         if (res.destroyed || res.writableEnded || state.sent >= TOTAL_CHUNKS) {
+          // The destroyed flag is part of the observation, not just a
+          // stop condition: some runtimes this suite runs under never
+          // emit the response or socket 'close' for an aborted
+          // connection even though the response is destroyed, so the
+          // events below alone would wait forever on a closed pair.
+          if (res.destroyed) state.upstreamClosed = true;
           clearInterval(timer);
           return;
         }
         state.sent += 1;
         res.write(CHUNK);
       }, 2);
-      // Observe the closure on the socket as well as the response: a
-      // ServerResponse 'close' is not emitted for an aborted connection
-      // by every runtime this suite runs under, while the socket's
-      // 'close' is the teardown itself.
       const markClosed = () => {
         state.upstreamClosed = true;
         clearInterval(timer);
