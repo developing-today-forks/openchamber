@@ -16,6 +16,9 @@ import {
 
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pool-plan-links-'));
 const isWindows = process.platform === 'win32';
+// Root reads through file mode bits, so a chmod-0o000 file stays readable
+// and the EACCES premise of the unreadable-store test cannot be produced.
+const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 const POOL_PLAN_LINKS_MAX_BYTES = 1024 * 1024;
 
 describe('pool-plan-links store', () => {
@@ -74,7 +77,7 @@ describe('pool-plan-links store', () => {
     );
   });
 
-  it.skipIf(isWindows)('reports an unreadable links file as unreadable, not as malformed JSON', () => {
+  it.skipIf(isWindows || isRoot)('reports an unreadable links file as unreadable, not as malformed JSON', () => {
     const data = dir();
     const file = path.join(data, 'pool-plan-links.json');
     fs.writeFileSync(file, JSON.stringify({ version: 1, links: {} }));
