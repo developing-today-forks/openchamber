@@ -287,3 +287,29 @@ describe('the recipient\'s relay client', () => {
     expect(seen).toEqual(['error', 'error', 'error']);
   });
 });
+
+describe('received page store planted symlink (#2765)', () => {
+  it.skipIf(process.platform === 'win32')('does not follow a planted symlink at the old predictable temp path', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-received-'));
+    directories.push(dataDir);
+    const store = createReceivedPageStore({ fsPromises: fs, path, dataDir });
+    const record = {
+      version: 1, id: `rp_${'a'.repeat(32)}`, base: 'https://relay.test', shareId: 'share-1', host: 'host-1',
+      linkKey: 'key-1', secrets: null, createdAt: 1, updatedAt: 1, status: 'open', kind: null,
+      wantsAnswer: false, expiresAt: null, attemptsLeft: null, title: null, source: null, answer: null,
+    };
+    const file = path.join(dataDir, 'received-pages', `${record.id}.json`);
+    const victim = path.join(dataDir, 'victim.txt');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(victim, 'victim\n');
+    // The pre-#2765 writer used exactly this path; plant the trap there.
+    await fs.symlink(victim, `${file}.${process.pid}.tmp`);
+    await store.save(record);
+    // Oracle: the victim is untouched, the store file is a real file
+    // holding the record, and the planted link was never consumed.
+    expect(await fs.readFile(victim, 'utf8')).toBe('victim\n');
+    expect((await fs.lstat(file)).isSymbolicLink()).toBe(false);
+    expect((await fs.lstat(`${file}.${process.pid}.tmp`)).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fs.readFile(file, 'utf8')).id).toBe(record.id);
+  });
+});

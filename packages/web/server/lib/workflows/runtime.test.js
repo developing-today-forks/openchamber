@@ -1174,3 +1174,23 @@ describe('workflow runtime', () => {
     await first.store.flush();
   });
 });
+
+describe('workflow save planted symlink (#2765)', () => {
+  it.skipIf(process.platform === 'win32')('does not follow a planted symlink at the old predictable temp path', async () => {
+    const agents = fakeAgentSessions();
+    const { act, dataDir } = await setup(agents);
+    const target = path.join(dataDir, '.openchamber', 'workflows', 'test-flow.js');
+    const victim = path.join(dataDir, 'victim.txt');
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(victim, 'victim\n');
+    // The pre-#2765 writer used exactly this path; plant the trap there.
+    await fs.symlink(victim, `${target}.${process.pid}.tmp`);
+    await act('workflow.save', { script: script('return 1') });
+    // Oracle: the victim is untouched, the saved script is a real file
+    // holding the script, and the planted link was never consumed.
+    expect(await fs.readFile(victim, 'utf8')).toBe('victim\n');
+    expect((await fs.lstat(target)).isSymbolicLink()).toBe(false);
+    expect((await fs.lstat(`${target}.${process.pid}.tmp`)).isSymbolicLink()).toBe(true);
+    expect(await fs.readFile(target, 'utf8')).toContain('return 1');
+  });
+});

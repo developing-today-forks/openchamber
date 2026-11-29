@@ -743,12 +743,32 @@ export const createWorkflowRuntime = ({
       throw new OpenChamberControlError(`${path.relative(directory, target)} exists; pass overwrite: true to replace it`, 409);
     }
     await fsPromises.mkdir(path.dirname(target), { recursive: true });
-    const temporary = `${target}.${pid}.tmp`;
+    // The temp file is created exclusively ('wx') under an unpredictable
+    // suffix, then renamed over the target: a pre-planted symlink at any
+    // predictable path is never followed (#2765; same planted-symlink
+    // class as #2720). Cleanup only ever removes the file this call
+    // itself created.
+    const content = script.endsWith('\n') ? script : `${script}\n`;
+    let temporary: string | null = null;
+    let lastError: unknown;
     try {
-      await fsPromises.writeFile(temporary, script.endsWith('\n') ? script : `${script}\n`, 'utf8');
+      for (let attempt = 0; attempt < 8 && temporary === null; attempt += 1) {
+        const candidate = `${target}.${pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+        try {
+          await fsPromises.writeFile(candidate, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+          temporary = candidate;
+        } catch (error) {
+          if ((error as { code?: unknown })?.code !== 'EEXIST') throw error;
+          lastError = error;
+        }
+      }
+      if (temporary === null) {
+        throw lastError ?? new Error(`could not allocate a unique temp file for ${target}`);
+      }
       await fsPromises.rename(temporary, target);
+      temporary = null;
     } catch (error) {
-      await fsPromises.unlink(temporary).catch(() => undefined);
+      if (temporary !== null) await fsPromises.unlink(temporary).catch(() => undefined);
       throw error;
     }
     return { name: parsed.meta.name, path: target, run: `workflow.run with name ${parsed.meta.name}` };

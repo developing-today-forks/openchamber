@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -85,12 +86,34 @@ export function createMergeFollowRuntime({ dataDir, notify, now = Date.now }: Me
   void loaded.catch((error: GitHubEnvelope['data']) => console.warn('[merge-follow] load failed:', errorField(error, 'message')));
   const persist = async () => {
     await fs.mkdir(dataDir, { recursive: true });
-    const temporary = `${file}.${process.pid}.tmp`;
+    const payload = JSON.stringify({ version: 1, entries: [...entries.values()] });
+    // The temp file is created exclusively ('wx') under an unpredictable
+    // suffix, then renamed over the store: a pre-planted symlink at any
+    // predictable path is never followed (#2765; same planted-symlink
+    // class as #2720). Cleanup only ever removes the file this call
+    // itself created.
+    let temporary: string | null = null;
+    let lastError: unknown;
     try {
-      await fs.writeFile(temporary, JSON.stringify({ version: 1, entries: [...entries.values()] }), { mode: 0o600 });
+      for (let attempt = 0; attempt < 8 && temporary === null; attempt += 1) {
+        const candidate = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+        try {
+          await fs.writeFile(candidate, payload, { mode: 0o600, flag: 'wx' });
+          temporary = candidate;
+        } catch (error) {
+          if ((error as { code?: unknown })?.code !== 'EEXIST') throw error;
+          lastError = error;
+        }
+      }
+      if (temporary === null) {
+        throw lastError ?? new Error(`could not allocate a unique temp file for ${file}`);
+      }
       await fs.chmod(temporary, 0o600);
       await fs.rename(temporary, file);
-    } finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
+      temporary = null;
+    } finally {
+      if (temporary !== null) await fs.rm(temporary, { force: true }).catch(() => {});
+    }
   };
   const interest = () => trackedItems?.setServerInterest(OWNER, stopped ? new Map() : new Map([...entries].map(([key, entry]) => [key, entry.item])));
   const accept = (states: ServerTrackedItemState[]) => serialize(async () => {

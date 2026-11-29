@@ -162,3 +162,22 @@ describe('workflow run store memory', () => {
     expect((await store.list()).find((item) => item.id === 'wf_shared01').state).toBe('running');
   });
 });
+
+describe('workflow run store planted symlink (#2765)', () => {
+  it.skipIf(process.platform === 'win32')('does not follow a planted symlink at the old predictable temp path', async () => {
+    const { store, file } = await setup();
+    const target = file('wf_abcdefgh');
+    const victim = path.join(path.dirname(target), 'victim.txt');
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(victim, 'victim\n');
+    // The pre-#2765 writer used exactly this path; plant the trap there.
+    await fs.symlink(victim, `${target}.${process.pid}.tmp`);
+    await store.save(run());
+    // Oracle: the victim is untouched, the run file is a real file holding
+    // the run, and the planted link was never consumed.
+    expect(await fs.readFile(victim, 'utf8')).toBe('victim\n');
+    expect((await fs.lstat(target)).isSymbolicLink()).toBe(false);
+    expect((await fs.lstat(`${target}.${process.pid}.tmp`)).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fs.readFile(target, 'utf8')).id).toBe('wf_abcdefgh');
+  });
+});
