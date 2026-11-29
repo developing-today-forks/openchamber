@@ -78,20 +78,41 @@ const ensureDir = (dir: string) => {
 
 const writeJsonAtomic = <T extends object>(filePath: string, value: T) => {
   if (!ensureDir(path.dirname(filePath))) return false;
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(value), 'utf8');
-    renameSyncWithRetry((from, to) => fs.renameSync(from, to), tmp, filePath);
-    return true;
-  } catch (error) {
-    console.error('[walkthrough] failed to write store file:', (isStoreError(error) && error.message) || error);
+  // Create the temp file exclusively ('wx') under an unpredictable name,
+  // then rename it over the store file. A symlink or file planted at the
+  // old predictable <file>.<pid>.<timestamp>.tmp path is never followed,
+  // renamed or removed: the write either creates a fresh temp file of its
+  // own or retries under another name, and only a temp file this call
+  // created is renamed or cleaned up (#2761; same planted-symlink class
+  // as #2744).
+  const body = JSON.stringify(value);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
     try {
-      fs.unlinkSync(tmp);
-    } catch {
+      fs.writeFileSync(tmp, body, { encoding: 'utf8', flag: 'wx' });
+    } catch (error) {
+      // SAFETY: error is the throw of the writeFileSync above, a Node
+      // ErrnoException whose `code` is a string; the assertion only reads
+      // `code`, and anything that is not EEXIST is handled below.
+      if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') continue;
+      console.error('[walkthrough] failed to write store file:', (isStoreError(error) && error.message) || error);
       return false;
     }
-    return false;
+    try {
+      renameSyncWithRetry((from, to) => fs.renameSync(from, to), tmp, filePath);
+      return true;
+    } catch (error) {
+      console.error('[walkthrough] failed to write store file:', (isStoreError(error) && error.message) || error);
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        return false;
+      }
+      return false;
+    }
   }
+  console.error('[walkthrough] failed to write store file:', `could not allocate a unique temp file for ${filePath}`);
+  return false;
 };
 
 const readJson = (filePath: string): ModelJson => {

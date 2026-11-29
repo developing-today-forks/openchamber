@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type fs from 'node:fs/promises';
 import type pathModule from 'node:path';
@@ -78,7 +79,7 @@ export interface WorkflowRunStore {
 }
 
 interface WorkflowRunStoreOptions {
-  fsPromises: Pick<typeof fs, 'readdir' | 'readFile' | 'rename' | 'mkdir' | 'writeFile' | 'rm'>;
+  fsPromises: Pick<typeof fs, 'readdir' | 'readFile' | 'rename' | 'mkdir' | 'writeFile' | 'rm' | 'unlink'>;
   path: Pick<typeof pathModule, 'join'>;
   dataDir: string;
   now?: () => number;
@@ -141,9 +142,33 @@ export const createWorkflowRunStore = ({ fsPromises, path, dataDir, now = Date.n
   const writeRun = async (run: WorkflowRun) => {
     await fsPromises.mkdir(directory, { recursive: true, mode: 0o700 });
     const target = fileFor(run.id);
-    const temporary = `${target}.${process.pid}.tmp`;
-    await fsPromises.writeFile(temporary, JSON.stringify(run), { encoding: 'utf8', mode: 0o600 });
-    await fsPromises.rename(temporary, target);
+    // The temp file is created exclusively ('wx') under an unpredictable
+    // suffix, then renamed over the target: a pre-planted symlink at any
+    // predictable path is never followed (#2765; same planted-symlink
+    // class as #2720). Cleanup only ever removes the file this call
+    // itself created.
+    const payload = JSON.stringify(run);
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const temporary = `${target}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+      try {
+        await fsPromises.writeFile(temporary, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      } catch (error) {
+        if (hasCode(error) && error.code === 'EEXIST') {
+          lastError = error;
+          continue;
+        }
+        throw error;
+      }
+      try {
+        await fsPromises.rename(temporary, target);
+      } catch (error) {
+        await fsPromises.unlink(temporary).catch(() => undefined);
+        throw error;
+      }
+      return;
+    }
+    throw lastError ?? new Error(`could not allocate a unique temp file for ${target}`);
   };
 
   const prune = async (savedId: string) => {

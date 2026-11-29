@@ -523,3 +523,23 @@ describe('createPrWatchRuntime', () => {
     expect(tracked.interest.size).toBe(0);
   });
 });
+
+describe('pr-watch planted symlink (#2765)', () => {
+  it.skipIf(process.platform === 'win32')('does not follow a planted symlink at the old predictable temp path', async () => {
+    const dataDir = await makeDataDir();
+    const filePath = path.join(dataDir, 'pr-watch.json');
+    const victim = path.join(dataDir, 'victim.txt');
+    await fs.writeFile(victim, 'victim\n');
+    // The pre-#2765 writer used exactly this path; plant the trap there.
+    await fs.symlink(victim, `${filePath}.${process.pid}.tmp`);
+    const { runtime } = await createRuntime({ dataDir });
+    await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
+    await runtime.flush();
+    // Oracle: the victim is untouched, the store is a real file holding the
+    // watch, and the planted link was never consumed.
+    expect(await fs.readFile(victim, 'utf8')).toBe('victim\n');
+    expect((await fs.lstat(filePath)).isSymbolicLink()).toBe(false);
+    expect((await fs.lstat(`${filePath}.${process.pid}.tmp`)).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fs.readFile(filePath, 'utf8')).watches).toHaveLength(1);
+  });
+});

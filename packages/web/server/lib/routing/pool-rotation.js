@@ -28,6 +28,7 @@
  * them.
  */
 import express from 'express';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OpenCode } from '@opencode/client';
@@ -74,10 +75,27 @@ export const readRotationSettings = (dataDir) => {
 const writeRotationSettings = (dataDir, settings) => {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, FILE_NAME);
-  const temporary = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(settings, null, 2)}\n`);
-  fs.renameSync(temporary, file);
-  return settings;
+  // The temp file is created exclusively ('wx') under an unpredictable
+  // suffix, then renamed over the store: a pre-planted symlink at any
+  // predictable path is never followed (#2765; same planted-symlink
+  // class as #2720).
+  const payload = `${JSON.stringify(settings, null, 2)}\n`;
+  let lastError;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const temporary = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(temporary, payload, { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        lastError = error;
+        continue;
+      }
+      throw error;
+    }
+    fs.renameSync(temporary, file);
+    return settings;
+  }
+  throw lastError ?? new Error(`could not allocate a unique temp file for ${file}`);
 };
 
 // A pool target is `provider/model[#variant]` or `{ model, defaultVariant }`.

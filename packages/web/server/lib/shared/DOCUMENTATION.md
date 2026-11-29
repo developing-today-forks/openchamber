@@ -65,6 +65,11 @@ a temp file over a destination another process is reading fails with `EPERM`
   three codes with 10/25/50/100 ms delays, then surfaces the last error.
 - `renameSyncWithRetry(renameSync, source, destination)`: the same policy
   for synchronous callers; the wait between attempts uses `Atomics.wait`.
+- `writeFileSyncExclusiveTemp(writeFileSync, filePath, contents)`: creates
+  the temp file a rename then commits, exclusively (`'wx'`) under an
+  unpredictable pid + random name with mode `0o600`, so a symlink planted
+  at a predictable temp path is never followed; an `EEXIST` retries under
+  a fresh name, every other error throws at once. Returns the temp path.
 
 The caller passes its own rename function, so a store that receives
 `fsPromises` by injection keeps that seam. Every other error code throws on

@@ -1,5 +1,6 @@
 
 
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -171,10 +172,40 @@ export function createSpaceRecords({ dataDir, logger = console }: { dataDir: str
     const checked = recordSchema.parse({ version: 1, ...record });
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const file = fileOf(spaceId);
-    const temporary = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, `${JSON.stringify(checked, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-    renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporary, file);
-    return checked;
+    // Create the temp file exclusively ('wx') under an unpredictable
+    // name, then rename it over the record file. A symlink or file
+    // planted at the old predictable <file>.<pid>.tmp path is never
+    // followed, renamed or removed: the write either creates a fresh
+    // temp file of its own or retries under another name, and only a
+    // temp file this call created is renamed or cleaned up (#2761; same
+    // planted-symlink class as #2744).
+    const body = `${JSON.stringify(checked, null, 2)}\n`;
+    let lastExistsError: unknown;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const temporary = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+      try {
+        fs.writeFileSync(temporary, body, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      } catch (error) {
+        // SAFETY: error is the throw of the writeFileSync above, a Node
+        // ErrnoException whose `code` is a string; the assertion only reads
+        // `code`, and anything that is not EEXIST is rethrown here.
+        if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+        lastExistsError = error;
+        continue;
+      }
+      try {
+        renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporary, file);
+      } catch (error) {
+        try {
+          fs.unlinkSync(temporary);
+        } catch {
+          // The rename outcome matters, not the cleanup.
+        }
+        throw error;
+      }
+      return checked;
+    }
+    throw lastExistsError ?? new Error(`could not allocate a unique temp file for ${file}`);
   };
 
   const update = (spaceId: string, changes: Partial<z.input<typeof recordSchema>>): SpaceRecordRead => {

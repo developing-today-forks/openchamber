@@ -40,10 +40,34 @@ export const createGuestInstructions = ({ dataDir, fsPromises = fs }: { dataDir:
       const store = await read();
       const next = change(store);
       if (next === store) return;
-      const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
       await fsPromises.mkdir(dataDir, { recursive: true });
-      await fsPromises.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-      await fsPromises.rename(tmp, filePath);
+      // Create the temp file exclusively ('wx') and retry under a fresh
+      // random name on collision: a pre-planted symlink at a guessed
+      // temp path must never be followed (#2766; same planted-symlink
+      // class as #2720 / #2744). Cleanup only ever removes a temp this
+      // call itself created.
+      let lastExistsError: unknown;
+      let written = false;
+      for (let attempt = 0; attempt < 8 && !written; attempt += 1) {
+        const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        try {
+          await fsPromises.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        } catch (error) {
+          if (hasErrorCode(error) && error.code === 'EEXIST') {
+            lastExistsError = error;
+            continue;
+          }
+          throw error;
+        }
+        try {
+          await fsPromises.rename(tmp, filePath);
+        } catch (error) {
+          await fsPromises.unlink(tmp).catch(() => {});
+          throw error;
+        }
+        written = true;
+      }
+      if (!written) throw lastExistsError;
     });
     writes = run.catch(() => {});
     return run;

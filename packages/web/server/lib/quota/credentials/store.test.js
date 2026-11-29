@@ -73,3 +73,32 @@ afterAll(() => {
   else process.env.OPENCHAMBER_DATA_DIR = previousDataDir;
   fs.rmSync(temporaryDirectory, { recursive: true, force: true });
 });
+
+describe('quota credential temp files (#2761)', () => {
+  it('never writes through a symlink planted at the predictable temp path', () => {
+    const directory = path.join(temporaryDirectory, 'quota');
+    fs.mkdirSync(directory, { recursive: true });
+    const target = path.join(directory, 'exe-dev.json');
+    const victim = path.join(directory, 'victim.txt');
+    fs.writeFileSync(victim, 'do not touch');
+    // The writer used to name its temp file <file>.<pid>.<Date.now()>.tmp,
+    // predictable enough to plant in advance; pin the clock and plant the
+    // symlink that prediction enables.
+    const stamp = 1_700_000_000_000;
+    const originalNow = Date.now;
+    Date.now = () => stamp;
+    try {
+      const planted = `${target}.${process.pid}.${stamp}.tmp`;
+      fs.symlinkSync(victim, planted);
+      writeQuotaCredential('exe-dev', { usageToken: 'secret' });
+      expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+      expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(planted)).toBe(victim);
+      expect(readQuotaCredential('exe-dev', (value) => value)).toEqual({ usageToken: 'secret' });
+      expect(fs.readdirSync(directory).filter((entry) => entry.endsWith('.tmp') && entry !== path.basename(planted))).toEqual([]);
+    } finally {
+      Date.now = originalNow;
+    }
+    deleteQuotaCredential('exe-dev');
+  });
+});

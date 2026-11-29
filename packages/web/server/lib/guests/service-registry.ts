@@ -93,13 +93,35 @@ export const createGuestServiceRegistry = ({
       entry,
     };
     const filePath = path.join(dir, `${pid}.json`);
-    const tmp = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
     try {
       await fs.mkdir(dir, { recursive: true });
-      await fs.writeFile(tmp, JSON.stringify(record), { mode: 0o600 });
-      await renameWithRetry((from, to) => fs.rename(from, to), tmp, filePath);
+      // Create the temp file exclusively ('wx') and retry under a fresh
+      // random name on collision: a pre-planted symlink at a guessed temp
+      // path must never be followed (#2769; same planted-symlink class as
+      // #2720 / #2744). Cleanup only ever removes a temp this call created.
+      let lastExistsError: unknown;
+      let recorded = false;
+      for (let attempt = 0; attempt < 8 && !recorded; attempt += 1) {
+        const tmp = `${filePath}.tmp-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+        try {
+          await fs.writeFile(tmp, JSON.stringify(record), { mode: 0o600, flag: 'wx' });
+        } catch (error) {
+          if (hasErrorCode(error) && error.code === 'EEXIST') {
+            lastExistsError = error;
+            continue;
+          }
+          throw error;
+        }
+        try {
+          await renameWithRetry((from, to) => fs.rename(from, to), tmp, filePath);
+        } catch (error) {
+          await fs.rm(tmp, { force: true }).catch(() => {});
+          throw error;
+        }
+        recorded = true;
+      }
+      if (!recorded) throw lastExistsError;
     } catch (error) {
-      await fs.rm(tmp, { force: true }).catch(() => {});
       console.warn(`[guests] could not record guest service pid ${pid} for crash recovery: ${(hasErrorCode(error) ? error.code : undefined) ?? (hasErrorMessage(error) ? error.message : undefined) ?? error}`);
     }
   };

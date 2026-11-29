@@ -17,9 +17,9 @@ const logoSettingsUpdateSchema = z.object({ customProviderLogos: z.record(z.stri
 export type ProviderLogoSettingsUpdate = z.infer<typeof logoSettingsUpdateSchema>;
 
 export interface ProviderLogoDependencies {
-  fsPromises: Pick<typeof fs, 'readdir' | 'unlink' | 'readFile' | 'mkdir' | 'writeFile'>;
+  fsPromises: Pick<typeof fs, 'readdir' | 'unlink' | 'readFile' | 'mkdir' | 'writeFile' | 'rename'>;
   path: Pick<typeof nodePath, 'join'>;
-  crypto: Pick<typeof nodeCrypto, 'createHash'>;
+  crypto: Pick<typeof nodeCrypto, 'createHash' | 'randomBytes'>;
   openchamberDataDir: string;
   readSettingsFromDiskMigrated: () => Promise<SettingsDocument>;
   persistResolvedSettings: (resolve: (current: SettingsDocument) => ProviderLogoSettingsUpdate) => Promise<SettingsDocument>;
@@ -191,7 +191,32 @@ export const registerProviderLogoRoutes = (app: Application, dependencies: Provi
         const next = { mime: parsed.mime, updatedAt: nextUpdatedAt() };
         const filePath = logoPath(providerId, next);
         await fsPromises.mkdir(logosDirPath, { recursive: true });
-        await fsPromises.writeFile(filePath, parsed.bytes);
+        // The logo is staged under an unguessable name, created
+        // exclusively, and renamed over the logo path: a symlink planted
+        // at the logo path or at a predicted temp path must never be
+        // written through (#2767).
+        let lastError: { code?: unknown } | null = null;
+        let published = false;
+        for (let attempt = 0; attempt < 8 && !published; attempt += 1) {
+          const stagedPath = `${filePath}.tmp-${crypto.randomBytes(8).toString('hex')}`;
+          try {
+            await fsPromises.writeFile(stagedPath, parsed.bytes, { flag: 'wx' });
+          } catch (error) {
+            if (hasErrorCode(error) && error.code === 'EEXIST') {
+              lastError = error;
+              continue;
+            }
+            throw error;
+          }
+          try {
+            await fsPromises.rename(stagedPath, filePath);
+          } catch (error) {
+            await fsPromises.unlink(stagedPath).catch(() => {});
+            throw error;
+          }
+          published = true;
+        }
+        if (!published) throw lastError ?? new Error('could not allocate a unique staging file for the provider logo');
         try {
           await writeLogoSetting(providerId, next);
         } catch (error) {

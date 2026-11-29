@@ -298,3 +298,49 @@ describe('runGuestFileOperation', () => {
     expect(await run({ op: 'read', path: 'README.md', fsPromises })).toMatchObject({ ok: false, code: 'DENIED' });
   });
 });
+
+describe('guest file write temp files (#2766)', () => {
+  test('never writes through a symlink planted at a predictable temp path', async () => {
+    const project = await makeTemp('oc-files-project-');
+    const probe = await makeTemp('oc-files-probe-');
+    const run = (overrides) => runGuestFileOperation({
+      projectDirectory: project,
+      patterns: [`${probe}/**`],
+      grants: ['files', 'filesystem'],
+      homeDir: os.homedir(),
+      ...overrides,
+    });
+    const target = path.join(probe, 'config.json');
+    const victim = path.join(probe, 'victim.txt');
+    await fs.writeFile(victim, 'do not touch');
+    // The writer names its temp file
+    // <file>.tmp-<pid>-<Date.now()>-<Math.random suffix>, creates it
+    // exclusively ('wx'), and retries under a fresh suffix on collision.
+    // Pin the clock and the first suffix so the first temp path is known
+    // in advance, plant the symlink that prediction enables there, and
+    // let later suffixes differ so the retry lands on a fresh name.
+    const stamp = 1_700_000_000_000;
+    const suffix = (0.123456789).toString(36).slice(2, 8);
+    const originalNow = Date.now;
+    const originalRandom = Math.random;
+    let randomCalls = 0;
+    Date.now = () => stamp;
+    Math.random = () => {
+      randomCalls += 1;
+      return randomCalls === 1 ? 0.123456789 : 0.5 + randomCalls / 1000;
+    };
+    try {
+      const planted = `${target}.tmp-${process.pid}-${stamp}-${suffix}`;
+      await fs.symlink(victim, planted);
+      expect(await run({ op: 'write', path: target, content: '{"a":1}' })).toEqual({ ok: true, result: { written: true } });
+      expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
+      expect((await fs.lstat(planted)).isSymbolicLink()).toBe(true);
+      expect(await fs.readFile(target, 'utf8')).toBe('{"a":1}');
+      const leftovers = (await fs.readdir(probe)).filter((entry) => entry.includes('.tmp-') && entry !== path.basename(planted));
+      expect(leftovers).toEqual([]);
+    } finally {
+      Date.now = originalNow;
+      Math.random = originalRandom;
+    }
+  });
+});

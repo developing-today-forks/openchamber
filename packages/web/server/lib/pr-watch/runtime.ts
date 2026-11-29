@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
@@ -393,9 +394,35 @@ export function createPrWatchRuntime({
     const payload = JSON.stringify({ version: FILE_VERSION, revision, watches: Array.from(watches.values()) });
     const write = writePromise.then(async () => {
       await fs.promises.mkdir(dataDir, { recursive: true });
-      const tmpPath = `${filePath}.${process.pid}.tmp`;
-      await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
-      await fs.promises.rename(tmpPath, filePath);
+      // The temp file is created exclusively ('wx') under an unpredictable
+      // suffix, then renamed over the store: a pre-planted symlink at any
+      // predictable path is never followed (#2765; same planted-symlink
+      // class as #2720). Cleanup only ever removes the file this call
+      // itself created.
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const tmpPath = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+        try {
+          await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        } catch (error) {
+          // SAFETY: error is the rejection of the writeFile above, a Node
+          // system error whose `code` is a string; the assertion only reads
+          // `code`, and anything that is not EEXIST is rethrown below.
+          if ((error as { code?: unknown })?.code === 'EEXIST') {
+            lastError = error;
+            continue;
+          }
+          throw error;
+        }
+        try {
+          await fs.promises.rename(tmpPath, filePath);
+        } catch (error) {
+          await fs.promises.unlink(tmpPath).catch(() => {});
+          throw error;
+        }
+        return;
+      }
+      throw lastError ?? new Error(`could not allocate a unique temp file for ${filePath}`);
     });
     writePromise = write.catch((error) => {
       console.warn('[pr-watch] failed to persist watches:', failureMessage(error) ?? error);

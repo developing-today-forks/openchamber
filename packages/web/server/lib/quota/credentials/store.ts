@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,6 +30,9 @@ const QUOTA_CREDENTIAL_MAX_BYTES = 64 * 1024;
 const isMissingFile = (value: unknown): value is { code: 'ENOENT' } => value !== null
   && (typeof value === 'object' || typeof value === 'function')
   && 'code' in value && value.code === 'ENOENT';
+const isExistsFile = (value: unknown): value is { code: 'EEXIST' } => value !== null
+  && (typeof value === 'object' || typeof value === 'function')
+  && 'code' in value && value.code === 'EEXIST';
 
 export const readQuotaCredential = <T>(providerId: string, normalize: (value: CredentialJson) => T) => {
   try {
@@ -57,16 +61,37 @@ const removeTemporaryFile = (temporary: string) => {
 export const writeQuotaCredential = (providerId: string, credential: ManagedCredential) => {
   const target = credentialPath(providerId);
   const directory = path.dirname(target);
-  const temporary = `${target}.${process.pid}.${Date.now()}.tmp`;
   if (fs.mkdirSync(directory, { recursive: true, mode: 0o700 })) fs.chmodSync(directory, 0o700);
-  try {
-    fs.writeFileSync(temporary, `${JSON.stringify(credential, null, 2)}\n`, { mode: 0o600 });
-    fs.chmodSync(temporary, 0o600);
-    renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporary, target);
-    fs.chmodSync(target, 0o600);
-  } finally {
-    removeTemporaryFile(temporary);
+  // Create the temp file exclusively ('wx') under an unpredictable name,
+  // then rename it over the credential file. A symlink or file planted at
+  // the old predictable <file>.<pid>.<timestamp>.tmp path is never
+  // followed, renamed or removed: the write either creates a fresh temp
+  // file of its own or retries under another name, and only a temp file
+  // this call created is renamed or cleaned up (#2761; same
+  // planted-symlink class as #2744).
+  const body = `${JSON.stringify(credential, null, 2)}\n`;
+  let lastExistsError: unknown;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const temporary = `${target}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+    let created = false;
+    try {
+      fs.writeFileSync(temporary, body, { mode: 0o600, flag: 'wx' });
+      created = true;
+      fs.chmodSync(temporary, 0o600);
+      renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporary, target);
+      fs.chmodSync(target, 0o600);
+      return;
+    } catch (error) {
+      if (!created && isExistsFile(error)) {
+        lastExistsError = error;
+        continue;
+      }
+      throw error;
+    } finally {
+      if (created) removeTemporaryFile(temporary);
+    }
   }
+  throw lastExistsError ?? new Error(`could not allocate a unique temp file for ${target}`);
 };
 
 export const deleteQuotaCredential = (providerId: string) => {

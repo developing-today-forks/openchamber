@@ -187,3 +187,14 @@ Windows reports the mapping file's mode as `0666` after `chmod(0600)`.
 The storage code keeps its best-effort permission calls on every platform;
 the test checks exact POSIX bits only outside Windows. Its round-trip assertions
 still run on Windows.
+
+### Why the store writers create temp files exclusively under random names
+
+Each store writer writes a temp file beside the store and renames it over
+the store path. The temp name used to be the store path plus the process id
+and a millisecond timestamp. A local process could guess that name and plant
+a symlink there first: the write followed the link into its target, and the
+rename then replaced the store path itself with the link, so later reads and
+writes went to the target too. The writers now build the temp name with 8
+random bytes and create the file with flag `wx`, retrying under a fresh name
+when a name collides. Only a temp file the call itself created is renamed.

@@ -47,3 +47,25 @@ describe('share page store retention', () => {
     expect(files.filter((name) => name.endsWith('.html'))).toHaveLength(98);
   });
 });
+
+describe('share page store planted symlink (#2765)', () => {
+  it.skipIf(process.platform === 'win32')('does not follow a planted symlink at the old predictable temp path', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-share-store-'));
+    directories.push(dataDir);
+    const store = createSharePageStore({ fsPromises: fs, path, dataDir });
+    const saved = group(0);
+    const file = path.join(dataDir, 'share-pages', `${saved.id}.json`);
+    const victim = path.join(dataDir, 'victim.txt');
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(victim, 'victim\n');
+    // The pre-#2765 writer used exactly this path; plant the trap there.
+    await fs.symlink(victim, `${file}.${process.pid}.tmp`);
+    await store.save(saved);
+    // Oracle: the victim is untouched, the store file is a real file
+    // holding the group, and the planted link was never consumed.
+    expect(await fs.readFile(victim, 'utf8')).toBe('victim\n');
+    expect((await fs.lstat(file)).isSymbolicLink()).toBe(false);
+    expect((await fs.lstat(`${file}.${process.pid}.tmp`)).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fs.readFile(file, 'utf8')).id).toBe(saved.id);
+  });
+});

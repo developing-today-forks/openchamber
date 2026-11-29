@@ -123,6 +123,23 @@ describe('later pages', () => {
     expect(posts).toHaveLength(1);
   });
 
+  it('keeps saving after a crashed save left its temp file behind', async () => {
+    const dataDir = await tempDir();
+    const filePath = path.join(dataDir, 'render-later-pages.json');
+    const leftoverPath = `${filePath}.${process.pid}.tmp`;
+    await fs.writeFile(leftoverPath, 'partial write from a crashed save');
+
+    const { pages } = createPages(dataDir);
+    await pages.open(open);
+    await pages.open({ ...open, sessionId: 'ses_2', callId: 'call_2' });
+
+    const stored = JSON.parse(await fs.readFile(filePath, 'utf8'));
+    expect(stored.pages).toHaveLength(2);
+    // The leftover is never followed, overwritten, or removed: cleanup only
+    // ever touches the temp file a save itself created.
+    await expect(fs.readFile(leftoverPath, 'utf8')).resolves.toBe('partial write from a crashed save');
+  });
+
   it('keeps an open page answerable across a restart', async () => {
     const dataDir = await tempDir();
     const first = createPages(dataDir);

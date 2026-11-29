@@ -351,9 +351,17 @@ describe('realtime proxy', () => {
         state.sent += 1;
         res.write(CHUNK);
       }, 2);
-      res.on('close', () => {
+      // The pair is closed when the connection dies, not only when the
+      // response stream reports it: after a mid-stream reset Node can
+      // hold the response's 'close' for seconds while its buffered
+      // writes settle, long after the socket itself errored out.
+      const markClosed = () => {
+        state.upstreamClosed = true;
         clearInterval(timer);
-      });
+      };
+      res.on('close', markClosed);
+      req.socket.on('error', markClosed);
+      req.socket.on('close', markClosed);
     });
     const upstreamOrigin = await listen(upstreamServer);
     const { origin, runtime } = await startProxyServer({

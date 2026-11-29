@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 // Renaming a temp file over its destination fails transiently on Windows
 // when another process has the destination open for reading: the rename
 // throws EPERM (also seen as EACCES or EBUSY) and an atomic write that gives
@@ -43,6 +45,43 @@ export const renameSyncWithRetry = (renameSync: (from: string, to: string) => vo
       waitSync(delay);
     }
   }
+};
+
+// A temp file created at a predictable name lets a planted symlink at
+// that name redirect the write: the payload lands in the link's target
+// and the rename then replaces the store path itself with the link
+// (#2720, #2744, #2760). This helper creates the temp file exclusively
+// ('wx' = O_CREAT|O_EXCL) under an unpredictable name (pid + random
+// suffix), so a pre-existing entry is never followed, renamed or
+// removed: creation either lands in a fresh file this call made or
+// retries under another name, and only the file this call created is
+// handed back for the caller's rename. Every other error throws on
+// the first attempt; a name that stays taken surfaces its EEXIST
+// after the final attempt.
+const TEMP_CREATE_ATTEMPTS = 8;
+
+const isExistsError = (error: unknown): error is { code: string } => (
+  typeof error === 'object' && error !== null && 'code' in error && error.code === 'EEXIST'
+);
+
+/** Sync exclusive temp create: `writeFileSync` is the caller's write function (for example `fs.writeFileSync`). Returns the temp path created. */
+export const writeFileSyncExclusiveTemp = (
+  writeFileSync: (target: string, contents: string, options: { encoding: 'utf8'; mode: number; flag: 'wx' }) => void,
+  filePath: string,
+  contents: string,
+): string => {
+  let lastExistsError: unknown;
+  for (let attempt = 0; attempt < TEMP_CREATE_ATTEMPTS; attempt++) {
+    const temporary = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      writeFileSync(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      return temporary;
+    } catch (error) {
+      if (!isExistsError(error)) throw error;
+      lastExistsError = error;
+    }
+  }
+  throw lastExistsError;
 };
 
 // A plain rename replaces an existing destination on POSIX and Windows

@@ -46,6 +46,14 @@ Details:
 - Headers: N-API headers ship with every Node; when they are not installed
   locally the script downloads the versioned headers tarball from
   nodejs.org into `$OPENCHAMBER_HEADERS_CACHE` (or `~/.cache`) and reuses it.
+- Download integrity: the headers tarball and the Windows `node.lib` are
+  verified against the release's `SHASUMS256.txt` before anything is
+  written or extracted (`verify-download.mjs`). A manifest that cannot be
+  fetched, has no entry for the file, or has a malformed line fails the
+  download, and so does a digest mismatch. The manifest comes from the
+  same nodejs.org dist directory over HTTPS, so the check catches a
+  substituted or corrupted file served by a mirror or cache; it does not
+  defend against nodejs.org itself publishing a wrong manifest.
 - The build is skipped when the existing prebuild is newer than the C source.
 - On Windows `cl.exe` ships with Visual Studio but is not on `PATH` by
   default. CI sets up the compiler environment with `ilammy/msvc-dev-cmd`;

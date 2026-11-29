@@ -131,3 +131,24 @@ describe('user merge follows', () => {
     await runtime.stop();
   });
 });
+
+describe('merge follow planted symlink (#2765)', () => {
+  it.skipIf(process.platform === 'win32')('does not follow a planted symlink at the old predictable temp path', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-merge-follow-')); folders.push(dataDir);
+    const file = path.join(dataDir, 'github-merge-follow.json');
+    const victim = path.join(dataDir, 'victim.txt');
+    await fs.writeFile(victim, 'victim\n');
+    // The pre-#2765 writer used exactly this path; plant the trap there.
+    await fs.symlink(victim, `${file}.${process.pid}.tmp`);
+    const runtime = createMergeFollowRuntime({ dataDir, notify: vi.fn(), now: () => 100 });
+    await runtime.attach(service());
+    await runtime.onMutationSucceeded(mutation());
+    await runtime.stop();
+    // Oracle: the victim is untouched, the store is a real file holding the
+    // follow, and the planted link was never consumed.
+    expect(await fs.readFile(victim, 'utf8')).toBe('victim\n');
+    expect((await fs.lstat(file)).isSymbolicLink()).toBe(false);
+    expect((await fs.lstat(`${file}.${process.pid}.tmp`)).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(await fs.readFile(file, 'utf8')).entries).toHaveLength(1);
+  });
+});

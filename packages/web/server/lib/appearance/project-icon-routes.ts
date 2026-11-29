@@ -43,7 +43,7 @@ export type ProjectIconSavedSettings = {
 export interface ProjectIconDependencies {
   fsPromises: Pick<typeof fs, 'readFile' | 'writeFile' | 'rename' | 'unlink' | 'mkdir' | 'readdir' | 'lstat' | 'realpath' | 'open'>;
   path: typeof nodePath;
-  crypto: Pick<typeof nodeCrypto, 'createHash'>;
+  crypto: Pick<typeof nodeCrypto, 'createHash' | 'randomBytes'>;
   openchamberDataDir: string;
   sanitizeProjects: (input: ProjectIconSettings['projects']) => ProjectIconProject[] | undefined;
   readSettingsFromDiskMigrated: () => Promise<ProjectIconSettings>;
@@ -307,10 +307,25 @@ export const registerProjectIconRoutes = (app: Application, dependencies: Projec
   // file that was already removed. The staging name never matches a
   // served candidate path, and a leftover staging file is never read.
   const stageProjectIconFile = async (iconPath: string, bytes: Buffer) => {
-    stagedProjectIconCounter += 1;
-    const stagedPath = `${iconPath}.tmp-${process.pid}-${Date.now()}-${stagedProjectIconCounter}`;
-    await fsPromises.writeFile(stagedPath, bytes);
-    return stagedPath;
+    // The staging file is created exclusively under an unguessable name:
+    // a symlink planted at a predicted path must never be written through
+    // or renamed over the canonical icon file (#2767).
+    let lastError: { code?: unknown } | null = null;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      stagedProjectIconCounter += 1;
+      const stagedPath = `${iconPath}.tmp-${process.pid}-${crypto.randomBytes(8).toString('hex')}-${stagedProjectIconCounter}`;
+      try {
+        await fsPromises.writeFile(stagedPath, bytes, { flag: 'wx' });
+        return stagedPath;
+      } catch (error) {
+        if (hasErrorCode(error) && error.code === 'EEXIST') {
+          lastError = error;
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw lastError ?? new Error('could not allocate a unique staging file for the project icon');
   };
 
   const discardStagedProjectIconFile = async (stagedPath: string) => {

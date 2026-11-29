@@ -4,6 +4,7 @@
  * directory, the same place OpenCode resolves `route-overrides.json`, so the
  * file format here must stay in step with `ModelRouteOverrides.parse`.
  */
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,9 +60,29 @@ const writeFeedbackSnapshot = (file, initialBuffer, initialExpectedSize, mode) =
       }
     }
 
-    const temporary = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+    // The temp file is created exclusively ('wx') under an unpredictable
+    // suffix: a pre-planted symlink at any predictable path is never
+    // followed (#2765; same planted-symlink class as #2720). Only the
+    // file this call itself created is ever renamed or discarded below.
+    let temporary;
+    let lastError;
+    for (let attempt = 0; attempt < 8 && temporary === undefined; attempt += 1) {
+      const candidate = `${file}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+      try {
+        fs.writeFileSync(candidate, buffer, { mode: currentMode, flag: 'wx' });
+        temporary = candidate;
+      } catch (error) {
+        if (error?.code === 'EEXIST') {
+          lastError = error;
+          continue;
+        }
+        throw error;
+      }
+    }
+    if (temporary === undefined) {
+      throw lastError ?? new Error(`could not allocate a unique temp file for ${file}`);
+    }
     try {
-      fs.writeFileSync(temporary, buffer, { mode: currentMode });
 
       let statBeforeRename;
       try {

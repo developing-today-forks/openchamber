@@ -389,7 +389,7 @@ describe('project setup runtime', () => {
       expect(view.projectActions).toEqual([]);
       expect(view.draftStarters).toEqual([]);
       expect(view.shared.status).toBe('missing');
-      expect(view.personal).toEqual({ ...emptyPersonal, projectActionsRevision: projectActionsRevisionOf(emptyPersonal.projectActions) });
+      expect(view.personal).toEqual({ ...emptyPersonal, projectActionsRevision: projectActionsRevisionOf([]) });
     } finally {
       await cleanup();
     }
