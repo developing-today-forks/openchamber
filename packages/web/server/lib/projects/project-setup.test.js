@@ -14,6 +14,7 @@ import {
   serializeSharedProjectConfig,
   parseSharedProjectConfig,
   SHARED_PROJECT_CONFIG_MAX_BYTES,
+  projectActionsRevisionOf,
   sharedTrustHashOf,
   projectSetupPatchToStored,
   projectSetupViewOf,
@@ -267,8 +268,8 @@ describe('shared project config', () => {
       { type: 'command', name: 'both', source: 'shared' },
       { type: 'command', name: 'mine', source: 'personal' },
     ]);
-    expect(merged.shared).toEqual({ status: 'ok', path: '.openchamber/project.json', ...shared.config });
-    expect(merged.personal).toBe(personal);
+    expect(merged.shared).toEqual({ status: 'ok', path: '.openchamber/project.json', ...shared.config, projectActionsRevision: projectActionsRevisionOf(shared.config.projectActions) });
+    expect(merged.personal).toEqual({ ...personal, projectActionsRevision: projectActionsRevisionOf(personal.projectActions) });
     expect(merged.trust).toEqual({ hash: sharedTrustHashOf(shared.config), trusted: false });
   });
 
@@ -388,7 +389,7 @@ describe('project setup runtime', () => {
       expect(view.projectActions).toEqual([]);
       expect(view.draftStarters).toEqual([]);
       expect(view.shared.status).toBe('missing');
-      expect(view.personal).toEqual(emptyPersonal);
+      expect(view.personal).toEqual({ ...emptyPersonal, projectActionsRevision: projectActionsRevisionOf([]) });
     } finally {
       await cleanup();
     }

@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 
 import {
@@ -326,9 +326,33 @@ export function createExtensionWaitsRuntime({
   const writeWaits = async () => {
     const payload = JSON.stringify({ version: FILE_VERSION, revision, waits: Array.from(waits.values()) });
     await fs.promises.mkdir(dataDir, { recursive: true });
-    const tmpPath = `${filePath}.${process.pid}.tmp`;
-    await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    await fs.promises.rename(tmpPath, filePath);
+    // Create the temp file exclusively ('wx') under an unpredictable
+    // name (pid + random suffix), retrying under another name on
+    // collision: a predictable name lets a temp left behind by a failed
+    // rename — or a pre-planted symlink — break or redirect every later
+    // write (#2720, #2744; the pr-watch store writes the same way).
+    // Cleanup only ever removes a temp this call itself created.
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const tmpPath = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+      try {
+        await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      } catch (error) {
+        if ((error as { code?: unknown })?.code === 'EEXIST') {
+          lastError = error;
+          continue;
+        }
+        throw error;
+      }
+      try {
+        await fs.promises.rename(tmpPath, filePath);
+      } catch (error) {
+        await fs.promises.unlink(tmpPath).catch(() => {});
+        throw error;
+      }
+      return;
+    }
+    throw lastError ?? new Error(`could not allocate a unique temp file for ${filePath}`);
   };
 
   const enqueue = <T>(step: () => Promise<T>) => {
