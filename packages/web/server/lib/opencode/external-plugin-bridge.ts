@@ -312,14 +312,31 @@ const writeFileAtomic = async (
   filePath: string,
   content: string,
 ) => {
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-  try {
-    await fsPromises.writeFile(tmp, content, { encoding: 'utf8', mode: 0o600 });
-    await fsPromises.rename(tmp, filePath);
-  } catch (error) {
-    await fsPromises.rm(tmp, { force: true }).catch(() => {});
-    throw error;
+  // Create the temp file exclusively ('wx') and retry under a fresh
+  // random name on collision: a pre-planted symlink at a guessed temp
+  // path must never be followed (#2769; same planted-symlink class as
+  // #2720 / #2744). Cleanup only ever removes a temp this call created.
+  let lastExistsError: unknown;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+    try {
+      await fsPromises.writeFile(tmp, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
+        lastExistsError = error;
+        continue;
+      }
+      throw error;
+    }
+    try {
+      await fsPromises.rename(tmp, filePath);
+    } catch (error) {
+      await fsPromises.rm(tmp, { force: true }).catch(() => {});
+      throw error;
+    }
+    return;
   }
+  throw lastExistsError;
 };
 
 const isLocalPidAlive = (pid: number) => {

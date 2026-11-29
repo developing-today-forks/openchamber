@@ -177,7 +177,11 @@ export function createGitRepositoryCredentialRuntime({
   const writePrivate = async (target: string, content: string, mode: number) => {
     await fsPromises.mkdir(path.dirname(target), { recursive: true });
     const temporary = `${target}.${crypto.randomUUID()}.tmp`;
-    await fsPromises.writeFile(temporary, content, { encoding: 'utf8', mode });
+    // Exclusive create ('wx'): this writer persists credential material;
+    // the UUID name is unguessable, and the flag makes a pre-existing
+    // entry fail the write instead of being followed (#2769; same
+    // planted-symlink class as #2720 / #2744).
+    await fsPromises.writeFile(temporary, content, { encoding: 'utf8', mode, flag: 'wx' });
     await fsPromises.chmod(temporary, mode);
     await renameWithRetry((from, to) => fsPromises.rename(from, to), temporary, target);
   };
