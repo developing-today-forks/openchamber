@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,6 +38,40 @@ export function resolveGlobalReplayFilePath(env = process.env, home = os.homedir
 }
 
 const isPosition = (value) => Number.isSafeInteger(value) && value >= 0;
+
+// Snapshot writes land in a uniquely named temp file in the store's own
+// directory, created exclusively ('wx') under an unpredictable suffix,
+// then rename over the store. A pre-planted symlink or file at any
+// predictable path is never followed: the write either creates a fresh
+// file or fails (#2744; same planted-symlink class as #2720).
+const writeSnapshotFile = (filePath, serialized) => {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  let lastError;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const temporaryPath = `${filePath}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(temporaryPath, serialized, { mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        lastError = error;
+        continue;
+      }
+      throw error;
+    }
+    try {
+      fs.renameSync(temporaryPath, filePath);
+    } catch (error) {
+      try {
+        fs.unlinkSync(temporaryPath);
+      } catch {
+        // The rename target state matters, not the cleanup.
+      }
+      throw error;
+    }
+    return;
+  }
+  throw lastError ?? new Error(`could not allocate a unique snapshot temp file for ${filePath}`);
+};
 
 const sanitizeHead = (head) => ({
   position: isPosition(head?.position) ? head.position : 0,
@@ -310,10 +345,7 @@ export function createReplayStore({
       droppedLocalThroughPosition,
     };
     try {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-      const temporaryPath = `${filePath}.${process.pid}.tmp`;
-      fs.writeFileSync(temporaryPath, `${JSON.stringify(snapshot)}\n`, { mode: 0o600 });
-      fs.renameSync(temporaryPath, filePath);
+      writeSnapshotFile(filePath, `${JSON.stringify(snapshot)}\n`);
       recordsSinceSnapshot = 1;
       appendedBytes = Buffer.byteLength(JSON.stringify(snapshot));
       writeFailed = false;
@@ -335,11 +367,8 @@ export function createReplayStore({
       droppedLocalThroughPosition: Math.max(droppedLocalThroughPosition, nextHead.position),
     };
     try {
-      fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-      const temporaryPath = `${filePath}.${process.pid}.tmp`;
       const serialized = `${JSON.stringify(snapshot)}\n`;
-      fs.writeFileSync(temporaryPath, serialized, { mode: 0o600 });
-      fs.renameSync(temporaryPath, filePath);
+      writeSnapshotFile(filePath, serialized);
       head = { ...nextHead };
       entries = [];
       droppedLocalThroughPosition = snapshot.droppedLocalThroughPosition;

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -311,5 +311,47 @@ describe('replay store', () => {
       .toBe('/tmp/oc-data/event-stream/global-replay.jsonl');
     expect(resolveGlobalReplayFilePath({}, '/home/me'))
       .toBe('/home/me/.config/openchamber/event-stream/global-replay.jsonl');
+  });
+
+  it.skipIf(process.platform === 'win32')('does not follow a planted symlink at the old predictable snapshot temp path on compact (#2744)', () => {
+    const filePath = tempFile();
+    const victimPath = path.join(path.dirname(filePath), 'victim.txt');
+    writeFileSync(victimPath, 'victim\n');
+    // The pre-#2744 writers used exactly this path; plant the trap there.
+    symlinkSync(victimPath, `${filePath}.${process.pid}.tmp`);
+    const store = createReplayStore({ filePath, compactAfterRecords: 2 });
+    store.load();
+    expect(store.appendLocal(entry(2, 'inst-a:1'))).toBe(true);
+    expect(store.appendLocal(entry(3, 'inst-a:2'))).toBe(true);
+    // Oracle: the victim is untouched, the store is a real file holding a
+    // reloadable snapshot, and the planted link was never consumed.
+    expect(readFileSync(victimPath, 'utf8')).toBe('victim\n');
+    expect(lstatSync(filePath).isSymbolicLink()).toBe(false);
+    expect(lstatSync(`${filePath}.${process.pid}.tmp`).isSymbolicLink()).toBe(true);
+    expect(createReplayStore({ filePath }).load().head).toEqual({ position: 3, upstream: 'inst-a:2' });
+  });
+
+  it.skipIf(process.platform === 'win32')('does not follow a planted symlink at the old predictable snapshot temp path on a durable reset (#2744)', () => {
+    const filePath = tempFile();
+    const warnings = [];
+    const store = createReplayStore({ filePath, warn: (message) => warnings.push(message) });
+    store.load();
+    // Degrade the store (writes failing + one oversized record that cannot
+    // be queued) so appendReset must take the writeResetSnapshot path.
+    writeFileSync(filePath, '');
+    rmSync(filePath);
+    mkdirSync(filePath);
+    const oversized = entry(1);
+    oversized.serializedFrame = 'x'.repeat(MAX_PENDING_REPLAY_BYTES);
+    expect(store.appendLocal(oversized)).toBe(false);
+    expect(store.pendingWriteStatus().resetRequired).toBe(true);
+    rmSync(filePath, { recursive: true, force: true });
+    const victimPath = path.join(path.dirname(filePath), 'victim.txt');
+    writeFileSync(victimPath, 'victim\n');
+    symlinkSync(victimPath, `${filePath}.${process.pid}.tmp`);
+    expect(store.appendReset({ position: 5, upstream: 'inst-b:0' })).toBe(true);
+    expect(readFileSync(victimPath, 'utf8')).toBe('victim\n');
+    expect(lstatSync(filePath).isSymbolicLink()).toBe(false);
+    expect(createReplayStore({ filePath }).load().head).toEqual({ position: 5, upstream: 'inst-b:0' });
   });
 });
