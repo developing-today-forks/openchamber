@@ -270,25 +270,17 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
 
       // Honour downstream backpressure (#2715): the WebSocket branch
       // already bounds a slow peer with maxBufferedBytes /
-      // closeIfPeerTooSlow, but this loop ignored write()'s return, so a
-      // fast upstream buffered without limit behind a stalled reader.
-      // Mirror that pattern: stop pulling while the downstream is
-      // drained, and close the pair as too slow past the same cap.
-      const waitForSseDrain = () => new Promise<void>((resolve) => {
-        if (abort.signal.aborted || res.destroyed) {
-          resolve();
-          return;
-        }
-        const done = () => {
-          res.off('drain', done);
-          res.off('close', done);
-          abort.signal.removeEventListener('abort', done);
-          resolve();
-        };
-        res.once('drain', done);
-        res.once('close', done);
-        abort.signal.addEventListener('abort', done, { once: true });
-      });
+      // closeIfPeerTooSlow, but this loop ignored the buffered length,
+      // so a fast upstream buffered without limit behind a stalled
+      // reader. Mirror that pattern: check the buffered length before
+      // and after every write and close the pair as too slow past the
+      // same cap. The loop must not wait for 'drain' instead: 'drain'
+      // fires only once the buffer has fully emptied, and write()
+      // reports backpressure at the stream's high-water mark, which
+      // can sit far below the cap — a stalled downstream would park
+      // the loop under the cap forever and the cap would never be
+      // enforced. Each iteration still awaits the next upstream chunk,
+      // so a slow upstream throttles the loop on its own.
       let ssePeerTooSlow = false;
       for await (const chunk of response.body) {
         if (abort.signal.aborted || res.destroyed) break;
@@ -296,13 +288,10 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
           ssePeerTooSlow = true;
           break;
         }
-        const flushed = res.write(chunk);
+        res.write(chunk);
         if (res.writableLength > maxBufferedBytes) {
           ssePeerTooSlow = true;
           break;
-        }
-        if (!flushed) {
-          await waitForSseDrain();
         }
       }
       if (ssePeerTooSlow) {
