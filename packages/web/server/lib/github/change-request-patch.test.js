@@ -296,6 +296,60 @@ describe('readGitHubChangeRequestFile', () => {
     });
   });
 
+  // #2716: both caps are judged before/during the read, not after buffering.
+  it('refuses an over-cap binary file from its contents size, without fetching the blob', async () => {
+    const originalRequest = request.getMockImplementation();
+    let blobFetched = false;
+    request.mockImplementation((route, params) => {
+      if (route === 'GET /repos/{owner}/{repo}/contents/{path}') return { data: { sha: 'blob-sha', size: 30 * 1024 * 1024 + 1 } };
+      if (route === 'GET /repos/{owner}/{repo}/git/blobs/{file_sha}') { blobFetched = true; return { data: { encoding: 'base64', content: 'aGVsbG8=' } }; }
+      return originalRequest(route, params);
+    });
+    await expect(read(null, { path: 'a.pdf', status: 'A', binary: true })).rejects.toMatchObject({ code: 'file-too-large', statusCode: 413 });
+    expect(blobFetched).toBe(false);
+  });
+
+  it('refuses an over-cap blob from its blob size, before decoding its content', async () => {
+    const originalRequest = request.getMockImplementation();
+    request.mockImplementation((route, params) => {
+      if (route === 'GET /repos/{owner}/{repo}/contents/{path}') return { data: { sha: 'blob-sha', size: 12 } };
+      if (route === 'GET /repos/{owner}/{repo}/git/blobs/{file_sha}') return { data: { encoding: 'base64', size: 30 * 1024 * 1024 + 1, content: 'aGVsbG8=' } };
+      return originalRequest(route, params);
+    });
+    await expect(read(null, { path: 'a.pdf', status: 'A', binary: true })).rejects.toMatchObject({ code: 'file-too-large', statusCode: 413 });
+  });
+
+  it('reads a streamed text file and rejects one past the cap while it arrives', async () => {
+    const encoder = new TextEncoder();
+    const streamOf = (chunks) => new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+        controller.close();
+      },
+    });
+    const originalRequest = request.getMockImplementation();
+    request.mockImplementation((route, params) => route === 'GET /repos/{owner}/{repo}/contents/{path}'
+      ? { data: streamOf(['hello ', 'world']), headers: {} } : originalRequest(route, params));
+    await expect(read(null, { path: 'a.ts', status: 'A' })).resolves.toEqual({ original: '', modified: 'hello world' });
+
+    request.mockImplementation((route, params) => route === 'GET /repos/{owner}/{repo}/contents/{path}'
+      ? { data: streamOf(['x'.repeat(5 * 1024 * 1024), 'x']), headers: {} } : originalRequest(route, params));
+    await expect(read(null, { path: 'a.ts', status: 'A' })).rejects.toMatchObject({ code: 'file-too-large', statusCode: 413 });
+  });
+
+  it('refuses an over-cap declared text Content-Length by cancelling the body unread', async () => {
+    let cancelled = false;
+    const body = new ReadableStream({
+      pull(controller) { controller.enqueue(new TextEncoder().encode('hello')); },
+      cancel() { cancelled = true; },
+    });
+    const originalRequest = request.getMockImplementation();
+    request.mockImplementation((route, params) => route === 'GET /repos/{owner}/{repo}/contents/{path}'
+      ? { data: body, headers: { 'content-length': String(5 * 1024 * 1024 + 1) } } : originalRequest(route, params));
+    await expect(read(null, { path: 'a.ts', status: 'A' })).rejects.toMatchObject({ code: 'file-too-large', statusCode: 413 });
+    expect(cancelled).toBe(true);
+  });
+
   it('keeps the original reference after validating its string representation', async () => {
     const head = { toString: () => HEAD };
     request.mockImplementationOnce(async () => ({ data: { head: { sha: head }, base: { sha: BASE_TIP } } }));
