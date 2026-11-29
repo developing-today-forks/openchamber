@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { appendManagedCommand, appendManagedPermissions, appendManagedPolicies, appendManagedPlugin, appendManagedSkills } from './managed-plugin-config.js';
 import { managedPermissionRules } from '../agent-tool/runtime.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
@@ -106,12 +107,31 @@ export const createManagedConfigRuntime = ({
     if (policies.length > 0) config.policies = policies;
     if (permissions.length > 0) config.permissions = permissions;
     const text = `${JSON.stringify(config, null, 2)}\n`;
-    const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+    // The temp file is created exclusively ('wx') under an unpredictable
+    // suffix, then renamed over the config file: a pre-planted symlink at
+    // any predictable path is never followed (#2769; same planted-symlink
+    // class as #2720). Cleanup only ever removes the file this call
+    // itself created.
+    let tmp: string | null = null;
+    let lastError: unknown;
     try {
-      await fsPromises.writeFile(tmp, text, { encoding: 'utf8', mode: 0o600 });
+      for (let attempt = 0; attempt < 8 && tmp === null; attempt += 1) {
+        const candidate = `${filePath}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`;
+        try {
+          await fsPromises.writeFile(candidate, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+          tmp = candidate;
+        } catch (error) {
+          if ((error as { code?: unknown })?.code !== 'EEXIST') throw error;
+          lastError = error;
+        }
+      }
+      if (tmp === null) {
+        throw lastError ?? new Error(`could not allocate a unique temp file for ${filePath}`);
+      }
       await renameWithRetry((from, to) => fsPromises.rename(from, to), tmp, filePath);
+      tmp = null;
     } catch (error) {
-      await fsPromises.rm(tmp, { force: true }).catch(() => {});
+      if (tmp !== null) await fsPromises.rm(tmp, { force: true }).catch(() => {});
       throw error;
     }
   };

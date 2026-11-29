@@ -299,6 +299,7 @@ describe('registerManagedProcess', () => {
     expect(writeFileMock).toHaveBeenCalledWith(
       expect.stringContaining('4242.json.tmp-'),
       expect.any(String),
+      { mode: 0o600, flag: 'wx' },
     );
     expect(renameMock).toHaveBeenCalledWith(
       expect.stringContaining('4242.json.tmp-'),
@@ -390,5 +391,37 @@ describe('commandIdentifiesOurServer', () => {
   it('rejects commands that are not an opencode server', () => {
     expect(commandIdentifiesOurServer('sleep 30', { port: 4096 })).toBe(false);
     expect(commandIdentifiesOurServer('/usr/bin/opencode --port 4096', { port: 4096 })).toBe(false);
+  });
+});
+
+describe('managed process registry planted symlink (#2769)', () => {
+  it.skipIf(process.platform === 'win32')('does not follow a planted symlink at the old pid-only temp path', async () => {
+    const fs = await import('node:fs');
+    const fsp = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'openchamber-registry-'));
+    const previous = process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
+    process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY = dir;
+    try {
+      const filePath = path.join(dir, '424242.json');
+      const victim = path.join(dir, 'victim.txt');
+      await fsp.writeFile(victim, 'victim\n');
+      // The pre-#2769 writer used exactly this path; plant the trap there.
+      await fsp.symlink(victim, `${filePath}.tmp-${process.pid}`);
+      const registry = createManagedProcessRegistry();
+      await registry.registerManagedProcess({ pid: 424242, port: 4096 });
+      // Oracle: the victim is untouched, the entry file is a real file
+      // holding the entry, and the planted link was never consumed.
+      expect(await fsp.readFile(victim, 'utf8')).toBe('victim\n');
+      expect((await fsp.lstat(filePath)).isSymbolicLink()).toBe(false);
+      expect((await fsp.lstat(`${filePath}.tmp-${process.pid}`)).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(await fsp.readFile(filePath, 'utf8')).pid).toBe(424242);
+      expect(fs.existsSync(filePath)).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
+      else process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY = previous;
+      await fsp.rm(dir, { recursive: true, force: true });
+    }
   });
 });
