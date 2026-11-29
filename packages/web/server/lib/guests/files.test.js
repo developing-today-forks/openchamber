@@ -298,3 +298,43 @@ describe('runGuestFileOperation', () => {
     expect(await run({ op: 'read', path: 'README.md', fsPromises })).toMatchObject({ ok: false, code: 'DENIED' });
   });
 });
+
+describe('guest file write temp files (#2766)', () => {
+  test('never writes through a symlink planted at a predictable temp path', async () => {
+    const project = await makeTemp('oc-files-project-');
+    const probe = await makeTemp('oc-files-probe-');
+    const run = (overrides) => runGuestFileOperation({
+      projectDirectory: project,
+      patterns: [`${probe}/**`],
+      grants: ['files', 'filesystem'],
+      homeDir: os.homedir(),
+      ...overrides,
+    });
+    const target = path.join(probe, 'config.json');
+    const victim = path.join(probe, 'victim.txt');
+    await fs.writeFile(victim, 'do not touch');
+    // The writer used to name its temp file
+    // <file>.tmp-<pid>-<Date.now()>-<Math.random suffix>, predictable
+    // enough to plant in advance once the clock and the suffix source are
+    // pinned; pin both and plant the symlink that prediction enables.
+    const stamp = 1_700_000_000_000;
+    const suffix = (0.123456789).toString(36).slice(2, 8);
+    const originalNow = Date.now;
+    const originalRandom = Math.random;
+    Date.now = () => stamp;
+    Math.random = () => 0.123456789;
+    try {
+      const planted = `${target}.tmp-${process.pid}-${stamp}-${suffix}`;
+      await fs.symlink(victim, planted);
+      expect(await run({ op: 'write', path: target, content: '{"a":1}' })).toEqual({ ok: true, result: { written: true } });
+      expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
+      expect((await fs.lstat(planted)).isSymbolicLink()).toBe(true);
+      expect(await fs.readFile(target, 'utf8')).toBe('{"a":1}');
+      const leftovers = (await fs.readdir(probe)).filter((entry) => entry.includes('.tmp-') && entry !== path.basename(planted));
+      expect(leftovers).toEqual([]);
+    } finally {
+      Date.now = originalNow;
+      Math.random = originalRandom;
+    }
+  });
+});

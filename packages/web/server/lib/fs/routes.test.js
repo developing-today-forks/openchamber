@@ -637,7 +637,7 @@ describe('fs write', () => {
     expect(fsPromises.mkdir).toHaveBeenCalledWith('/repo', { recursive: true });
     const tmp = fsPromises.writeFile.mock.calls[0][0];
     expect(tmp).toMatch(/^\/repo\/file\.txt\.tmp-/);
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', 'utf8');
+    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
     expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
     expect(fsPromises.unlink).not.toHaveBeenCalled();
   });
@@ -787,7 +787,7 @@ describe('fs write', () => {
     expect(fsPromises.open).toHaveBeenCalledWith('/repo/file.txt', identicalCheckFlags);
     expect(read).not.toHaveBeenCalled();
     const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', 'utf8');
+    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
     expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
   });
 
@@ -816,7 +816,7 @@ describe('fs write', () => {
     }
     expect(read).not.toHaveBeenCalled();
     const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', 'utf8');
+    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
     expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
   });
 
@@ -885,7 +885,7 @@ describe('fs write', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
     const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', 'utf8');
+    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
     expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
   });
 
@@ -4692,5 +4692,56 @@ describe('fs rename destination race (real fs)', () => {
     expect(res.statusCode).toBe(200);
     expect(await nativeFs.readFile(destination, 'utf8')).toBe('source bytes');
     await expect(nativeFs.lstat(source)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+});
+
+describe('fs write temp files (#2766)', () => {
+  it.skipIf(process.platform === 'win32')('never writes through a symlink planted at the predictable temp path', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'oc-fs-write-planted-'));
+    try {
+      const target = path.join(dir, 'file.txt');
+      await nativeFs.writeFile(target, 'old', 'utf8');
+      const victim = path.join(dir, 'victim.txt');
+      await nativeFs.writeFile(victim, 'do not touch', 'utf8');
+      const { app, getRoute } = createRouteRegistry();
+      registerFsRoutes(app, {
+        os: { homedir: () => dir },
+        path,
+        fsPromises: nativeFs,
+        spawn: vi.fn(),
+        crypto: { randomUUID: () => 'job-0' },
+        normalizeDirectoryPath: (p) => p,
+        resolveProjectDirectory: async () => ({ directory: dir }),
+        buildAugmentedPath: () => '/usr/bin',
+        resolveGitBinaryForSpawn: () => 'git',
+        openchamberUserConfigRoot: dir,
+      });
+      const handler = getRoute('POST', '/api/fs/write');
+      // The writer used to name its temp file
+      // <file>.tmp-<pid>-<Date.now()>-<Math.random suffix>, predictable
+      // enough to plant in advance once the clock and the suffix source
+      // are pinned; pin both and plant the symlink that prediction
+      // enables.
+      const stamp = 1_700_000_000_000;
+      const suffix = (0.123456789).toString(36).slice(2, 8);
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(stamp);
+      const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0.123456789);
+      try {
+        const planted = `${target}.tmp-${process.pid}-${stamp}-${suffix}`;
+        await nativeFs.symlink(victim, planted);
+        const res = await callWrite(handler, { path: target, content: 'new' });
+        expect(res.body).toEqual({ success: true, path: target });
+        expect(await nativeFs.readFile(victim, 'utf8')).toBe('do not touch');
+        expect((await nativeFs.lstat(planted)).isSymbolicLink()).toBe(true);
+        expect(await nativeFs.readFile(target, 'utf8')).toBe('new');
+        const leftovers = (await nativeFs.readdir(dir)).filter((entry) => entry.includes('.tmp-') && entry !== path.basename(planted));
+        expect(leftovers).toEqual([]);
+      } finally {
+        nowSpy.mockRestore();
+        randomSpy.mockRestore();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

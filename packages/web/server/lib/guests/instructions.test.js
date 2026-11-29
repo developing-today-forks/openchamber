@@ -63,3 +63,29 @@ describe('extension instructions', () => {
     expect(await store.forDirectory('/c', allowed)).toEqual([{ guestId: 'desk', text: 'c' }]);
   });
 });
+
+describe('guest instructions temp files (#2766)', () => {
+  test('never writes through a symlink planted at the predictable temp path', async () => {
+    const file = path.join(dataDir, 'guest-instructions.json');
+    const victim = path.join(dataDir, 'victim.txt');
+    await fs.writeFile(victim, 'do not touch');
+    // The writer used to name its temp file <file>.tmp-<pid>-<Date.now()>,
+    // predictable enough to plant in advance; pin the clock and plant the
+    // symlink that prediction enables.
+    const stamp = 1_700_000_000_000;
+    const originalNow = Date.now;
+    Date.now = () => stamp;
+    try {
+      const planted = `${file}.tmp-${process.pid}-${stamp}`;
+      await fs.symlink(victim, planted);
+      await store.set('desk', '/repo', 'in the repo');
+      expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
+      expect((await fs.lstat(planted)).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(await fs.readFile(file, 'utf8'))).toMatchObject({ desk: { '/repo': 'in the repo' } });
+      const leftovers = (await fs.readdir(dataDir)).filter((entry) => entry.endsWith('.tmp') || (entry.includes('.tmp-') && entry !== path.basename(planted)));
+      expect(leftovers).toEqual([]);
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+});

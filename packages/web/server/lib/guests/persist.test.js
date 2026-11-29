@@ -456,3 +456,39 @@ describe('links scopes', () => {
     }
   });
 });
+
+describe('guest store temp files (#2766)', () => {
+  test('never writes through a symlink planted at a predictable temp path', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-planted-'));
+    try {
+      const file = extensionsPersistPath(dir);
+      const victim = path.join(dir, 'victim.txt');
+      await fs.writeFile(victim, 'do not touch');
+      // The writer used to name its temp file
+      // <file>.tmp-<pid>-<Date.now()>-<sequence>, predictable enough to
+      // plant in advance; pin the clock and plant the whole sequence range
+      // the prediction enables.
+      const stamp = 1_700_000_000_000;
+      const originalNow = Date.now;
+      Date.now = () => stamp;
+      const planted = [];
+      try {
+        for (let sequence = 1; sequence <= 256; sequence += 1) {
+          const candidate = `${file}.tmp-${process.pid}-${stamp}-${sequence}`;
+          await fs.symlink(victim, candidate);
+          planted.push(candidate);
+        }
+        await writeExtensionStore(file, { paths: ['/one'] });
+      } finally {
+        Date.now = originalNow;
+      }
+      expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
+      for (const candidate of planted) expect((await fs.lstat(candidate)).isSymbolicLink()).toBe(true);
+      expect(await readExtensionStore(file)).toMatchObject({ paths: ['/one'] });
+      const leftovers = (await fs.readdir(dir)).filter((entry) => entry.includes('.tmp-') && !planted.some((candidate) => path.basename(candidate) === entry));
+      expect(leftovers).toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
