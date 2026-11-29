@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { resolveDesktopReadFilePath } from './desktop-read-file.mjs';
+
+const realpath = (target) => fsp.realpath(target);
+
+const setup = async () => {
+  const base = await fsp.mkdtemp(path.join(os.tmpdir(), 'desktop-read-file-'));
+  const home = path.join(base, 'home');
+  const tmp = path.join(base, 'tmp');
+  const outside = path.join(base, 'outside');
+  await fsp.mkdir(path.join(home, '.aws'), { recursive: true });
+  await fsp.mkdir(tmp, { recursive: true });
+  await fsp.mkdir(outside, { recursive: true });
+  return { base, home, tmp, outside };
+};
+
+const gate = (dirs) => ({ home: dirs.home, tmp: dirs.tmp, realpath });
+
+test('a tmp symlink to a denied-segment file is rejected on its canonical path', async () => {
+  const dirs = await setup();
+  try {
+    const secret = path.join(dirs.home, '.aws', 'credentials');
+    await fsp.writeFile(secret, 'CANARY-CREDENTIALS');
+    const link = path.join(dirs.tmp, 'innocent.txt');
+    await fsp.symlink(secret, link);
+    await assert.rejects(() => resolveDesktopReadFilePath(link, gate(dirs)), {
+      message: 'Access to this path is not allowed',
+    });
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('a tmp symlink to a target outside home and tmp is rejected', async () => {
+  const dirs = await setup();
+  try {
+    const target = path.join(dirs.outside, 'notes.txt');
+    await fsp.writeFile(target, 'outside');
+    const link = path.join(dirs.tmp, 'notes.txt');
+    await fsp.symlink(target, link);
+    await assert.rejects(() => resolveDesktopReadFilePath(link, gate(dirs)), {
+      message: 'File is outside the allowed workspace',
+    });
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('a tmp symlink to a blocked-basename file is rejected', async () => {
+  const dirs = await setup();
+  try {
+    const envFile = path.join(dirs.home, '.env');
+    await fsp.writeFile(envFile, 'SECRET=1');
+    const link = path.join(dirs.tmp, 'notes.txt');
+    await fsp.symlink(envFile, link);
+    await assert.rejects(() => resolveDesktopReadFilePath(link, gate(dirs)), {
+      message: 'Access to this path is not allowed',
+    });
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('a direct denied-segment path is rejected', async () => {
+  const dirs = await setup();
+  try {
+    const secret = path.join(dirs.home, '.aws', 'credentials');
+    await fsp.writeFile(secret, 'CANARY-CREDENTIALS');
+    await assert.rejects(() => resolveDesktopReadFilePath(secret, gate(dirs)), {
+      message: 'Access to this path is not allowed',
+    });
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('legitimate tmp and home files resolve to their canonical paths', async () => {
+  const dirs = await setup();
+  try {
+    const tmpFile = path.join(dirs.tmp, 'notes.txt');
+    const homeFile = path.join(dirs.home, 'notes.txt');
+    await fsp.writeFile(tmpFile, 'tmp');
+    await fsp.writeFile(homeFile, 'home');
+    assert.equal(await resolveDesktopReadFilePath(tmpFile, gate(dirs)), await fsp.realpath(tmpFile));
+    assert.equal(await resolveDesktopReadFilePath(homeFile, gate(dirs)), await fsp.realpath(homeFile));
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('a tmp symlink to a legitimate home file still reads', async () => {
+  const dirs = await setup();
+  try {
+    const homeFile = path.join(dirs.home, 'notes.txt');
+    await fsp.writeFile(homeFile, 'home');
+    const link = path.join(dirs.tmp, 'notes-link.txt');
+    await fsp.symlink(homeFile, link);
+    assert.equal(await resolveDesktopReadFilePath(link, gate(dirs)), await fsp.realpath(homeFile));
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('a blank path is rejected', async () => {
+  const dirs = await setup();
+  try {
+    await assert.rejects(() => resolveDesktopReadFilePath('', gate(dirs)), {
+      message: 'Path is required',
+    });
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});

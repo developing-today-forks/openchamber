@@ -141,11 +141,15 @@ const readJsonRootForWrite = (settingsFilePath) => {
 const writeJsonRoot = async (settingsFilePath, root) => {
   await fsp.mkdir(path.dirname(settingsFilePath), { recursive: true });
   const tmp = `${settingsFilePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let tmpCreated = false;
   try {
-    await fsp.writeFile(tmp, JSON.stringify(root, null, 2));
+    // Exclusive create, owner-only: never follow a pre-planted symlink at the tmp path (#2681).
+    await fsp.writeFile(tmp, JSON.stringify(root, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    tmpCreated = true;
     await replaceFileWithRetry(tmp, settingsFilePath);
   } catch (error) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
+    // Only remove a tmp this write created; a pre-existing path is not ours to delete.
+    if (tmpCreated) await fsp.rm(tmp, { force: true }).catch(() => {});
     throw error;
   }
 };

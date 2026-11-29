@@ -83,7 +83,40 @@ const failoverAccounts = async (ctx, providerID) => {
 }
 `;
 
-export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: string }) => `    await ctx.session.hook("retry", async (event) => {
+export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: string }) => `    const LIMIT_FAILOVER_CALLBACK_MAX_BYTES = 64 * 1024
+    const readLimitFailoverCallbackJson = async (response) => {
+      const declared = Number(response.headers.get("content-length"))
+      if (Number.isFinite(declared) && declared > LIMIT_FAILOVER_CALLBACK_MAX_BYTES) {
+        await response.body?.cancel().catch(() => {})
+        return null
+      }
+      const reader = response.body?.getReader()
+      if (!reader) return null
+      const chunks = []
+      let size = 0
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > LIMIT_FAILOVER_CALLBACK_MAX_BYTES) {
+          await reader.cancel().catch(() => {})
+          return null
+        }
+        chunks.push(value)
+      }
+      const bytes = new Uint8Array(size)
+      let offset = 0
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      try {
+        return JSON.parse(new TextDecoder().decode(bytes))
+      } catch {
+        return null
+      }
+    }
+    await ctx.session.hook("retry", async (event) => {
       if (!LIMIT_ERROR_TYPES.has(event.error?.type)) return
       const target = (${callbackExpr})
       if (!target) return
@@ -107,7 +140,8 @@ export const createLimitFailoverSetupCode = ({ callbackExpr }: { callbackExpr: s
           signal: AbortSignal.timeout(10_000),
         })
         if (!response.ok) return
-        const answer = await response.json()
+        const answer = await readLimitFailoverCallbackJson(response)
+        if (!answer) return
         if (answer.action === "retry") {
           event.decision = { retry: true, delay: 0 }
           return

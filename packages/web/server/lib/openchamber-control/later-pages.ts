@@ -195,7 +195,7 @@ export function createLaterPages({
     const payload = JSON.stringify({ version: FILE_VERSION, revision, pages: Array.from(pages.values()) });
     await fs.promises.mkdir(dataDir, { recursive: true });
     const tmpPath = `${filePath}.${process.pid}.tmp`;
-    await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+    await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     await fs.promises.rename(tmpPath, filePath);
   };
 

@@ -4,6 +4,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 
+import { boundedAppNames } from './app-name-bounds.mjs';
+
 
 const execFileAsync = promisify(execFile);
 
@@ -79,6 +81,18 @@ const imageFileToDataUrl = (filePath) => {
   }
 };
 
+// Renderer-supplied app names are bare names only. A path separator, a
+// drive spec, or a traversal segment would let where.exe resolve — and the
+// caller then spawn — an executable chosen by path rather than an installed
+// app, so such names fail closed here, before any lookup. Mirrors
+// isSafeMacosAppName in macos-open-app.mjs.
+export const isSafeWindowsAppName = (appName) => {
+  if (typeof appName !== 'string') return false;
+  const name = appName.trim();
+  if (!name) return false;
+  return !name.includes('/') && !name.includes('\\') && !name.includes(':') && !name.includes('..');
+};
+
 export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, env = process.env }) => {
   const runWhere = async (program) => {
     try {
@@ -98,6 +112,7 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
   };
 
   const findWindowsAppNameExecutable = async (appName) => {
+    if (!isSafeWindowsAppName(appName)) return null;
     const program = `${String(appName || '').trim()}.exe`.replace(/\s+/g, '');
     return program === '.exe' ? null : runWhere(program);
   };
@@ -216,10 +231,7 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
   };
 
   const buildWindowsInstalledApps = async (apps) => {
-    const seen = new Set();
-    const candidates = (Array.isArray(apps) ? apps : [])
-      .map((appName) => String(appName || '').trim())
-      .filter((appName) => appName && !seen.has(appName) && seen.add(appName));
+    const candidates = boundedAppNames(apps);
     const results = [];
     for (const name of candidates) {
       if (!(await isWindowsAppInstalled({ appId: getWindowsAppIdForName(name), appName: name }))) continue;
@@ -233,9 +245,7 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
 
   const fetchWindowsAppIcons = async (apps) => {
     const results = [];
-    for (const name of Array.isArray(apps) ? apps : []) {
-      const appName = String(name || '').trim();
-      if (!appName) continue;
+    for (const appName of boundedAppNames(apps)) {
       const dataUrl = await resolveWindowsAppIcon(appName);
       if (dataUrl) results.push({ app: appName, data_url: dataUrl });
     }

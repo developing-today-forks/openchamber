@@ -30,6 +30,7 @@ import { startDeepLinkHostActivation } from './deep-link-host-activation.mjs';
 import { applyDevDockIdentity, applyDockBadge } from './dev-dock-identity.mjs';
 import { attachDevWindowTape } from './dev-window-tape.mjs';
 import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
+import { resolveDesktopReadFilePath } from './desktop-read-file.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
 import { describeStartupEnvironmentOverrides, resolveAttachedLocalServerUrl, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
@@ -93,6 +94,10 @@ import { parseDevTunnelCloseArgs, parseDevTunnelOpenArgs } from './dev-tunnel-ar
 import { probeDirectHostWithRetry } from './host-probe-policy.mjs';
 import { probeElectronHostWithDeadline } from './electron-host-probe.mjs';
 import { fetchFaviconDataUrl } from './favicon-fetch.mjs';
+import { convertAppIconToDataUrl } from './app-icon-conversion.mjs';
+import { boundedAppNames, mapWithConcurrency, INSTALLED_APP_PROBE_CONCURRENCY } from './app-name-bounds.mjs';
+import { isSafeMacosAppName, macosAppBundleCandidates, macosAppBundleName, planMacosOpenArgs, planMacosOpenInAppSpecs } from './macos-open-app.mjs';
+import { parseFocusMainWindowArgs } from './focus-main-window-args.mjs';
 import { requestRemoteHostUpdate } from './remote-host-update.mjs';
 import { assertUpdaterCapability, enableMacosDirectContentsUpdates, readPackageType } from './updater-capability.mjs';
 import { relaunchAfterExit } from './linux-relaunch.mjs';
@@ -140,7 +145,12 @@ import {
   setLinuxAutostartEnabled,
 } from './linux-autostart.mjs';
 import { reconcileAppImageDesktopEntry } from './linux-desktop-entry.mjs';
-import { unsupportedAppSpecificOpenError, validateLocalPath } from './path-open-utils.mjs';
+import {
+  parseFileOpenWithAppRequest,
+  parseProjectOpenWithAppRequest,
+  unsupportedAppSpecificOpenError,
+  validateLocalPath,
+} from './path-open-utils.mjs';
 import { keepSessionCookies } from './browser-panel-cookies.mjs';
 import {
   applyBrowserPanelUserAgent,
@@ -166,6 +176,16 @@ import { isNetworkAccessBlocked } from '@openchamber/web/server/lib/enterprise-m
 import { assignInjectedEnv } from '@openchamber/web/server/lib/injected-env.js';
 
 const execFileAsync = promisify(execFile);
+
+const dialogOpenOptionsSchema = z.object({
+  title: z.string().optional().catch(undefined), defaultPath: z.string().optional().catch(undefined).transform((value) => value?.trim() || undefined),
+  filters: z.array(z.object({
+    name: z.string().refine((value) => value.trim().length > 0).optional().catch(undefined),
+    extensions: z.array(z.string().refine((value) => value.trim().length > 0).catch(null)).optional().catch(undefined)
+      .transform((extensions) => extensions?.filter((extension) => extension !== null)),
+  }).catch(null)).optional().catch(undefined).transform((filters) => filters?.filter(Boolean).map((filter) => ({ name: filter.name || 'Files', extensions: filter.extensions || [] }))),
+  directory: z.unknown().transform(Boolean), multiple: z.unknown().transform(Boolean), returnGrant: z.unknown().transform(Boolean),
+}).catch({});
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -653,13 +673,17 @@ const writeJsonFile = async (filePath, data) => {
   const created = await fsp.mkdir(directory, { recursive: true, mode: 0o700 });
   if (created && process.platform !== 'win32') await fsp.chmod(directory, 0o700);
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let tmpCreated = false;
   try {
-    await fsp.writeFile(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+    // Exclusive create: never follow a pre-planted symlink at the tmp path (#2681).
+    await fsp.writeFile(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    tmpCreated = true;
     if (process.platform !== 'win32') await fsp.chmod(tmp, 0o600);
     await replaceFileWithRetry(tmp, filePath);
     if (process.platform !== 'win32') await fsp.chmod(filePath, 0o600);
   } catch (error) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
+    // Only remove a tmp this write created; a pre-existing path is not ours to delete.
+    if (tmpCreated) await fsp.rm(tmp, { force: true }).catch(() => {});
     throw error;
   }
 };
@@ -3484,13 +3508,11 @@ const pathExists = async (candidate) => {
 
 const resolveAppBundlePath = async (appName) => {
   if (process.platform !== 'darwin') return null;
-  const bundleName = appName.endsWith('.app') ? appName : `${appName}.app`;
-  const candidates = [
-    `/Applications/${bundleName}`,
-    `/System/Applications/${bundleName}`,
-    `/System/Applications/Utilities/${bundleName}`,
-    path.join(os.homedir(), 'Applications', bundleName),
-  ];
+  // Renderer-supplied names with separators or '..' are not app names:
+  // never let one reach the bundle-path joins or mdfind (#2729).
+  if (!isSafeMacosAppName(appName)) return null;
+  const bundleName = macosAppBundleName(appName);
+  const candidates = macosAppBundleCandidates(appName, os.homedir());
   for (const candidate of candidates) {
     if (await pathExists(candidate)) return candidate;
   }
@@ -3507,20 +3529,13 @@ const isAppBundleInstalled = async (appName) => Boolean(await resolveAppBundlePa
 
 const iconToDataUrl = async (iconPath, appName) => {
   if (!iconPath || !(await pathExists(iconPath))) return null;
-  const safeName = String(appName || 'app').replace(/[^a-z0-9]/gi, '_');
-  const tempPath = path.join(os.tmpdir(), `openchamber-icon-${safeName}-${Date.now()}.png`);
-  try {
-    await execFileAsync('sips', ['-s', 'format', 'png', '-Z', '32', iconPath, '--out', tempPath], { stdio: 'ignore' });
-  } catch {
-    return null;
-  }
-  if (!(await pathExists(tempPath))) return null;
-  try {
-    const bytes = await fsp.readFile(tempPath);
-    return `data:image/png;base64,${bytes.toString('base64')}`;
-  } finally {
-    await fsp.rm(tempPath, { force: true }).catch(() => {});
-  }
+  return convertAppIconToDataUrl({
+    iconPath,
+    appName,
+    convert: async (sourcePath, tempPath) => {
+      await execFileAsync('sips', ['-s', 'format', 'png', '-Z', '32', sourcePath, '--out', tempPath], { stdio: 'ignore' });
+    },
+  });
 };
 
 const resolveAppIconPath = async (appPath) => {
@@ -3538,10 +3553,7 @@ const resolveAppIconPath = async (appPath) => {
 };
 
 const buildInstalledApps = async (apps) => {
-  const seen = new Set();
-  const names = apps
-    .map((raw) => String(raw || '').trim())
-    .filter((raw) => raw && !seen.has(raw) && seen.add(raw));
+  const names = boundedAppNames(apps);
   const results = [];
   for (const name of names) {
     const appPath = await resolveAppBundlePath(name);
@@ -4187,24 +4199,14 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
     case 'desktop_read_file': {
       const rawPath = typeof args.path === 'string' ? args.path : '';
       if (!rawPath) throw new Error('Path is required');
-      const filePath = path.resolve(rawPath);
-      const home = os.homedir() || '';
-      const tmp = os.tmpdir() || '';
-      const underHome = home && (filePath === home || filePath.startsWith(home + path.sep));
-      const underTmp = tmp && (filePath === tmp || filePath.startsWith(tmp + path.sep));
-      if (!underHome && !underTmp) {
-        throw new Error('File is outside the allowed workspace');
-      }
-      const DENIED_SEGMENTS = ['.ssh', '.aws', '.gnupg', '.gpg', '.config/gh', '.config/openchamber/credentials'];
-      const relFromHome = underHome ? filePath.slice(home.length + 1) : '';
-      const relNormalized = relFromHome.split(path.sep).join('/');
-      if (DENIED_SEGMENTS.some((segment) => relNormalized === segment || relNormalized.startsWith(`${segment}/`))) {
-        throw new Error('Access to this path is not allowed');
-      }
-      const basename = path.basename(filePath).toLowerCase();
-      if (basename === '.env' || basename.startsWith('.env.') || basename.endsWith('.pem') || basename.endsWith('.key')) {
-        throw new Error('Access to this path is not allowed');
-      }
+      // Canonicalize before judging containment (#2717): the prefix,
+      // denied-segment, and basename checks must run on the realpath,
+      // not the lexical path, or a tmp symlink reads denied targets.
+      const filePath = await resolveDesktopReadFilePath(rawPath, {
+        home: os.homedir() || '',
+        tmp: os.tmpdir() || '',
+        realpath: (target) => fsp.realpath(target),
+      });
       const stats = await fsp.stat(filePath);
       if (stats.size > 50 * 1024 * 1024) {
         throw new Error('File is too large. Maximum size is 50MB.');
@@ -4331,7 +4333,13 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       const appName = typeof args.app === 'string' ? args.app.trim() : '';
       const validated = await validateLocalPath(targetPath);
       if (process.platform === 'darwin') {
-        const openArgs = appName ? ['-a', appName, validated.path] : [validated.path];
+        // Only a name that resolves to an installed bundle may reach
+        // `open -a`, and only as the resolved bundle path — a raw
+        // renderer `app` could otherwise be a planted bundle path
+        // (#2729). Unsafe or uninstalled names fail closed to a
+        // default open of the validated path.
+        const bundlePath = appName ? await resolveAppBundlePath(appName) : null;
+        const openArgs = planMacosOpenArgs({ appName, targetPath: validated.path, bundlePath });
         spawn('open', openArgs, { detached: true, stdio: 'ignore' }).unref();
         return null;
       }
@@ -4376,12 +4384,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
     }
 
     case 'desktop_open_in_app': {
-      const projectPath = typeof args.projectPath === 'string' ? args.projectPath.trim() : '';
-      const appId = typeof args.appId === 'string' ? args.appId.trim().toLowerCase() : '';
-      const appName = typeof args.appName === 'string' ? args.appName.trim() : '';
-      if (!projectPath || !appId || !appName) {
-        throw new Error('Project path, app id, and app name are required');
-      }
+      const { path: projectPath, appId, appName } = parseProjectOpenWithAppRequest(args);
       const validated = await validateLocalPath(projectPath, 'Project path');
       if (process.platform === 'win32') {
         if (appId === 'finder') {
@@ -4406,17 +4409,25 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       if (process.platform !== 'darwin') {
         throw new Error(unsupportedAppSpecificOpenError('projects'));
       }
-      await runSpecChain(buildOpenProjectSpecs({ projectPath: validated.path, appId, appName }), appName);
+      // The raw renderer appName must never reach `open -a` (#2731):
+      // only a name that resolves to an installed bundle earns the
+      // `-a` form, as the resolved bundle path; unsafe or uninstalled
+      // names lose their `-a` specs and fail closed per the gate.
+      const bundlePath = appName ? await resolveAppBundlePath(appName) : null;
+      await runSpecChain(
+        planMacosOpenInAppSpecs({
+          specs: buildOpenProjectSpecs({ projectPath: validated.path, appId, appName }),
+          appName,
+          bundlePath,
+          targetPath: validated.path,
+        }),
+        appName,
+      );
       return null;
     }
 
     case 'desktop_open_file_in_app': {
-      const filePath = typeof args.filePath === 'string' ? args.filePath.trim() : '';
-      const appId = typeof args.appId === 'string' ? args.appId.trim().toLowerCase() : '';
-      const appName = typeof args.appName === 'string' ? args.appName.trim() : '';
-      if (!filePath || !appId || !appName) {
-        throw new Error('File path, app id, and app name are required');
-      }
+      const { path: filePath, appId, appName } = parseFileOpenWithAppRequest(args);
       const validated = await validateLocalPath(filePath, 'File path');
       if (process.platform === 'win32') {
         if (appId === 'finder') {
@@ -4440,7 +4451,17 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       if (process.platform !== 'darwin') {
         throw new Error(unsupportedAppSpecificOpenError('files'));
       }
-      await runSpecChain(buildOpenFileSpecs({ filePath: validated.path, appId, appName }), appName);
+      // Same `open -a` gate as desktop_open_in_app (#2731).
+      const bundlePath = appName ? await resolveAppBundlePath(appName) : null;
+      await runSpecChain(
+        planMacosOpenInAppSpecs({
+          specs: buildOpenFileSpecs({ filePath: validated.path, appId, appName }),
+          appName,
+          bundlePath,
+          targetPath: validated.path,
+        }),
+        appName,
+      );
       return null;
     }
 
@@ -4454,9 +4475,11 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       if (process.platform !== 'darwin') {
         throw new Error('desktop_filter_installed_apps is only supported on macOS, Windows, and Linux');
       }
-      if (!Array.isArray(args.apps)) return [];
-      const results = await Promise.all(
-        args.apps.map(async (appName) => (await isAppBundleInstalled(String(appName))) ? String(appName) : null)
+      const names = boundedAppNames(args.apps);
+      const results = await mapWithConcurrency(
+        names,
+        INSTALLED_APP_PROBE_CONCURRENCY,
+        async (appName) => (await isAppBundleInstalled(appName)) ? appName : null
       );
       return results.filter(Boolean);
     }
@@ -4471,13 +4494,13 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       if (process.platform !== 'darwin') {
         throw new Error('desktop_fetch_app_icons is only supported on macOS, Windows, and Linux');
       }
-      const names = Array.isArray(args.apps) ? args.apps : [];
+      const names = boundedAppNames(args.apps);
       const results = [];
       for (const name of names) {
-        const appPath = await resolveAppBundlePath(String(name));
+        const appPath = await resolveAppBundlePath(name);
         if (!appPath) continue;
-        const dataUrl = await iconToDataUrl(await resolveAppIconPath(appPath), String(name));
-        if (dataUrl) results.push({ app: String(name), dataUrl });
+        const dataUrl = await iconToDataUrl(await resolveAppIconPath(appPath), name);
+        if (dataUrl) results.push({ app: name, dataUrl });
       }
       return results;
     }
@@ -4503,7 +4526,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
             cachePath,
             now,
             version: INSTALLED_APPS_CACHE_VERSION,
-            apps: Array.isArray(args.apps) ? args.apps : [],
+            apps: boundedAppNames(args.apps),
             buildApps: buildPlatformInstalledApps,
             mkdir: () => fsp.mkdir(path.dirname(cachePath), { recursive: true }),
             writeFile: fsp.writeFile.bind(fsp),
@@ -4878,10 +4901,7 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
     }
 
     case 'desktop_focus_main_window': {
-      const sessionId = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';
-      const directory = typeof args.directory === 'string' ? args.directory.trim() : '';
-      const mode = typeof args.mode === 'string' ? args.mode.trim() : '';
-      const projectId = typeof args.projectId === 'string' ? args.projectId.trim() : '';
+      const { sessionId, directory, mode, projectId } = parseFocusMainWindowArgs(args);
       const hasMainWindow = state.mainWindow && !state.mainWindow.isDestroyed();
 
       if (!hasMainWindow) {
@@ -5426,31 +5446,21 @@ ipcMain.handle('openchamber:dialog:open', async (event, options) => {
     log.warn(`[ipc] rejected dialog:open from non-local origin: ${event.sender?.getURL?.() || '(unknown)'}`);
     throw new Error('IPC not available for this origin');
   }
+  const dialogOptions = dialogOpenOptionsSchema.parse(options);
   const browserWindow = BrowserWindow.fromWebContents(event.sender);
   const result = await dialog.showOpenDialog(browserWindow || undefined, {
-    title: typeof options?.title === 'string' ? options.title : undefined,
-    defaultPath: typeof options?.defaultPath === 'string' && options.defaultPath.trim().length > 0
-      ? options.defaultPath.trim()
-      : undefined,
-    filters: Array.isArray(options?.filters)
-      ? options.filters
-          .filter((filter) => filter && typeof filter === 'object')
-          .map((filter) => ({
-            name: typeof filter.name === 'string' && filter.name.trim().length > 0 ? filter.name : 'Files',
-            extensions: Array.isArray(filter.extensions)
-              ? filter.extensions.filter((extension) => typeof extension === 'string' && extension.trim().length > 0)
-              : [],
-          }))
-      : undefined,
+    title: dialogOptions.title,
+    defaultPath: dialogOptions.defaultPath,
+    filters: dialogOptions.filters,
     properties: [
-      options?.directory ? 'openDirectory' : 'openFile',
-      options?.multiple ? 'multiSelections' : null,
+      dialogOptions.directory ? 'openDirectory' : 'openFile',
+      dialogOptions.multiple ? 'multiSelections' : null,
       'createDirectory',
     ].filter(Boolean),
   });
   if (result.canceled) return null;
   const grantFilePath = async (filePath) => {
-    if (options?.directory) return { path: filePath };
+    if (dialogOptions.directory) return { path: filePath };
     try {
       const canonicalPath = await fsp.realpath(filePath);
       const stats = await fsp.stat(canonicalPath);
@@ -5461,13 +5471,13 @@ ipcMain.handle('openchamber:dialog:open', async (event, options) => {
       return { path: filePath };
     }
   };
-  if (options?.returnGrant) {
-    if (options?.multiple) {
+  if (dialogOptions.returnGrant) {
+    if (dialogOptions.multiple) {
       return Promise.all(result.filePaths.map((filePath) => grantFilePath(filePath)));
     }
     return result.filePaths[0] ? grantFilePath(result.filePaths[0]) : null;
   }
-  if (options?.multiple) return result.filePaths;
+  if (dialogOptions.multiple) return result.filePaths;
   return result.filePaths[0] || null;
 });
 

@@ -828,6 +828,39 @@ describe('session folders routes', () => {
       expect(Object.keys(JSON.parse(routes.state.persisted).foldersMap)).toEqual(['__proto__']);
     });
 
+    it('rejects an import whose __proto__ scope is not an array (#2738)', async () => {
+      const routes = createPersistingRoutes(undefined);
+
+      const response = await routes.patch([
+        { type: 'import', foldersMap: JSON.parse('{"__proto__":"not-an-array"}') },
+      ]);
+
+      expect(response.statusCode).toBe(400);
+      expect(routes.fsPromises.writeFile).not.toHaveBeenCalled();
+    });
+
+    it('rejects an import whose __proto__ scope holds a malformed folder (#2738)', async () => {
+      const routes = createPersistingRoutes(undefined);
+
+      const response = await routes.patch([
+        { type: 'import', foldersMap: protoFoldersMap([{ id: 123, name: 'Bad', sessionIds: [], createdAt: 1 }]) },
+      ]);
+
+      expect(response.statusCode).toBe(400);
+      expect(routes.fsPromises.writeFile).not.toHaveBeenCalled();
+    });
+
+    it('rejects an import whose deletedFolderIds __proto__ tombstone is not a number (#2738)', async () => {
+      const routes = createPersistingRoutes(undefined);
+
+      const response = await routes.patch([
+        { type: 'import', foldersMap: {}, deletedFolderIds: JSON.parse('{"__proto__":"not-a-number"}') },
+      ]);
+
+      expect(response.statusCode).toBe(400);
+      expect(routes.fsPromises.writeFile).not.toHaveBeenCalled();
+    });
+
     it('assigns and forgets sessions in a __proto__ scope without touching other scopes', async () => {
       const routes = createPersistingRoutes({
         ...folderPayload(20),

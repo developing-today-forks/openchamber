@@ -5,6 +5,7 @@ import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createMessageId, escapeAttribute } from '../dispatch-results/runtime.js';
+import { readBoundedResponseJson, readBoundedResponseText } from '../shared/response-body.js';
 import { isTrackedItemInput, parseTrackedItem, threadInstance, trackedItemKey } from '../tracked-items/items.js';
 import type { createTrackedItemReaders } from '../tracked-items/readers.js';
 
@@ -17,6 +18,8 @@ const RETRY_BASE_DELAY_MS = 2_000;
 const RETRY_MAX_DELAY_MS = 60_000;
 const MAX_DELIVERY_FAILURES = 8;
 const FETCH_TIMEOUT_MS = 15_000;
+const ERROR_DETAIL_MAX_BYTES = 1_024;
+const PR_WATCH_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 export const PR_WATCH_SOURCE = 'openchamber-pr-watch';
 
 const EVENT_TEXT = {
@@ -430,11 +433,13 @@ export function createPrWatchRuntime({
     }
     const response = await fetchImpl(buildOpenCodeUrl(fetchPath, ''), init);
     if (!response.ok) {
-      const detail = await response.text().catch(() => '');
+      const detailRead = await readBoundedResponseText(response, ERROR_DETAIL_MAX_BYTES)
+        .catch(() => ({ tooLarge: true } as const));
+      const detail = detailRead.tooLarge ? '' : detailRead.text;
       throw httpError(`OpenCode ${method} ${fetchPath} failed with ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`, response.status);
     }
     assertOpenCodeApiResponse(response, `OpenCode ${method} ${fetchPath}`);
-    return unwrapOpenCodeResponse(await response.json().catch(() => null));
+    return unwrapOpenCodeResponse(await readBoundedResponseJson(response, PR_WATCH_RESPONSE_MAX_BYTES));
   };
 
   const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });

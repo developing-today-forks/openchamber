@@ -87,4 +87,19 @@ describe('notification channel accounts', () => {
       expect(list['ext-b']?.account.status).toBe('valid');
     });
   });
+  test('a planted symlink at the tmp path fails loudly and leaves the victim and store untouched', async () => {
+    await withStore(async (persistPath, dir) => {
+      const victimPath = path.join(dir, 'victim.txt');
+      await fs.writeFile(victimPath, 'victim-bytes');
+      const accounts = createNotificationChannelAccounts({ persistPath, now: () => 4_242 });
+      const tmpPath = `${persistPath}.tmp-${process.pid}-4242-1`;
+      await fs.symlink(victimPath, tmpPath);
+
+      await expect(accounts.set('ext-slack', { instance: 'https://slack.com', token: 'xoxb-secret', account: { id: 'U1', login: null } })).rejects.toThrow();
+
+      expect(await fs.readFile(victimPath, 'utf8')).toBe('victim-bytes');
+      expect((await fs.lstat(persistPath).catch((error) => error)).code).toBe('ENOENT');
+      expect(await accounts.read('ext-slack')).toBeNull();
+    });
+  });
 });

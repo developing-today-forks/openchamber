@@ -273,6 +273,119 @@ describe('realtime proxy', () => {
     }
   });
 
+  it('aborts an SSE upstream that never returns response headers after the handshake deadline (#2698)', async () => {
+    const sockets = new Set();
+    const upstreamServer = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on('error', () => {});
+      socket.on('close', () => sockets.delete(socket));
+      // Accept the connection and the request, then never send headers.
+      socket.on('data', () => {});
+    });
+    const upstreamOrigin = await listen(upstreamServer);
+    const { origin, runtime } = await startProxyServer({
+      apiBaseUrl: upstreamOrigin,
+      proxyOptions: { handshakeTimeoutMs: 300 },
+    });
+
+    try {
+      const startedAt = Date.now();
+      const response = await fetch(buildRealtimeProxySseUrl(origin, `${upstreamOrigin}/api/global/event`), {
+        headers: { Origin: 'openchamber-ui://app' },
+      });
+
+      expect(response.status).toBe(504);
+      expect(await response.json()).toEqual({ error: 'Realtime proxy upstream handshake timed out' });
+      expect(Date.now() - startedAt).toBeLessThan(5000);
+    } finally {
+      runtime.stop();
+      for (const socket of sockets) socket.destroy();
+    }
+  });
+
+  it('keeps an SSE stream open after headers beyond the handshake deadline (#2698)', async () => {
+    const upstreamServer = http.createServer((req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+      });
+      res.write('data: first\n\n');
+      // Stay open well past the 300 ms handshake deadline, then finish.
+      setTimeout(() => {
+        res.end('data: second\n\n');
+      }, 800);
+    });
+    const upstreamOrigin = await listen(upstreamServer);
+    const { origin, runtime } = await startProxyServer({
+      apiBaseUrl: upstreamOrigin,
+      proxyOptions: { handshakeTimeoutMs: 300 },
+    });
+
+    try {
+      const response = await fetch(buildRealtimeProxySseUrl(origin, `${upstreamOrigin}/api/global/event`), {
+        headers: { Origin: 'openchamber-ui://app' },
+      });
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('data: first\n\ndata: second\n\n');
+    } finally {
+      runtime.stop();
+    }
+  });
+
+  it('closes a stalled SSE downstream past the buffered-bytes cap instead of buffering unboundedly (#2715)', async () => {
+    const CHUNK = Buffer.alloc(64 * 1024, 0x65);
+    const TOTAL_CHUNKS = 512; // 32 MiB if the proxy pulled the whole stream
+    const state = { sent: 0, upstreamClosed: false };
+    const upstreamServer = http.createServer((req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+      });
+      res.on('error', () => {});
+      const timer = setInterval(() => {
+        if (res.destroyed || res.writableEnded || state.sent >= TOTAL_CHUNKS) {
+          clearInterval(timer);
+          return;
+        }
+        state.sent += 1;
+        res.write(CHUNK);
+      }, 2);
+      res.on('close', () => {
+        state.upstreamClosed = true;
+        clearInterval(timer);
+      });
+    });
+    const upstreamOrigin = await listen(upstreamServer);
+    const { origin, runtime } = await startProxyServer({
+      apiBaseUrl: upstreamOrigin,
+      proxyOptions: { maxBufferedBytes: 64 * 1024 },
+    });
+
+    try {
+      const proxyUrl = new URL(buildRealtimeProxySseUrl(origin, `${upstreamOrigin}/api/global/event`));
+      // A raw client that sends the request and then never reads: the
+      // downstream stalls, so the proxy must stop pulling at the cap and
+      // close the pair rather than accumulate the upstream's output.
+      const socket = net.connect(Number(proxyUrl.port), '127.0.0.1');
+      socket.on('error', () => {});
+      await new Promise((resolve) => socket.once('connect', resolve));
+      socket.write(`GET ${proxyUrl.pathname}${proxyUrl.search} HTTP/1.1\r\nHost: ${proxyUrl.host}\r\nOrigin: openchamber-ui://app\r\nConnection: keep-alive\r\n\r\n`);
+      socket.pause();
+      const closed = new Promise((resolve) => socket.once('close', resolve));
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline && !state.upstreamClosed) {
+        await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 50))]);
+        if (socket.destroyed && state.upstreamClosed) break;
+      }
+      socket.destroy();
+      expect(state.upstreamClosed).toBe(true);
+      expect(state.sent).toBeLessThan(TOTAL_CHUNKS);
+    } finally {
+      runtime.stop();
+    }
+  }, 15_000);
+
   it('closes a WebSocket proxy upgrade with a repeated url parameter instead of dialing the first (#2324)', async () => {
     let upstreamConnections = 0;
     const upstreamServer = http.createServer();

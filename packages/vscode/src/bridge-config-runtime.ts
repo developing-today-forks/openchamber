@@ -115,7 +115,7 @@ const codedBridgeError = (message: string, code: string): Error & { code: string
   Object.assign(new Error(message), { code })
 );
 
-const parseSkillsCatalogSources = (settings: Record<string, unknown>): SkillsCatalogSourceConfig[] => {
+const parseSkillsCatalogSources = (settings: import('./bridge-settings-runtime').SettingsDocument): SkillsCatalogSourceConfig[] => {
   const rawCatalogs = (settings as { skillCatalogs?: unknown }).skillCatalogs;
   if (!Array.isArray(rawCatalogs)) {
     return [];
@@ -124,7 +124,7 @@ const parseSkillsCatalogSources = (settings: Record<string, unknown>): SkillsCat
   return rawCatalogs
     .map((entry) => {
       if (!entry || typeof entry !== 'object') return null;
-      const candidate = entry as Record<string, unknown>;
+      const candidate = entry as { id?: unknown; label?: unknown; source?: unknown; subpath?: unknown };
       const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
       const label = typeof candidate.label === 'string' ? candidate.label.trim() : '';
       const source = typeof candidate.source === 'string' ? candidate.source.trim() : '';
@@ -286,7 +286,7 @@ export async function handleConfigBridgeMessage(
       const { method, name, body, directory, resource } = (payload || {}) as {
         method?: string;
         name?: string;
-        body?: Record<string, unknown>;
+        body?: JsonObject;
         directory?: string;
         resource?: string;
       };
@@ -358,7 +358,7 @@ export async function handleConfigBridgeMessage(
       const { method, name, body, directory, resource } = (payload || {}) as {
         method?: string;
         name?: string;
-        body?: Record<string, unknown>;
+        body?: JsonObject;
         directory?: string;
         resource?: string;
       };
@@ -470,7 +470,7 @@ export async function handleConfigBridgeMessage(
       const { method, name, body, directory } = (payload || {}) as {
         method?: string;
         name?: string;
-        body?: Record<string, unknown>;
+        body?: JsonObject;
         directory?: string;
       };
       const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
@@ -534,7 +534,7 @@ export async function handleConfigBridgeMessage(
         target?: 'list' | 'registry' | 'entry' | 'file';
         action?: 'enabled';
         pluginId?: string;
-        body?: Record<string, unknown>;
+        body?: JsonObject;
         directory?: string;
         specs?: string[];
         refresh?: boolean;
@@ -696,7 +696,7 @@ export async function handleConfigBridgeMessage(
       const { method, name, body, directory } = (payload || {}) as {
         method?: string;
         name?: string;
-        body?: Record<string, unknown>;
+        body?: JsonObject;
         directory?: string;
       };
       const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
@@ -744,7 +744,7 @@ export async function handleConfigBridgeMessage(
     }
 
     case 'api:config/skills': {
-      const { method, name, body } = (payload || {}) as { method?: string; name?: string; body?: Record<string, unknown> };
+      const { method, name, body } = (payload || {}) as { method?: string; name?: string; body?: JsonObject };
       const workingDirectory = ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
       const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
 

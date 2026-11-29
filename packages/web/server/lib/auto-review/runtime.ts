@@ -5,6 +5,7 @@ import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createMessageId, readDispatchOutcome } from '../dispatch-results/runtime.js';
+import { readBoundedResponseJson, readBoundedResponseText } from '../shared/response-body.js';
 
 const FILE_NAME = 'auto-review.json';
 const FILE_VERSION = 1;
@@ -18,6 +19,8 @@ const RETRY_BASE_DELAY_MS = 2_000;
 const RETRY_MAX_DELAY_MS = 60_000;
 const MAX_SEND_FAILURES = 5;
 const FETCH_TIMEOUT_MS = 15_000;
+const ERROR_DETAIL_MAX_BYTES = 1_024;
+const AUTO_REVIEW_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 const MESSAGE_PAGE_LIMIT = 50;
 const PROMPT_CHAR_LIMIT = 100_000;
 const ERROR_CHAR_LIMIT = 500;
@@ -316,7 +319,7 @@ export function createAutoReviewRuntime({
     const write = writePromise.then(async () => {
       await fs.promises.mkdir(dataDir, { recursive: true });
       const tmpPath = `${filePath}.${process.pid}.tmp`;
-      await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+      await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       await fs.promises.rename(tmpPath, filePath);
     });
     writePromise = write.catch((error) => {
@@ -358,11 +361,13 @@ export function createAutoReviewRuntime({
     }
     const response = await fetchImpl(search ? `${base}?${search}` : base, init);
     if (!response.ok) {
-      const detail = await response.text().catch(() => '');
+      const detailRead = await readBoundedResponseText(response, ERROR_DETAIL_MAX_BYTES)
+        .catch(() => ({ tooLarge: true } as const));
+      const detail = detailRead.tooLarge ? '' : detailRead.text;
       throw httpError(`OpenCode ${method} ${fetchPath} failed with ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`, response.status);
     }
     assertOpenCodeApiResponse(response, `OpenCode ${method} ${fetchPath}`);
-    const result: unknown = unwrapOpenCodeResponse(await response.json().catch(() => null));
+    const result: unknown = unwrapOpenCodeResponse(await readBoundedResponseJson(response, AUTO_REVIEW_RESPONSE_MAX_BYTES));
     return result;
   };
 

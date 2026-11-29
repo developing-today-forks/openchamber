@@ -241,11 +241,23 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
 
     const abort = new AbortController();
     req.on('close', () => abort.abort());
+    // Bound only obtaining the upstream response with the handshake
+    // deadline (#2698): a remote that accepts the connection but never
+    // sends response headers must not pin this handler forever. The
+    // timer is cleared as soon as response headers arrive, so a valid
+    // long-lived SSE stream is not cut off by it; downstream disconnect
+    // still aborts the fetch through the same controller.
+    let handshakeTimedOut = false;
+    const handshakeTimer = setTimeout(() => {
+      handshakeTimedOut = true;
+      abort.abort();
+    }, handshakeTimeoutMs);
     try {
       const response = await fetch(resolved.target.toString(), {
         headers: buildSseRequestHeaders(req, resolved.requestHeaders),
         signal: abort.signal,
       });
+      clearTimeout(handshakeTimer);
       if (!response.ok || !response.body) {
         res.status(response.status || 502).end();
         return;
@@ -256,13 +268,58 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
       res.setHeader('Cache-Control', response.headers.get('cache-control') || 'no-cache');
       res.setHeader('Connection', 'keep-alive');
 
+      // Honour downstream backpressure (#2715): the WebSocket branch
+      // already bounds a slow peer with maxBufferedBytes /
+      // closeIfPeerTooSlow, but this loop ignored write()'s return, so a
+      // fast upstream buffered without limit behind a stalled reader.
+      // Mirror that pattern: stop pulling while the downstream is
+      // drained, and close the pair as too slow past the same cap.
+      const waitForSseDrain = () => new Promise<void>((resolve) => {
+        if (abort.signal.aborted || res.destroyed) {
+          resolve();
+          return;
+        }
+        const done = () => {
+          res.off('drain', done);
+          res.off('close', done);
+          abort.signal.removeEventListener('abort', done);
+          resolve();
+        };
+        res.once('drain', done);
+        res.once('close', done);
+        abort.signal.addEventListener('abort', done, { once: true });
+      });
+      let ssePeerTooSlow = false;
       for await (const chunk of response.body) {
-        if (abort.signal.aborted) break;
-        res.write(chunk);
+        if (abort.signal.aborted || res.destroyed) break;
+        if (res.writableLength > maxBufferedBytes) {
+          ssePeerTooSlow = true;
+          break;
+        }
+        const flushed = res.write(chunk);
+        if (res.writableLength > maxBufferedBytes) {
+          ssePeerTooSlow = true;
+          break;
+        }
+        if (!flushed) {
+          await waitForSseDrain();
+        }
       }
-      res.end();
+      if (ssePeerTooSlow) {
+        // Close the pair as too slow, mirroring closeIfPeerTooSlow:
+        // aborting stops the upstream pull and destroying the response
+        // drops what the stalled downstream never drained, so memory
+        // held per stalled connection stays bounded by the cap.
+        abort.abort();
+        if (!res.destroyed) res.destroy();
+      } else if (!res.destroyed) {
+        res.end();
+      }
     } catch (error) {
-      if (!abort.signal.aborted && !res.headersSent) {
+      clearTimeout(handshakeTimer);
+      if (handshakeTimedOut && !res.headersSent) {
+        res.status(504).json({ error: 'Realtime proxy upstream handshake timed out' });
+      } else if (!abort.signal.aborted && !res.headersSent) {
         res.status(502).json({ error: error instanceof Error ? error.message : 'Realtime proxy failed' });
       } else if (!res.destroyed) {
         res.end();

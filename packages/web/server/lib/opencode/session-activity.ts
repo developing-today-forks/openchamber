@@ -207,7 +207,7 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
       signal: requestSignal(),
     }).catch(() => null);
     if (!response?.ok) return null;
-    const parsed = runningShellsSchema.safeParse(unwrapOpenCodeResponse(await response.json().catch(() => null)));
+    const parsed = runningShellsSchema.safeParse(unwrapOpenCodeResponse(await readBoundedResponseJson(response, SESSION_ACTIVITY_RESPONSE_MAX_BYTES)));
     if (!parsed.success) return null;
     return parsed.data.flatMap((shell) => {
       const owner = shell.metadata?.sessionID;
@@ -228,7 +228,7 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
       signal: requestSignal(),
     }).catch(() => null);
     if (!response) return null;
-    const body: JsonValue = await response.json().catch(() => null);
+    const body: JsonValue = await readBoundedResponseJson(response, SESSION_ACTIVITY_RESPONSE_MAX_BYTES);
     if (response.status === 404 && !(hasTag(body) ? body._tag : undefined)) return undefined;
     if (!response.ok) return null;
     const parsed = backgroundJobsSchema.safeParse(unwrapOpenCodeResponse(body));
