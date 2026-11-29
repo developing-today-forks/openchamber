@@ -727,19 +727,45 @@ ${reviveDependsOn}${actionSchema.normalize}${secretRunNormalize}${normalizeBoole
         }
 ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.waitsWhen) : ''}
         try {
-          const response = await fetch(endpoint, {
-            method: "POST",
-            headers: {
-              authorization: "Bearer " + token,
-              "content-type": "application/json",
-            },
-            // OpenCode 2 no longer hands a tool its session directory, so the
-            // session id goes over instead and OpenChamber resolves the
-            // directory on its own side. The signal fires when the session is
-            // aborted, so the OpenChamber side stops the action too.
-            body: JSON.stringify({ input: args, sessionID: context.sessionID, callID: context.id, tool: ${JSON.stringify(name)} }),
-            signal: ${answers ? 'waitSignal' : 'context.signal'},${answers ? ANSWER_FETCH_TIMEOUT : ''}
-          })
+          // One dropped callback connection used to fail the call outright:
+          // a brief OpenChamber listener restart or socket reset surfaced
+          // as ECONNRESET / ECONNREFUSED for every managed tool at once
+          // (issue #2757), and a quota-fallback answer being submitted at
+          // that moment was stranded as a chat-only prompt. The fetch is
+          // retried in place on transient connection errors only -- a
+          // refused or reset connection, before any response -- with short
+          // bounded backoff. An aborted signal stops the retry at once, so
+          // a stopped call stays a stopped call; any other error, and a
+          // connection that stays down past the last delay, fails exactly
+          // as before.
+          const fetchCallback = async () => {
+            const retryDelays = [200, 600, 1200]
+            for (let attempt = 0; ; attempt++) {
+              try {
+                return await fetch(endpoint, {
+                  method: "POST",
+                  headers: {
+                    authorization: <redacted>
+                    "content-type": "application/json",
+                  },
+                  // OpenCode 2 no longer hands a tool its session directory, so the
+                  // session id goes over instead and OpenChamber resolves the
+                  // directory on its own side. The signal fires when the session is
+                  // aborted, so the OpenChamber side stops the action too.
+                  body: JSON.stringify({ input: args, sessionID: context.sessionID, callID: context.id, tool: ${JSON.stringify(name)} }),
+                  signal: ${answers ? 'waitSignal' : 'context.signal'},${answers ? ANSWER_FETCH_TIMEOUT : ''}
+                })
+              } catch (error) {
+                const callSignal = ${answers ? 'waitSignal' : 'context.signal'}
+                if (callSignal?.aborted) throw error
+                const detail = String(error?.code ?? "") + " " + (error instanceof Error ? error.message : String(error))
+                const transient = /ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|UND_ERR_SOCKET|socket connection was closed|Unable to connect/i.test(detail)
+                if (!transient || attempt >= retryDelays.length) throw error
+                await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]))
+              }
+            }
+          }
+          const response = await fetchCallback()
           // The callback response is read through a bounded stream, not
           // response.text(): a loopback body with no end would otherwise be
           // buffered whole into the OpenCode process. The generated source
