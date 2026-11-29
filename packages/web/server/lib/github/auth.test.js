@@ -363,3 +363,24 @@ describe('bounded reads (#1651)', () => {
     expect(auth.getGitHubClientId()).toBe('Ov23customclientid');
   });
 });
+describe('GitHub settings exclusive temp creation (openchamber#2761)', () => {
+  it('ignores a symlink planted at the predictable temp path', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const settingsPath = path.join(directory, 'settings.json');
+      const victim = path.join(directory, 'victim.txt');
+      await fs.writeFile(victim, 'do not touch');
+      const planted = `${settingsPath}.${process.pid}.1700000000000.tmp`;
+      await fs.symlink(victim, planted);
+
+      auth.setGhCliDisabled(true);
+
+      expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
+      expect((await fs.lstat(planted)).isSymbolicLink()).toBe(true);
+      expect((await fs.lstat(settingsPath)).isSymbolicLink()).toBe(false);
+      expect(JSON.parse(await fs.readFile(settingsPath, 'utf8')).ghCliDisabled).toBe(true);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});

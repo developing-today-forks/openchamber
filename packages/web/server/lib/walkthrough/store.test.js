@@ -362,3 +362,28 @@ describe('pointers', () => {
 afterAll(() => {
   fs.rmSync(TEMP_ROOT, { recursive: true, force: true });
 });
+
+describe('walkthrough store exclusive temp creation (openchamber#2761)', () => {
+  it('ignores a symlink planted at the predictable temp path', () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const cacheKey = buildCacheKey({ ...baseKeyInput, files: files() });
+      const entryFile = path.join(__testing.ENTRIES_DIR, `${cacheKey}.json`);
+      fs.mkdirSync(__testing.ENTRIES_DIR, { recursive: true });
+      const victim = path.join(TEMP_ROOT, 'victim.txt');
+      fs.writeFileSync(victim, 'do not touch');
+      const planted = `${entryFile}.${process.pid}.1700000000000.tmp`;
+      fs.symlinkSync(victim, planted);
+
+      expect(writeCachedWalkthrough(cacheKey, { summary: 'planted test' })).toBe(true);
+
+      expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+      expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+      expect(fs.lstatSync(entryFile).isSymbolicLink()).toBe(false);
+      expect(readCachedWalkthrough(cacheKey)).toBeTruthy();
+      expect(fs.readdirSync(__testing.ENTRIES_DIR).filter((name) => name.endsWith('.tmp'))).toEqual([path.basename(planted)]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});

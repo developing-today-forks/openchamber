@@ -73,3 +73,30 @@ afterAll(() => {
   else process.env.OPENCHAMBER_DATA_DIR = previousDataDir;
   fs.rmSync(temporaryDirectory, { recursive: true, force: true });
 });
+
+describe('quota credential store exclusive temp creation (openchamber#2761)', () => {
+  it('ignores a symlink planted at the predictable temp path', () => {
+    const realNow = Date.now;
+    Date.now = () => 1_700_000_000_000;
+    try {
+      const directory = path.join(temporaryDirectory, 'quota');
+      fs.mkdirSync(directory, { recursive: true });
+      const victim = path.join(temporaryDirectory, 'victim.txt');
+      fs.writeFileSync(victim, 'do not touch');
+      const storePath = path.join(directory, 'exe-dev.json');
+      const planted = `${storePath}.${process.pid}.1700000000000.tmp`;
+      fs.symlinkSync(victim, planted);
+
+      writeQuotaCredential('exe-dev', { usageToken: 'secret' });
+
+      expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+      expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+      expect(fs.lstatSync(storePath).isSymbolicLink()).toBe(false);
+      expect(readQuotaCredential('exe-dev', (value) => value)).toEqual({ usageToken: 'secret' });
+      expect(fs.readdirSync(directory).filter((name) => name.endsWith('.tmp'))).toEqual([path.basename(planted)]);
+      deleteQuotaCredential('exe-dev');
+    } finally {
+      Date.now = realNow;
+    }
+  });
+});

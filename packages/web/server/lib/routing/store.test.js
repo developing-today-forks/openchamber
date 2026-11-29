@@ -279,3 +279,33 @@ describe('routing store', () => {
     expect(store.readAutoSessions()).toEqual([{ sessionId: 'ses_a', directory: null, at: 1 }]);
   });
 });
+
+describe('routing store exclusive temp creation (openchamber#2761)', () => {
+  it('ignores symlinks planted at the predictable temp paths', async () => {
+    const dir = await tempDir();
+    const store = createRoutingStore({ dataDir: dir });
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      const victim = path.join(dir, 'victim.txt');
+      await fs.writeFile(victim, 'do not touch');
+      const cases = [
+        ['routing.json', () => store.writeConfig(sampleConfig())],
+        ['routing-auth.json', () => store.writeToken('secret-token')],
+        ['auto-sessions.json', () => store.writeAutoSessions([])],
+      ];
+      for (const [name, write] of cases) {
+        const storePath = path.join(dir, name);
+        const planted = `${storePath}.tmp-${process.pid}-1700000000000`;
+        await fs.symlink(victim, planted);
+        await write();
+        expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
+        expect((await fs.lstat(planted)).isSymbolicLink()).toBe(true);
+        expect((await fs.lstat(storePath)).isSymbolicLink()).toBe(false);
+        await fs.unlink(planted);
+      }
+      expect(JSON.parse(await fs.readFile(path.join(dir, 'routing-auth.json'), 'utf8'))).toEqual({ token: 'secret-token' });
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});

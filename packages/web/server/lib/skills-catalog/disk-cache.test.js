@@ -54,3 +54,27 @@ describe('disk cache', () => {
     expect(readDiskCache('cache.json')).toBeNull();
   });
 });
+
+describe('disk cache exclusive temp creation (openchamber#2761)', () => {
+  it('ignores a symlink planted at the predictable temp path', () => {
+    const realNow = Date.now;
+    Date.now = () => 1_700_000_000_000;
+    try {
+      const victim = path.join(dataDir, 'victim.txt');
+      fs.writeFileSync(victim, 'do not touch');
+      const planted = path.join(dataDir, `cache.json.${process.pid}.1700000000000.tmp`);
+      fs.symlinkSync(victim, planted);
+
+      expect(writeDiskCache('cache.json', { a: 1 })).toBe(true);
+
+      expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+      expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+      const storePath = path.join(dataDir, 'cache.json');
+      expect(fs.lstatSync(storePath).isSymbolicLink()).toBe(false);
+      expect(readDiskCache('cache.json')).toBeTruthy();
+      expect(fs.readdirSync(dataDir).filter((name) => name.endsWith('.tmp'))).toEqual([path.basename(planted)]);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+});

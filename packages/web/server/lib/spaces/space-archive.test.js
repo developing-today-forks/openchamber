@@ -320,3 +320,23 @@ describe('reading archive entries at startup', () => {
     expect(archive.isArchivedChat(PARENT)).toBe(true);
   });
 });
+
+describe('space archive exclusive temp creation (openchamber#2761)', () => {
+  it('ignores a symlink planted at the predictable temp path', async () => {
+    const { save, dataDir } = archiveWith({ chats: [{ info: infoOf(PARENT) }] });
+    const root = path.join(dataDir, 'spaces', 'archive');
+    fs.mkdirSync(root, { recursive: true });
+    const victim = path.join(dataDir, 'victim.txt');
+    fs.writeFileSync(victim, 'do not touch');
+    const storePath = path.join(root, `${SPACE}.json`);
+    const planted = `${storePath}.${process.pid}.tmp`;
+    fs.symlinkSync(victim, planted);
+
+    expect((await save()).saved).toBe(1);
+
+    expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+    expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(storePath).isSymbolicLink()).toBe(false);
+    expect(fs.readdirSync(root).filter((name) => name.endsWith('.tmp'))).toEqual([path.basename(planted)]);
+  });
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { renameSyncWithRetry, renameWithRetry, renameWithoutReplace, writeFileSyncExclusiveTemp } from './atomic-rename.js';
+import { renameSyncWithRetry, renameWithRetry, renameWithoutReplace, writeFileExclusiveTemp, writeFileSyncExclusiveTemp } from './atomic-rename.js';
 
 const codedError = (code) => {
   const error = new Error(`rename failed: ${code}`);
@@ -229,5 +229,43 @@ describe('writeFileSyncExclusiveTemp', () => {
       expect.objectContaining({ code: 'EEXIST' }),
     );
     expect(calls).toBe(8);
+  });
+});
+
+describe('writeFileSyncExclusiveTemp mode handling and writeFileExclusiveTemp (openchamber#2761)', () => {
+  it('omits the mode when the caller passes null, keeping the writer default', () => {
+    const calls = [];
+    const writeFileSync = (target, contents, options) => { calls.push({ target, options }); };
+    writeFileSyncExclusiveTemp(writeFileSync, '/data/store.json', 'payload', null);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].options).toEqual({ encoding: 'utf8', flag: 'wx' });
+  });
+
+  it('creates the temp file exclusively under an unpredictable name (async)', async () => {
+    const calls = [];
+    const writeFile = async (target, contents, options) => { calls.push({ target, contents, options }); };
+    const created = await writeFileExclusiveTemp(writeFile, '/data/store.json', 'payload');
+    expect(calls).toEqual([{ target: created, contents: 'payload', options: { encoding: 'utf8', mode: 0o600, flag: 'wx' } }]);
+    expect(created.startsWith('/data/store.json.')).toBe(true);
+    expect(/\.tmp$/.test(created)).toBe(true);
+  });
+
+  it('retries under a fresh name when the first candidate is taken (async)', async () => {
+    const targets = [];
+    const writeFile = async (target) => {
+      targets.push(target);
+      if (targets.length === 1) throw Object.assign(new Error('exists'), { code: 'EEXIST' });
+    };
+    const created = await writeFileExclusiveTemp(writeFile, '/data/store.json', 'payload');
+    expect(targets).toHaveLength(2);
+    expect(created).toBe(targets[1]);
+    expect(targets[0]).not.toBe(targets[1]);
+  });
+
+  it('propagates a non-EEXIST failure on the first attempt (async)', async () => {
+    let attempts = 0;
+    const writeFile = async () => { attempts += 1; throw Object.assign(new Error('denied'), { code: 'EACCES' }); };
+    await expect(writeFileExclusiveTemp(writeFile, '/data/store.json', 'payload')).rejects.toMatchObject({ code: 'EACCES' });
+    expect(attempts).toBe(1);
   });
 });

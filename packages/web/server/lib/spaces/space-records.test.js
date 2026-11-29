@@ -175,3 +175,25 @@ describe('space records', () => {
     ]);
   });
 });
+
+describe('space records exclusive temp creation (openchamber#2761)', () => {
+  it('ignores a symlink planted at the predictable temp path', () => {
+    const dataDir = temporary();
+    const records = createSpaceRecords({ dataDir, logger: quiet });
+    const directory = path.join(dataDir, 'spaces', 'records');
+    fs.mkdirSync(directory, { recursive: true });
+    const victim = path.join(dataDir, 'victim.txt');
+    fs.writeFileSync(victim, 'do not touch');
+    const storePath = path.join(directory, `${ID}.json`);
+    const planted = `${storePath}.${process.pid}.tmp`;
+    fs.symlinkSync(victim, planted);
+
+    records.write(ID, { network: { mode: 'allowlist', domains: ['api.anthropic.com'] }, repository: '/home/me/project' });
+
+    expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+    expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(storePath).isSymbolicLink()).toBe(false);
+    expect(records.read(ID).status).toBe('ok');
+    expect(fs.readdirSync(directory).filter((name) => name.endsWith('.tmp'))).toEqual([path.basename(planted)]);
+  });
+});

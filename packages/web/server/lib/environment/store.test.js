@@ -178,3 +178,21 @@ describe('environment store', () => {
     expect(store.projectEntry('constructor')).toEqual({ variables: { OWN: 'yes' }, command: null });
   });
 });
+
+describe('environment store exclusive temp creation (openchamber#2761)', () => {
+  it('ignores a symlink planted at the predictable temp path', async () => {
+    const victim = path.join(directory, 'victim.txt');
+    fs.writeFileSync(victim, 'do not touch');
+    const planted = `${filePath}.${process.pid}.tmp`;
+    fs.symlinkSync(victim, planted);
+
+    const store = createEnvironmentStore({ filePath });
+    await store.updateUser({ variables: { TOKEN: 'x' } });
+
+    expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+    expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(filePath).isSymbolicLink()).toBe(false);
+    expect(JSON.parse(fs.readFileSync(filePath, 'utf8'))).toBeTruthy();
+    expect(fs.readdirSync(directory).filter((name) => name.endsWith('.tmp'))).toEqual([path.basename(planted)]);
+  });
+});
