@@ -81,6 +81,18 @@ const imageFileToDataUrl = (filePath) => {
   }
 };
 
+// Renderer-supplied app names are bare names only. A path separator, a
+// drive spec, or a traversal segment would let where.exe resolve — and the
+// caller then spawn — an executable chosen by path rather than an installed
+// app, so such names fail closed here, before any lookup. Mirrors
+// isSafeMacosAppName in macos-open-app.mjs.
+export const isSafeWindowsAppName = (appName) => {
+  if (typeof appName !== 'string') return false;
+  const name = appName.trim();
+  if (!name) return false;
+  return !name.includes('/') && !name.includes('\\') && !name.includes(':') && !name.includes('..');
+};
+
 export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, env = process.env }) => {
   const runWhere = async (program) => {
     try {
@@ -100,6 +112,7 @@ export const createWindowsAppDiscovery = ({ run = execFileAsync, getFileIcon, en
   };
 
   const findWindowsAppNameExecutable = async (appName) => {
+    if (!isSafeWindowsAppName(appName)) return null;
     const program = `${String(appName || '').trim()}.exe`.replace(/\s+/g, '');
     return program === '.exe' ? null : runWhere(program);
   };
