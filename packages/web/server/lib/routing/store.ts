@@ -1,5 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -193,10 +194,34 @@ const readJsonFile = async <T>(file: string, schema: z.ZodType<T>, maxBytes: num
 
 const writeJsonFile = async <T>(file: string, value: T, mode?: number) => {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode });
-  await renameWithRetry((from: string, to: string) => fs.rename(from, to), tmp, file);
-  if (mode) await fs.chmod(file, mode);
+  // Create the temp file exclusively ('wx') under an unpredictable name,
+  // then rename it over the store file. A symlink or file planted at the
+  // old predictable <file>.tmp-<pid>-<timestamp> path is never followed,
+  // renamed or removed: the write either creates a fresh temp file of its
+  // own or retries under another name, and only a temp file this call
+  // created is renamed or cleaned up (#2761; same planted-symlink class
+  // as #2744).
+  const body = `${JSON.stringify(value, null, 2)}\n`;
+  let lastExistsError: unknown;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const tmp = `${file}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`;
+    try {
+      await fs.writeFile(tmp, body, { encoding: 'utf8', mode, flag: 'wx' });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+      lastExistsError = error;
+      continue;
+    }
+    try {
+      await renameWithRetry((from: string, to: string) => fs.rename(from, to), tmp, file);
+    } catch (error) {
+      await fs.unlink(tmp).catch(() => undefined);
+      throw error;
+    }
+    if (mode) await fs.chmod(file, mode);
+    return;
+  }
+  throw lastExistsError ?? new Error(`could not allocate a unique temp file for ${file}`);
 };
 
 /** The synchronous twin of `readJsonFile`, for the one file read before the server takes requests. */
@@ -219,9 +244,33 @@ const readJsonFileSync = <T>(file: string, schema: z.ZodType<T>, maxBytes: numbe
 /** Writes through a temporary file, so a failed write leaves the previous file in place. */
 const writeJsonFileSync = <T>(file: string, value: T) => {
   mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
-  renameSyncWithRetry((from: string, to: string) => renameSync(from, to), tmp, file);
+  // The temp file is created exclusively ('wx') under an unpredictable
+  // name, for the same planted-symlink reason as writeJsonFile above
+  // (#2761).
+  const body = `${JSON.stringify(value, null, 2)}\n`;
+  let lastExistsError: unknown;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const tmp = `${file}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`;
+    try {
+      writeFileSync(tmp, body, { encoding: 'utf8', flag: 'wx' });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+      lastExistsError = error;
+      continue;
+    }
+    try {
+      renameSyncWithRetry((from: string, to: string) => renameSync(from, to), tmp, file);
+    } catch (error) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // The rename outcome matters, not the cleanup.
+      }
+      throw error;
+    }
+    return;
+  }
+  throw lastExistsError ?? new Error(`could not allocate a unique temp file for ${file}`);
 };
 
 const emptyFile = (): StoredConfig => ({ version: FILE_VERSION });

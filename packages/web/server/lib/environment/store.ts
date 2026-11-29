@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { renameSyncWithRetry } from '../shared/atomic-rename.js';
@@ -139,10 +140,37 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
 
   const write = (document: EnvironmentDocument) => {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const temporaryPath = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(temporaryPath, `${JSON.stringify(document, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-    renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporaryPath, filePath);
-    cached = document;
+    // Create the temp file exclusively ('wx') under an unpredictable name,
+    // then rename it over the store. A symlink or file planted at the old
+    // predictable <file>.<pid>.tmp path is never followed, renamed or
+    // removed: the write either creates a fresh temp file of its own or
+    // retries under another name, and only a temp file this call created
+    // is renamed or cleaned up (#2761; same planted-symlink class as #2744).
+    const body = `${JSON.stringify(document, null, 2)}\n`;
+    let lastExistsError: unknown;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const temporaryPath = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+      try {
+        fs.writeFileSync(temporaryPath, body, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+        lastExistsError = error;
+        continue;
+      }
+      try {
+        renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporaryPath, filePath);
+      } catch (error) {
+        try {
+          fs.unlinkSync(temporaryPath);
+        } catch {
+          // The rename outcome matters, not the cleanup.
+        }
+        throw error;
+      }
+      cached = document;
+      return;
+    }
+    throw lastExistsError ?? new Error(`could not allocate a unique temp file for ${filePath}`);
   };
 
   const mutate = (change: (document: EnvironmentDocument) => EnvironmentDocument) => {

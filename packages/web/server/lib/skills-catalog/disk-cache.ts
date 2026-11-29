@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -55,18 +56,38 @@ export const readDiskCache = (fileName: string) => {
 
 export const writeDiskCache = (fileName: string, data: Record<string, PersistedCacheEntry>) => {
   const filePath = path.join(resolveDataDir(), fileName);
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  // Create the temp file exclusively ('wx') under an unpredictable name,
+  // then rename it over the cache file. A symlink or file planted at the
+  // old predictable <file>.<pid>.<timestamp>.tmp path is never followed,
+  // renamed or removed: the write either creates a fresh temp file of its
+  // own or retries under another name, and only a temp file this call
+  // created is renamed or cleaned up (#2761; same planted-symlink class
+  // as #2744).
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(tempPath, JSON.stringify(data), { encoding: 'utf8', mode: 0o600 });
-    renameSyncWithRetry((from, to) => fs.renameSync(from, to), tempPath, filePath);
-    return true;
   } catch {
-    try {
-      fs.unlinkSync(tempPath);
-    } catch {
-      return false;
-    }
     return false;
   }
+  const body = JSON.stringify(data);
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const tempPath = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(tempPath, body, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') continue;
+      return false;
+    }
+    try {
+      renameSyncWithRetry((from, to) => fs.renameSync(from, to), tempPath, filePath);
+      return true;
+    } catch {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {
+        return false;
+      }
+      return false;
+    }
+  }
+  return false;
 };

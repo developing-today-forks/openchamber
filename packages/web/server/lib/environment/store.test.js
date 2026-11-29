@@ -178,3 +178,28 @@ describe('environment store', () => {
     expect(store.projectEntry('constructor')).toEqual({ variables: { OWN: 'yes' }, command: null });
   });
 });
+
+describe('environment store temp files (#2761)', () => {
+  it('never writes through a symlink planted at the predictable temp path', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-environment-planted-'));
+    try {
+      const filePath = path.join(directory, 'environment.json');
+      const store = createEnvironmentStore({ filePath });
+      const victim = path.join(directory, 'victim.txt');
+      fs.writeFileSync(victim, 'do not touch');
+      // The writer used to name its temp file <file>.<pid>.tmp, predictable
+      // enough to plant in advance.
+      const planted = `${filePath}.${process.pid}.tmp`;
+      fs.symlinkSync(victim, planted);
+      await store.updateUser({ variables: { API_TOKEN: 'sk-hidden-1' } });
+      expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+      expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(planted)).toBe(victim);
+      expect(JSON.parse(fs.readFileSync(filePath, 'utf8'))).toMatchObject({ version: 1 });
+      expect(store.userVariables()).toEqual({ API_TOKEN: 'sk-hidden-1' });
+      expect(fs.readdirSync(directory).sort()).toEqual(['environment.json', 'victim.txt', path.basename(planted)].sort());
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
