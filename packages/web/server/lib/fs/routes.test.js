@@ -637,7 +637,7 @@ describe('fs write', () => {
     expect(fsPromises.mkdir).toHaveBeenCalledWith('/repo', { recursive: true });
     const tmp = fsPromises.writeFile.mock.calls[0][0];
     expect(tmp).toMatch(/^\/repo\/file\.txt\.tmp-/);
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', 'utf8');
+    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
     expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
     expect(fsPromises.unlink).not.toHaveBeenCalled();
   });
@@ -787,7 +787,7 @@ describe('fs write', () => {
     expect(fsPromises.open).toHaveBeenCalledWith('/repo/file.txt', identicalCheckFlags);
     expect(read).not.toHaveBeenCalled();
     const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', 'utf8');
+    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
     expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
   });
 
@@ -816,7 +816,7 @@ describe('fs write', () => {
     }
     expect(read).not.toHaveBeenCalled();
     const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', 'utf8');
+    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
     expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
   });
 
@@ -885,7 +885,7 @@ describe('fs write', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
     const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', 'utf8');
+    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
     expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
   });
 
@@ -907,7 +907,7 @@ describe('fs write', () => {
     expect(res.body).toEqual({ success: true, path: '/repo/big.txt' });
     expect(open).not.toHaveBeenCalled();
     const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, content, 'utf8');
+    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, content, { encoding: 'utf8', flag: 'wx' });
     expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/big.txt');
   });
 
