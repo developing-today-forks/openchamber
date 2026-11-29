@@ -432,4 +432,77 @@ describe('limit failover plugin', () => {
       expect(ctx.credential.activate).not.toHaveBeenCalled();
     });
   });
+
+  describe('callback byte cap (#2708)', () => {
+    const chunkedJsonResponse = (text, chunkSize = 4096, headers = {}) => {
+      const encoded = new TextEncoder().encode(text);
+      let offset = 0;
+      let cancelled = false;
+      const body = new ReadableStream({
+        pull(controller) {
+          if (offset >= encoded.byteLength) {
+            controller.close();
+            return;
+          }
+          const next = encoded.subarray(offset, offset + chunkSize);
+          offset += next.byteLength;
+          controller.enqueue(next);
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return {
+        response: new Response(body, { headers: { 'content-type': 'application/json', ...headers } }),
+        wasCancelled: () => cancelled,
+        bytesPulled: () => offset,
+      };
+    };
+
+    it('applies an in-cap chunked answer', async () => {
+      const plugin = await loadPlugin();
+      const { ctx, hooks } = createContext();
+      await plugin.setup(ctx);
+      await withCallbackEnv(async () => {
+        const { response } = chunkedJsonResponse(JSON.stringify({ action: 'activate-credential', credentialID: ACCOUNT_B.id, ticket: 't-chunked' }), 4);
+        const fetchMock = vi.fn(async (url) => String(url).endsWith('/settle') ? new Response('{}') : response);
+        vi.stubGlobal('fetch', fetchMock);
+        const event = retryEvent();
+        await hooks.retry(event);
+        expect(ctx.credential.activate).toHaveBeenCalledWith({ credentialID: ACCOUNT_B.id });
+        expect(event.decision).toEqual({ retry: true, delay: 0 });
+      });
+    });
+
+    it("keeps OpenCode's decision for an over-cap chunked answer with an understated Content-Length, cancelling early", async () => {
+      const plugin = await loadPlugin();
+      const { ctx, hooks } = createContext();
+      await plugin.setup(ctx);
+      await withCallbackEnv(async () => {
+        const payload = JSON.stringify({ action: 'activate-credential', credentialID: ACCOUNT_B.id, ticket: 't-big', pad: 'x'.repeat(80 * 1024) });
+        const chunked = chunkedJsonResponse(payload, 4096, { 'content-length': '10' });
+        vi.stubGlobal('fetch', vi.fn(async () => chunked.response));
+        const event = retryEvent();
+        await hooks.retry(event);
+        expect(event.decision).toEqual({ retry: false });
+        expect(ctx.credential.activate).not.toHaveBeenCalled();
+        expect(chunked.wasCancelled()).toBe(true);
+        expect(chunked.bytesPulled()).toBeLessThan(payload.length);
+      });
+    });
+
+    it("keeps OpenCode's decision when the declared Content-Length is over the cap, without reading the body", async () => {
+      const plugin = await loadPlugin();
+      const { ctx, hooks } = createContext();
+      await plugin.setup(ctx);
+      await withCallbackEnv(async () => {
+        const chunked = chunkedJsonResponse(JSON.stringify({ action: 'none' }), 4096, { 'content-length': String(1024 * 1024) });
+        vi.stubGlobal('fetch', vi.fn(async () => chunked.response));
+        const event = retryEvent();
+        await hooks.retry(event);
+        expect(event.decision).toEqual({ retry: false });
+        expect(chunked.wasCancelled()).toBe(true);
+      });
+    });
+  });
 });
