@@ -4694,3 +4694,60 @@ describe('fs rename destination race (real fs)', () => {
     await expect(nativeFs.lstat(source)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });
+
+describe('fs write temp files (#2766)', () => {
+  it.skipIf(process.platform === 'win32')('never writes through a symlink planted at the predictable temp path', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'oc-fs-write-planted-'));
+    try {
+      const target = path.join(dir, 'file.txt');
+      await nativeFs.writeFile(target, 'old', 'utf8');
+      const victim = path.join(dir, 'victim.txt');
+      await nativeFs.writeFile(victim, 'do not touch', 'utf8');
+      const { app, getRoute } = createRouteRegistry();
+      registerFsRoutes(app, {
+        os: { homedir: () => dir },
+        path,
+        fsPromises: nativeFs,
+        spawn: vi.fn(),
+        crypto: { randomUUID: () => 'job-0' },
+        normalizeDirectoryPath: (p) => p,
+        resolveProjectDirectory: async () => ({ directory: dir }),
+        buildAugmentedPath: () => '/usr/bin',
+        resolveGitBinaryForSpawn: () => 'git',
+        openchamberUserConfigRoot: dir,
+      });
+      const handler = getRoute('POST', '/api/fs/write');
+      // The writer names its temp file
+      // <file>.tmp-<pid>-<Date.now()>-<Math.random suffix>, creates it
+      // exclusively ('wx'), and retries under a fresh suffix on
+      // collision. Pin the clock and the first suffix so the first temp
+      // path is known in advance, plant the symlink that prediction
+      // enables there, and let later suffixes differ so the retry lands
+      // on a fresh name.
+      const stamp = 1_700_000_000_000;
+      const suffix = (0.123456789).toString(36).slice(2, 8);
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(stamp);
+      let randomCalls = 0;
+      const randomSpy = vi.spyOn(Math, 'random').mockImplementation(() => {
+        randomCalls += 1;
+        return randomCalls === 1 ? 0.123456789 : 0.5 + randomCalls / 1000;
+      });
+      try {
+        const planted = `${target}.tmp-${process.pid}-${stamp}-${suffix}`;
+        await nativeFs.symlink(victim, planted);
+        const res = await callWrite(handler, { path: target, content: 'new' });
+        expect(res.body).toEqual({ success: true, path: target });
+        expect(await nativeFs.readFile(victim, 'utf8')).toBe('do not touch');
+        expect((await nativeFs.lstat(planted)).isSymbolicLink()).toBe(true);
+        expect(await nativeFs.readFile(target, 'utf8')).toBe('new');
+        const leftovers = (await nativeFs.readdir(dir)).filter((entry) => entry.includes('.tmp-') && entry !== path.basename(planted));
+        expect(leftovers).toEqual([]);
+      } finally {
+        nowSpy.mockRestore();
+        randomSpy.mockRestore();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
