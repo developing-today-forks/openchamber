@@ -758,6 +758,9 @@ export const createWorkflowRuntime = ({
           await fsPromises.writeFile(candidate, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
           temporary = candidate;
         } catch (error) {
+          // SAFETY: error is the rejection of the writeFile above, a Node
+          // system error whose `code` is a string; the assertion only reads
+          // `code`, and anything that is not EEXIST is rethrown here.
           if ((error as { code?: unknown })?.code !== 'EEXIST') throw error;
           lastError = error;
         }

@@ -92,6 +92,9 @@ export const createReceivedPageStore = ({ fsPromises, path, dataDir, now = Date.
       try {
         await fsPromises.writeFile(temporary, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       } catch (error) {
+        // SAFETY: error is the rejection of the writeFile above, a Node
+        // system error whose `code` is a string; the assertion only reads
+        // `code`, and anything that is not EEXIST is rethrown below.
         if ((error as { code?: unknown })?.code === 'EEXIST') {
           lastError = error;
           continue;

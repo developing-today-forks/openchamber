@@ -121,6 +121,9 @@ export const createManagedConfigRuntime = ({
           await fsPromises.writeFile(candidate, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
           tmp = candidate;
         } catch (error) {
+          // SAFETY: error is the rejection of the writeFile above, a Node
+          // system error whose `code` is a string; the assertion only reads
+          // `code`, and anything that is not EEXIST is rethrown here.
           if ((error as { code?: unknown })?.code !== 'EEXIST') throw error;
           lastError = error;
         }
