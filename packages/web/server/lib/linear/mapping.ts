@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { getLinearAuth, getLinearAuthFilePath } from './auth.js';
 import { isPlainObject, readTrimmedString } from './parse.js';
@@ -116,8 +116,11 @@ function writeJsonFile(filePath: string, payload: MappingDocument) {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
+  const tmpFile = writeFileSyncExclusiveTemp(
+    (target, contents, options) => fs.writeFileSync(target, contents, options),
+    filePath,
+    JSON.stringify(payload, null, 2),
+  );
   chmodMappingFile(tmpFile);
   renameSyncWithRetry((from, to) => fs.renameSync(from, to), tmpFile, filePath);
   chmodMappingFile(filePath);
