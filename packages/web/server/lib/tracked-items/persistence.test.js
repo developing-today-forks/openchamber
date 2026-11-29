@@ -178,7 +178,7 @@ describe('tracked-items persistence', () => {
     expect(result[1].state).toBeNull();
   });
 
-  it.skipIf(process.platform === 'win32')('fails safely when a symlink is pre-planted at the tmp path', async () => {
+  it.skipIf(process.platform === 'win32')('ignores a symlink pre-planted at the legacy predictable tmp path', async () => {
     const filePath = join(dataDir, 'tracked-items.json');
     const targetPath = join(dataDir, 'attacker.txt');
     const prior = JSON.stringify({ version: 1, items: [] });
@@ -187,13 +187,18 @@ describe('tracked-items persistence', () => {
     await fs.symlink(targetPath, `${filePath}.${process.pid}.tmp`);
 
     const persistence = createTrackedItemsPersistence({ dataDir, fs: fsMock });
-    await expect(persistence.save([])).rejects.toThrow();
+    // The temp name is unpredictable now (#2806), so the planted link is
+    // never used: the save succeeds through a temp of its own instead of
+    // failing closed against the predictable name.
+    await persistence.save([]);
 
     // No payload bytes reached the link target, the store path was not
-    // replaced by the symlink, and the next load reads pre-existing content.
+    // replaced by the symlink, the planted link itself is untouched, and
+    // the saved envelope is what the next load reads.
     expect(await fs.readFile(targetPath, 'utf8')).toBe('attacker-owned');
     expect((await fs.lstat(filePath)).isSymbolicLink()).toBe(false);
-    expect(await fs.readFile(filePath, 'utf8')).toBe(prior);
+    expect((await fs.lstat(`${filePath}.${process.pid}.tmp`)).isSymbolicLink()).toBe(true);
+    expect(await fs.readFile(filePath, 'utf8')).toBe(JSON.stringify({ version: 1, items: [] }));
     await expect(persistence.load()).resolves.toEqual([]);
   });
 });
