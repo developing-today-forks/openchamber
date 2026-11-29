@@ -1253,3 +1253,78 @@ describe('project icon persistence failure safety (#2512)', () => {
     }
   });
 });
+
+describe('project icon staging symlink safety (#2767)', () => {
+  it.skipIf(process.platform === 'win32')('never writes through a symlink planted at the predictable staging path', async () => {
+    const dataDir = await nativeFsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-icon-stage-data-'));
+    const iconsDir = path.join(dataDir, 'project-icons');
+    await nativeFsPromises.mkdir(iconsDir, { recursive: true });
+    const victim = path.join(dataDir, 'victim.bin');
+    const victimBytes = Buffer.from('do not touch');
+    await nativeFsPromises.writeFile(victim, victimBytes);
+
+    let saved = {
+      projects: [{ id: 'proj-1', path: '/repo', iconImage: null }],
+    };
+    const { app, getRoute } = createRouteRegistry();
+    registerProjectIconRoutes(app, {
+      fsPromises: nativeFsPromises,
+      path,
+      crypto,
+      openchamberDataDir: dataDir,
+      sanitizeProjects: (projects) => projects,
+      readSettingsFromDiskMigrated: async () => saved,
+      persistSettings: async (next) => {
+        saved = { ...saved, ...next };
+        return saved;
+      },
+      persistResolvedSettings: async (resolve) => {
+        saved = { ...saved, ...resolve(saved) };
+        return saved;
+      },
+      createFsSearchRuntime: () => ({ searchFilesystemFiles: async () => [] }),
+      spawn: vi.fn(),
+      resolveGitBinaryForSpawn: vi.fn(),
+    });
+
+    // The staging name used to be <icon>.tmp-<pid>-<Date.now()>-<counter>:
+    // predictable enough to plant in advance. Pin the clock and plant a
+    // symlink at every counter value this module could plausibly reach.
+    const stamp = 1_700_000_000_000;
+    vi.spyOn(Date, 'now').mockReturnValue(stamp);
+    try {
+      const iconName = `project-${crypto.createHash('sha1').update('proj-1').digest('hex')}.png`;
+      const iconPath = path.join(iconsDir, iconName);
+      const plantedNames = [];
+      for (let counter = 1; counter <= 64; counter += 1) {
+        const plantedName = `${iconName}.tmp-${process.pid}-${stamp}-${counter}`;
+        await nativeFsPromises.symlink(victim, path.join(iconsDir, plantedName));
+        plantedNames.push(plantedName);
+      }
+
+      const newBytes = Buffer.from('new-icon-bytes');
+      const res = createMockResponse();
+      await getRoute('PUT', '/api/projects/:projectId/icon')({
+        params: { projectId: 'proj-1' },
+        body: { dataUrl: `data:image/png;base64,${newBytes.toString('base64')}` },
+      }, res);
+      expect(res.statusCode).toBe(200);
+
+      // The victim is untouched and every planted symlink is intact;
+      // the canonical icon path holds the new bytes as a regular file,
+      // and no staging temp leaks beyond the planted links themselves.
+      await expect(nativeFsPromises.readFile(victim)).resolves.toEqual(victimBytes);
+      for (const plantedName of plantedNames) {
+        const plantedPath = path.join(iconsDir, plantedName);
+        expect((await nativeFsPromises.lstat(plantedPath)).isSymbolicLink()).toBe(true);
+        expect(await nativeFsPromises.readlink(plantedPath)).toBe(victim);
+      }
+      await expect(nativeFsPromises.readFile(iconPath)).resolves.toEqual(newBytes);
+      expect((await nativeFsPromises.lstat(iconPath)).isSymbolicLink()).toBe(false);
+      await expect(nativeFsPromises.readdir(iconsDir)).resolves.toEqual([iconName, ...plantedNames].sort());
+    } finally {
+      vi.restoreAllMocks();
+      await nativeFsPromises.rm(dataDir, { recursive: true, force: true });
+    }
+  });
+});

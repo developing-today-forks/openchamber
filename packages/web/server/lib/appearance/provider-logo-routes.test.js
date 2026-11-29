@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import crypto from 'crypto';
 import fsPromises from 'fs/promises';
 import os from 'os';
@@ -203,5 +203,41 @@ describe('provider logo routes', () => {
     const harness = createHarness(dataDir);
     expect((await harness.call('PUT', { providerId: '   ', body: { dataUrl: dataUrl('image/png', 'x') } })).statusCode).toBe(400);
     expect((await harness.call('GET', { providerId: 'x'.repeat(129) })).statusCode).toBe(400);
+  });
+
+  it.skipIf(process.platform === 'win32')('never writes through a symlink planted at the predictable logo path (#2767)', async () => {
+    const harness = createHarness(dataDir);
+    const victim = path.join(dataDir, 'victim.bin');
+    await fsPromises.writeFile(victim, 'do not touch');
+    // The logo path is derived from the provider ID and the upload's
+    // updatedAt stamp, so pinning the clock makes it predictable enough
+    // to plant in advance — the write used to land directly on it.
+    const stamp = 9_999_999_999_999;
+    vi.spyOn(Date, 'now').mockReturnValue(stamp);
+    try {
+      const logosDir = path.join(dataDir, 'provider-logos');
+      await fsPromises.mkdir(logosDir, { recursive: true });
+      const prefix = `provider-${crypto.createHash('sha1').update('acme').digest('hex')}-`;
+      const planted = path.join(logosDir, `${prefix}${stamp}.png`);
+      await fsPromises.symlink(victim, planted);
+
+      const response = await harness.call('PUT', { body: { dataUrl: dataUrl('image/png', 'new-logo-bytes') } });
+      expect(response.statusCode).toBe(200);
+      expect(response.body.logo).toEqual({ mime: 'image/png', updatedAt: stamp });
+
+      // The victim is untouched, and the published logo is a regular
+      // file holding the new bytes — the planted link was replaced by
+      // the publish rename, never written through. No temp files leak.
+      expect(await fsPromises.readFile(victim, 'utf8')).toBe('do not touch');
+      expect((await fsPromises.lstat(planted)).isSymbolicLink()).toBe(false);
+      expect(await fsPromises.readFile(planted, 'utf8')).toBe('new-logo-bytes');
+      expect(await logoFiles()).toEqual([path.basename(planted)]);
+
+      const served = await harness.call('GET');
+      expect(served.statusCode).toBe(200);
+      expect(Buffer.from(served.body).toString()).toBe('new-logo-bytes');
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
