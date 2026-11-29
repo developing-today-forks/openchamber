@@ -12,7 +12,7 @@ import {
   isAutoModel,
 } from './defaults.js';
 import { CLASSIFIER_SOURCES, parseCustomEndpointUrl } from './classifier.js';
-import { renameWithRetry, renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameWithRetry, renameSyncWithRetry, writeFileExclusiveTemp, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFile, readBoundedFileSync } from '../shared/bounded-file-read.js';
 
 /**
@@ -193,8 +193,12 @@ const readJsonFile = async <T>(file: string, schema: z.ZodType<T>, maxBytes: num
 
 const writeJsonFile = async <T>(file: string, value: T, mode?: number) => {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  await fs.writeFile(tmp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode });
+  const tmp = await writeFileExclusiveTemp(
+    (target, contents, options) => fs.writeFile(target, contents, options),
+    file,
+    `${JSON.stringify(value, null, 2)}\n`,
+    mode ?? null,
+  );
   await renameWithRetry((from: string, to: string) => fs.rename(from, to), tmp, file);
   if (mode) await fs.chmod(file, mode);
 };
@@ -219,8 +223,12 @@ const readJsonFileSync = <T>(file: string, schema: z.ZodType<T>, maxBytes: numbe
 /** Writes through a temporary file, so a failed write leaves the previous file in place. */
 const writeJsonFileSync = <T>(file: string, value: T) => {
   mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  const tmp = writeFileSyncExclusiveTemp(
+    (target, contents, options) => writeFileSync(target, contents, options),
+    file,
+    `${JSON.stringify(value, null, 2)}\n`,
+    null,
+  );
   renameSyncWithRetry((from: string, to: string) => renameSync(from, to), tmp, file);
 };
 

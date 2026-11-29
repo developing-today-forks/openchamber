@@ -6,7 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 import { requireSpaceId } from './labels.js';
-import { renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { MAX_KEPT_OUTPUT_CHARACTERS, MAX_SETUP_COMMAND_LENGTH, MAX_SETUP_COMMANDS } from './space-setup.js';
 import { sanitizeSpaceTaskTitle, spaceTaskTitleSchema } from './task-title.js';
@@ -171,8 +171,11 @@ export function createSpaceRecords({ dataDir, logger = console }: { dataDir: str
     const checked = recordSchema.parse({ version: 1, ...record });
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const file = fileOf(spaceId);
-    const temporary = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temporary, `${JSON.stringify(checked, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const temporary = writeFileSyncExclusiveTemp(
+      (target, contents, options) => fs.writeFileSync(target, contents, options),
+      file,
+      `${JSON.stringify(checked, null, 2)}\n`,
+    );
     renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporary, file);
     return checked;
   };

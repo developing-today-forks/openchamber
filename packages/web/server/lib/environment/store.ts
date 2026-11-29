@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { z } from 'zod';
 
@@ -139,8 +139,11 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
 
   const write = (document: EnvironmentDocument) => {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const temporaryPath = `${filePath}.${process.pid}.tmp`;
-    fs.writeFileSync(temporaryPath, `${JSON.stringify(document, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    const temporaryPath = writeFileSyncExclusiveTemp(
+      (target, contents, options) => fs.writeFileSync(target, contents, options),
+      filePath,
+      `${JSON.stringify(document, null, 2)}\n`,
+    );
     renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporaryPath, filePath);
     cached = document;
   };

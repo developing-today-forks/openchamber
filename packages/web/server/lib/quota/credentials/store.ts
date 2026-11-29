@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { renameSyncWithRetry } from '../../shared/atomic-rename.js';
+import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../../shared/bounded-file-read.js';
 import type { CredentialJson, ManagedCredential } from './contracts.js';
 
@@ -57,10 +57,13 @@ const removeTemporaryFile = (temporary: string) => {
 export const writeQuotaCredential = (providerId: string, credential: ManagedCredential) => {
   const target = credentialPath(providerId);
   const directory = path.dirname(target);
-  const temporary = `${target}.${process.pid}.${Date.now()}.tmp`;
   if (fs.mkdirSync(directory, { recursive: true, mode: 0o700 })) fs.chmodSync(directory, 0o700);
+  const temporary = writeFileSyncExclusiveTemp(
+    (tempTarget, contents, options) => fs.writeFileSync(tempTarget, contents, options),
+    target,
+    `${JSON.stringify(credential, null, 2)}\n`,
+  );
   try {
-    fs.writeFileSync(temporary, `${JSON.stringify(credential, null, 2)}\n`, { mode: 0o600 });
     fs.chmodSync(temporary, 0o600);
     renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporary, target);
     fs.chmodSync(target, 0o600);

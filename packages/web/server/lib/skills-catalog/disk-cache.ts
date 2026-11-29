@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 
 // Generous cap for the bounded read below (#1627): a persisted scan cache
@@ -55,17 +55,23 @@ export const readDiskCache = (fileName: string) => {
 
 export const writeDiskCache = (fileName: string, data: Record<string, PersistedCacheEntry>) => {
   const filePath = path.join(resolveDataDir(), fileName);
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  let tempPath: string | undefined;
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(tempPath, JSON.stringify(data), { encoding: 'utf8', mode: 0o600 });
+    tempPath = writeFileSyncExclusiveTemp(
+      (target, contents, options) => fs.writeFileSync(target, contents, options),
+      filePath,
+      JSON.stringify(data),
+    );
     renameSyncWithRetry((from, to) => fs.renameSync(from, to), tempPath, filePath);
     return true;
   } catch {
-    try {
-      fs.unlinkSync(tempPath);
-    } catch {
-      return false;
+    if (tempPath !== undefined) {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {
+        return false;
+      }
     }
     return false;
   }

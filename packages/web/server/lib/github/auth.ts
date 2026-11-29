@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
-import { renameWithRetry, renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameWithRetry, renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { isVaultReference } from '../environment/vault.js';
 import { readBoundedFile, readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { createSourceControlAuthStore } from '../source-control/auth-storage.js';
@@ -575,8 +575,11 @@ function readSettingsFileForUpdate() {
 
 function writeSettingsFile(settings: Settings) {
   fsSync.mkdirSync(STORAGE_DIR, { recursive: true });
-  const tmpFile = `${SETTINGS_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fsSync.writeFileSync(tmpFile, JSON.stringify(settings, null, 2), { encoding: 'utf8', mode: 0o600 });
+  const tmpFile = writeFileSyncExclusiveTemp(
+    (target, contents, options) => fsSync.writeFileSync(target, contents, options),
+    SETTINGS_FILE,
+    JSON.stringify(settings, null, 2),
+  );
   renameSyncWithRetry((from, to) => fsSync.renameSync(from, to), tmpFile, SETTINGS_FILE);
 }
 

@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { requestedDirectories } from './dispatcher.js';
 
 import { SpaceError } from './errors.js';
-import { renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { archivedChatOf, chatIdSchema } from './space-opencode.js';
 import type { ExportedChat } from './space-opencode.js';
@@ -135,8 +135,11 @@ export function createSpaceArchive<Imported, Removed>({ dataDir, hostOpenCode, l
       entries.delete(entry.spaceId);
     } else {
       fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-      const temporary = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(temporary, `${JSON.stringify(entry, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+      const temporary = writeFileSyncExclusiveTemp(
+        (target, contents, options) => fs.writeFileSync(target, contents, options),
+        file,
+        `${JSON.stringify(entry, null, 2)}\n`,
+      );
       renameSyncWithRetry((from, to) => fs.renameSync(from, to), temporary, file);
       entries.set(entry.spaceId, entry);
     }

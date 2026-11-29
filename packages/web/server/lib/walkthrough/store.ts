@@ -3,7 +3,7 @@ import fs from 'fs';
 import fsp from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFile, readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { PROMPT_VERSION, WALKTHROUGH_VERSION } from './schema.js';
 import type { ModelJson, ModelJsonObject } from './schema.js';
@@ -78,17 +78,24 @@ const ensureDir = (dir: string) => {
 
 const writeJsonAtomic = <T extends object>(filePath: string, value: T) => {
   if (!ensureDir(path.dirname(filePath))) return false;
-  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  let tmp: string | undefined;
   try {
-    fs.writeFileSync(tmp, JSON.stringify(value), 'utf8');
+    tmp = writeFileSyncExclusiveTemp(
+      (target, contents, options) => fs.writeFileSync(target, contents, options),
+      filePath,
+      JSON.stringify(value),
+      null,
+    );
     renameSyncWithRetry((from, to) => fs.renameSync(from, to), tmp, filePath);
     return true;
   } catch (error) {
     console.error('[walkthrough] failed to write store file:', (isStoreError(error) && error.message) || error);
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      return false;
+    if (tmp !== undefined) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        return false;
+      }
     }
     return false;
   }
