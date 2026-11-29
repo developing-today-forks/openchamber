@@ -1,5 +1,7 @@
 import * as vscode from 'vscode';
 
+import type { JsonObject } from './opencodeConfig';
+
 export const SHIKI_THEME_MAX_BYTES = 16 * 1024 * 1024;
 
 type VSCodeThemeContribution = {
@@ -9,8 +11,8 @@ type VSCodeThemeContribution = {
 };
 
 export type WebviewShikiThemePayload = {
-  light?: Record<string, unknown>;
-  dark?: Record<string, unknown>;
+  light?: JsonObject;
+  dark?: JsonObject;
 };
 
 const stripJsonc = (input: string): string => {
@@ -131,13 +133,13 @@ const stripTrailingCommas = (input: string): string => {
   return output;
 };
 
-const parseJsoncLoose = (input: string): Record<string, unknown> | null => {
+const parseJsoncLoose = (input: string): JsonObject | null => {
   try {
     const noComments = stripJsonc(input);
     const noTrailingCommas = stripTrailingCommas(noComments);
     const parsed = JSON.parse(noTrailingCommas) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
+      return parsed as JsonObject;
     }
     return null;
   } catch {
@@ -177,7 +179,7 @@ const findContributedTheme = (label: string): { extension: vscode.Extension<unkn
   return null;
 };
 
-const readThemeJsonByLabel = async (label: string): Promise<Record<string, unknown> | null> => {
+const readThemeJsonByLabel = async (label: string): Promise<JsonObject | null> => {
   const resolved = findContributedTheme(label);
   if (!resolved) return null;
 
@@ -196,7 +198,7 @@ const readThemeJsonByLabel = async (label: string): Promise<Record<string, unkno
   }
 };
 
-const ensureUniqueThemeName = (raw: Record<string, unknown>, suffix: string): Record<string, unknown> => {
+const ensureUniqueThemeName = (raw: JsonObject, suffix: string): JsonObject => {
   const originalName = typeof raw.name === 'string' && raw.name.length > 0 ? raw.name : 'VSCode Theme';
   return { ...raw, name: `${originalName} (${suffix})` };
 };
