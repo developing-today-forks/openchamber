@@ -351,10 +351,16 @@ describe('realtime proxy', () => {
         state.sent += 1;
         res.write(CHUNK);
       }, 2);
-      res.on('close', () => {
+      // Observe the closure on the socket as well as the response: a
+      // ServerResponse 'close' is not emitted for an aborted connection
+      // by every runtime this suite runs under, while the socket's
+      // 'close' is the teardown itself.
+      const markClosed = () => {
         state.upstreamClosed = true;
         clearInterval(timer);
-      });
+      };
+      res.on('close', markClosed);
+      res.socket?.on('close', markClosed);
     });
     const upstreamOrigin = await listen(upstreamServer);
     const { origin, runtime } = await startProxyServer({
