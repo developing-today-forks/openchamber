@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
+import { readBoundedResponseJson } from '../shared/response-body.js';
 import { readLead } from './metadata.js';
 import { OPERATOR_CHILD_KIND } from '../session-lineage.js';
 import type { LeadBriefStore } from './brief-store.js';
@@ -11,6 +12,7 @@ export const SLEEP_COMPACTION_MIN_TOKENS = 100_000;
 const DEFAULT_CACHE_LIFETIME_MS = 5 * 60 * 1000;
 const AFTER_CACHE_MS = 30 * 1000;
 const READ_TIMEOUT_MS = 10 * 1000;
+const SESSION_LEAD_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 const PENDING_TTL_MS = 2 * 60 * 1000;
 
 export interface LeadChild {
@@ -130,7 +132,7 @@ export const createSessionLeadRuntime = ({
       await response.body?.cancel().catch(() => undefined);
       throw new Error(`OpenCode answered ${response.status} for ${route}`);
     }
-    return unwrapOpenCodeResponse(await response.json());
+    return unwrapOpenCodeResponse(await readBoundedResponseJson(response, SESSION_LEAD_RESPONSE_MAX_BYTES));
   };
 
   const contextTokens = async (sessionId: string, directory: string) => {
