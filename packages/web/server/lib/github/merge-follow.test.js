@@ -118,14 +118,21 @@ describe('user merge follows', () => {
 
   it('rolls back a failed start write before registering server interest', async () => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-merge-follow-')); folders.push(dataDir);
-    const temporary = path.join(dataDir, `github-merge-follow.json.${process.pid}.tmp`);
-    await fs.mkdir(temporary);
+    const file = path.join(dataDir, 'github-merge-follow.json');
     const tracked = service();
     const runtime = createMergeFollowRuntime({ dataDir, notify: vi.fn(), now: () => 100 });
     await runtime.attach(tracked);
+    // Fail the write on the current code path: a directory where the store
+    // file belongs makes the durable writer fail outright, whoever runs the
+    // test. (The pre-#2765 injection — a directory at the predictable temp
+    // path — no longer intersects the writer, which since #2765 writes via
+    // an exclusive temp path, so the write succeeded and nothing rolled
+    // back; that is the fix working, and the injection had to move.)
+    await fs.rm(file, { recursive: true, force: true });
+    await fs.mkdir(file);
     await expect(runtime.onMutationSucceeded(mutation())).rejects.toThrow();
     expect(tracked.setServerInterest.mock.calls.at(-1)[1].size).toBe(0);
-    await fs.rm(temporary, { recursive: true });
+    await fs.rm(file, { recursive: true });
     await runtime.onMutationSucceeded(mutation());
     expect(tracked.setServerInterest.mock.calls.at(-1)[1].size).toBe(1);
     await runtime.stop();

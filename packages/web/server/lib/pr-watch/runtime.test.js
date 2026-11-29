@@ -532,7 +532,9 @@ describe('pr-watch planted symlink (#2765)', () => {
     await fs.writeFile(victim, 'victim\n');
     // The pre-#2765 writer used exactly this path; plant the trap there.
     await fs.symlink(victim, `${filePath}.${process.pid}.tmp`);
+    const { tracked, readers } = createTracked();
     const { runtime } = await createRuntime({ dataDir });
+    runtime.attach({ trackedItems: tracked, readers });
     await runtime.watch({ sessionID: SESSION, directory: DIRECTORY, url: URL_7 });
     await runtime.flush();
     // Oracle: the victim is untouched, the store is a real file holding the
