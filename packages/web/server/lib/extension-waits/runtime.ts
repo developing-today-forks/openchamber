@@ -326,7 +326,7 @@ export function createExtensionWaitsRuntime({
     const payload = JSON.stringify({ version: FILE_VERSION, revision, waits: Array.from(waits.values()) });
     await fs.promises.mkdir(dataDir, { recursive: true });
     const tmpPath = `${filePath}.${process.pid}.tmp`;
-    await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+    await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     await fs.promises.rename(tmpPath, filePath);
   };
 
