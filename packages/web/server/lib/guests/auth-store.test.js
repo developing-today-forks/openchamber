@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -133,6 +133,40 @@ describe('concurrent auth changes', () => {
       expect(await getGuestAuth('beta', file)).toMatchObject({ accessToken: 'tok-b' });
       expect(fs.readdirSync(dir).filter((name) => name.includes('.tmp-'))).toEqual([]);
     } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('guest auth store temp files', () => {
+  test('never writes through a symlink planted at the predictable temp path', async () => {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'oc-guest-auth-'));
+    const file = guestAuthPersistPath(dir);
+    const victim = path.join(dir, 'victim.txt');
+    fs.writeFileSync(victim, 'do not touch');
+    // The writer used to name its temp file
+    // <store>.tmp-<pid>-<Date.now()>-<counter>, predictable enough to
+    // plant in advance; pin the clock and plant the symlinks that
+    // prediction enables (the counter is shared across this file's
+    // writes, so cover its whole plausible range).
+    const stamp = 1_700_000_000_000;
+    const now = spyOn(Date, 'now').mockReturnValue(stamp);
+    try {
+      const planted = [];
+      for (let counter = 1; counter <= 2048; counter += 1) {
+        const candidate = `${file}.tmp-${process.pid}-${stamp}-${counter}`;
+        fs.symlinkSync(victim, candidate);
+        planted.push(path.basename(candidate));
+      }
+      await patchGuestAuth('clickup', { clientId: 'id', accessToken: 'tok' }, file);
+      expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+      for (const name of planted) {
+        expect(fs.lstatSync(path.join(dir, name)).isSymbolicLink()).toBe(true);
+      }
+      expect((await getGuestAuth('clickup', file))?.accessToken).toBe('tok');
+      expect(fs.readdirSync(dir).sort()).toEqual(['guest-auth.json', 'victim.txt', ...planted].sort());
+    } finally {
+      now.mockRestore();
       await fs.promises.rm(dir, { recursive: true, force: true });
     }
   });

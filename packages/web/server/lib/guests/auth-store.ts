@@ -114,9 +114,32 @@ const writeGuestAuthStoreUnlocked = async (store: GuestAuthStore, persistPath: s
     throw new Error('Invalid guest auth store');
   }
   await fs.mkdir(path.dirname(persistPath), { recursive: true });
-  const tmp = `${persistPath}.tmp-${process.pid}-${Date.now()}-${(writeSequence += 1)}`;
-  await fs.writeFile(tmp, `${JSON.stringify(parsed.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  await renameWithRetry((from, to) => fs.rename(from, to), tmp, persistPath);
+  // Create the temp file exclusively ('wx') and retry under a fresh
+  // random name on collision: a pre-planted symlink at a guessed temp path
+  // must never be followed (#2766; same planted-symlink class as
+  // #2720 / #2744). Cleanup only ever removes a temp this call created.
+  let lastExistsError: unknown;
+  let written = false;
+  for (let attempt = 0; attempt < 8 && !written; attempt += 1) {
+    const tmp = `${persistPath}.tmp-${process.pid}-${Date.now()}-${(writeSequence += 1)}-${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      await fs.writeFile(tmp, `${JSON.stringify(parsed.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
+        lastExistsError = error;
+        continue;
+      }
+      throw error;
+    }
+    try {
+      await renameWithRetry((from, to) => fs.rename(from, to), tmp, persistPath);
+    } catch (error) {
+      await fs.unlink(tmp).catch(() => {});
+      throw error;
+    }
+    written = true;
+  }
+  if (!written) throw lastExistsError;
   await fs.chmod(persistPath, 0o600);
 };
 
