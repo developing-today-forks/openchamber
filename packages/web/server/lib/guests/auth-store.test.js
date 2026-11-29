@@ -137,3 +137,39 @@ describe('concurrent auth changes', () => {
     }
   });
 });
+
+describe('guest auth store temp files (#2766)', () => {
+  test('never writes through a symlink planted at a predictable temp path', async () => {
+    const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'oc-guest-auth-planted-'));
+    try {
+      const file = guestAuthPersistPath(dir);
+      const victim = path.join(dir, 'victim.txt');
+      fs.writeFileSync(victim, 'do not touch');
+      // The writer used to name its temp file
+      // <file>.tmp-<pid>-<Date.now()>-<sequence>, predictable enough to
+      // plant in advance; pin the clock and plant the whole sequence range
+      // the prediction enables.
+      const stamp = 1_700_000_000_000;
+      const originalNow = Date.now;
+      Date.now = () => stamp;
+      const planted = [];
+      try {
+        for (let sequence = 1; sequence <= 256; sequence += 1) {
+          const candidate = `${file}.tmp-${process.pid}-${stamp}-${sequence}`;
+          fs.symlinkSync(victim, candidate);
+          planted.push(candidate);
+        }
+        await patchGuestAuth('clickup', { accessToken: 'tok' }, file);
+      } finally {
+        Date.now = originalNow;
+      }
+      expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+      for (const candidate of planted) expect(fs.lstatSync(candidate).isSymbolicLink()).toBe(true);
+      expect(await getGuestAuth('clickup', file)).toMatchObject({ accessToken: 'tok' });
+      const leftovers = fs.readdirSync(dir).filter((entry) => entry.includes('.tmp-') && !planted.some((candidate) => path.basename(candidate) === entry));
+      expect(leftovers).toEqual([]);
+    } finally {
+      await fs.promises.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
