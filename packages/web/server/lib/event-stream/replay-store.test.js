@@ -336,12 +336,16 @@ describe('replay store', () => {
     const warnings = [];
     const store = createReplayStore({ filePath, warn: (message) => warnings.push(message) });
     store.load();
-    // Degrade the store (oversized single record) so appendReset must take
-    // the writeResetSnapshot path.
+    // Degrade the store (writes failing + one oversized record that cannot
+    // be queued) so appendReset must take the writeResetSnapshot path.
+    writeFileSync(filePath, '');
+    rmSync(filePath);
+    mkdirSync(filePath);
     const oversized = entry(1);
     oversized.serializedFrame = 'x'.repeat(MAX_PENDING_REPLAY_BYTES);
     expect(store.appendLocal(oversized)).toBe(false);
     expect(store.pendingWriteStatus().resetRequired).toBe(true);
+    rmSync(filePath, { recursive: true, force: true });
     const victimPath = path.join(path.dirname(filePath), 'victim.txt');
     writeFileSync(victimPath, 'victim\n');
     symlinkSync(victimPath, `${filePath}.${process.pid}.tmp`);
