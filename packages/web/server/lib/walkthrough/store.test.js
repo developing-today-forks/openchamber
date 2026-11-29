@@ -362,3 +362,31 @@ describe('pointers', () => {
 afterAll(() => {
   fs.rmSync(TEMP_ROOT, { recursive: true, force: true });
 });
+
+describe('walkthrough store temp files (#2761)', () => {
+  it('never writes through a symlink planted at the predictable temp path', () => {
+    const cacheKey = buildCacheKey(baseKeyInput);
+    const entriesDir = path.join(TEMP_ROOT, 'walkthroughs', 'entries');
+    fs.mkdirSync(entriesDir, { recursive: true });
+    const file = path.join(entriesDir, `${cacheKey}.json`);
+    const victim = path.join(entriesDir, 'victim.txt');
+    fs.writeFileSync(victim, 'do not touch');
+    // The writer used to name its temp file <file>.<pid>.<Date.now()>.tmp,
+    // predictable enough to plant in advance; pin the clock and plant the
+    // symlink that prediction enables.
+    const stamp = 1_700_000_000_000;
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(stamp);
+    try {
+      const planted = `${file}.${process.pid}.${stamp}.tmp`;
+      fs.symlinkSync(victim, planted);
+      writeCachedWalkthrough(cacheKey, entry(cacheKey));
+      expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+      expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(planted)).toBe(victim);
+      expect(readCachedWalkthrough(cacheKey)).toMatchObject({ cacheKey });
+      expect(fs.readdirSync(entriesDir).filter((name) => name.endsWith('.tmp') && name !== path.basename(planted))).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

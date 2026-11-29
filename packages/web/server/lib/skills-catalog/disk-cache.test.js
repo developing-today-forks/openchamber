@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DISK_CACHE_MAX_BYTES, readDiskCache, writeDiskCache } from './disk-cache.js';
 
@@ -52,5 +52,29 @@ describe('disk cache', () => {
     execFileSync('mkfifo', [path.join(dataDir, 'cache.json')]);
 
     expect(readDiskCache('cache.json')).toBeNull();
+  });
+});
+
+describe('disk cache temp files (#2761)', () => {
+  it('never writes through a symlink planted at the predictable temp path', () => {
+    const victim = path.join(dataDir, 'victim.txt');
+    fs.writeFileSync(victim, 'do not touch');
+    // The writer used to name its temp file <file>.<pid>.<Date.now()>.tmp,
+    // predictable enough to plant in advance; pin the clock and plant the
+    // symlink that prediction enables.
+    const stamp = 1_700_000_000_000;
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(stamp);
+    try {
+      const planted = path.join(dataDir, `cache.json.${process.pid}.${stamp}.tmp`);
+      fs.symlinkSync(victim, planted);
+      expect(writeDiskCache('cache.json', { entry: { value: 1 } })).toBe(true);
+      expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+      expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+      expect(fs.readlinkSync(planted)).toBe(victim);
+      expect(JSON.parse(fs.readFileSync(path.join(dataDir, 'cache.json'), 'utf8'))).toEqual({ entry: { value: 1 } });
+      expect(fs.readdirSync(dataDir).filter((entry) => entry.endsWith('.tmp') && entry !== path.basename(planted))).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

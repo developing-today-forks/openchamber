@@ -320,3 +320,25 @@ describe('reading archive entries at startup', () => {
     expect(archive.isArchivedChat(PARENT)).toBe(true);
   });
 });
+
+describe('space archive temp files (#2761)', () => {
+  it('never writes through a symlink planted at the predictable temp path', async () => {
+    const { save, dataDir } = archiveWith({ chats: [{ info: infoOf(PARENT) }] });
+    const root = path.join(dataDir, 'spaces', 'archive');
+    fs.mkdirSync(root, { recursive: true });
+    const file = path.join(root, `${SPACE}.json`);
+    const victim = path.join(root, 'victim.txt');
+    fs.writeFileSync(victim, 'do not touch');
+    // The writer used to name its temp file <file>.<pid>.tmp, predictable
+    // enough to plant in advance.
+    const planted = `${file}.${process.pid}.tmp`;
+    fs.symlinkSync(victim, planted);
+    expect(await save()).toEqual({ saved: 1, tooLarge: [], failed: 0, listed: true });
+    expect(fs.readFileSync(victim, 'utf8')).toBe('do not touch');
+    expect(fs.lstatSync(planted).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(planted)).toBe(victim);
+    expect(fs.lstatSync(file).isFile()).toBe(true);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).spaceId).toBe(SPACE);
+    expect(fs.readdirSync(root).filter((entry) => entry.endsWith('.tmp') && entry !== path.basename(planted))).toEqual([]);
+  });
+});
