@@ -1204,6 +1204,48 @@ describe('project icon persistence failure safety (#2512)', () => {
     }
   });
 
+  it('never writes through a symlink planted at the predictable staging path (#2767)', async () => {
+    const scenario = await setupIconScenario();
+    try {
+      const victim = path.join(scenario.iconsDir, 'victim.txt');
+      await nativeFsPromises.writeFile(victim, 'do not touch');
+      const newIconPath = path.join(scenario.iconsDir, iconFileName('proj-1', 'jpg'));
+      // The staging writer used to name its temp file
+      // <icon>.tmp-<pid>-<Date.now()>-<counter>, predictable enough to
+      // plant in advance; pin the clock and plant the counter range the
+      // prediction enables.
+      const stamp = 1_700_000_000_000;
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(stamp);
+      const planted = [];
+      try {
+        for (let counter = 1; counter <= 16; counter += 1) {
+          const candidate = `${newIconPath}.tmp-${process.pid}-${stamp}-${counter}`;
+          await nativeFsPromises.symlink(victim, candidate);
+          planted.push(candidate);
+        }
+        const newBytes = Buffer.from('new-icon-bytes');
+        const res = createMockResponse();
+        await scenario.getRoute('PUT', '/api/projects/:projectId/icon')({
+          params: { projectId: 'proj-1' },
+          body: { dataUrl: `data:image/jpeg;base64,${newBytes.toString('base64')}` },
+        }, res);
+        expect(res.statusCode).toBe(200);
+        expect(await nativeFsPromises.readFile(victim, 'utf8')).toBe('do not touch');
+        for (const candidate of planted) {
+          expect((await nativeFsPromises.lstat(candidate)).isSymbolicLink()).toBe(true);
+        }
+        await expect(nativeFsPromises.readFile(newIconPath)).resolves.toEqual(newBytes);
+        const leftovers = (await nativeFsPromises.readdir(scenario.iconsDir))
+          .filter((entry) => entry.includes('.tmp-') && !planted.some((candidate) => path.basename(candidate) === entry));
+        expect(leftovers).toEqual([]);
+      } finally {
+        nowSpy.mockRestore();
+      }
+    } finally {
+      await scenario.cleanup();
+    }
+  });
+
   it('keeps the previous icon readable when discovery persistence fails', async () => {
     const scenario = await setupIconScenario({ failPersist: true, withFavicon: true });
     try {
