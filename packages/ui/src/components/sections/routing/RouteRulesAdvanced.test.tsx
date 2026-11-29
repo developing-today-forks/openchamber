@@ -120,7 +120,13 @@ const changeValue = async (input: HTMLInputElement, value: string) => {
   });
 };
 
-const putBodies = () => sent.filter((request) => request.method === 'PUT').map((request) => JSON.parse(request.body));
+// Only this suite's own saves: mounting the tree also resolves the home directory, and that
+// persists { homeDirectory } to the desktop-settings endpoint on a debounce — an unrelated PUT
+// stream whose landing time races these assertions if every PUT is counted.
+const putBodies = () =>
+  sent
+    .filter((request) => request.method === 'PUT' && request.url === '/api/model-routes/settings')
+    .map((request) => JSON.parse(request.body));
 
 describe('RouteRulesAdvanced', () => {
   beforeEach(() => {
