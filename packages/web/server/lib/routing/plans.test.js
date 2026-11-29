@@ -8,6 +8,9 @@ import { addNote, emptyPlanStore, readNotes, readPlanStore, setModel, setPool, u
 
 const NOW = '2026-10-14T09:00:00.000Z';
 const isWindows = process.platform === 'win32';
+// Root reads through file mode bits, so a chmod-0o000 file stays readable
+// and the EACCES premise of the unreadable-store test cannot be produced.
+const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
 const PLAN_STORE_MAX_BYTES = 8 * 1024 * 1024;
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'plans-'));
 
@@ -98,7 +101,7 @@ describe('plan store', () => {
     );
   });
 
-  it.skipIf(isWindows)('reports an unreadable plan store as unreadable, not as malformed JSON', () => {
+  it.skipIf(isWindows || isRoot)('reports an unreadable plan store as unreadable, not as malformed JSON', () => {
     const root = dir();
     const file = path.join(root, 'plans.json');
     fs.writeFileSync(file, JSON.stringify({ version: 1, plans: [], models: {}, pools: {} }));
