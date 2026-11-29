@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -216,21 +217,42 @@ function readJsonFile(filePath: string, maxBytes: number) {
 
 function writeJsonFile(filePath: string, payload: { workspaces: LinearAuth[] } | LinearSettings) {
   ensureStorageDir();
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode: 0o600 });
-  // Best-effort only: the temp file is already created 0600 above, so a
-  // chmod failure here cannot leave a world-readable credential file.
-  try {
-    fs.chmodSync(tmpFile, 0o600);
-  } catch {
-    void 0;
+  const data = JSON.stringify(payload, null, 2);
+  // Create the temp file exclusively ('wx') under an unpredictable name,
+  // then rename it over the store file. The previous name
+  // (`${filePath}.${pid}.${Date.now()}.tmp`) was predictable enough to
+  // plant in advance: a symlink waiting there was followed, and the
+  // rename then replaced the store path itself with the link (#2760;
+  // same planted-symlink class as #2720 / #2744). Only a temp file this
+  // call created is renamed, and a collision retries under a fresh name.
+  let lastExistsError: unknown;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const tmpFile = `${filePath}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(tmpFile, data, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') {
+        lastExistsError = error;
+        continue;
+      }
+      throw error;
+    }
+    // Best-effort only: the temp file is already created 0600 above, so a
+    // chmod failure here cannot leave a world-readable credential file.
+    try {
+      fs.chmodSync(tmpFile, 0o600);
+    } catch {
+      void 0;
+    }
+    renameSyncWithRetry((from, to) => fs.renameSync(from, to), tmpFile, filePath);
+    try {
+      fs.chmodSync(filePath, 0o600);
+    } catch {
+      void 0;
+    }
+    return;
   }
-  renameSyncWithRetry((from, to) => fs.renameSync(from, to), tmpFile, filePath);
-  try {
-    fs.chmodSync(filePath, 0o600);
-  } catch {
-    void 0;
-  }
+  throw lastExistsError;
 }
 
 function normalizeUser(user: LinearUserInput): LinearUser | null {
