@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
@@ -318,9 +319,36 @@ export function createAutoReviewRuntime({
     const payload = JSON.stringify({ version: FILE_VERSION, revision, runs: Array.from(runs.values()) });
     const write = writePromise.then(async () => {
       await fs.promises.mkdir(dataDir, { recursive: true });
-      const tmpPath = `${filePath}.${process.pid}.tmp`;
-      await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-      await fs.promises.rename(tmpPath, filePath);
+      // The temp file is created exclusively ('wx') under an unpredictable
+      // suffix, then renamed over the store: a leftover temp from a crashed
+      // write can never block every later persist with EEXIST, and a
+      // pre-planted symlink at a predictable path is never followed (#2794;
+      // same pattern as pr-watch). Cleanup only ever removes the file this
+      // call itself created.
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const tmpPath = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+        try {
+          await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        } catch (error) {
+          // SAFETY: error is the rejection of the writeFile above, a Node
+          // system error whose `code` is a string; the assertion only reads
+          // `code`, and anything that is not EEXIST is rethrown below.
+          if ((error as { code?: unknown })?.code === 'EEXIST') {
+            lastError = error;
+            continue;
+          }
+          throw error;
+        }
+        try {
+          await fs.promises.rename(tmpPath, filePath);
+        } catch (error) {
+          await fs.promises.unlink(tmpPath).catch(() => {});
+          throw error;
+        }
+        return;
+      }
+      throw lastError ?? new Error(`could not allocate a unique temp file for ${filePath}`);
     });
     writePromise = write.catch((error) => {
       console.warn('[auto-review] failed to persist runs:', errorProperty(error, 'message') ?? error);

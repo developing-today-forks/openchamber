@@ -351,6 +351,25 @@ describe('createAutoReviewRuntime', () => {
     expect(openCode.state.synthetic.filter((item) => item.text === 'Handoff rules.')).toHaveLength(1);
   });
 
+  it('keeps persisting after a crashed write left its temp file behind', async () => {
+    const dataDir = await makeDataDir();
+    const filePath = path.join(dataDir, 'auto-review.json');
+    const leftoverPath = `${filePath}.${process.pid}.tmp`;
+    await fs.writeFile(leftoverPath, 'partial write from a crashed persist');
+
+    const { runtime } = await createRuntime({ dataDir });
+    runtime.start();
+    await runtime.startRun(startInput());
+    await runtime.flush();
+
+    const stored = JSON.parse(await fs.readFile(filePath, 'utf8'));
+    expect(stored.runs).toHaveLength(1);
+    expect(stored.runs[0]).toMatchObject({ originalSessionID: ORIGINAL });
+    // The leftover is never followed, overwritten, or removed: cleanup only
+    // ever touches the temp file a persist itself created.
+    await expect(fs.readFile(leftoverPath, 'utf8')).resolves.toBe('partial write from a crashed persist');
+  });
+
   // OpenCode's commit deletes everything admitted past the revert's boundary (#6244).
   describe('a revert staged on the session it sends to', () => {
     const syntheticTexts = (openCode, sessionID) => openCode.state.records[sessionID]
