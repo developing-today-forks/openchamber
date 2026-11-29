@@ -259,7 +259,7 @@ export const createSessionTodosRuntime = ({
       .then(async () => {
         await fs.promises.mkdir(dataDir, { recursive: true });
         const tmpPath = `${filePath}.${process.pid}.tmp`;
-        await fs.promises.writeFile(tmpPath, payload, 'utf8');
+        await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', flag: 'wx' });
         await fs.promises.rename(tmpPath, filePath);
       })
       .catch((cause: unknown) => logger.warn?.('[session-todos] failed to save:', (hasProperty(cause, 'message') ? cause.message : undefined) ?? cause));
