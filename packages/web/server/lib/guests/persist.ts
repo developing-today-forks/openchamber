@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { renameWithRetry } from '../shared/atomic-rename.js';
 import { readBoundedFile } from '../shared/bounded-file-read.js';
+import { hasErrorCode } from './input-guards.js';
 
 import { GUEST_CAPABILITIES } from '@openchamber/sdk';
 import type { GuestCapability } from '@openchamber/sdk';
@@ -311,9 +312,32 @@ const writeExtensionStoreUnlocked = async (
   if (Object.keys(identities).length > 0) payload.storageIds = identities;
   for (const listener of writeListeners) listener(persistPath);
   await fs.mkdir(path.dirname(persistPath), { recursive: true });
-  const tmp = `${persistPath}.tmp-${process.pid}-${Date.now()}-${(writeSequence += 1)}`;
-  await fs.writeFile(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  await renameWithRetry((from, to) => fs.rename(from, to), tmp, persistPath);
+  // The temp file is created exclusively under an unguessable name: a
+  // symlink planted at a predicted path must never be written through or
+  // renamed over the store (#2766).
+  const text = `${JSON.stringify(payload, null, 2)}\n`;
+  let lastError: unknown = null;
+  let written = false;
+  for (let attempt = 0; attempt < 8 && !written; attempt += 1) {
+    const tmp = `${persistPath}.tmp-${process.pid}-${randomUUID()}-${(writeSequence += 1)}`;
+    try {
+      await fs.writeFile(tmp, text, { encoding: 'utf8', flag: 'wx' });
+    } catch (error) {
+      if (hasErrorCode(error) && error.code === 'EEXIST') {
+        lastError = error;
+        continue;
+      }
+      throw error;
+    }
+    try {
+      await renameWithRetry((from, to) => fs.rename(from, to), tmp, persistPath);
+    } catch (error) {
+      await fs.unlink(tmp).catch(() => {});
+      throw error;
+    }
+    written = true;
+  }
+  if (!written) throw lastError ?? new Error('could not allocate a unique temp file for the guest store');
   for (const listener of writeListeners) listener(persistPath);
 };
 

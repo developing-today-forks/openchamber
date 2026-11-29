@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { hasErrorCode, hasErrorMessage, isString, isJsonObject, isJsonContainer } from './input-guards.js';
@@ -40,10 +41,33 @@ export const createGuestInstructions = ({ dataDir, fsPromises = fs }: { dataDir:
       const store = await read();
       const next = change(store);
       if (next === store) return;
-      const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+      // The temp file is created exclusively under an unguessable name: a
+      // symlink planted at a predicted path must never be written through
+      // or renamed over the store (#2766).
+      const text = `${JSON.stringify(next, null, 2)}\n`;
       await fsPromises.mkdir(dataDir, { recursive: true });
-      await fsPromises.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-      await fsPromises.rename(tmp, filePath);
+      let lastError: unknown = null;
+      let written = false;
+      for (let attempt = 0; attempt < 8 && !written; attempt += 1) {
+        const tmp = `${filePath}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`;
+        try {
+          await fsPromises.writeFile(tmp, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        } catch (error) {
+          if (hasErrorCode(error) && error.code === 'EEXIST') {
+            lastError = error;
+            continue;
+          }
+          throw error;
+        }
+        try {
+          await fsPromises.rename(tmp, filePath);
+        } catch (error) {
+          await fsPromises.unlink(tmp).catch(() => {});
+          throw error;
+        }
+        written = true;
+      }
+      if (!written) throw lastError ?? new Error('could not allocate a unique temp file for the guest instructions store');
     });
     writes = run.catch(() => {});
     return run;

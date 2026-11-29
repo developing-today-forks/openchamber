@@ -1847,15 +1847,30 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         // A missing file is the ordinary create case: no mode to preserve.
       }
 
-      const tmp = `${writePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      try {
-        await fsPromises.writeFile(tmp, content, 'utf8');
-        if (existingMode !== null) await fsPromises.chmod(tmp, existingMode);
-        await renameWithRetry((from, to) => fsPromises.rename(from, to), tmp, writePath);
-      } catch (error) {
-        await fsPromises.unlink(tmp).catch(() => {});
-        throw error;
+      // The temp file is created exclusively under an unguessable name: a
+      // symlink planted at a predicted path must never be written through
+      // or renamed over the destination (#2766).
+      let lastError: unknown = null;
+      let saved = false;
+      for (let attempt = 0; attempt < 8 && !saved; attempt += 1) {
+        const tmp = `${writePath}.tmp-${crypto.randomUUID()}`;
+        let created = false;
+        try {
+          await fsPromises.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx' });
+          created = true;
+          if (existingMode !== null) await fsPromises.chmod(tmp, existingMode);
+          await renameWithRetry((from, to) => fsPromises.rename(from, to), tmp, writePath);
+        } catch (error) {
+          if (!created && isErrorObject(error) && error.code === 'EEXIST') {
+            lastError = error;
+            continue;
+          }
+          if (created) await fsPromises.unlink(tmp).catch(() => {});
+          throw error;
+        }
+        saved = true;
       }
+      if (!saved) throw lastError ?? new Error('could not allocate a unique temp file for the file write');
       return res.json({ success: true, path: resolved.resolved });
     } catch (error) {
       const err = error;

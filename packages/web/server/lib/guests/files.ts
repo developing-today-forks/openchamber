@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
 import defaultFs from 'node:fs/promises';
 import defaultPath from 'node:path';
@@ -254,15 +255,28 @@ const writeOperation = async (absolute: string, content: string | null | undefin
     return failure('FILE_TOO_LARGE', `Content is over ${GUEST_FILE_CONTENT_MAX} characters.`);
   }
   await fsPromises.mkdir(nodePath.dirname(absolute), { recursive: true });
-  const tmp = `${absolute}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    await fsPromises.writeFile(tmp, content, 'utf8');
-    await renameWithRetry((from, to) => fsPromises.rename(from, to), tmp, absolute);
-  } catch (error) {
-    await fsPromises.unlink(tmp).catch(() => {});
-    throw error;
+  // The temp file is created exclusively under an unguessable name: a
+  // symlink planted at a predicted path must never be written through or
+  // renamed over the destination (#2766).
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const tmp = `${absolute}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`;
+    let created = false;
+    try {
+      await fsPromises.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx' });
+      created = true;
+      await renameWithRetry((from, to) => fsPromises.rename(from, to), tmp, absolute);
+    } catch (error) {
+      if (!created && hasErrorCode(error) && error.code === 'EEXIST') {
+        lastError = error;
+        continue;
+      }
+      if (created) await fsPromises.unlink(tmp).catch(() => {});
+      throw error;
+    }
+    return { ok: true, result: { written: true } };
   }
-  return { ok: true, result: { written: true } };
+  throw lastError ?? new Error('could not allocate a unique temp file for the guest file write');
 };
 
 const listOperation = async (absolute: string, fsPromises: typeof defaultFs): Promise<FileResult<{ entries: Array<{ name: string; kind: 'other' | 'file' | 'directory' }> }>> => {

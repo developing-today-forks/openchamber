@@ -1,8 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { renameWithRetry } from '../shared/atomic-rename.js';
 import { readBoundedFile } from '../shared/bounded-file-read.js';
+import { hasErrorCode } from './input-guards.js';
 
 const PANEL_ID = /^[a-z][a-z0-9-]*$/;
 const SETTING_KEY = /^[a-z][a-z0-9-]*$/;
@@ -114,10 +116,32 @@ const writeGuestAuthStoreUnlocked = async (store: GuestAuthStore, persistPath: s
     throw new Error('Invalid guest auth store');
   }
   await fs.mkdir(path.dirname(persistPath), { recursive: true });
-  const tmp = `${persistPath}.tmp-${process.pid}-${Date.now()}-${(writeSequence += 1)}`;
-  await fs.writeFile(tmp, `${JSON.stringify(parsed.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-  await renameWithRetry((from, to) => fs.rename(from, to), tmp, persistPath);
-  await fs.chmod(persistPath, 0o600);
+  // The temp file is created exclusively under an unguessable name: a
+  // symlink planted at a predicted path must never be written through or
+  // renamed over the store (#2766).
+  const payload = `${JSON.stringify(parsed.data, null, 2)}\n`;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const tmp = `${persistPath}.tmp-${process.pid}-${randomBytes(8).toString('hex')}-${(writeSequence += 1)}`;
+    try {
+      await fs.writeFile(tmp, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if (hasErrorCode(error) && error.code === 'EEXIST') {
+        lastError = error;
+        continue;
+      }
+      throw error;
+    }
+    try {
+      await renameWithRetry((from, to) => fs.rename(from, to), tmp, persistPath);
+    } catch (error) {
+      await fs.unlink(tmp).catch(() => {});
+      throw error;
+    }
+    await fs.chmod(persistPath, 0o600);
+    return;
+  }
+  throw lastError ?? new Error('could not allocate a unique temp file for the guest auth store');
 };
 
 
