@@ -519,6 +519,97 @@ describe('managed agent tool runtime', () => {
     expect(sent[2].contextDirectory).toBeUndefined();
   });
 
+  it('retries a transient callback reset and returns the recovered result', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    const prepared = await prepareManagedEnv(runtime);
+    const tool = await loadTools(dataDir, 'retry-reset');
+
+    const originalFetch = globalThis.fetch;
+    const originalUrl = process.env.OPENCHAMBER_AGENT_TOOL_URL;
+    const originalToken = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+    process.env.OPENCHAMBER_AGENT_TOOL_URL = prepared.OPENCHAMBER_AGENT_TOOL_URL;
+    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      if (calls < 3) {
+        const error = new Error('The socket connection was closed unexpectedly.');
+        error.code = 'ECONNRESET';
+        throw error;
+      }
+      return new Response(JSON.stringify({ schemaVersion: 1, ok: true, action: 'session.messages', data: { messages: [] } }));
+    };
+    const context = { sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1', progress: async () => {} };
+
+    try {
+      const result = await tool.openchamber.execute({ action: 'session.messages', sessionId: 'ses_1', limit: 3 }, context);
+      expect(JSON.parse(result.content).ok).toBe(true);
+      expect(calls).toBe(3);
+    } finally {
+      globalThis.fetch = originalFetch;
+      process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
+      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+    }
+  });
+
+  it('gives up after bounded retries when the callback connection stays refused', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    const prepared = await prepareManagedEnv(runtime);
+    const tool = await loadTools(dataDir, 'retry-refused');
+
+    const originalFetch = globalThis.fetch;
+    const originalUrl = process.env.OPENCHAMBER_AGENT_TOOL_URL;
+    const originalToken = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+    process.env.OPENCHAMBER_AGENT_TOOL_URL = prepared.OPENCHAMBER_AGENT_TOOL_URL;
+    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      const error = new Error('Unable to connect. Is the computer able to access the url?');
+      error.code = 'ECONNREFUSED';
+      throw error;
+    };
+    const context = { sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1', progress: async () => {} };
+
+    try {
+      const result = await tool.openchamber.execute({ action: 'session.messages', sessionId: 'ses_1', limit: 3 }, context);
+      expect(JSON.parse(result.content).ok).toBe(false);
+      expect(calls).toBe(4);
+    } finally {
+      globalThis.fetch = originalFetch;
+      process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
+      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+    }
+  });
+
+  it('does not retry a non-transient callback failure', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    const prepared = await prepareManagedEnv(runtime);
+    const tool = await loadTools(dataDir, 'retry-other');
+
+    const originalFetch = globalThis.fetch;
+    const originalUrl = process.env.OPENCHAMBER_AGENT_TOOL_URL;
+    const originalToken = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
+    process.env.OPENCHAMBER_AGENT_TOOL_URL = prepared.OPENCHAMBER_AGENT_TOOL_URL;
+    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      throw new Error('boom');
+    };
+    const context = { sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1', progress: async () => {} };
+
+    try {
+      const result = await tool.openchamber.execute({ action: 'session.messages', sessionId: 'ses_1', limit: 3 }, context);
+      expect(JSON.parse(result.content).ok).toBe(false);
+      expect(calls).toBe(1);
+    } finally {
+      globalThis.fetch = originalFetch;
+      process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
+      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+    }
+  });
+
   it('declares the workflow tool only when asked, with the scripting guide on script', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: true, includeWorkflow: true });
