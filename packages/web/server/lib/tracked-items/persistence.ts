@@ -42,7 +42,7 @@ export function createTrackedItemsPersistence({ dataDir, fs = fsPromises }: { da
     },
     async save(items: PublicTrackedItemState[]) {
       const tmpPath = `${filePath}.${process.pid}.tmp`;
-      await fs.writeFile(tmpPath, JSON.stringify({ version: VERSION, items }), 'utf8');
+      await fs.writeFile(tmpPath, JSON.stringify({ version: VERSION, items }), { encoding: 'utf8', flag: 'wx' });
       await renameWithRetry((from, to) => fs.rename(from, to), tmpPath, filePath);
     },
   };
