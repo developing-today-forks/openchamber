@@ -1,4 +1,5 @@
 
+import { randomBytes } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { renameWithRetry } from '../shared/atomic-rename.js';
@@ -326,9 +327,23 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
     try {
       await fs.mkdir(dir, { recursive: true });
       const filePath = path.join(dir, `${entry.pid}.json`);
-      const tmp = `${filePath}.tmp-${process.pid}`;
-      await fs.writeFile(tmp, JSON.stringify(entry, null, 2));
-      await renameWithRetry((from, to) => fs.rename(from, to), tmp, filePath);
+      // The temp file is created exclusively ('wx') under an unpredictable
+      // suffix, then renamed over the entry file: a pre-planted symlink at
+      // the old pid-only path is never followed (#2769; same
+      // planted-symlink class as #2720).
+      const payload = JSON.stringify(entry, null, 2);
+      let written = false;
+      for (let attempt = 0; attempt < 8 && !written; attempt += 1) {
+        const tmp = `${filePath}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`;
+        try {
+          await fs.writeFile(tmp, payload, { mode: 0o600, flag: 'wx' });
+        } catch (error) {
+          if ((error as { code?: unknown })?.code === 'EEXIST') continue;
+          throw error;
+        }
+        await renameWithRetry((from, to) => fs.rename(from, to), tmp, filePath);
+        written = true;
+      }
     } catch {
       void 0;
     }
