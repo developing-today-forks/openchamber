@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { renameSyncWithRetry, renameWithRetry, renameWithoutReplace } from './atomic-rename.js';
+import { renameSyncWithRetry, renameWithRetry, renameWithoutReplace, writeFileSyncExclusiveTemp } from './atomic-rename.js';
 
 const codedError = (code) => {
   const error = new Error(`rename failed: ${code}`);
@@ -173,5 +173,61 @@ describe('renameWithoutReplace', () => {
     });
     await expect(renameWithoutReplace(ops, 'a.txt', 'b.txt', fileKind)).rejects.toMatchObject({ code: 'EPERM' });
     expect(unlinked).toEqual(['a.txt']);
+  });
+});
+
+describe('writeFileSyncExclusiveTemp', () => {
+  it('creates the temp file exclusively with mode 0600 and returns its path', () => {
+    const calls = [];
+    const writeFileSync = (target, contents, options) => {
+      calls.push([target, contents, options]);
+    };
+    const temporary = writeFileSyncExclusiveTemp(writeFileSync, '/data/store.json', '{"a":1}');
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe(temporary);
+    expect(calls[0][1]).toBe('{"a":1}');
+    expect(calls[0][2]).toEqual({ encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    // The name is the store path plus a pid and an unpredictable suffix:
+    // never the predictable <file>.<pid>.<timestamp>.tmp shape.
+    expect(temporary.startsWith(`/data/store.json.${process.pid}.`)).toBe(true);
+    expect(temporary.endsWith('.tmp')).toBe(true);
+    const suffix = temporary.slice(`/data/store.json.${process.pid}.`.length, -'.tmp'.length);
+    expect(suffix).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it('retries under a fresh name when the first name is already taken', () => {
+    const targets = [];
+    const writeFileSync = (target) => {
+      targets.push(target);
+      if (targets.length === 1) throw codedError('EEXIST');
+    };
+    const temporary = writeFileSyncExclusiveTemp(writeFileSync, '/data/store.json', 'x');
+    expect(targets).toHaveLength(2);
+    expect(targets[1]).toBe(temporary);
+    expect(targets[0]).not.toBe(targets[1]);
+  });
+
+  it('propagates a non-EEXIST error on the first attempt', () => {
+    let calls = 0;
+    const writeFileSync = () => {
+      calls += 1;
+      throw codedError('EACCES');
+    };
+    expect(() => writeFileSyncExclusiveTemp(writeFileSync, '/data/store.json', 'x')).toThrow(
+      expect.objectContaining({ code: 'EACCES' }),
+    );
+    expect(calls).toBe(1);
+  });
+
+  it('surfaces the EEXIST after the final attempt when every name is taken', () => {
+    let calls = 0;
+    const writeFileSync = () => {
+      calls += 1;
+      throw codedError('EEXIST');
+    };
+    expect(() => writeFileSyncExclusiveTemp(writeFileSync, '/data/store.json', 'x')).toThrow(
+      expect.objectContaining({ code: 'EEXIST' }),
+    );
+    expect(calls).toBe(8);
   });
 });
