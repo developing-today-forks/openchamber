@@ -27,6 +27,7 @@ extension applies the same policy in its own process at activation.
 ## Entrypoints and structure
 - `packages/web/server/lib/quota/index.ts`: public entrypoint loaded by the runtime and feature-route composition through its `.js` specifier.
 - `packages/web/server/lib/quota/routes.ts`: Express route registration for quota endpoints.
+- `packages/web/server/lib/quota/pools.ts`: the route-pool surface behind `GET /api/quota/pools` (see *Route pools* below).
 - The CLI (`packages/web/bin/lib/commands-quota.js`) imports the same entrypoint for `openchamber quota`. No server is running in that process, so the command wires the credential source itself: the direct local credential-store read (`openCodeLocalCredentialSource`), the single source the aggregator gatherer also uses (code#2490, #2282) — there is no server round-trip and no server-first/store-fallback split, so the CLI cannot diverge from the gatherer about which credentials exist. Every result is stamped `credentialSource: 'local'`; its fetches run with bounded concurrency under a per-provider timeout, and each result carries `elapsedMs` (a timed-out provider answers a `status: 'timeout'` row). Those fields are attached by the CLI, not by the providers. The server endpoint resolves its providers from this same module directly (`routes.js` imports `./index.js`); the `getQuotaProviders` registration option remains only as a test pass-through.
 - `packages/web/server/lib/quota/providers/index.js`: provider registry, configured-provider list, and provider dispatcher.
 - `packages/web/server/lib/quota/providers/antigravity/`: Antigravity-specific auth, API, and transform modules.
@@ -118,7 +119,18 @@ silently absent from a list. The contract the manifest encodes:
 ## Who reads quota
 
 - The Usage page and the work status panel, through `GET /api/quota/providers` and `GET /api/quota/:providerId` (`routes.js`).
+- The fleet's session conductor, through `GET /api/quota/pools` (see *Route pools* below).
 - The `openchamber_usage` agent tool (`../openchamber-control/usage-read.js`), which calls the same `listConfiguredQuotaProviders` and `fetchQuotaForProvider` in-process, with the page's deadlines and fallback. It asks only `listUsagePageProviders()`: every registry entry (this fork retired `github-copilot-addon`, #1738), then the attached extensions. The UI's built-in list (`QUOTA_PROVIDERS` in `packages/ui/src/lib/quota/providers/index.ts`) and this one are kept equal by a test in `usage-read.test.js`, so a new provider is added to both, and a registry entry the page does not show joins `NOT_ON_USAGE_PAGE`.
+
+## Route pools
+
+`GET /api/quota/pools` answers the route pools the fleet's session conductor routes to, with per-pool attribution (code#12677). A pool is any model in the merged OpenCode config whose definition carries `targets` — a tier on the `opencode-route` provider, a plan on a facade provider, or a stage route. `resolveRoutePools` expands each pool's targets through the other pool models they name (tiers seat plans, plans seat provider leaves, class fallbacks append further routes) with a visited set, so fallback cycles terminate; a target whose model has no `targets` of its own, or is absent from the config (runtime-overlay catalog models), is a leaf, and its provider is a member. Leaf provider ids resolve to quota ids through the provider catalogue — an exact id first, then the aliases a catalogue entry answers to; a leaf nothing resolves is named in the pool's `unresolvedProviders`, never silently dropped.
+
+The answer is `{ pools, fetchedAt }`; each pool carries its `poolId` (`provider/model`), config `name`, direct `targets`, resolved `memberProviderIds`, and one member entry per provider: `{ providerId, configured, results }`, where `results` is that provider's per-credential answer from `fetchQuotaForProviderInstances`. Only configured members are fetched — the configured set is `listConfiguredQuotaProviders`, so the disabled-provider filter applies as it does to the listing. Each pool also carries `bindingWindow` (the fullest window across its configured members' successful results: provider, credential, window, `usedPercent`, `resetAt`) and `exhausted`, which is true only when every configured member's fullest window is at 100%. A member with no window data never counts toward exhaustion: an unreadable pool is unknown, not closed.
+
+### Why the pools come from the merged OpenCode config and not a checked-in registry
+
+The routes OpenCode actually runs are defined in its config, which this module already reads for `disabled_providers` and provider instances, and which the fleet maintains as the pool map of record. A second, checked-in pool registry in this repo would drift from the deployed routes exactly the way the conductor's probe did — the endpoint it probed never existed, and a stale copy here would have answered confidently and wrongly. Reading the same merged layers keeps the surface in agreement with the routes by construction; when Drew re-seats a pool, the endpoint follows the config, not a code change.
 
 ## Internal-only provider module
 - `providers/openai.ts` exists for logic parity/reuse but is intentionally not registered for dispatcher ID routing.
