@@ -127,6 +127,13 @@ async function readPatchBody(response: { data: unknown; headers?: Record<string,
 
 const MAX_FULL_FILE_BYTES = 5 * 1024 * 1024;
 
+/** Mirrors MAX_DOCUMENT_BYTES in lib/source-control/document-versions.ts, where documentDataUrl enforces it after decoding. */
+const MAX_DOCUMENT_BYTES = 30 * 1024 * 1024;
+
+const fileTooLargeToCompare = () => Object.assign(new Error('This file is too large to compare'), { status: 413, statusCode: 413, code: 'file-too-large' });
+
+const fileTooLargeToShow = () => Object.assign(new Error('This file is too large to show in full'), { statusCode: 413, code: 'file-too-large' });
+
 function assertFileText(content: unknown): asserts content is string {
   assert.equal(typeof content, 'string', 'GitHub returned invalid file contents');
 }
@@ -149,23 +156,45 @@ export async function readGitHubChangeRequestFile(input: ChangeRequestFileInput,
 
   const readDocument = async (filePath: string, ref: GitHubEnvelope['data']) => {
     const entry = await octokit.request('GET /repos/{owner}/{repo}/contents/{path}', { owner: repo.owner, repo: repo.repo, path: filePath, ref });
+    // Judge the 30 MiB cap before materializing anything: both the contents
+    // entry and the blob response carry the decoded size, so an over-cap file
+    // is refused from its metadata instead of being held as a base64 string
+    // plus a decoded Buffer before documentDataUrl's post-decode check fires.
+    if (typeof entry.data?.size === 'number' && entry.data.size > MAX_DOCUMENT_BYTES) throw fileTooLargeToCompare();
     const blob = await octokit.request('GET /repos/{owner}/{repo}/git/blobs/{file_sha}', { owner: repo.owner, repo: repo.repo, file_sha: entry.data?.sha });
     assert.ok(blob.data?.encoding === 'base64', 'GitHub returned invalid file contents');
+    if (typeof blob.data?.size === 'number' && blob.data.size > MAX_DOCUMENT_BYTES) throw fileTooLargeToCompare();
+    // A response without a size is still judged before decoding: base64
+    // length grows monotonically with the decoded length, so an encoded body
+    // longer than the encoding of a cap-sized file is over the cap.
+    if (typeof blob.data?.content === 'string' && blob.data.content.length > 4 * Math.ceil(MAX_DOCUMENT_BYTES / 3)) throw fileTooLargeToCompare();
     return documentDataUrl(Buffer.from(blob.data.content, 'base64'));
   };
 
   const readFile = async (filePath: string, ref: GitHubEnvelope['data']) => {
     if (binary) return readDocument(filePath, ref);
-    const response: { data: unknown } = await octokit.request('GET /repos/{owner}/{repo}/contents/{path}', {
+    // parseSuccessResponseBody: false hands back the raw body stream, so the
+    // 5 MiB cap is judged while the body arrives (the readGitHubChangeRequestPatch
+    // shape): an over-cap Content-Length is refused up front and the stream is
+    // cancelled as soon as the read crosses the cap.
+    const response: { data: unknown; headers?: Record<string, string | number | undefined> } = await octokit.request('GET /repos/{owner}/{repo}/contents/{path}', {
       owner: repo.owner, repo: repo.repo, path: filePath, ref,
       headers: { accept: 'application/vnd.github.raw+json' },
+      request: { parseSuccessResponseBody: false },
     });
     const content = response.data;
-    assertFileText(content);
-    if (Buffer.byteLength(content) > MAX_FULL_FILE_BYTES) {
-      throw Object.assign(new Error('This file is too large to show in full'), { statusCode: 413, code: 'file-too-large' });
+    // A buffered body (a client that ignores parseSuccessResponseBody) is judged by its size.
+    if (isString(content)) {
+      if (Buffer.byteLength(content) > MAX_FULL_FILE_BYTES) throw fileTooLargeToShow();
+      return content;
     }
-    return content;
+    if (!(content instanceof ReadableStream)) assertFileText(content);
+    const read = await readBoundedResponseText({
+      headers: new Headers(Object.entries(response.headers ?? {}).flatMap(([name, value]) => (value === undefined ? [] : [[name, String(value)]]))),
+      body: content as ReadableStream<Uint8Array<ArrayBufferLike>>,
+    }, MAX_FULL_FILE_BYTES);
+    if (read.tooLarge) throw fileTooLargeToShow();
+    return read.text;
   };
 
   const [original, modified] = await Promise.all([
