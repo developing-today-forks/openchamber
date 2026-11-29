@@ -575,9 +575,37 @@ function readSettingsFileForUpdate() {
 
 function writeSettingsFile(settings: Settings) {
   fsSync.mkdirSync(STORAGE_DIR, { recursive: true });
-  const tmpFile = `${SETTINGS_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fsSync.writeFileSync(tmpFile, JSON.stringify(settings, null, 2), { encoding: 'utf8', mode: 0o600 });
-  renameSyncWithRetry((from, to) => fsSync.renameSync(from, to), tmpFile, SETTINGS_FILE);
+  // Create the temp file exclusively ('wx') under an unpredictable name,
+  // then rename it over the settings file. A symlink or file planted at
+  // the old predictable <file>.<pid>.<timestamp>.tmp path is never
+  // followed, renamed or removed: the write either creates a fresh temp
+  // file of its own or retries under another name, and only a temp file
+  // this call created is renamed or cleaned up (#2761; same
+  // planted-symlink class as #2744).
+  const body = JSON.stringify(settings, null, 2);
+  let lastExistsError: unknown;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const tmpFile = `${SETTINGS_FILE}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      fsSync.writeFileSync(tmpFile, body, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
+      lastExistsError = error;
+      continue;
+    }
+    try {
+      renameSyncWithRetry((from, to) => fsSync.renameSync(from, to), tmpFile, SETTINGS_FILE);
+    } catch (error) {
+      try {
+        fsSync.unlinkSync(tmpFile);
+      } catch {
+        // The rename outcome matters, not the cleanup.
+      }
+      throw error;
+    }
+    return;
+  }
+  throw lastExistsError ?? new Error(`could not allocate a unique temp file for ${SETTINGS_FILE}`);
 }
 
 // Reads a vault reference's secret (`readSecret` of ../environment/vault.js),
