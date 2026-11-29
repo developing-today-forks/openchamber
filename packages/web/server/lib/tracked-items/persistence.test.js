@@ -299,7 +299,7 @@ describe('tracked item persistence', () => {
     const items = [{ key: 'linear|OPE-1', item, state: { future: true }, fetchedAt: 123 }];
     await persistence.save(items);
     const temporary = `/data/tracked-items.json.${process.pid}.tmp`;
-    expect(fs.writeFile).toHaveBeenCalledWith(temporary, JSON.stringify({ version: 1, items }), 'utf8');
+    expect(fs.writeFile).toHaveBeenCalledWith(temporary, JSON.stringify({ version: 1, items }), { encoding: 'utf8', flag: 'wx' });
     expect(fs.rename).toHaveBeenCalledWith(temporary, '/data/tracked-items.json');
   });
 });
