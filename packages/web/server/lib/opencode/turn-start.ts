@@ -1,8 +1,10 @@
 
 import { z } from 'zod';
 import { unwrapOpenCodeResponse } from './response-envelope.js';
+import { readBoundedResponseJson } from '../shared/response-body.js';
 
 const PAGE_SIZE = 50;
+const TURN_START_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 const MAX_PAGES = 10;
 const NOT_A_TURN_MESSAGE = new Set(['agent-switched', 'model-switched', 'location-switched']);
 
@@ -30,8 +32,11 @@ export const createTurnStartReader = ({
       headers: { Accept: 'application/json', ...getOpenCodeAuthHeaders() },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) return null;
-    const page = pageSchema.safeParse(unwrapOpenCodeResponse(await response.json().catch(() => null)));
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    const page = pageSchema.safeParse(unwrapOpenCodeResponse(await readBoundedResponseJson(response, TURN_START_RESPONSE_MAX_BYTES)));
     return page.success ? page.data : null;
   };
 
