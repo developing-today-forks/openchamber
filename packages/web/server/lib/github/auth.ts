@@ -589,6 +589,9 @@ function writeSettingsFile(settings: Settings) {
     try {
       fsSync.writeFileSync(tmpFile, body, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     } catch (error) {
+      // SAFETY: error is the throw of the writeFileSync above, a Node
+      // ErrnoException whose `code` is a string; the assertion only reads
+      // `code`, and anything that is not EEXIST is rethrown here.
       if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
       lastExistsError = error;
       continue;

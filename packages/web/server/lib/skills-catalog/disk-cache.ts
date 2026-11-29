@@ -74,6 +74,9 @@ export const writeDiskCache = (fileName: string, data: Record<string, PersistedC
     try {
       fs.writeFileSync(tempPath, body, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
     } catch (error) {
+      // SAFETY: error is the throw of the writeFileSync above, a Node
+      // ErrnoException whose `code` is a string; the assertion only reads
+      // `code`, and anything that is not EEXIST returns false below.
       if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') continue;
       return false;
     }

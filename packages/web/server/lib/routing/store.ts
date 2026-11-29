@@ -208,6 +208,9 @@ const writeJsonFile = async <T>(file: string, value: T, mode?: number) => {
     try {
       await fs.writeFile(tmp, body, { encoding: 'utf8', mode, flag: 'wx' });
     } catch (error) {
+      // SAFETY: error is the rejection of the writeFile above, a Node
+      // ErrnoException whose `code` is a string; the assertion only reads
+      // `code`, and anything that is not EEXIST is rethrown here.
       if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
       lastExistsError = error;
       continue;
@@ -254,6 +257,9 @@ const writeJsonFileSync = <T>(file: string, value: T) => {
     try {
       writeFileSync(tmp, body, { encoding: 'utf8', flag: 'wx' });
     } catch (error) {
+      // SAFETY: error is the throw of the writeFileSync above, a Node
+      // ErrnoException whose `code` is a string; the assertion only reads
+      // `code`, and anything that is not EEXIST is rethrown here.
       if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
       lastExistsError = error;
       continue;
