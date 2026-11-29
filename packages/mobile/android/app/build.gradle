@@ -15,6 +15,9 @@ def appPackageName = 'today.developing.openchamber'
 android {
     namespace "com.openchamber.app"
     compileSdk rootProject.ext.compileSdkVersion
+    buildFeatures {
+        resValues true
+    }
     defaultConfig {
         applicationId appPackageName
         minSdkVersion rootProject.ext.minSdkVersion
