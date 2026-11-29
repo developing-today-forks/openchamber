@@ -177,6 +177,25 @@ describe('tracked-items persistence', () => {
     expect(result[0].state).toEqual({ state: 'open' });
     expect(result[1].state).toBeNull();
   });
+
+  it.skipIf(process.platform === 'win32')('fails safely when a symlink is pre-planted at the tmp path', async () => {
+    const filePath = join(dataDir, 'tracked-items.json');
+    const targetPath = join(dataDir, 'attacker.txt');
+    const prior = JSON.stringify({ version: 1, items: [] });
+    await fs.writeFile(filePath, prior, 'utf8');
+    await fs.writeFile(targetPath, 'attacker-owned', 'utf8');
+    await fs.symlink(targetPath, `${filePath}.${process.pid}.tmp`);
+
+    const persistence = createTrackedItemsPersistence({ dataDir, fs: fsMock });
+    await expect(persistence.save([])).rejects.toThrow();
+
+    // No payload bytes reached the link target, the store path was not
+    // replaced by the symlink, and the next load reads pre-existing content.
+    expect(await fs.readFile(targetPath, 'utf8')).toBe('attacker-owned');
+    expect((await fs.lstat(filePath)).isSymbolicLink()).toBe(false);
+    expect(await fs.readFile(filePath, 'utf8')).toBe(prior);
+    await expect(persistence.load()).resolves.toEqual([]);
+  });
 });
 
 function createFakeFs(files) {
