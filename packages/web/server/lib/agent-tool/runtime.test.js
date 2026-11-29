@@ -1768,3 +1768,83 @@ describe('session.link parameter normalization', () => {
     }
   });
 });
+
+describe('lead compaction callback byte cap (#2708)', () => {
+  const chunkedJsonResponse = (text, chunkSize = 4096, headers = {}) => {
+    const encoded = new TextEncoder().encode(text);
+    let offset = 0;
+    let cancelled = false;
+    const body = new ReadableStream({
+      pull(controller) {
+        if (offset >= encoded.byteLength) {
+          controller.close();
+          return;
+        }
+        const next = encoded.subarray(offset, offset + chunkSize);
+        offset += next.byteLength;
+        controller.enqueue(next);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return {
+      response: new Response(body, { headers: { 'content-type': 'application/json', ...headers } }),
+      wasCancelled: () => cancelled,
+      bytesPulled: () => offset,
+    };
+  };
+
+  const withCompactionHook = async (run) => {
+    const { runtime, dataDir } = await createRuntime();
+    await prepareManagedEnv(runtime, { includeControl: true, includeWeb: false, includeMemory: false });
+    const hooks = {};
+    await loadTools(dataDir, 'lead-compaction-cap', hooks);
+    const saved = { url: process.env.OPENCHAMBER_AGENT_TOOL_URL, token: process.env.OPENCHAMBER_AGENT_TOOL_TOKEN };
+    process.env.OPENCHAMBER_AGENT_TOOL_URL = 'http://127.0.0.1:4100/api/openchamber/agent-tool';
+    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = 'callback-token';
+    try {
+      await run(hooks);
+    } finally {
+      for (const [key, value] of [['OPENCHAMBER_AGENT_TOOL_URL', saved.url], ['OPENCHAMBER_AGENT_TOOL_TOKEN', saved.token]]) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      vi.unstubAllGlobals();
+    }
+  };
+
+  it('applies an in-cap chunked summary answer', async () => {
+    await withCompactionHook(async (hooks) => {
+      const { response } = chunkedJsonResponse(JSON.stringify({ summary: 'chunked summary' }), 4);
+      vi.stubGlobal('fetch', vi.fn(async () => response));
+      const draft = { sessionID: 'ses_1' };
+      await hooks.compaction(draft);
+      expect(draft.result).toEqual({ summary: 'chunked summary' });
+    });
+  });
+
+  it('rejects an over-cap chunked answer with an understated Content-Length, cancelling early', async () => {
+    await withCompactionHook(async (hooks) => {
+      const payload = JSON.stringify({ summary: 'x'.repeat(80 * 1024) });
+      const chunked = chunkedJsonResponse(payload, 4096, { 'content-length': '10' });
+      vi.stubGlobal('fetch', vi.fn(async () => chunked.response));
+      const draft = { sessionID: 'ses_1' };
+      await hooks.compaction(draft);
+      expect(draft.result).toBeUndefined();
+      expect(chunked.wasCancelled()).toBe(true);
+      expect(chunked.bytesPulled()).toBeLessThan(payload.length);
+    });
+  });
+
+  it('rejects an answer whose declared Content-Length is over the cap without reading it', async () => {
+    await withCompactionHook(async (hooks) => {
+      const chunked = chunkedJsonResponse(JSON.stringify({ summary: 'small' }), 4096, { 'content-length': String(1024 * 1024) });
+      vi.stubGlobal('fetch', vi.fn(async () => chunked.response));
+      const draft = { sessionID: 'ses_1' };
+      await hooks.compaction(draft);
+      expect(draft.result).toBeUndefined();
+      expect(chunked.wasCancelled()).toBe(true);
+    });
+  });
+});
