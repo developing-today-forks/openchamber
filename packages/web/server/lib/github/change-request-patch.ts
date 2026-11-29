@@ -8,7 +8,7 @@ import { resolveRepoNetwork } from './repo/fork-detection.js';
 import { changeRequestNetworkTarget } from '../source-control/repository-network.js';
 import type { SourceControlIdentity } from './octokit.js';
 import type { GitHubEnvelope } from './contracts.js';
-import { isString } from '../shared/object-guards.js';
+import { isNumber, isString } from '../shared/object-guards.js';
 
 interface Repository { owner: string; repo: string }
 export interface ChangeRequestPatchInput {
@@ -160,14 +160,14 @@ export async function readGitHubChangeRequestFile(input: ChangeRequestFileInput,
     // entry and the blob response carry the decoded size, so an over-cap file
     // is refused from its metadata instead of being held as a base64 string
     // plus a decoded Buffer before documentDataUrl's post-decode check fires.
-    if (typeof entry.data?.size === 'number' && entry.data.size > MAX_DOCUMENT_BYTES) throw fileTooLargeToCompare();
+    if (isNumber(entry.data?.size) && entry.data.size > MAX_DOCUMENT_BYTES) throw fileTooLargeToCompare();
     const blob = await octokit.request('GET /repos/{owner}/{repo}/git/blobs/{file_sha}', { owner: repo.owner, repo: repo.repo, file_sha: entry.data?.sha });
     assert.ok(blob.data?.encoding === 'base64', 'GitHub returned invalid file contents');
-    if (typeof blob.data?.size === 'number' && blob.data.size > MAX_DOCUMENT_BYTES) throw fileTooLargeToCompare();
+    if (isNumber(blob.data?.size) && blob.data.size > MAX_DOCUMENT_BYTES) throw fileTooLargeToCompare();
     // A response without a size is still judged before decoding: base64
     // length grows monotonically with the decoded length, so an encoded body
     // longer than the encoding of a cap-sized file is over the cap.
-    if (typeof blob.data?.content === 'string' && blob.data.content.length > 4 * Math.ceil(MAX_DOCUMENT_BYTES / 3)) throw fileTooLargeToCompare();
+    if (isString(blob.data?.content) && blob.data.content.length > 4 * Math.ceil(MAX_DOCUMENT_BYTES / 3)) throw fileTooLargeToCompare();
     return documentDataUrl(Buffer.from(blob.data.content, 'base64'));
   };
 
@@ -189,6 +189,9 @@ export async function readGitHubChangeRequestFile(input: ChangeRequestFileInput,
       return content;
     }
     if (!(content instanceof ReadableStream)) assertFileText(content);
+    // SAFETY: content is a ReadableStream here — the buffered-string case
+    // returned above, and assertFileText throws for every other shape, so
+    // only the stream reaches this read.
     const read = await readBoundedResponseText({
       headers: new Headers(Object.entries(response.headers ?? {}).flatMap(([name, value]) => (value === undefined ? [] : [[name, String(value)]]))),
       body: content as ReadableStream<Uint8Array<ArrayBufferLike>>,

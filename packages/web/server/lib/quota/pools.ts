@@ -1,11 +1,12 @@
 import { readConfigLayers } from '../opencode/config-files.js';
-import { asNonEmptyString, isRecord } from '../shared/guards.js';
+import { asNonEmptyString, isFiniteNumber, isNumber, isRecord, isString } from '../shared/object-guards.js';
 import {
   fetchQuotaForProviderInstances,
   listConfiguredQuotaProviders,
   listQuotaProviderCatalogue,
 } from './providers/index.js';
-import type { OpenCodeConfigLayers } from '../opencode/config-files.js';
+import type { OpenCodeConfigLayer, OpenCodeConfigLayers } from '../opencode/config-files.js';
+import type { JsonValue } from '../shared/json-values.js';
 
 type PoolProviderResult = Awaited<ReturnType<typeof fetchQuotaForProviderInstances>>[number];
 
@@ -67,8 +68,8 @@ interface PoolModelDef {
   targets: string[] | null;
 }
 
-const targetRef = (entry: unknown): string | null => {
-  if (typeof entry === 'string') return entry;
+const targetRef = (entry: JsonValue): string | null => {
+  if (isString(entry)) return entry;
   if (isRecord(entry)) return asNonEmptyString(entry.model);
   return null;
 };
@@ -92,7 +93,7 @@ const parseRef = (ref: string): { providerId: string; modelId: string } | null =
  * the catalogue: an exact id first, then the aliases a catalogue entry
  * answers to (the Codex row's `openai`, a configured instance's own id).
  */
-export const resolveRoutePools = (mergedConfig: unknown, catalogue: readonly CatalogueEntry[]): ResolvedQuotaPool[] => {
+export const resolveRoutePools = (mergedConfig: OpenCodeConfigLayer | null, catalogue: readonly CatalogueEntry[]): ResolvedQuotaPool[] => {
   const index = new Map<string, PoolModelDef>();
   if (isRecord(mergedConfig)) {
     for (const sectionKey of ['provider', 'providers']) {
@@ -193,7 +194,7 @@ export const fetchQuotaPools = async (deps: QuotaPoolsDeps = {}): Promise<{ pool
   const fetchInstances = deps.fetchInstances ?? fetchQuotaForProviderInstances;
   const now = deps.now ?? Date.now;
 
-  let mergedConfig: unknown = null;
+  let mergedConfig: OpenCodeConfigLayer | null = null;
   try {
     mergedConfig = readLayers().mergedConfig;
   } catch (error) {
@@ -233,16 +234,17 @@ export const fetchQuotaPools = async (deps: QuotaPoolsDeps = {}): Promise<{ pool
         for (const [windowName, window] of Object.entries(windows)) {
           if (!isRecord(window)) continue;
           const usedPercent = window.usedPercent;
-          if (typeof usedPercent !== 'number' || !Number.isFinite(usedPercent)) continue;
+          if (!isFiniteNumber(usedPercent)) continue;
           if (memberMax === null || usedPercent > memberMax) memberMax = usedPercent;
           if (!bindingWindow || usedPercent > bindingWindow.usedPercent) {
-            bindingWindow = {
+            const binding: QuotaPoolBindingWindow = {
               providerId: member.providerId,
-              ...(typeof result.credentialId === 'string' ? { credentialId: result.credentialId } : {}),
               window: windowName,
               usedPercent,
-              resetAt: typeof window.resetAt === 'string' || typeof window.resetAt === 'number' ? window.resetAt : null,
+              resetAt: isString(window.resetAt) || isNumber(window.resetAt) ? window.resetAt : null,
             };
+            if (isString(result.credentialId)) binding.credentialId = result.credentialId;
+            bindingWindow = binding;
           }
         }
       }
