@@ -745,7 +745,7 @@ ${secretRun ? SECRET_RUN_PERMISSION : ''}${answers ? answerWaitSetup(answers.wai
                 return await fetch(endpoint, {
                   method: "POST",
                   headers: {
-                    authorization: <redacted>
+                    authorization: "Bearer " + token,
                     "content-type": "application/json",
                   },
                   // OpenCode 2 no longer hands a tool its session directory, so the
