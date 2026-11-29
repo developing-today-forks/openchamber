@@ -70,6 +70,10 @@ a temp file over a destination another process is reading fails with `EPERM`
   unpredictable pid + random name with mode `0o600`, so a symlink planted
   at a predictable temp path is never followed; an `EEXIST` retries under
   a fresh name, every other error throws at once. Returns the temp path.
+- `writeFileExclusiveTemp(writeFile, filePath, contents, options)`: the
+  async twin, with the same name, retry, and error policy; the caller
+  supplies the write options because async callers' options differ (the
+  tracked-items store writes without a mode).
 
 The caller passes its own rename function, so a store that receives
 `fsPromises` by injection keeps that seam. Every other error code throws on

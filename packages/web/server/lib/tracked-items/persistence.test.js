@@ -298,8 +298,36 @@ describe('tracked item persistence', () => {
     const persistence = createTrackedItemsPersistence({ dataDir: '/data', fs });
     const items = [{ key: 'linear|OPE-1', item, state: { future: true }, fetchedAt: 123 }];
     await persistence.save(items);
-    const temporary = `/data/tracked-items.json.${process.pid}.tmp`;
-    expect(fs.writeFile).toHaveBeenCalledWith(temporary, JSON.stringify({ version: 1, items }), { encoding: 'utf8', flag: 'wx' });
+    expect(fs.writeFile).toHaveBeenCalledTimes(1);
+    const [temporary, payload, options] = fs.writeFile.mock.calls[0];
+    // The temp name is the store path plus a pid and an unpredictable
+    // suffix (#2806): never the predictable <file>.<pid>.tmp shape.
+    expect(temporary.startsWith(`/data/tracked-items.json.${process.pid}.`)).toBe(true);
+    expect(temporary.endsWith('.tmp')).toBe(true);
+    const suffix = temporary.slice(`/data/tracked-items.json.${process.pid}.`.length, -'.tmp'.length);
+    expect(suffix).toMatch(/^[0-9a-f]{16}$/);
+    expect(payload).toBe(JSON.stringify({ version: 1, items }));
+    expect(options).toEqual({ encoding: 'utf8', flag: 'wx' });
     expect(fs.rename).toHaveBeenCalledWith(temporary, '/data/tracked-items.json');
+  });
+
+  it('removes its temp file when the rename fails, so the next save still succeeds (#2806)', async () => {
+    const dataDir = await fs.mkdtemp(join(tmpdir(), 'tracked-items-rename-failure-'));
+    try {
+      const persistence = createTrackedItemsPersistence({ dataDir, fs });
+      const items = [{ item, state: null, fetchedAt: 1 }];
+      const renameSpy = vi.spyOn(fs, 'rename').mockRejectedValue(Object.assign(new Error('no space left'), { code: 'ENOSPC' }));
+      try {
+        await expect(persistence.save(items)).rejects.toThrow('no space left');
+      } finally {
+        renameSpy.mockRestore();
+      }
+      const leftovers = (await fs.readdir(dataDir)).filter((name) => name.endsWith('.tmp'));
+      expect(leftovers).toEqual([]);
+      await persistence.save(items);
+      await expect(persistence.load()).resolves.toEqual(items);
+    } finally {
+      await fs.rm(dataDir, { recursive: true, force: true });
+    }
   });
 });

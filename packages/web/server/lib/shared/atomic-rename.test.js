@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { renameSyncWithRetry, renameWithRetry, renameWithoutReplace, writeFileSyncExclusiveTemp } from './atomic-rename.js';
+import { renameSyncWithRetry, renameWithRetry, renameWithoutReplace, writeFileExclusiveTemp, writeFileSyncExclusiveTemp } from './atomic-rename.js';
 
 const codedError = (code) => {
   const error = new Error(`rename failed: ${code}`);
@@ -226,6 +226,60 @@ describe('writeFileSyncExclusiveTemp', () => {
       throw codedError('EEXIST');
     };
     expect(() => writeFileSyncExclusiveTemp(writeFileSync, '/data/store.json', 'x')).toThrow(
+      expect.objectContaining({ code: 'EEXIST' }),
+    );
+    expect(calls).toBe(8);
+  });
+});
+
+describe('writeFileExclusiveTemp', () => {
+  it('creates the temp file exclusively with the caller options and returns its path', async () => {
+    const calls = [];
+    const writeFile = async (target, contents, options) => {
+      calls.push([target, contents, options]);
+    };
+    const temporary = await writeFileExclusiveTemp(writeFile, '/data/store.json', '{"a":1}', { encoding: 'utf8', flag: 'wx' });
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe(temporary);
+    expect(calls[0][1]).toBe('{"a":1}');
+    expect(calls[0][2]).toEqual({ encoding: 'utf8', flag: 'wx' });
+    expect(temporary.startsWith(`/data/store.json.${process.pid}.`)).toBe(true);
+    expect(temporary.endsWith('.tmp')).toBe(true);
+    const suffix = temporary.slice(`/data/store.json.${process.pid}.`.length, -'.tmp'.length);
+    expect(suffix).toMatch(/^[0-9a-f]{16}$/);
+  });
+
+  it('retries under a fresh name when the first name is already taken', async () => {
+    const targets = [];
+    const writeFile = async (target) => {
+      targets.push(target);
+      if (targets.length === 1) throw codedError('EEXIST');
+    };
+    const temporary = await writeFileExclusiveTemp(writeFile, '/data/store.json', 'x', { encoding: 'utf8', flag: 'wx' });
+    expect(targets).toHaveLength(2);
+    expect(targets[1]).toBe(temporary);
+    expect(targets[0]).not.toBe(targets[1]);
+  });
+
+  it('propagates a non-EEXIST error on the first attempt', async () => {
+    let calls = 0;
+    const writeFile = async () => {
+      calls += 1;
+      throw codedError('EACCES');
+    };
+    await expect(writeFileExclusiveTemp(writeFile, '/data/store.json', 'x', { encoding: 'utf8', flag: 'wx' })).rejects.toThrow(
+      expect.objectContaining({ code: 'EACCES' }),
+    );
+    expect(calls).toBe(1);
+  });
+
+  it('surfaces the EEXIST after the final attempt when every name is taken', async () => {
+    let calls = 0;
+    const writeFile = async () => {
+      calls += 1;
+      throw codedError('EEXIST');
+    };
+    await expect(writeFileExclusiveTemp(writeFile, '/data/store.json', 'x', { encoding: 'utf8', flag: 'wx' })).rejects.toThrow(
       expect.objectContaining({ code: 'EEXIST' }),
     );
     expect(calls).toBe(8);

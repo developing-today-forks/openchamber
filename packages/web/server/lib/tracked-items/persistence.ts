@@ -1,7 +1,7 @@
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { isCachedTrackedState, isPlainRecord, isTrackedItemInput, parseTrackedItem } from './items.js';
-import { renameWithRetry } from '../shared/atomic-rename.js';
+import { renameWithRetry, writeFileExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFile } from '../shared/bounded-file-read.js';
 import type { PublicTrackedItemState } from './contracts.js';
 
@@ -41,9 +41,24 @@ export function createTrackedItemsPersistence({ dataDir, fs = fsPromises }: { da
       });
     },
     async save(items: PublicTrackedItemState[]) {
-      const tmpPath = `${filePath}.${process.pid}.tmp`;
-      await fs.writeFile(tmpPath, JSON.stringify({ version: VERSION, items }), { encoding: 'utf8', flag: 'wx' });
-      await renameWithRetry((from, to) => fs.rename(from, to), tmpPath, filePath);
+      // The temp file is created exclusively under an unpredictable name
+      // (#2806): at the predictable `<file>.<pid>.tmp` a temp stranded by
+      // a failed rename — or a pre-planted symlink — made every later
+      // save fail or land elsewhere, the hazard #2744 fixed for the
+      // sibling stores. A failed rename removes the temp this call
+      // created, so the next save starts clean either way.
+      const tmpPath = await writeFileExclusiveTemp(
+        (target, contents, options) => fs.writeFile(target, contents, options),
+        filePath,
+        JSON.stringify({ version: VERSION, items }),
+        { encoding: 'utf8', flag: 'wx' },
+      );
+      try {
+        await renameWithRetry((from, to) => fs.rename(from, to), tmpPath, filePath);
+      } catch (error) {
+        await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+        throw error;
+      }
     },
   };
 }

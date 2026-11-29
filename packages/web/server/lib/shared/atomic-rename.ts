@@ -84,6 +84,27 @@ export const writeFileSyncExclusiveTemp = (
   throw lastExistsError;
 };
 
+/** Async exclusive temp create: `writeFile` is the caller's write function (for example `fsPromises.writeFile`). The caller supplies the write options because async callers' options differ (the tracked-items store writes without a mode); the sync helper above fixes mode 0o600 for its callers. Returns the temp path created. */
+export const writeFileExclusiveTemp = async (
+  writeFile: (target: string, contents: string, options: { encoding: 'utf8'; flag: 'wx' }) => Promise<void>,
+  filePath: string,
+  contents: string,
+  options: { encoding: 'utf8'; flag: 'wx' },
+): Promise<string> => {
+  let lastExistsError: unknown;
+  for (let attempt = 0; attempt < TEMP_CREATE_ATTEMPTS; attempt++) {
+    const temporary = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+    try {
+      await writeFile(temporary, contents, options);
+      return temporary;
+    } catch (error) {
+      if (!isExistsError(error)) throw error;
+      lastExistsError = error;
+    }
+  }
+  throw lastExistsError;
+};
+
 // A plain rename replaces an existing destination on POSIX and Windows
 // alike, so checking the destination first and renaming second still
 // destroys a destination created between the check and the commit
