@@ -528,7 +528,7 @@ describe('managed agent tool runtime', () => {
     const originalUrl = process.env.OPENCHAMBER_AGENT_TOOL_URL;
     const originalToken = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
     process.env.OPENCHAMBER_AGENT_TOOL_URL = prepared.OPENCHAMBER_AGENT_TOOL_URL;
-    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = prepared.OPENCHAMBER_AGENT_TOOL_TOKEN;
     let calls = 0;
     globalThis.fetch = async () => {
       calls++;
@@ -548,7 +548,7 @@ describe('managed agent tool runtime', () => {
     } finally {
       globalThis.fetch = originalFetch;
       process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
-      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = originalToken;
     }
   });
 
@@ -561,7 +561,7 @@ describe('managed agent tool runtime', () => {
     const originalUrl = process.env.OPENCHAMBER_AGENT_TOOL_URL;
     const originalToken = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
     process.env.OPENCHAMBER_AGENT_TOOL_URL = prepared.OPENCHAMBER_AGENT_TOOL_URL;
-    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = prepared.OPENCHAMBER_AGENT_TOOL_TOKEN;
     let calls = 0;
     globalThis.fetch = async () => {
       calls++;
@@ -578,7 +578,7 @@ describe('managed agent tool runtime', () => {
     } finally {
       globalThis.fetch = originalFetch;
       process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
-      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = originalToken;
     }
   });
 
@@ -591,7 +591,7 @@ describe('managed agent tool runtime', () => {
     const originalUrl = process.env.OPENCHAMBER_AGENT_TOOL_URL;
     const originalToken = process.env.OPENCHAMBER_AGENT_TOOL_TOKEN;
     process.env.OPENCHAMBER_AGENT_TOOL_URL = prepared.OPENCHAMBER_AGENT_TOOL_URL;
-    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+    process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = prepared.OPENCHAMBER_AGENT_TOOL_TOKEN;
     let calls = 0;
     globalThis.fetch = async () => {
       calls++;
@@ -606,7 +606,7 @@ describe('managed agent tool runtime', () => {
     } finally {
       globalThis.fetch = originalFetch;
       process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
-      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = <redacted>
+      process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = originalToken;
     }
   });
 
