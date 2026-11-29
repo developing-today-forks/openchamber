@@ -13,6 +13,7 @@ import {
 import { sessionEventResultSchema } from '@openchamber/sdk/schemas';
 
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
+import { readBoundedResponseJson } from '../shared/response-body.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import type { SessionActivityOptions } from '../opencode/session-activity.js';
 import { sessionParentId } from '../session-lineage.js';
@@ -28,6 +29,7 @@ import type { JsonValue, JsonObject } from '../shared/json-values.js';
 
 export const SESSION_EVENT_FAILURE_BACKOFF_MS = 30_000;
 export const SESSION_EVENT_IDLE_DEDUPE_MS = 5_000;
+const GUEST_SESSION_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 const SESSION_EVENT_PERMISSION_DEBOUNCE_MS = 500;
 export const SESSION_EVENT_ARCHIVE_DEDUPE_MS = 5_000;
 
@@ -245,8 +247,11 @@ export const createExtensionSessionEvents = ({
         headers: { Accept: 'application/json', ...getOpenCodeAuthHeaders() },
         signal: AbortSignal.timeout(2_000),
       });
-      if (!response.ok) return null;
-      const body: JsonValue = await response.json().catch(() => null);
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        return null;
+      }
+      const body: JsonValue = await readBoundedResponseJson(response, GUEST_SESSION_RESPONSE_MAX_BYTES);
       const session = unwrapOpenCodeResponse(body);
       return isObject(session) ? session : null;
     } catch {
