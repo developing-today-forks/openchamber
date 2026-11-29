@@ -672,13 +672,17 @@ const writeJsonFile = async (filePath, data) => {
   const created = await fsp.mkdir(directory, { recursive: true, mode: 0o700 });
   if (created && process.platform !== 'win32') await fsp.chmod(directory, 0o700);
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let tmpCreated = false;
   try {
-    await fsp.writeFile(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+    // Exclusive create: never follow a pre-planted symlink at the tmp path (#2681).
+    await fsp.writeFile(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    tmpCreated = true;
     if (process.platform !== 'win32') await fsp.chmod(tmp, 0o600);
     await replaceFileWithRetry(tmp, filePath);
     if (process.platform !== 'win32') await fsp.chmod(filePath, 0o600);
   } catch (error) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
+    // Only remove a tmp this write created; a pre-existing path is not ours to delete.
+    if (tmpCreated) await fsp.rm(tmp, { force: true }).catch(() => {});
     throw error;
   }
 };
