@@ -1,0 +1,71 @@
+// Containment gate for the desktop_read_file IPC handler (#2717).
+//
+// The handler used to validate the renderer-supplied path lexically:
+// path.resolve, then home/tmp prefix, denied-segment, and basename
+// checks computed from the unresolved path. fsp.stat / fsp.readFile
+// follow symlinks, so a symlink planted in tmp pointing at
+// ~/.aws/credentials passed every check (for a tmp-resident path the
+// home-relative segment was empty, so the denied list was skipped
+// entirely) and the credential file was read.
+//
+// This gate canonicalizes first: the requested path and the home/tmp
+// roots are resolved with realpath (macOS /tmp -> /private/tmp is why
+// the roots must be canonicalized too), and all three checks —
+// home/tmp prefix, denied segments, basename block — run on the
+// canonical path. A path that cannot be canonicalized falls back to
+// its lexical form, preserving the previous behaviour for missing
+// files (the caller's stat then fails as before); any existing file,
+// symlink or not, is judged by where it actually lives.
+
+import path from 'node:path';
+
+export const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
+  '.ssh',
+  '.aws',
+  '.gnupg',
+  '.gpg',
+  '.config/gh',
+  '.config/openchamber/credentials',
+];
+
+const canonicalize = async (realpath, target) => {
+  try {
+    return await realpath(target);
+  } catch {
+    return path.resolve(target);
+  }
+};
+
+export async function resolveDesktopReadFilePath(rawPath, { home = '', tmp = '', realpath } = {}) {
+  if (!rawPath) throw new Error('Path is required');
+  if (typeof realpath !== 'function') throw new Error('realpath resolver is required');
+  const filePath = await canonicalize(realpath, path.resolve(rawPath));
+  const canonicalHome = home ? await canonicalize(realpath, home) : '';
+  const canonicalTmp = tmp ? await canonicalize(realpath, tmp) : '';
+  const underHome =
+    canonicalHome && (filePath === canonicalHome || filePath.startsWith(canonicalHome + path.sep));
+  const underTmp =
+    canonicalTmp && (filePath === canonicalTmp || filePath.startsWith(canonicalTmp + path.sep));
+  if (!underHome && !underTmp) {
+    throw new Error('File is outside the allowed workspace');
+  }
+  const relFromHome = underHome ? filePath.slice(canonicalHome.length + 1) : '';
+  const relNormalized = relFromHome.split(path.sep).join('/');
+  if (
+    DESKTOP_READ_FILE_DENIED_SEGMENTS.some(
+      (segment) => relNormalized === segment || relNormalized.startsWith(`${segment}/`),
+    )
+  ) {
+    throw new Error('Access to this path is not allowed');
+  }
+  const basename = path.basename(filePath).toLowerCase();
+  if (
+    basename === '.env' ||
+    basename.startsWith('.env.') ||
+    basename.endsWith('.pem') ||
+    basename.endsWith('.key')
+  ) {
+    throw new Error('Access to this path is not allowed');
+  }
+  return filePath;
+}
