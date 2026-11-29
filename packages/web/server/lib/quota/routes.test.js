@@ -68,6 +68,33 @@ describe('GET /api/quota/:providerId', () => {
   });
 });
 
+describe('GET /api/quota/pools', () => {
+  it('answers the pools payload instead of capturing pools as a provider id', async () => {
+    const fetchQuotaForProvider = vi.fn(async () => result({
+      providerId: 'pools',
+      providerName: 'pools',
+      ok: false,
+      configured: false,
+      error: 'Unsupported provider',
+    }));
+    const app = createApp({
+      fetchQuotaForProvider,
+      fetchQuotaPools: async () => ({
+        pools: [{ poolId: 'opencode-route/workhorse', memberProviderIds: ['deepseek'] }],
+        fetchedAt: 456,
+      }),
+    });
+
+    const response = await request(app).get('/api/quota/pools');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ fetchedAt: 456 });
+    expect(response.body.pools).toHaveLength(1);
+    expect(response.body.pools[0]).toMatchObject({ poolId: 'opencode-route/workhorse' });
+    expect(fetchQuotaForProvider).not.toHaveBeenCalled();
+  });
+});
+
 describe('prototype provider ids on the credential routes', () => {
   const app = createApp({ fetchQuotaForProvider: async () => result() });
 
