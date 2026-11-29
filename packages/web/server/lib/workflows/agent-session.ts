@@ -2,6 +2,7 @@ import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 
 import { readDispatchOutcome } from '../dispatch-results/runtime.js';
+import { readBoundedResponseText } from '../shared/response-body.js';
 import type { DispatchResultsOptions } from '../dispatch-results/runtime.js';
 import { WORKFLOW_ANSWER_TOOL } from '../openchamber-control/actions.js';
 import { isSessionNotFound } from '../openchamber-sessions/session-metadata-store.js';
@@ -12,6 +13,7 @@ import type { SyntheticMessage, WorkflowRuntimeOptions } from './contracts.js';
 import type { WorkflowClientFactory, WorkflowSessionClient, WorkflowSessionRequest } from './opencode-client.js';
 
 const POLL_MS = 5_000;
+const ERROR_DETAIL_MAX_BYTES = 1_024;
 const RECORD_PAGE_LIMIT = 50;
 
 const statusEventSchema = z.object({
@@ -99,7 +101,9 @@ export const createWorkflowAgentSessions = ({
       signal: AbortSignal.timeout(15_000),
     });
     if (!response.ok) {
-      const detail = await response.text().catch(() => '');
+      const detailRead = await readBoundedResponseText(response, ERROR_DETAIL_MAX_BYTES)
+        .catch(() => ({ tooLarge: true } as const));
+      const detail = detailRead.tooLarge ? '' : detailRead.text;
       throw Object.assign(new Error(`OpenCode refused the synthetic message with ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`), { status: response.status });
     }
   };
