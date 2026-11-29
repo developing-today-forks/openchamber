@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import { isCachedTrackedState, isPlainRecord, isTrackedItemInput, parseTrackedItem } from './items.js';
@@ -41,9 +42,37 @@ export function createTrackedItemsPersistence({ dataDir, fs = fsPromises }: { da
       });
     },
     async save(items: PublicTrackedItemState[]) {
-      const tmpPath = `${filePath}.${process.pid}.tmp`;
-      await fs.writeFile(tmpPath, JSON.stringify({ version: VERSION, items }), { encoding: 'utf8', flag: 'wx' });
-      await renameWithRetry((from, to) => fs.rename(from, to), tmpPath, filePath);
+      const payload = JSON.stringify({ version: VERSION, items });
+      // The temp file is created exclusively ('wx') under an
+      // unpredictable suffix, then renamed over the store: a leftover
+      // temp from a crashed write can never block every later save with
+      // EEXIST, and a pre-planted symlink at a predictable path is never
+      // followed (#2801; same pattern as auto-review, #2794). Cleanup
+      // only ever removes the file this call itself created.
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const tmpPath = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+        try {
+          await fs.writeFile(tmpPath, payload, { encoding: 'utf8', flag: 'wx' });
+        } catch (error) {
+          // SAFETY: error is the rejection of the writeFile above, a Node
+          // system error whose `code` is a string; the assertion only reads
+          // `code`, and anything that is not EEXIST is rethrown below.
+          if ((error as { code?: unknown })?.code === 'EEXIST') {
+            lastError = error;
+            continue;
+          }
+          throw error;
+        }
+        try {
+          await renameWithRetry((from, to) => fs.rename(from, to), tmpPath, filePath);
+        } catch (error) {
+          await fs.unlink(tmpPath).catch(() => {});
+          throw error;
+        }
+        return;
+      }
+      throw lastError ?? new Error(`could not allocate a unique temp file for ${filePath}`);
     },
   };
 }
