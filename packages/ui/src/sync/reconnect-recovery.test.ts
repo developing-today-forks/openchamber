@@ -12,7 +12,7 @@ function createSession(id: string, overrides: Partial<Session> = {}): Session {
   } as Session
 }
 
-function createAssistantMessage(id: string, sessionID: string, completed?: number): Message {
+function createAssistantMessage(id: string, sessionID: string, completed?: number, overrides: Partial<AssistantMessage> = {}): Message {
   const time: { created: number; updated: number; completed?: number } = completed ? { created: 1, updated: 1, completed } : { created: 1, updated: 1 }
   // SAFETY: the fixture's time record carries the store's updated stamp; it is restated onto the assistant-message contract, which tracks completion instead — the readers under test read only role and completion.
   const message = {
@@ -21,6 +21,7 @@ function createAssistantMessage(id: string, sessionID: string, completed?: numbe
     role: "assistant",
     time: time as AssistantMessage["time"],
     parts: [],
+    ...overrides,
   } as AssistantMessage
   return message
 }
