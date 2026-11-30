@@ -759,8 +759,9 @@ export async function handleConfigBridgeMessage(
             && isManagedSkillPath(skill.path, workingDirectory)
           ),
         }));
-        const data: { skills: typeof mappedSkills; openCodeSkillsUnavailable?: boolean } = { skills: mappedSkills };
-        if (openCodeSkills === null) data.openCodeSkillsUnavailable = true;
+        const data = openCodeSkills === null
+          ? { skills: mappedSkills, openCodeSkillsUnavailable: true }
+          : { skills: mappedSkills };
         return {
           id,
           type,

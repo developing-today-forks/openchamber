@@ -285,11 +285,16 @@ export async function handleFsBridgeMessage(
       const home = os.homedir();
       const chatsRoot = path.join(home, '.config', 'openchamber', 'chats');
       const canonicalChatsRoot = await fs.promises.realpath(chatsRoot).catch(() => undefined);
-      const data: { home: string; chatsRoot: string; canonicalChatsRoot?: string } = {
-        home: deps.normalizeFsPath(home),
-        chatsRoot: deps.normalizeFsPath(chatsRoot),
-      };
-      if (canonicalChatsRoot) data.canonicalChatsRoot = deps.normalizeFsPath(canonicalChatsRoot);
+      const data = canonicalChatsRoot
+        ? {
+          home: deps.normalizeFsPath(home),
+          chatsRoot: deps.normalizeFsPath(chatsRoot),
+          canonicalChatsRoot: deps.normalizeFsPath(canonicalChatsRoot),
+        }
+        : {
+          home: deps.normalizeFsPath(home),
+          chatsRoot: deps.normalizeFsPath(chatsRoot),
+        };
       return { id, type, success: true, data };
     }
 
