@@ -8,11 +8,14 @@ import { dict } from '@/lib/i18n/messages/en';
 import { formatMessage } from '@/lib/i18n/store';
 import { getContextFileSizeLimitMessage, toastContextFileOpenFailure, validateContextFileOpen } from './contextFileOpenGuard';
 
-const filesApi = (content: string): FilesAPI =>
-  ({
+const filesApi = (content: string): FilesAPI => {
+  const double: Pick<FilesAPI, 'listDirectory' | 'readFile'> = {
     listDirectory: async () => ({ directory: '/', entries: [] }),
     readFile: async () => ({ content, path: '/x' }),
-  }) as unknown as FilesAPI;
+  };
+  // SAFETY: the double implements only the two FilesAPI methods the guard calls in these tests; the rest of the surface is never reached.
+  return double as FilesAPI;
+};
 
 describe('validateContextFileOpen', () => {
   test('renders both limit toasts with the file name, actual size and no placeholders', () => {
@@ -42,12 +45,14 @@ describe('validateContextFileOpen', () => {
   });
 
   test('allows known binaries through without reading text', async () => {
-    const files = {
+    const filesDouble: Pick<FilesAPI, 'listDirectory' | 'readFile'> = {
       listDirectory: async () => ({ directory: '/', entries: [] }),
       readFile: async () => {
         throw new Error('should not read binary as text');
       },
-    } as unknown as FilesAPI;
+    };
+    // SAFETY: partial FilesAPI double, as in filesApi above — validateContextFileOpen reads only listDirectory/readFile on this path.
+    const files = filesDouble as FilesAPI;
 
     expect(await validateContextFileOpen(files, '/repo/docs/report.pdf')).toEqual({ ok: true });
     expect(await validateContextFileOpen(files, '/repo/docs/report.docx')).toEqual({ ok: true });

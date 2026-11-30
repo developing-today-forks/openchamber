@@ -5,12 +5,13 @@ import { MAX_SEEN_MESSAGE_IDS, MessageFreshnessDetector } from './messageFreshne
 import type { Message } from '@/lib/opencode/model';
 
 const makeAssistantMessage = (id: string, created: number): Message =>
+    // SAFETY: the detector reads only id/role/sessionID/time.created; the remaining Message fields are never reached by these tests.
     ({
         id,
         role: 'assistant',
         sessionID: 'session-a',
         time: { created },
-    }) as unknown as Message;
+    }) as Message;
 
 describe('MessageFreshnessDetector.shouldAnimateMessage', () => {
     let detector: MessageFreshnessDetector;
@@ -63,12 +64,13 @@ describe('MessageFreshnessDetector.shouldAnimateMessage', () => {
 
     test('non-assistant messages never animate', () => {
         detector.recordSessionStart('session-a');
+        // SAFETY: partial Message literal, as in makeAssistantMessage — only the fields the detector reads.
         const message = {
             id: 'msg-user',
             role: 'user',
             sessionID: 'session-a',
             time: { created: Date.now() },
-        } as unknown as Message;
+        } as Message;
 
         expect(detector.shouldAnimateMessage(message, 'session-a')).toBe(false);
     });

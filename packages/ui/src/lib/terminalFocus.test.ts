@@ -8,13 +8,16 @@ describe('terminal focus ownership', () => {
       isConnected = true;
       dataset = { terminalOwner: 'main' };
       closest() { return this; }
+      addEventListener() { return; }
+      removeEventListener() { return; }
+      dispatchEvent() { return true; }
     }
     Object.defineProperty(globalThis, 'Element', { configurable: true, value: TestElement });
     try {
-      const input = new TestElement() as unknown as Element;
+      const input = new TestElement();
       expect(getTerminalFocusOwner(input)).toBe('main');
       expect(isTerminalEventTarget(input)).toBe(true);
-      (input as unknown as TestElement).isConnected = false;
+      input.isConnected = false;
       expect(getTerminalFocusOwner(input)).toBeNull();
     } finally {
       Object.defineProperty(globalThis, 'Element', { configurable: true, value: originalElement });
