@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
-import type { GitNetworkOperation, GitNetworkOperationPlan, GitWorktreeCreateResult, RemoveGitWorktreePayload, SourceControlBindingRead, TeardownGitWorktreePayload } from '@/lib/api/types';
+import type { CreateGitWorktreePayload, GitNetworkOperation, GitNetworkOperationPlan, GitWorktreeCreateResult, RemoveGitWorktreePayload, SourceControlBindingRead, TeardownGitWorktreePayload } from '@/lib/api/types';
+import type { I18nDictionary, I18nKey } from '@/lib/i18n/store';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import type { WorktreeMetadata } from '@/types/worktree';
 
@@ -71,7 +72,7 @@ mock.module('@/components/ui', () => ({
 }));
 
 mock.module('@/lib/i18n', () => ({
-  formatMessage: (_dictionary: unknown, key: string) => key,
+  formatMessage: (_dictionary: I18nDictionary, key: I18nKey) => key,
   useI18nStore: { getState: () => ({ dictionary: {} }) },
 }));
 
@@ -124,11 +125,11 @@ mock.module('@/lib/gitApi', () => ({
           listRejecters.push((reason: Error) => reject(reason));
         });
       },
-      create: mock((_directory: string, payload: unknown) => {
+      create: mock((_directory: string, payload: CreateGitWorktreePayload) => {
         createPayloads.push(payload);
         return Promise.resolve(createdWorktreeResult);
       }),
-      validate: mock((_directory: string, payload: unknown) => {
+      validate: mock((_directory: string, payload: CreateGitWorktreePayload) => {
         validatePayloads.push(payload);
         return Promise.resolve({ ok: true, errors: [] });
       }),
