@@ -79,8 +79,10 @@ function createSdk(
       })
     },
   })
-  // SAFETY: the pipeline only touches `event.subscribe` on the client.
-  return { event: { subscribe } } as OpenCodeClient
+  // SAFETY: the pipeline only touches `event.subscribe` on the client, so the stub's event member is restated onto its contract type.
+  const client: Pick<OpenCodeClient, "event"> = { event: { subscribe } as OpenCodeClient["event"] }
+  // SAFETY: the stub is complete for the pipeline's use — it reads only `event.subscribe` from the client.
+  return client as OpenCodeClient
 }
 
 const describeEvent = (event: SyncEvent): string => {
