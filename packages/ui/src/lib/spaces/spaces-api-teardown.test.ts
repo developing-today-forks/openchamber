@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 
-const desktopCalls: Array<{ command: string; args?: Record<string, unknown> }> = [];
+const desktopCalls: Array<{ command: string; args?: Record<string, JsonValue> }> = [];
 let desktopFailure: Error | null = null;
 
 mock.module('@/lib/desktopNative', () => ({
-  invokeDesktopCommand: mock(async (command: string, args?: Record<string, unknown>) => {
+  invokeDesktopCommand: mock(async (command: string, args?: Record<string, JsonValue>) => {
     desktopCalls.push({ command, args });
     if (desktopFailure) throw desktopFailure;
     return { released: true };

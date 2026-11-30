@@ -25,11 +25,13 @@ function createDirectoryStore(initial: Partial<State>): StoreApi<DirectoryStore>
 
 function streamingMessage() {
   // Trailing assistant message with no `time.completed` → actively streaming.
-  return [{ id: "msg_1", role: "assistant", time: { created: 1 } }] as unknown as State["message"][string]
+  // SAFETY: partial message fixture — only the fields the snapshot logic reads.
+  return [{ id: "msg_1", role: "assistant", time: { created: 1 } }] as State["message"][string]
 }
 
 function completedMessage() {
-  return [{ id: "msg_1", role: "assistant", time: { created: 1, completed: 2 } }] as unknown as State["message"][string]
+  // SAFETY: partial message fixture — only the fields the snapshot logic reads.
+  return [{ id: "msg_1", role: "assistant", time: { created: 1, completed: 2 } }] as State["message"][string]
 }
 
 const BUSY: SessionStatus = { type: "busy" }
