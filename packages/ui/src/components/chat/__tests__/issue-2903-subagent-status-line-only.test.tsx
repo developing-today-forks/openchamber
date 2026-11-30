@@ -113,13 +113,16 @@ const installMinimalDom = () => {
   };
 };
 
-const createMessage = (id: string, role: 'user' | 'assistant', created: number): Message => ({
-  id,
-  sessionID: SESSION_ID,
-  role,
-  ...(role === 'assistant' ? { parentID: `u_${created}` } : {}),
-  time: { created },
-} as Message);
+const createMessage = (id: string, role: 'user' | 'assistant', created: number): Message => {
+  const message = {
+    id,
+    sessionID: SESSION_ID,
+    role,
+    time: { created },
+  };
+  if (role === 'assistant') Object.assign(message, { parentID: `u_${created}` });
+  return message as Message;
+};
 
 const createPart = (id: string, messageID: string, text: string): Part => ({
   id,

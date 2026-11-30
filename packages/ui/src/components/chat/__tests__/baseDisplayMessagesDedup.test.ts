@@ -44,13 +44,14 @@ function createMessageEntry({
     parentID?: string;
     createdAt: number;
 }): ChatMessageEntry {
+    const info = {
+        id,
+        role,
+        time: { created: createdAt },
+    };
+    if (parentID) Object.assign(info, { parentID });
     return {
-        info: {
-            id,
-            role,
-            ...(parentID ? { parentID } : {}),
-            time: { created: createdAt },
-        } as ChatMessageEntry['info'],
+        info: info as ChatMessageEntry['info'],
         parts: [],
     };
 }

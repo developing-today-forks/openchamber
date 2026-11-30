@@ -27,7 +27,9 @@ const t = (key: I18nKey) => key;
 
 const linked = (id: string, parentID: string | null, archived?: number): Session => {
   // SAFETY: the subtree walks read only id, parentID, and time.archived.
-  return { ...session(id), parentID, time: { created: 1, updated: 1, ...(archived ? { archived } : {}) } } as Session;
+  const time: Session['time'] = { created: 1, updated: 1 };
+  if (archived) time.archived = archived;
+  return { ...session(id), parentID, time } as Session;
 };
 
 const resetGlobalSessions = () => {

@@ -257,26 +257,29 @@ test('a Code Mode script that made one call shows as the row of that tool\'s rul
   }
 });
 
-const issuesGuest = (toolLinkSettings?: Record<string, string>): InstalledGuest => ({
-  id: 'issues-demo',
-  name: 'Issues Demo',
-  icon: 'bug',
-  entry: 'panel/index.html',
-  capabilities: { requested: [], granted: [] },
-  tools: [{
-    match: 'issues_*',
-    name: 'Issue',
-    output: 'card',
-    card: {
-      label: '{output.key} · {output.type}',
-      title: '{output.summary}',
-      status: { value: '{output.status}', tones: { 'In Progress': 'info', Blocked: 'error' } },
-      fields: [{ label: 'Assignee', value: '{output.assignee.name}' }, { label: 'Priority', value: '{output.priority}' }],
-      link: { label: 'Open in tracker', url: 'https://{settings.site}/browse/{output.key}' },
-    },
-  }],
-  ...(toolLinkSettings ? { toolLinkSettings } : {}),
-});
+const issuesGuest = (toolLinkSettings?: Record<string, string>): InstalledGuest => {
+  const guest: InstalledGuest = {
+    id: 'issues-demo',
+    name: 'Issues Demo',
+    icon: 'bug',
+    entry: 'panel/index.html',
+    capabilities: { requested: [], granted: [] },
+    tools: [{
+      match: 'issues_*',
+      name: 'Issue',
+      output: 'card',
+      card: {
+        label: '{output.key} · {output.type}',
+        title: '{output.summary}',
+        status: { value: '{output.status}', tones: { 'In Progress': 'info', Blocked: 'error' } },
+        fields: [{ label: 'Assignee', value: '{output.assignee.name}' }, { label: 'Priority', value: '{output.priority}' }],
+        link: { label: 'Open in tracker', url: 'https://{settings.site}/browse/{output.key}' },
+      },
+    }],
+  };
+  if (toolLinkSettings) guest.toolLinkSettings = toolLinkSettings;
+  return guest;
+};
 
 const issuePart = (tool: string, output: string): ToolPartData => ({
   id: 'prt_issue', sessionID: 'ses_tasks', messageID: 'msg_tasks',
