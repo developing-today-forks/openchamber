@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 import { directoryEnvironment } from './test-support/directoryEnvironment';
 import { ChildStoreManager } from '@/sync/child-store';
 import { setSyncRefs } from '@/sync/sync-refs';
@@ -32,7 +33,7 @@ const configureSessions = (sessions: Array<{ id: string; directory: string }>) =
 environment.cleanup(() => childStores.disposeAll());
 
 const { usePermissionStore } = await import('./permissionStore');
-const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+const json = (value: JsonValue, status = 200) => new Response(JSON.stringify(value), { status });
 
 describe('permission store server policy', () => {
   beforeEach(() => {

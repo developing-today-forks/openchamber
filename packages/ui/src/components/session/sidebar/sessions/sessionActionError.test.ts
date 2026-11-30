@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { OpencodeApiError } from '@/lib/opencode/client';
 import { describeSessionActionError } from './sessionActionError';
 
-const t = ((key: string, params?: Record<string, string | number>) => (
+type Translate = Parameters<typeof describeSessionActionError>[1];
+const t: Translate = (key, params) => (
   `${key}${params ? ' ' + Object.entries(params).map(([k, v]) => `${k}=${v}`).join(' ') : ''}`
-)) as unknown as Parameters<typeof describeSessionActionError>[1];
+);
 
 describe('describeSessionActionError', () => {
   test('quotes the OpenCode status, error class and log ref when the server sent one', () => {

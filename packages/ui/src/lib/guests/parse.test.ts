@@ -278,11 +278,11 @@ describe('parseGuestCatalogJson', () => {
   });
 
   test('keeps declared tool presentations and drops a malformed list', () => {
-    const tools = [
+    const tools: JsonValue[] = [
       { match: 'mcp.tasks.*', name: 'Tasks', icon: 'checkbox-circle', title: '{input.id}', output: 'table', columns: ['id', 'title'] },
       { match: 'jira_search', output: 'code', language: 'json' },
     ];
-    const guest = (extra: Record<string, unknown>) => ({
+    const guest = (extra: { [key: string]: JsonValue }) => ({
       id: 'hello',
       name: 'Hello',
       icon: 'window',
