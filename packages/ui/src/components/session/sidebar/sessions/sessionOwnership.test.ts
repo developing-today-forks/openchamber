@@ -32,7 +32,7 @@ describe('createSessionOwnershipIndex', () => {
       { id: 'directory-wins', directory: '/projects/app/packages/admin', project: { worktree: '/projects/app' } },
       { id: 'windows', directory: 'c:\\Projects\\App\\src' },
       { id: 'unassigned', directory: '/elsewhere' },
-    ] as unknown as Session[];
+    ] as Session[];
     const projects = [
       { id: 'app', normalizedPath: '/projects/app' },
       { id: 'admin', normalizedPath: '/projects/app/packages/admin' },
@@ -89,7 +89,7 @@ describe('createSessionOwnershipIndex', () => {
       [
         { id: 'archived-child', directory: '/worktrees/app-feature/src', time: { archived: 1 } },
         { id: 'archived-fallback', project: { worktree: '/worktrees/app-feature' }, time: { archived: 1 } },
-      ] as unknown as Session[],
+      ] as Session[],
     );
 
     expect(ownership.archivedSessionsByProject.get('app')?.map((session) => session.id)).toEqual([
@@ -269,7 +269,7 @@ describe('createSessionOwnershipIndex', () => {
     const sessions = Array.from({ length: 14_561 }, (_, index) => ({
       id: `session-${index}`,
       directory: `/worktrees/${index % 15}/${index % 4}/session/${index}`,
-    })) as unknown as Session[];
+    })) as Session[];
 
     const ownership = createSessionOwnershipIndex(sessions, projects, worktrees, false);
 
@@ -284,7 +284,7 @@ describe('createSessionOwnershipIndex', () => {
     const sessions = [
       { id: 'in-space', directory: `/spaces/${SPACE}/app/src` },
       { id: 'orphan-space', directory: `/spaces/${ORPHAN}/app` },
-    ] as unknown as Session[];
+    ] as Session[];
     const projects = [{ id: 'app', normalizedPath: '/projects/app' }];
     const spaces = [
       { id: SPACE, name: 'Fix login', state: 'complete' as const, projectDirectory: '/projects/app', directory: `/spaces/${SPACE}/app` },
