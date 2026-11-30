@@ -79,10 +79,10 @@ const now = (): number => typeof performance !== "undefined" && typeof performan
   ? performance.now()
   : Date.now()
 
-const nonNegativeNumber = (value: unknown): number | undefined => (
+const nonNegativeNumber = (value: number | undefined): number | undefined => (
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined
 )
-const nonNegativeInteger = (value: unknown): number | undefined => (
+const nonNegativeInteger = (value: number | undefined): number | undefined => (
   Number.isInteger(value) && Number(value) >= 0 ? Number(value) : undefined
 )
 

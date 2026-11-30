@@ -1,18 +1,18 @@
-export const isAbortError = (error: unknown): boolean => (
-  error instanceof DOMException && error.name === "AbortError"
-  || typeof error === "object" && error !== null && "name" in error && error.name === "AbortError"
+export const isAbortError = (cause: unknown): boolean => (
+  cause instanceof DOMException && cause.name === "AbortError"
+  || typeof cause === "object" && cause !== null && "name" in cause && cause.name === "AbortError"
 )
 
-export const extractStatus = (error: unknown): number | undefined => {
-  if (!error || typeof error !== "object") return undefined
-  // SAFETY: error is narrowed to a non-null object above; the status field is typeof-checked as a number before the branch returns it.
-  const direct = (error as { status?: unknown }).status
+export const extractStatus = (cause: unknown): number | undefined => {
+  if (!cause || typeof cause !== "object") return undefined
+  // SAFETY: cause is narrowed to a non-null object above; the status field is typeof-checked as a number before the branch returns it.
+  const direct = (cause as { status?: unknown }).status
   if (typeof direct === "number") return direct
-  // SAFETY: error is narrowed to a non-null object above; the response field is walk-safe and its status is typeof-checked as a number before use.
-  const fromResponse = (error as { response?: { status?: unknown } }).response?.status
+  // SAFETY: cause is narrowed to a non-null object above; the response field is walk-safe and its status is typeof-checked as a number before use.
+  const fromResponse = (cause as { response?: { status?: unknown } }).response?.status
   if (typeof fromResponse === "number") return fromResponse
-  // SAFETY: error is narrowed to a non-null object above; the cause field is walk-safe and its status is typeof-checked as a number before use.
-  const fromCause = (error as { cause?: { status?: unknown } }).cause?.status
+  // SAFETY: cause is narrowed to a non-null object above; the cause field is walk-safe and its status is typeof-checked as a number before use.
+  const fromCause = (cause as { cause?: { status?: unknown } }).cause?.status
   return typeof fromCause === "number" ? fromCause : undefined
 }
 

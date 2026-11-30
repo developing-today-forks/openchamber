@@ -135,8 +135,8 @@ export const renderTerminalOutput = (output: string): string => {
 
 export const getToolOutput = (
     tool: string,
-    stateOutput: unknown,
-    metadataOutput: unknown,
+    stateOutput: JsonValue | undefined,
+    metadataOutput: JsonValue | undefined,
     status?: string,
 ): string | undefined => {
     const isBash = isShellTool(tool);
@@ -175,3 +175,4 @@ export const getStreamingOutputAppend = (previous: string, next: string): string
     return next.startsWith(previous) ? next.slice(previous.length) : undefined;
 };
 import { isShellTool } from '@/lib/opencode/tools';
+import type { JsonValue } from '@/lib/opencode/model';

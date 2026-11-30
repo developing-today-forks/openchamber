@@ -34,7 +34,7 @@ export const syncDebug = {
   },
 
   reducer: {
-    messageUpdatedUnchanged: (sessionID: string, messageID: string, role: string, finish: unknown, completed: unknown) =>
+    messageUpdatedUnchanged: (sessionID: string, messageID: string, role: string, finish: string | undefined, completed: number | undefined) =>
       log("reducer", "message.updated UNCHANGED (skipped)", { sessionID, messageID, role, finish, completed }),
 
     partUpdatedNoExistingParts: (messageID: string, partID: string, partType: string) =>
