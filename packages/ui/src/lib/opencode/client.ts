@@ -20,7 +20,7 @@ import { isAmbiguousTransportFailure, isDefiniteTransportFailure, markAmbiguousT
 import { FilesystemError, parseFilesystemErrorReason } from "@/lib/api/files-errors"
 import type { ContextPartMetadata } from "@/lib/messages/contextParts"
 import { getRuntimeUrlResolver } from "@/lib/runtime-url"
-import { runtimeFetch } from "@/lib/runtime-fetch"
+import { runtimeFetch, type RuntimeFetchOptions } from "@/lib/runtime-fetch"
 import { captureRuntimeCleanup } from "@/lib/runtime-cleanup"
 import { clearOpenCodeTrustPause, forgetOpenCodeTrustDeclines, isDeliberateOpenCodeRequest, openCodeTrustRefusalDirectory, requestOpenCodeTrust } from "@/lib/opencodeTrust"
 import { isRelayModeActive } from "@/lib/relay/runtime-tunnel"
@@ -177,44 +177,44 @@ async function parseRouteTargets(
 /** Every session create/update answer wraps the record in `{ data }`. */
 const sessionInfoEnvelopeSchema = z.object({ data: z.unknown() })
 
-export function normalizeOpencodeError(operation: string, error: unknown): OpencodeApiError {
-  if (error instanceof OpencodeApiError) return error
-  const routingError = error instanceof RuntimeRoutingResponseError ? error
-    : error instanceof ClientError && error.cause instanceof RuntimeRoutingResponseError ? error.cause : null
+export function normalizeOpencodeError(operation: string, cause: unknown): OpencodeApiError {
+  if (cause instanceof OpencodeApiError) return cause
+  const routingError = cause instanceof RuntimeRoutingResponseError ? cause
+    : cause instanceof ClientError && cause.cause instanceof RuntimeRoutingResponseError ? cause.cause : null
   if (routingError) {
     return markDefiniteTransportFailure(new OpencodeApiError(operation, routingError.message, {
-      status: routingError.status, cause: error,
+      status: routingError.status, cause,
     }))
   }
-  if (error instanceof ClientError) {
-    if (error.reason === "UnexpectedStatus") {
-      const status = (error.cause as { status?: unknown } | undefined)?.status
+  if (cause instanceof ClientError) {
+    if (cause.reason === "UnexpectedStatus") {
+      const status = (cause.cause as { status?: unknown } | undefined)?.status
       return new OpencodeApiError(operation, `unexpected status`, {
         status: typeof status === "number" ? status : undefined,
-        cause: error,
+        cause,
       })
     }
-    const wrapped = new OpencodeApiError(operation, error.reason === "Transport" ? "transport failure" : error.reason, {
-      cause: error.cause ?? error,
+    const wrapped = new OpencodeApiError(operation, cause.reason === "Transport" ? "transport failure" : cause.reason, {
+      cause: cause.cause ?? cause,
     })
-    if (error.reason === "Transport") markAmbiguousTransportFailure(wrapped)
+    if (cause.reason === "Transport") markAmbiguousTransportFailure(wrapped)
     return wrapped
   }
-  const tagged = taggedErrorSchema.safeParse(error)
+  const tagged = taggedErrorSchema.safeParse(cause)
   if (tagged.success) {
     return new OpencodeApiError(operation, tagged.data.message ?? tagged.data._tag, {
       status: STATUS_BY_TAG.get(tagged.data._tag),
       tag: tagged.data._tag,
       ref: tagged.data.ref,
-      cause: error,
+      cause,
     })
   }
-  if (error instanceof Error) {
-    const wrapped = new OpencodeApiError(operation, error.message, { cause: error })
-    if (isAmbiguousTransportFailure(error)) markAmbiguousTransportFailure(wrapped)
+  if (cause instanceof Error) {
+    const wrapped = new OpencodeApiError(operation, cause.message, { cause })
+    if (isAmbiguousTransportFailure(cause)) markAmbiguousTransportFailure(wrapped)
     return wrapped
   }
-  return new OpencodeApiError(operation, String(error), { cause: error })
+  return new OpencodeApiError(operation, String(cause), { cause })
 }
 
 export type SkillMentions = {
@@ -225,8 +225,8 @@ export type SkillMentions = {
 const isSkillNotFound = (error: OpencodeApiError): boolean =>
   error.tag === "InvalidRequestError" && error.detail.startsWith("Skill not found")
 
-export const isOpencodeNotFound = (error: unknown): boolean =>
-  error instanceof OpencodeApiError && error.status === 404
+export const isOpencodeNotFound = (cause: unknown): boolean =>
+  cause instanceof OpencodeApiError && cause.status === 404
 
 async function call<T>(operation: string, run: () => Promise<T>): Promise<T> {
   try {
@@ -274,7 +274,12 @@ type AbortSignalConstructorWithTimeout = typeof AbortSignal & {
   timeout?: (milliseconds: number) => AbortSignal
 }
 
-const createTimeoutSignal = (timeoutMs: number): { signal: AbortSignal; cleanup: () => void } => {
+type TimeoutSignal = {
+  signal: AbortSignal
+  cleanup: () => void
+}
+
+const createTimeoutSignal = (timeoutMs: number): TimeoutSignal => {
   const abortSignal = typeof AbortSignal !== "undefined" ? (AbortSignal as AbortSignalConstructorWithTimeout) : undefined
   if (typeof abortSignal?.timeout === "function") {
     return { signal: abortSignal.timeout(timeoutMs), cleanup: () => undefined }
@@ -603,6 +608,16 @@ const dedupeById = <T extends { id: string }>(lists: T[][]): T[] => {
 }
 
 
+type DerivedHomeDirectory = {
+  homeDirectory: string
+  username?: string
+}
+
+type CreateDirectoryPayload = {
+  path: string
+  allowOutsideWorkspace?: boolean
+}
+
 class OpencodeService {
   private client: OpenCodeClient
   private baseUrl: string
@@ -751,7 +766,7 @@ class OpencodeService {
     return normalizePath(path)
   }
 
-  private deriveHomeDirectory(path: string): { homeDirectory: string; username?: string } {
+  private deriveHomeDirectory(path: string): DerivedHomeDirectory {
     const windowsMatch = path.match(/^([A-Za-z]:)(?:\/|$)/)
     if (windowsMatch) {
       const drive = windowsMatch[1]
@@ -993,11 +1008,12 @@ class OpencodeService {
       }),
     )
     const spaces = options.global ? sessionPageSpacesSchema.safeParse(response).data?.spaces : undefined
-    return {
+    const page: SessionPage = {
       sessions: response.data.map(projectSession),
       cursor: pageCursor(response.cursor),
-      ...(spaces ? { spaces } : {}),
     }
+    if (spaces) page.spaces = spaces
+    return page
   }
 
   async listSessions(directory?: string | null): Promise<Session[]> {
@@ -2130,10 +2146,9 @@ class OpencodeService {
     let response: Response
     try {
       const timeout = createTimeoutSignal(OPENCODE_HEALTH_TIMEOUT_MS + waitMs)
-      response = await runtimeFetch(healthUrl, {
-        signal: timeout.signal,
-        ...(waitMs > 0 ? { query: { wait: String(waitMs) } } : {}),
-      }).finally(timeout.cleanup)
+      const fetchOptions: RuntimeFetchOptions = { signal: timeout.signal }
+      if (waitMs > 0) fetchOptions.query = { wait: String(waitMs) }
+      response = await runtimeFetch(healthUrl, fetchOptions).finally(timeout.cleanup)
     } catch {
       return "unreachable"
     }
@@ -2203,10 +2218,8 @@ class OpencodeService {
       return { success: true, path: result.path }
     }
 
-    const payload = {
-      path: dirPath,
-      ...(options?.allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
-    }
+    const payload: CreateDirectoryPayload = { path: dirPath }
+    if (options?.allowOutsideWorkspace) payload.allowOutsideWorkspace = true
 
     const response = await runtimeFetch(`${this.baseUrl}/fs/mkdir`, {
       method: "POST",
