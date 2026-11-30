@@ -1,3 +1,5 @@
+import type { JsonValue } from '@openchamber/sdk';
+
 const AMBIGUOUS_TRANSPORT_FLAG = '__openchamberAmbiguousTransport';
 const definiteRejections = new WeakSet<Error>();
 
@@ -17,7 +19,9 @@ export const markAmbiguousTransportFailure = <T extends Error>(error: T): T => {
   return error;
 };
 
-export const isAmbiguousTransportFailure = (error: unknown): boolean => {
-  if (!error || typeof error !== 'object') return false;
-  return (error as Record<string, unknown>)[AMBIGUOUS_TRANSPORT_FLAG] === true;
+export const isAmbiguousTransportFailure = (cause: unknown): boolean => {
+  if (!cause || typeof cause !== 'object') return false;
+  // SAFETY: cause is narrowed to a non-null object above; the cast only reads the
+  // marker property that markAmbiguousTransportFailure defines on the same object.
+  return (cause as Record<string, JsonValue>)[AMBIGUOUS_TRANSPORT_FLAG] === true;
 };
