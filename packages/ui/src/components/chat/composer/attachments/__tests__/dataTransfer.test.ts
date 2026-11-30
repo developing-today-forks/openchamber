@@ -16,21 +16,43 @@ function fakeTransfer(options: {
     throwOnGetData?: boolean;
 }): DataTransfer {
     const data = options.data ?? {};
-    // SAFETY: the stand-in models only the members the helpers read, so it
-    // is widened to unknown and asserted once onto DataTransfer.
-    const standIn: unknown = {
+    const fileDoubles = options.files ?? [];
+    // The list doubles are real arrays (so Array.from and indexed reads in
+    // the helpers behave exactly as with the platform lists) carrying the
+    // one list method the platform type requires.
+    const files: FileList = Object.assign(fileDoubles.slice(), {
+        item: (index: number) => fileDoubles[index] ?? null,
+    });
+    const itemDoubles: DataTransferItem[] = (options.items ?? []).map((item) => ({
+        kind: item.kind,
+        type: '',
+        getAsFile: () => item.file ?? null,
+        getAsString: () => undefined,
+        webkitGetAsEntry: () => null,
+    }));
+    const items: DataTransferItemList = Object.assign(itemDoubles.slice(), {
+        item: (index: number) => itemDoubles[index] ?? null,
+        add: () => null,
+        clear: () => undefined,
+        remove: () => undefined,
+    });
+    // A complete DataTransfer double: every member is present with its
+    // platform type, so no assertion is needed to bridge the stand-in.
+    const transfer: DataTransfer = {
+        dropEffect: 'none',
+        effectAllowed: 'none',
         types: options.types ?? Object.keys(data),
-        files: options.files ?? [],
-        items: (options.items ?? []).map((item) => ({
-            kind: item.kind,
-            getAsFile: () => item.file ?? null,
-        })),
+        files,
+        items,
+        clearData: () => undefined,
+        setData: () => undefined,
+        setDragImage: () => undefined,
         getData: (type: string) => {
             if (options.throwOnGetData) throw new Error('unavailable during dragover');
             return data[type] ?? '';
         },
     };
-    return standIn as DataTransfer;
+    return transfer;
 }
 
 const file = (name: string) => new File(['x'], name, { type: 'text/plain' });
