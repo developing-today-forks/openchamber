@@ -188,7 +188,7 @@ function dirStoreForDirectory(directory: string) {
   return _childStores.ensureChild(directory)
 }
 
-function dirStoreForSession(sessionId: string): { store: DirectoryStoreApi; directory?: string } {
+function dirStoreForSession(sessionId: string) {
   const directory = getSessionDirectory(sessionId)
   if (directory) {
     return { store: dirStoreForDirectory(directory), directory }
@@ -247,7 +247,7 @@ function moveRecordEntries<T>(
   source: Record<string, T>,
   destination: Record<string, T>,
   keys: Iterable<string>,
-): { source: Record<string, T>; destination: Record<string, T> } {
+) {
   let nextSource = source
   let nextDestination = destination
 
@@ -743,7 +743,7 @@ function withArchivedAt(sessionId: string, archivedAt: number | null): Session |
   return { ...known, time }
 }
 
-const toError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)))
+const toError = (cause: unknown): Error => (cause instanceof Error ? cause : new Error(String(cause)))
 
 /** The directory a session's mutations go to: where the server filed it. */
 export function getSessionDirectory(sessionId: string): string | undefined {
@@ -950,18 +950,18 @@ function restorePermissionRequest(store: DirectoryStoreApi, sessionId: string, p
   })
 }
 
-function isPermissionRequestNotFoundError(error: unknown): boolean {
-  if (error && typeof error === "object") {
-    // SAFETY: error is narrowed to a non-null object by the guard; `status` is compared with === 404 before it is trusted.
-    const status = (error as { status?: unknown }).status
+function isPermissionRequestNotFoundError(cause: unknown): boolean {
+  if (cause && typeof cause === "object") {
+    // SAFETY: cause is narrowed to a non-null object by the guard; `status` is compared with === 404 before it is trusted.
+    const status = (cause as { status?: unknown }).status
     if (status === 404) return true
   }
 
   let message = ""
-  if (error instanceof Error) {
-    message = error.message
-  } else if (typeof error === "string") {
-    message = error
+  if (cause instanceof Error) {
+    message = cause.message
+  } else if (typeof cause === "string") {
+    message = cause
   }
 
   return /Permission(?:\.)?NotFoundError|Permission request not found/i.test(message)
@@ -1248,7 +1248,7 @@ export async function setContextObligatoryMessage(
   const runtimeKeyAtClick = getRuntimeKey()
   return patchSessionMetadata(sessionId, directory, (metadata) =>
     withContextObligatoryMessage(metadata, message, pinned, sessionId), runtimeKeyAtClick, "preferred")
-    .catch((error: unknown) => { if (isStaleRuntime(runtimeKeyAtClick)) return null; throw error })
+    .catch((cause: unknown) => { if (isStaleRuntime(runtimeKeyAtClick)) return null; throw cause })
 }
 
 async function cleanupReviewMetadataBeforeDelete(
@@ -1735,7 +1735,7 @@ async function restoreArchivedSession(
     if (relocate && !isStaleRuntime(expectedRuntimeKey)) {
       void import("@/lib/worktrees/relocateRestoredSession")
         .then((module) => module.relocateRestoredSessionWithNotice(sessionId))
-        .catch((error: unknown) => console.warn("[session-actions] restored session relocation failed", error))
+        .catch((cause: unknown) => console.warn("[session-actions] restored session relocation failed", cause))
     }
     return true
   } catch (error) {
