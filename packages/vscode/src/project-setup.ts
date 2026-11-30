@@ -104,9 +104,6 @@ type StoredProjectSetupPatch = {
 
 export class ProjectSetupValidationError extends Error {}
 
-const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-
 // The clamp must not split a surrogate pair: a value cut right after a high
 // surrogate drops that half, because the clamped value is persisted, where
 // a lone surrogate becomes U+FFFD for every reader. Mirror of the web
@@ -118,11 +115,11 @@ const clamp = (value: string, maxLength: number): string => {
   return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 };
 
-const trimmedString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+const trimmedString = (value: JsonValue | undefined): string => (typeof value === 'string' ? value.trim() : '');
 
 const sanitizeCreateWorktreeCommand = (value: string): string => clamp(value.trim(), SETUP_COMMAND_MAX_LENGTH);
 
-export const sanitizeSetupCommands = (value: unknown): string[] => {
+export const sanitizeSetupCommands = (value: JsonValue | undefined): string[] => {
   if (!Array.isArray(value)) return [];
   const commands: string[] = [];
   for (const entry of value) {
@@ -134,7 +131,7 @@ export const sanitizeSetupCommands = (value: unknown): string[] => {
   return commands;
 };
 
-const sanitizeActionPlatforms = (value: unknown): ActionPlatform[] => {
+const sanitizeActionPlatforms = (value: JsonValue | undefined): ActionPlatform[] => {
   if (!Array.isArray(value)) return [];
   const platforms: ActionPlatform[] = [];
   for (const entry of value) {
@@ -147,12 +144,12 @@ const sanitizeActionPlatforms = (value: unknown): ActionPlatform[] => {
   return platforms;
 };
 
-export const sanitizeProjectActions = (value: unknown): ProjectAction[] => {
+export const sanitizeProjectActions = (value: JsonValue | undefined): ProjectAction[] => {
   if (!Array.isArray(value)) return [];
   const actions: ProjectAction[] = [];
   const seenIds = new Set<string>();
   for (const entry of value) {
-    if (!isObjectRecord(entry)) continue;
+    if (!isJsonObject(entry)) continue;
     const id = trimmedString(entry.id);
     const name = clamp(trimmedString(entry.name), ACTION_NAME_MAX_LENGTH);
     const command = clamp(trimmedString(entry.command), ACTION_COMMAND_MAX_LENGTH);
@@ -175,12 +172,12 @@ export const sanitizeProjectActions = (value: unknown): ProjectAction[] => {
   return actions;
 };
 
-export const sanitizeDraftStarters = (value: unknown): DraftStarter[] => {
+export const sanitizeDraftStarters = (value: JsonValue | undefined): DraftStarter[] => {
   if (!Array.isArray(value)) return [];
   const starters: DraftStarter[] = [];
   const seen = new Set<string>();
   for (const entry of value) {
-    if (!isObjectRecord(entry)) continue;
+    if (!isJsonObject(entry)) continue;
     const type = entry.type === 'command' || entry.type === 'skill' ? entry.type : null;
     const name = trimmedString(entry.name);
     if (!type || !name) continue;
@@ -192,7 +189,7 @@ export const sanitizeDraftStarters = (value: unknown): DraftStarter[] => {
   return starters;
 };
 
-const sanitizeIdList = (value: unknown): string[] => {
+const sanitizeIdList = (value: JsonValue | undefined): string[] => {
   if (!Array.isArray(value)) return [];
   const ids: string[] = [];
   for (const entry of value) {
@@ -202,10 +199,10 @@ const sanitizeIdList = (value: unknown): string[] => {
   return ids;
 };
 
-const setupWorktreeModeOf = (value: unknown): SetupWorktreeMode => (value === 'replace' ? 'replace' : 'append');
+const setupWorktreeModeOf = (value: JsonValue | undefined): SetupWorktreeMode => (value === 'replace' ? 'replace' : 'append');
 
-export const personalProjectSetupOf = (raw: unknown): PersonalProjectSetup => {
-  const document = isObjectRecord(raw) ? raw : {};
+export const personalProjectSetupOf = (raw: JsonValue | undefined): PersonalProjectSetup => {
+  const document: JsonObject = isJsonObject(raw) ? raw : {};
   const projectActions = sanitizeProjectActions(document.projectActions);
   const primaryRaw = trimmedString(document.projectActionsPrimaryId);
   const wait = document['setup-worktree-wait'];
@@ -224,8 +221,8 @@ export const personalProjectSetupOf = (raw: unknown): PersonalProjectSetup => {
   };
 };
 
-const sharedTrustOf = (value: unknown): PersonalProjectSetup['sharedTrust'] => {
-  if (!isObjectRecord(value)) return null;
+const sharedTrustOf = (value: JsonValue | undefined): PersonalProjectSetup['sharedTrust'] => {
+  if (!isJsonObject(value)) return null;
   const hash = trimmedString(value.hash);
   if (!hash) return null;
   const trustedAt = value.trustedAt;
@@ -237,8 +234,9 @@ export const sharedTrustHashOf = (shared: SharedProjectConfig): string | null =>
   const teardown = shared.teardownWorktree;
   const actions = shared.projectActions
     .map((action) => {
-      const executable: { id: string; command: string; runIn?: 'parent' } = { id: action.id, command: action.command };
-      if (action.runIn) executable.runIn = action.runIn;
+      const executable = action.runIn
+        ? { id: action.id, command: action.command, runIn: action.runIn }
+        : { id: action.id, command: action.command };
       return executable;
     })
     .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
@@ -250,7 +248,7 @@ export const sharedTrustHashOf = (shared: SharedProjectConfig): string | null =>
   return `sha256:${digest}`;
 };
 
-export const normalizePlansDir = (value: unknown): string | null => {
+export const normalizePlansDir = (value: JsonValue | undefined): string | null => {
   const raw = trimmedString(value).replace(/\\/g, '/');
   if (!raw) return null;
   if (raw.startsWith('/') || /^[A-Za-z]:/.test(raw)) return null;
@@ -358,23 +356,21 @@ export const isSharedProjectConfigEmpty = (config: SharedProjectConfig, document
 );
 
 export const serializeSharedProjectConfig = (config: SharedProjectConfig, document: JsonObject = {}): string => {
-  const output: Record<string, unknown> = { version: SHARED_CONFIG_VERSION };
-  if (config.setupWorktree.length > 0) output.setupWorktree = config.setupWorktree;
-  if (config.setupWorktreeWait !== null) output.setupWorktreeWait = config.setupWorktreeWait;
-  if (config.teardownWorktree.length > 0) output.teardownWorktree = config.teardownWorktree;
-  if (config.projectActions.length > 0) output.projectActions = sanitizeProjectActions(config.projectActions).map(withoutEmptyIcon);
-  if (config.draftStarters.length > 0) output.draftStarters = config.draftStarters;
-  if (config.plansDir !== null) output.plansDir = config.plansDir;
-  for (const [key, value] of foreignSharedEntriesOf(document)) {
-    Object.defineProperty(output, key, { value, enumerable: true, writable: true, configurable: true });
-  }
-  return `${JSON.stringify(output, null, 2)}\n`;
+  const entries: Array<[string, JsonValue]> = [['version', SHARED_CONFIG_VERSION]];
+  if (config.setupWorktree.length > 0) entries.push(['setupWorktree', config.setupWorktree]);
+  if (config.setupWorktreeWait !== null) entries.push(['setupWorktreeWait', config.setupWorktreeWait]);
+  if (config.teardownWorktree.length > 0) entries.push(['teardownWorktree', config.teardownWorktree]);
+  if (config.projectActions.length > 0) entries.push(['projectActions', sanitizeProjectActions(config.projectActions).map(withoutEmptyIcon)]);
+  if (config.draftStarters.length > 0) entries.push(['draftStarters', config.draftStarters]);
+  if (config.plansDir !== null) entries.push(['plansDir', config.plansDir]);
+  for (const entry of foreignSharedEntriesOf(document)) entries.push(entry);
+  return `${JSON.stringify(Object.fromEntries(entries), null, 2)}\n`;
 };
 
 export const EMPTY_SHARED_PROJECT_CONFIG: SharedProjectConfig = EMPTY_SHARED;
 
-export const applySharedProjectSetupPatch = (current: SharedProjectConfig, patch: unknown): SharedProjectConfig => {
-  if (!isObjectRecord(patch)) throw new ProjectSetupValidationError('patch must be an object');
+export const applySharedProjectSetupPatch = (current: SharedProjectConfig, patch: JsonValue | undefined): SharedProjectConfig => {
+  if (!isJsonObject(patch)) throw new ProjectSetupValidationError('patch must be an object');
   const next: SharedProjectConfig = { ...current };
   if ('setupWorktree' in patch) {
     if (!Array.isArray(patch.setupWorktree)) throw new ProjectSetupValidationError('setupWorktree must be an array of commands');
@@ -410,8 +406,8 @@ export const applySharedProjectSetupPatch = (current: SharedProjectConfig, patch
   return next;
 };
 
-export const projectSetupPatchToStored = (patch: unknown): StoredProjectSetupPatch => {
-  if (!isObjectRecord(patch)) {
+export const projectSetupPatchToStored = (patch: JsonValue | undefined): StoredProjectSetupPatch => {
+  if (!isJsonObject(patch)) {
     throw new ProjectSetupValidationError('patch must be an object');
   }
   const stored: StoredProjectSetupPatch = {};
