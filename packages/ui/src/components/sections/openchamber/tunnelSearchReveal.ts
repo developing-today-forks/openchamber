@@ -19,17 +19,20 @@ type TunnelSearchRevealMode = "managed-remote" | "managed-local";
 
 type TunnelSearchResultId = "tunnel.managed-remote" | "tunnel.managed-local-config";
 
-const TUNNEL_SEARCH_REVEAL_MODES: Record<TunnelSearchResultId, TunnelSearchRevealMode> = {
+const TUNNEL_SEARCH_REVEAL_MODES = {
   "tunnel.managed-remote": "managed-remote",
   "tunnel.managed-local-config": "managed-local",
-};
+} satisfies Record<TunnelSearchResultId, TunnelSearchRevealMode>;
 
 const isTunnelSearchResultId = (value: string): value is TunnelSearchResultId =>
   value === "tunnel.managed-remote" || value === "tunnel.managed-local-config";
 
 /** The managed mode a settings search result needs revealed, or null for every other result. */
-export const tunnelSearchRevealModeForResult = (resultId: string): TunnelSearchRevealMode | null =>
-  isTunnelSearchResultId(resultId) ? TUNNEL_SEARCH_REVEAL_MODES[resultId] : null;
+export const tunnelSearchRevealModeForResult = (resultId: string): TunnelSearchRevealMode | null => {
+  if (!isTunnelSearchResultId(resultId)) return null;
+  const mode = TUNNEL_SEARCH_REVEAL_MODES[resultId];
+  return isTunnelSearchRevealMode(mode) ? mode : null;
+};
 
 export const isTunnelSearchRevealMode = (value: string | null): value is TunnelSearchRevealMode =>
   value === "managed-remote" || value === "managed-local";
