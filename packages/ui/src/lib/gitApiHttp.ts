@@ -1,4 +1,5 @@
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import type { JsonValue } from './opencode/model';
 import { readGitStatus } from './git-status/batch';
 import { z } from 'zod';
 import type {
@@ -816,7 +817,7 @@ function buildUrl(
   directory: string | null | undefined,
   params?: Record<string, string | number | boolean | undefined>
 ): string {
-  const query: Record<string, string | number | boolean | undefined> = { ...params };
+  const query = { ...params };
   if (directory) query.directory = directory;
 
   return getRuntimeUrlResolver().api(path, query);
@@ -1463,6 +1464,13 @@ export async function removeRemote(directory: string, payload: GitRemoveRemotePa
   return completeStatusMutation(directory, response);
 }
 
+type CommitMessageRequestBody = {
+  files: string[];
+  zenModel?: string;
+  providerId?: string;
+  modelId?: string;
+};
+
 export async function generateCommitMessage(
   directory: string,
   files: string[],
@@ -1472,7 +1480,7 @@ export async function generateCommitMessage(
     throw new Error('No files provided to generate commit message');
   }
 
-  const body: Record<string, unknown> = { files };
+  const body: CommitMessageRequestBody = { files };
   if (options?.zenModel) {
     body.zenModel = options.zenModel;
   }
@@ -1527,16 +1535,25 @@ export async function generateCommitMessage(
   };
 }
 
+type PullRequestDescriptionPayload = {
+  base: string;
+  head: string;
+  context?: string;
+  zenModel?: string;
+  providerId?: string;
+  modelId?: string;
+};
+
 export async function generatePullRequestDescription(
   directory: string,
-  payload: { base: string; head: string; context?: string; zenModel?: string; providerId?: string; modelId?: string }
+  payload: PullRequestDescriptionPayload
 ): Promise<{ title: string; body: string }> {
   const { base, head, context, zenModel, providerId, modelId } = payload;
   if (!base || !head) {
     throw new Error('base and head are required');
   }
 
-  const requestBody: { base: string; head: string; context?: string; zenModel?: string; providerId?: string; modelId?: string } = { base, head };
+  const requestBody: PullRequestDescriptionPayload = { base, head };
   if (context?.trim()) {
     requestBody.context = context.trim();
   }
@@ -1786,7 +1803,7 @@ export async function createGitCommit(
 
 export async function gitPush(
   directory: string,
-  options: { remote?: string; branch?: string; options?: string[] | Record<string, unknown> } = {}
+  options: { remote?: string; branch?: string; options?: string[] | Record<string, JsonValue> } = {}
 ): Promise<GitPushResult> {
   const runtimeKey = getRuntimeKey();
   const response = await runtimeFetch(buildUrl(`${API_BASE}/push`, directory), {
