@@ -2,6 +2,8 @@ import * as vscode from 'vscode';
 import { z } from 'zod';
 import { scheduleCachedStateRetries } from './webviewCachedStateRetry';
 import { handleBridgeMessage, type BridgeRequest, type BridgeResponse } from './bridge';
+import type { SettingsDocument } from './bridge-settings-runtime';
+import type { PermissionAutoAcceptSnapshot } from './bridge-permission-auto-accept-runtime';
 import { getThemeKindName } from './theme';
 import type { OpenCodeManager, ConnectionStatus } from './opencode';
 import { getWebviewShikiThemes } from './shikiThemes';
@@ -359,7 +361,7 @@ export class SessionEditorPanelProvider {
     }
   }
 
-  public notifySettingsSynced(settings: unknown): void {
+  public notifySettingsSynced(settings: SettingsDocument): void {
     for (const entry of this._allPanels()) {
       entry.panel.webview.postMessage({
         type: 'command',
@@ -369,7 +371,7 @@ export class SessionEditorPanelProvider {
     }
   }
 
-  public notifyPermissionAutoAcceptSynced(snapshot: unknown): void {
+  public notifyPermissionAutoAcceptSynced(snapshot: PermissionAutoAcceptSnapshot): void {
     for (const entry of this._allPanels()) {
       entry.panel.webview.postMessage({
         type: 'command',
@@ -520,7 +522,7 @@ export class SessionEditorPanelProvider {
     this._postViewerState(entry);
   }
 
-  private _postCommandToPanels(command: string, payload: unknown): void {
+  private _postCommandToPanels(command: string, payload: ActiveEditorFilePayload | null): void {
     for (const entry of this._panels.values()) {
       entry.panel.webview.postMessage({
         type: 'command',
@@ -622,7 +624,7 @@ export class SessionEditorPanelProvider {
     }
   }
 
-  private _buildSseHeaders(extra?: Record<string, string>): Record<string, string> {
+  private _buildSseHeaders(extra?: Record<string, string>) {
     return {
       Accept: 'text/event-stream',
       'Cache-Control': 'no-cache',
