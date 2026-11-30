@@ -11,8 +11,8 @@ Object.assign(globalThis, {
 });
 
 test('does not treat an unrelated visible listbox as an open dropdown', () => {
-  const promptNavigator = domWindow.document.createElement('div');
-  const root = domWindow.document.createElement('div');
+  const promptNavigator = document.createElement('div');
+  const root = document.createElement('div');
   Object.defineProperty(root, 'querySelector', {
     value: (selector: string) => (selector.includes('[role="listbox"]') ? promptNavigator : null),
   });
@@ -21,8 +21,8 @@ test('does not treat an unrelated visible listbox as an open dropdown', () => {
 });
 
 test('detects an open dropdown popup', () => {
-  const dropdown = domWindow.document.createElement('div');
-  const root = domWindow.document.createElement('div');
+  const dropdown = document.createElement('div');
+  const root = document.createElement('div');
   Object.defineProperty(root, 'querySelector', {
     value: (selector: string) => (selector.includes('[data-slot="dropdown-menu-content"][data-open]') ? dropdown : null),
   });
@@ -31,8 +31,8 @@ test('detects an open dropdown popup', () => {
 });
 
 test('detects an open select popup', () => {
-  const select = domWindow.document.createElement('div');
-  const root = domWindow.document.createElement('div');
+  const select = document.createElement('div');
+  const root = document.createElement('div');
   Object.defineProperty(root, 'querySelector', {
     value: (selector: string) => (selector.includes('[data-slot="select-content"][data-open]') ? select : null),
   });
