@@ -81,7 +81,7 @@ const opencodeClientStub = new Proxy(
 mock.module('@/lib/opencode/client', () => ({
   isOpencodeNotFound: () => false,
   OpencodeApiError: Error,
-  normalizeOpencodeError: (operation: string, error: unknown) => new Error(`${operation}: ${String(error)}`),
+  normalizeOpencodeError: (operation: string, cause: unknown) => new Error(`${operation}: ${String(cause)}`),
   opencodeClient: opencodeClientStub,
 }));
 mock.module('@/lib/persistence', () => ({
