@@ -41,13 +41,19 @@ const deps = {
   searchDirectory: async () => [],
   resolveFileReadPath: helpers.resolveFileReadPath,
   resolveDirectoryListPath: helpers.resolveDirectoryListPath,
+  resolveDirectoryCreatePath: async () => {
+    throw new Error('not used by fs:list tests');
+  },
+  resolveRevealPath: async () => {
+    throw new Error('not used by fs:list tests');
+  },
   parseDroppedFileReference: () => {
     throw new Error('not used by fs:list tests');
   },
   readUriAsAttachment: async () => {
     throw new Error('not used by fs:list tests');
   },
-} as unknown as Parameters<typeof handleFsBridgeMessage>[1];
+} as Parameters<typeof handleFsBridgeMessage>[1];
 
 const createdBases: string[] = [];
 
@@ -76,7 +82,7 @@ afterEach(async () => {
   }
 });
 
-const list = async (payload: unknown) => {
+const list = async (payload: { path?: string }) => {
   const result = await handleFsBridgeMessage({ id: 'list-1', type: 'api:fs:list', payload }, deps);
   if (!result) {
     throw new Error('fs:list returned no response');

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 
 import { applyChatRoute, chatRouteOutcome } from './chatRoute';
 
@@ -8,7 +9,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-const json = (status: number, payload: unknown) =>
+const json = (status: number, payload: JsonValue) =>
   new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } });
 
 describe('chatRouteOutcome', () => {
@@ -36,7 +37,7 @@ describe('chatRouteOutcome', () => {
 describe('applyChatRoute', () => {
   test('sends the sentence with the configured providers and models', async () => {
     let url = '';
-    let body: unknown = null;
+    let body: JsonValue = null;
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       url = String(input);
       body = JSON.parse(String(init?.body));

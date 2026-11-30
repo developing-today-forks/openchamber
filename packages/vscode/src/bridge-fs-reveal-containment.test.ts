@@ -63,7 +63,7 @@ const deps = {
   readUriAsAttachment: async () => {
     throw new Error('not used by fs:reveal tests');
   },
-} as unknown as Parameters<typeof handleFsBridgeMessage>[1];
+} as Parameters<typeof handleFsBridgeMessage>[1];
 
 const createdBases: string[] = [];
 
@@ -91,7 +91,7 @@ afterEach(async () => {
   }
 });
 
-const reveal = async (payload: unknown) => {
+const reveal = async (payload: { path?: string }) => {
   const result = await handleFsBridgeMessage({ id: 'reveal-1', type: 'api:fs:reveal', payload }, deps);
   if (!result) {
     throw new Error('fs:reveal returned no response');

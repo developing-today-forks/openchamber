@@ -89,10 +89,10 @@ describe('issue #2404 model override persistence across delegated subtask', () =
         text: 'Subagent finished.',
       },
     ]
-    const partsById: Record<string, Part[]> = {
-      'u-real': [textPart('p-real', 'u-real', 'Delegate a subtask')],
-      a1: [textPart('p-a1', 'a1', 'Delegating now.')],
-    }
+    const partsById = Object.fromEntries([
+      ['u-real', [textPart('p-real', 'u-real', 'Delegate a subtask')]],
+      ['a1', [textPart('p-a1', 'a1', 'Delegating now.')]],
+    ])
 
     const latestChoice = findLatestUserModelChoice(messages, (id) => partsById[id])
     const saved = sessionModelSelections.get(sessionId) ?? null
@@ -156,10 +156,10 @@ describe('issue #2404 model override persistence across delegated subtask', () =
         text: 'Subagent finished.',
       },
     ]
-    const partsById: Record<string, Part[]> = {
-      'u-real': [textPart('p-real', 'u-real', 'Delegate a subtask')],
-      a1: [textPart('p-a1', 'a1', 'Delegating now.')],
-    }
+    const partsById = Object.fromEntries([
+      ['u-real', [textPart('p-real', 'u-real', 'Delegate a subtask')]],
+      ['a1', [textPart('p-a1', 'a1', 'Delegating now.')]],
+    ])
 
     const latestChoice = findLatestUserModelChoice(messages, (id) => partsById[id])
     expect(latestChoice?.modelID).toBe(agentDefault.modelID)

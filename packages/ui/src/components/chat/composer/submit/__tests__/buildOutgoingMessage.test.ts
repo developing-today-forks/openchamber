@@ -17,8 +17,8 @@ import {
 
 const attachment = (id: string): AttachedFile => {
     // SAFETY: the fixture carries only the members the builders read;
-    // widened to unknown, asserted once onto AttachedFile.
-    const standIn: unknown = { id, filename: `${id}.txt` };
+    // asserted once onto AttachedFile.
+    const standIn = { id, filename: `${id}.txt` };
     return standIn as AttachedFile;
 };
 
