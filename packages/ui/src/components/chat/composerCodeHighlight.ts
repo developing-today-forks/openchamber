@@ -12,10 +12,10 @@ type SyntaxKey =
     | 'keyword' | 'string' | 'number' | 'comment'
     | 'function' | 'type' | 'variable' | 'operator';
 
-const KEY_PRIORITY: Record<SyntaxKey, number> = {
+const KEY_PRIORITY = {
     keyword: 8, function: 7, type: 6, string: 5, number: 5, variable: 4, operator: 3, comment: 2,
 };
-const KEY_CLASS: Record<SyntaxKey, string> = {
+const KEY_CLASS = {
     keyword: `${CODE_BG} text-[var(--syntax-keyword)]`,
     string: `${CODE_BG} text-[var(--syntax-string)]`,
     number: `${CODE_BG} text-[var(--syntax-number)]`,
