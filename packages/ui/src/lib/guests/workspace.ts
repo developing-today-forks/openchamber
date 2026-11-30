@@ -94,9 +94,8 @@ const projectSession = (session: Session, projectId: string, guestId: string, wo
     if (child?.permission[session.id]?.length) activity = 'waiting-permission';
     else if (child?.form[session.id]?.length) activity = 'waiting-question';
   }
-  return {
+  const record: GuestSessionRecord = {
     id: session.id, title: session.title || session.id, projectId, directory,
-    ...(session.agent ? { agent: session.agent } : {}),
     parentId: session.parentID ?? null, createdAt: session.time.created, updatedAt: session.time.updated,
     archivedAt: session.time.archived || null, worktree,
     activity, outcome: activity === 'idle' ? observed?.outcome ?? null : null,
@@ -113,6 +112,8 @@ const projectSession = (session: Session, projectId: string, guestId: string, wo
     context: reading?.state === 'measured' ? { tokens: reading.tokens, limit: contextLimit > 0 ? contextLimit : null } : null,
     tokens: computeSessionTokenTotals(withDeferredGlobalUpdate(session, readDeferredGlobalUpdates().get(session.id))),
   };
+  if (session.agent) record.agent = session.agent;
+  return record;
 };
 
 export const readGuestWorkspace = (query: GuestWorkspaceQuery, guestId: string): GuestWorkspaceSnapshot => {

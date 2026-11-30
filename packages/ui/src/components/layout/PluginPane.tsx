@@ -244,7 +244,7 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
       && (surface === 'panel' || surface === 'page' || surface === 'status')) features.popovers = true;
     if (!headless) features.lateGenerateResults = true;
     if (!headless && canCaptureGuestMicrophone()) features.microphone = true;
-    return {
+    const readyContext: HostReadyContext = {
     theme: {
       mode: currentTheme.metadata.variant === 'dark' ? 'dark' : 'light',
       tokens: {
@@ -293,11 +293,12 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     connection,
     settings: oauthStatus?.settings ?? {},
     item,
-    ...(block ? { block: block.call } : {}),
     popover: popoverHost?.context ?? popover,
     features,
     device,
     };
+    if (block) readyContext.block = block.call;
+    return readyContext;
   }, [block, connection, currentTheme, device, pageColors, readableColors, typography, directory, guest?.backgroundEntry, guest?.storageId, headless, item, locale, oauthStatus, onStatusControls, popover, popoverHost, baseSessionSnapshot, surface]);
   const hostState = React.useMemo<HostReadyContext>(() => ({ ...ready, session: sessionSnapshot }), [ready, sessionSnapshot]);
 

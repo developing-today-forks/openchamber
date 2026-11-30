@@ -3,9 +3,11 @@ import type { Session } from '@/lib/opencode/model';
 
 import { getContextObligatoryMessages, withContextObligatoryMessage, type ContextObligatoryMessage } from './contextObligatoryMessages';
 
-const pin = (id: string, createdAt: number, sessionID?: string): ContextObligatoryMessage => ({
-  id, createdAt, role: 'user', ...(sessionID ? { sessionID } : {}),
-});
+const pin = (id: string, createdAt: number, sessionID?: string): ContextObligatoryMessage => {
+  const message: ContextObligatoryMessage = { id, createdAt, role: 'user' };
+  if (sessionID) message.sessionID = sessionID;
+  return message;
+};
 
 const sessionWith = (id: string, created: number | undefined, pins: ContextObligatoryMessage[], parentID?: string) => ({
   id,
