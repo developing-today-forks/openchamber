@@ -2,8 +2,9 @@ import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { matchesFuzzyQuery } from "@/lib/search/fuzzySearch";
 import type { I18nKey } from "@/lib/i18n";
+import type { JsonValue } from "@openchamber/sdk";
 
-export const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   typeof value === "object" && value !== null;
 
 export function cn(...inputs: ClassValue[]) {
