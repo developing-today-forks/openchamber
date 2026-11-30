@@ -87,7 +87,7 @@ describe('walkthrough api', () => {
   test('reports HTML served with 200 as a server without the routes', async () => {
     nextResponse = html(200);
 
-    const error = await fetchWalkthrough('/repo', TARGET).catch((caught: unknown) => caught);
+    const error = await fetchWalkthrough('/repo', TARGET).catch((cause: unknown) => cause);
 
     expect(error).toBeInstanceOf(WalkthroughError);
     expect((error as InstanceType<typeof WalkthroughError>).code).toBe('server-unsupported');
@@ -97,7 +97,7 @@ describe('walkthrough api', () => {
   test('reports a non-JSON 404 the same way', async () => {
     nextResponse = html(404);
 
-    const error = await generateWalkthrough('/repo', TARGET).catch((caught: unknown) => caught);
+    const error = await generateWalkthrough('/repo', TARGET).catch((cause: unknown) => cause);
 
     expect((error as InstanceType<typeof WalkthroughError>).code).toBe('server-unsupported');
   });
@@ -108,7 +108,7 @@ describe('walkthrough api', () => {
       headers: { 'Content-Type': 'application/json' },
     });
 
-    const error = await generateWalkthrough('/repo', TARGET).catch((caught: unknown) => caught);
+    const error = await generateWalkthrough('/repo', TARGET).catch((cause: unknown) => cause);
 
     expect((error as InstanceType<typeof WalkthroughError>).code).toBe('output-exhausted');
     expect((error as Error).message).toBe('model exploded');
@@ -117,7 +117,7 @@ describe('walkthrough api', () => {
   test('a 5xx that is not JSON is a broken server, not a missing route', async () => {
     nextResponse = html(502);
 
-    const error = await fetchWalkthrough('/repo', TARGET).catch((caught: unknown) => caught);
+    const error = await fetchWalkthrough('/repo', TARGET).catch((cause: unknown) => cause);
 
     expect((error as InstanceType<typeof WalkthroughError>).code).toBe(undefined);
     expect((error as Error).message).toBe('Failed to load walkthrough');
@@ -126,7 +126,7 @@ describe('walkthrough api', () => {
   test('JSON that does not parse is reported without the parser wording', async () => {
     nextResponse = new Response('{"walkthrough":', { headers: { 'Content-Type': 'application/json' } });
 
-    const error = await fetchWalkthrough('/repo', TARGET).catch((caught: unknown) => caught);
+    const error = await fetchWalkthrough('/repo', TARGET).catch((cause: unknown) => cause);
 
     expect(error).toBeInstanceOf(WalkthroughError);
     expect((error as Error).message).toBe('The server returned a malformed walkthrough response');
