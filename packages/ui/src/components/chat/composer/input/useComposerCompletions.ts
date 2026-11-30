@@ -10,6 +10,7 @@ import type { useComposerAutocompleteState } from './useComposerAutocompleteStat
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import { resolveGuestMention, type GuestMention } from '@/lib/guests/mentions';
 import type { CommandInfo } from '../../CommandAutocomplete';
+import type { Snippet } from '@/types/snippet';
 import { withoutSnippetToken } from '@/lib/snippetNames';
 import { toast } from '@/components/ui';
 import { sessionLinkText, sessionReference } from '../../composer/sessionReferences';
@@ -18,7 +19,6 @@ import { confirmMention } from '../../composer/language/mentions';
 import { lastPrefixSigilIndex } from '../../composer/language/prefixTokens';
 import { useComposerTextValue } from '../../composer/state/composerText';
 import { useStableHandler } from './useStableHandler';
-import type { Snippet } from '@/types/snippet';
 
 type Dependencies = {
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
