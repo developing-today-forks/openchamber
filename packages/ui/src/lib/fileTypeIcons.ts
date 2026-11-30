@@ -3,6 +3,10 @@ import { FILE_TYPE_ICON_IDS } from '@/lib/fileTypeIconIds';
 
 type ThemeVariant = 'light' | 'dark';
 
+interface FileTypeIconMap {
+  [key: string]: string;
+}
+
 const FILE_TYPE_SPRITE_ROOT_ID = 'oc-file-type-icon-sprite-root';
 
 let spriteRequested = false;
@@ -71,7 +75,7 @@ export const preloadFileTypeSprite = (): void => {
   }
 };
 
-const fileNameIconMap: Record<string, string> = {
+const fileNameIconMap: FileTypeIconMap = {
   dockerfile: 'docker',
   makefile: 'makefile',
   gnumakefile: 'makefile',
@@ -94,7 +98,7 @@ const fileNameIconMap: Record<string, string> = {
   '.babelrc': 'babel',
 };
 
-const languageIconMap: Record<string, string> = {
+const languageIconMap: FileTypeIconMap = {
   javascript: 'javascript',
   jsx: 'react',
   typescript: 'typescript',
@@ -178,7 +182,7 @@ const languageIconMap: Record<string, string> = {
   nginx: 'nginx',
 };
 
-const extensionIconMap: Record<string, string> = {
+const extensionIconMap: FileTypeIconMap = {
   yml: 'yaml',
   mdx: 'mdx',
   md: 'markdown',
@@ -229,7 +233,7 @@ const selectVariantIconName = (iconName: string, variant: ThemeVariant): string 
   return iconName;
 };
 
-const isNonEmptyString = (value: unknown): value is string => {
+const isNonEmptyString = (value: string | undefined): value is string => {
   return typeof value === 'string' && value.trim().length > 0;
 };
 
