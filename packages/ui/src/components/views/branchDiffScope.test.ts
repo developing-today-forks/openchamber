@@ -118,7 +118,7 @@ describe('isBranchScopeDefinitelyUnavailable', () => {
 
 const deferred = <T>() => {
     let resolve!: (value: T) => void;
-    let reject!: (reason?: unknown) => void;
+    let reject!: (reason?: Error) => void;
     const promise = new Promise<T>((next, decline) => {
         resolve = next;
         reject = decline;
@@ -128,7 +128,7 @@ const deferred = <T>() => {
 
 const installMinimalDom = () => {
     const descriptors = new Map<string, PropertyDescriptor | undefined>();
-    const setGlobal = (name: string, value: unknown) => {
+    const setGlobal = <V,>(name: string, value: V) => {
         descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
         Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
     };
@@ -440,6 +440,7 @@ describe('useRangeKeyedCache', () => {
 });
 
 describe('range cache visibility', () => {
+    type CapturedEntries = { entries: ReadonlyMap<string, string> | null };
     test('pausing requested paths retains completed diffs and defers revision refresh until resume', async () => {
         const dom = installMinimalDom();
         const root = createRoot(dom.container);
@@ -447,7 +448,7 @@ describe('range cache visibility', () => {
         const fetched: string[] = [];
         let visible = true;
         let revision = 'one';
-        const captured: { entries: ReadonlyMap<string, string> | null } = { entries: null };
+        const captured: CapturedEntries = { entries: null };
         const Harness = () => {
             captured.entries = useRangeKeyedCache('range', visible ? 'a\0b' : '', async path => {
                 fetched.push(`${revision}:${path}`);
