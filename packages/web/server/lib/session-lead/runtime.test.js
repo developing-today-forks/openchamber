@@ -49,6 +49,57 @@ describe('lead digest input', () => {
   });
 });
 
+describe('lead brief store', () => {
+  it('retries planted temp symlinks for both brief paths without modifying their destinations', async () => {
+    const directory = await dataDir();
+    const names = ['normal-planted', 'normal-retry', 'delivered-planted', 'delivered-retry'];
+    const briefs = createLeadBriefStore({ dataDir: directory, temporaryName: () => names.shift() });
+    const leads = path.join(directory, 'leads');
+    await fs.mkdir(leads, { recursive: true });
+
+    for (const { file, write, read, body, label } of [
+      { file: briefs.pathOf('ses_lead'), write: () => briefs.write('ses_lead', '# Normal\n'), read: () => briefs.read('ses_lead'), body: '# Normal\n', label: 'normal' },
+      { file: path.join(leads, 'ses_lead.entry.md'), write: () => briefs.writeDelivered('ses_lead', '# Delivered\n'), read: () => briefs.readDelivered('ses_lead'), body: '# Delivered\n', label: 'delivered' },
+    ]) {
+      const target = path.join(directory, `${label}-unrelated.txt`);
+      const planted = `${file}.${names[0]}.tmp`;
+      await fs.writeFile(target, 'original');
+      await fs.symlink(target, planted);
+
+      await write();
+
+      expect(await fs.readFile(target, 'utf8')).toBe('original');
+      expect(await read()).toBe(body);
+      expect((await fs.lstat(planted)).isSymbolicLink()).toBe(true);
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+    }
+    expect(names).toEqual([]);
+  });
+
+  it('removes only its created temporary file when the atomic rename fails', async () => {
+    const directory = await dataDir();
+    const briefs = createLeadBriefStore({ dataDir: directory, temporaryName: () => 'rename-failure' });
+    const target = briefs.pathOf('ses_failure');
+    await fs.mkdir(target, { recursive: true });
+
+    await expect(briefs.write('ses_failure', '# Cannot replace a directory\n')).rejects.toBeDefined();
+
+    expect((await fs.stat(target)).isDirectory()).toBe(true);
+    expect(await fs.readdir(path.join(directory, 'leads'))).toEqual(['ses_failure.md']);
+  });
+
+  it('writes concurrent briefs to unique temporary files and keeps an atomic final value', async () => {
+    const directory = await dataDir();
+    const briefs = createLeadBriefStore({ dataDir: directory });
+    const bodies = Array.from({ length: 16 }, (_, index) => `# Concurrent ${index}\n`);
+
+    await Promise.all(bodies.map((body) => briefs.write('ses_concurrent', body)));
+
+    expect(bodies).toContain(await briefs.read('ses_concurrent'));
+    expect(await fs.readdir(path.join(directory, 'leads'))).toEqual(['ses_concurrent.md']);
+  });
+});
+
 describe('lead actions', () => {
   const setup = async (metadata = LEAD, stored = metadata) => {
     const briefs = createLeadBriefStore({ dataDir: await dataDir() });

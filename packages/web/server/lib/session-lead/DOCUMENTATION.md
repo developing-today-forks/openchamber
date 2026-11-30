@@ -39,6 +39,10 @@ entries (`../session-knowledge/`), the control service routes the actions
   holds. `session.deleted` removes the file; archiving keeps it, so a restored
   lead has its brief. Every `lead.brief` answer carries the file's path as
   `file`, so the transcript card can open it in the Files viewer for the user.
+   Writes use unpredictable exclusive temporary files with owner-only
+   permissions and retry name collisions. They rename only after the complete
+   body is written, and failure cleanup applies only to a temp file created by
+   this invocation.
 - The `openchamber.lead-brief` entry holds the brief as it stood when the
   lead's current stretch of conversation began, kept in `<id>.entry.md` (empty
   when there was no brief yet). A `lead.brief` call does not touch it, and
