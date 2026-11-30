@@ -491,7 +491,7 @@ const readProjectWorktrees = async (projectDirectory: string, isCurrent: () => b
 
       const canonical = deriveCanonicalWorktreeFields(entry, worktreePath);
 
-      return {
+      const worktree: WorktreeMetadata = {
         source: 'sdk' as const,
         name: name || deriveSdkWorktreeNameFromDirectory(worktreePath),
         path: worktreePath,
@@ -505,8 +505,9 @@ const readProjectWorktrees = async (projectDirectory: string, isCurrent: () => b
         title: entry.title?.trim() || undefined,
         pinnedAt: (entry.pinnedAt ?? 0) > 0 ? entry.pinnedAt : undefined,
         pinList: (entry.pinnedAt ?? 0) > 0 ? entry.pinList || undefined : undefined,
-        ...(entry.provenance ? { provenance: entry.provenance } : {}),
       };
+      if (entry.provenance) worktree.provenance = entry.provenance;
+      return worktree;
     })
     .filter((entry) => normalizePath(entry.path) !== normalizedProjectDirectory);
 
