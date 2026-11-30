@@ -14,6 +14,7 @@ import {
   type GeneratedCommitMessage,
   type GitStatusFileLike,
 } from './git-commit-message';
+import type { SettingsDocument } from './bridge-settings-runtime';
 
 type ExecGitResult = { stdout: string; stderr: string; exitCode: number };
 
@@ -102,7 +103,7 @@ const fetchBridgeGitTitleModelRef = async (client: OpenCodeClient): Promise<Brid
 
 const resolveBridgeGitGenerationModel = async (
   payloadModel: BridgeGitGenerationPayloadModel,
-  settings: Record<string, unknown>,
+  settings: SettingsDocument,
   apiUrl: string,
   authHeaders?: Record<string, string>,
   directory = '',
@@ -236,7 +237,7 @@ export const generateBridgeCommitMessage = async ({
   files?: string[];
   apiUrl: string;
   authHeaders?: Record<string, string>;
-  settings: Record<string, unknown>;
+  settings: SettingsDocument;
   promptOverrides: Record<string, string>;
   payloadModel?: BridgeGitGenerationPayloadModel;
   execGit: (args: string[], cwd: string) => Promise<ExecGitResult>;
