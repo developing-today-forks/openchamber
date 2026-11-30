@@ -8,6 +8,11 @@ export type DraftStarterRef = {
     name: string;
 };
 
+type DraftStarterRefCandidate = {
+    type?: unknown;
+    name?: unknown;
+};
+
 type BuiltInStarter = {
     name: string;
     icon: IconName;
@@ -54,13 +59,13 @@ export const normalizeStarterLabel = (name: string): string => {
     return base.charAt(0).toUpperCase() + base.slice(1);
 };
 
-export const sanitizeStarterRefs = (value: unknown): DraftStarterRef[] => {
-    if (!Array.isArray(value)) return [];
+export const sanitizeStarterRefs = (value: readonly unknown[]): DraftStarterRef[] => {
     const out: DraftStarterRef[] = [];
     const seen = new Set<string>();
     for (const entry of value) {
         if (!entry || typeof entry !== 'object') continue;
-        const record = entry as Record<string, unknown>;
+        // SAFETY: entry is a non-null object (checked above); both fields are re-validated before use.
+        const record = entry as DraftStarterRefCandidate;
         const type = record.type === 'command' || record.type === 'skill' ? record.type : null;
         const name = typeof record.name === 'string' ? record.name.trim() : '';
         if (!type || !name) continue;

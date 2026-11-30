@@ -554,10 +554,12 @@ const getAuthoritativeSessionDirectory = (sessionId: string): string | null => {
   return owningDirectory ? normalizePath(owningDirectory) : null
 }
 
-export const getRememberedSessionDirectory = (sessionId: string): {
+export type RememberedSessionDirectory = {
   runtime: string | null
   persisted: string | null
-} => {
+}
+
+export const getRememberedSessionDirectory = (sessionId: string): RememberedSessionDirectory => {
   const key = runtimeMemoryKey()
   const runtimeMemory = runtimeSessionMemory.get(key)
   const persisted = readLastActiveSession(key)
