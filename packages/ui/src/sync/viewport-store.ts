@@ -53,12 +53,13 @@ export const useViewportStore = create<ViewportState>()((set) => ({
         lastAccessedAt: Date.now(),
         backgroundMessageCount: 0,
       }
-      map.set(key, {
+      const nextEntry: SessionMemoryState = {
         ...existing,
         viewportAnchor: anchor,
-        ...(scrollPosition ? { scrollPosition } : {}),
         lastAccessedAt: Date.now(),
-      })
+      }
+      if (scrollPosition) nextEntry.scrollPosition = scrollPosition
+      map.set(key, nextEntry)
       return { sessionMemoryState: map }
     }),
 }))

@@ -2506,12 +2506,13 @@ export const listDisabledAgents = (workingDirectory?: string): DisabledAgent[] =
   for (const name of [...names].sort((a, b) => a.localeCompare(b))) {
     const entry = getAgentConfig(name, workingDirectory);
     if (entry.config.disabled !== true) continue;
-    disabled.push({
+    const disabledEntry: DisabledAgent = {
       name,
       scope: entry.scope,
       path: entry.path,
-      ...(typeof entry.config.description === 'string' ? { description: entry.config.description } : {}),
-    });
+    };
+    if (typeof entry.config.description === 'string') disabledEntry.description = entry.config.description;
+    disabled.push(disabledEntry);
   }
   return disabled;
 };
