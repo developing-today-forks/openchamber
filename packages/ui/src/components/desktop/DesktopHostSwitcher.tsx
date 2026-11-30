@@ -682,9 +682,9 @@ export function DesktopHostSwitcherDialog({
   }, [configHosts, persist]);
 
   const openInNewWindow = React.useCallback(async (selectedHost: DesktopHost) => {
-    const reportFailure = (err: unknown) => {
+    const reportFailure = (cause: unknown) => {
       toast.error(t('desktopHostSwitcher.error.failedToOpenNewWindow'), {
-        description: err instanceof Error ? err.message : String(err),
+        description: cause instanceof Error ? cause.message : String(cause),
       });
     };
     const hostId = selectedHost.id;

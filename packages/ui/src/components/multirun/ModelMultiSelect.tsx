@@ -306,7 +306,7 @@ export const ModelMultiSelect: React.FC<ModelMultiSelectProps> = ({
               const instanceIndex = getInstanceIndex(model);
 
               const provider = providers.find((p) => p.id === model.providerID);
-              const providerModel = provider?.models?.find((m: Record<string, unknown>) => (m as { id?: string }).id === model.modelID) as
+              const providerModel = provider?.models?.find((m) => m.id === model.modelID) as
                 | { variants?: ModelVariantSource }
                 | undefined;
               const variantKeys = listModelVariantIds(providerModel?.variants);
