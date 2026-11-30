@@ -20,9 +20,14 @@ const issue = (overrides: Partial<LinkedRepositoryIssue> = {}): LinkedRepository
   ...overrides,
 });
 
-// SAFETY: the fixture carries only metadata; the readers under test read nothing else.
-const sessionWith = (linked: JsonValue | undefined): Session =>
-  ({ metadata: { openchamber: { linked_issues: linked } } } as Session);
+const sessionWith = (linked: JsonValue | undefined): Session => {
+  // SAFETY: the fixture's linked_issues leaf may be undefined; the metadata record is restated onto the Session metadata contract.
+  const session: Pick<Session, 'metadata'> = {
+    metadata: { openchamber: { linked_issues: linked } } as Session['metadata'],
+  };
+  // SAFETY: the fixture carries only metadata; the readers under test read nothing else.
+  return session as Session;
+};
 
 describe('buildLinkedIssueId', () => {
   test('is stable per repository and number', () => {
