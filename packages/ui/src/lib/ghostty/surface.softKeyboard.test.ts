@@ -377,7 +377,8 @@ describe('shell shortcut boundaries', () => {
           ]
           : [{ key: 'PageUp', code: 'PageUp', keyCode: 33, shiftKey: true }];
         for (const chord of chords) {
-          const init = { ...chord, ...(signal === 'keyCode' ? { keyCode: 229 } : {}) };
+          const init = { ...chord };
+          if (signal === 'keyCode') init.keyCode = 229;
           expect(key('keydown', init).defaultPrevented).toBe(false);
           key('keyup', init);
         }

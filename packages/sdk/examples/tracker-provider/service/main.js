@@ -386,14 +386,16 @@ var handlers = {
     return { account };
   },
   "items.list": async (call, input) => {
-    const query = {
-      state: STATE_FILTER.get(input.state) ?? input.state,
-      people: PEOPLE_FILTER[input.people],
-      priority: input.priority === "all" ? "all" : String(PRIORITY.indexOf(input.priority)),
-      ...input.query ? { query: input.query } : {},
-      ...input.cursor ? { cursor: input.cursor } : {},
-      ...input.containerId ? { project: input.containerId } : {}
-    };
+    const query = {};
+    query.state = STATE_FILTER.get(input.state) ?? input.state;
+    query.people = PEOPLE_FILTER[input.people];
+    query.priority = input.priority === "all" ? "all" : String(PRIORITY.indexOf(input.priority));
+    if (input.query)
+      query.query = input.query;
+    if (input.cursor)
+      query.cursor = input.cursor;
+    if (input.containerId)
+      query.project = input.containerId;
     const page = await api(call, "GET", "/api/items", { query });
     return { items: page.items.map((item) => toSummary(call, item)), cursor: page.nextCursor, hasMore: page.nextCursor !== null };
   },

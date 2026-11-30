@@ -113,13 +113,26 @@ const installMinimalDom = () => {
   };
 };
 
-const createMessage = (id: string, role: 'user' | 'assistant', created: number): Message => ({
-  id,
-  sessionID: SESSION_ID,
-  role,
-  ...(role === 'assistant' ? { parentID: `u_${created}` } : {}),
-  time: { created },
-} as Message);
+type MessageFixture = {
+  id: string;
+  sessionID: string;
+  role: 'user' | 'assistant';
+  parentID?: string;
+  time: { created: number };
+};
+
+const createMessage = (id: string, role: 'user' | 'assistant', created: number): Message => {
+  const fixture: MessageFixture = {
+    id,
+    sessionID: SESSION_ID,
+    role,
+    time: { created },
+  };
+  if (role === 'assistant') {
+    fixture.parentID = `u_${created}`;
+  }
+  return fixture as Message;
+};
 
 const createPart = (id: string, messageID: string, text: string): Part => ({
   id,
