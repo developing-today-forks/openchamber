@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import type { BrowserControlEvent } from './controlEvents';
+import type { JsonObject } from './pageDriver';
 
 type RequestContext = { directory: string | null; sessionId: string | null };
-type Listener = (event: { type: string } & Record<string, unknown>) => void;
+type Listener = (event: BrowserControlEvent | { type: 'event-stream-ready'; connectionId: string }) => void;
 
 const posted: Array<{ requestId: string; ok: boolean; data?: unknown; error?: string }> = [];
 const claims: string[] = [];
@@ -44,7 +46,7 @@ const REPO = '/repo';
 const cleanups: Array<() => void> = [];
 
 const emitOpen = (
-  parameters: Record<string, unknown>,
+  parameters: JsonObject,
   context: RequestContext = UNKNOWN_CONTEXT,
   preferredConnectionId: string | null = null,
 ): void => {
@@ -53,7 +55,7 @@ const emitOpen = (
 
 const emit = (
   action: string,
-  parameters: Record<string, unknown>,
+  parameters: JsonObject,
   context: RequestContext = UNKNOWN_CONTEXT,
   preferredConnectionId: string | null = null,
 ): void => {
@@ -94,7 +96,7 @@ describe('opening a page before any view exists', () => {
 
   test('lets the view that the open created apply the layout that was asked for', async () => {
     const opened: string[] = [];
-    const ran: Array<{ action: string; parameters: Record<string, unknown> }> = [];
+    const ran: Array<{ action: string; parameters: JsonObject }> = [];
 
     cleanups.push(registerBrowserOpener((url) => {
       opened.push(url);
@@ -246,7 +248,7 @@ describe('choosing the tab an action runs in', () => {
   });
 
   test('routes browser.select with its option criterion', async () => {
-    const seen: Array<{ action: string; parameters: Record<string, unknown> }> = [];
+    const seen: Array<{ action: string; parameters: JsonObject }> = [];
     cleanups.push(registerBrowserController({
       tabId: 'shown',
       directory: REPO,
@@ -263,7 +265,7 @@ describe('choosing the tab an action runs in', () => {
   });
 
   test('runs in the named tab and passes the rest of the parameters without tabId', async () => {
-    const seen: Array<Record<string, unknown>> = [];
+    const seen: Array<JsonObject> = [];
     cleanups.push(tab('shown', []));
     cleanups.push(registerBrowserController({
       tabId: 'background',
