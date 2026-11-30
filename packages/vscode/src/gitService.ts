@@ -389,31 +389,30 @@ type GitStatusOptions = {
   mode?: 'light';
 };
 
-type GitStatusLetterMap = Record<Status, string>;
+const statusLetterByCode = new Map<Status, string>([
+  [0, 'M'],
+  [1, 'A'],
+  [2, 'D'],
+  [3, 'R'],
+  [4, 'C'],
+  [5, 'M'],
+  [6, 'D'],
+  [7, '?'],
+  [8, '!'],
+  [9, 'A'],
+  [10, 'R'],
+  [11, 'T'],
+  [12, 'U'],
+  [13, 'U'],
+  [14, 'U'],
+  [15, 'U'],
+  [16, 'U'],
+  [17, 'U'],
+  [18, 'U'],
+]);
 
 function mapStatus(status: Status): string {
-  const statusMap: GitStatusLetterMap = {
-    0: 'M',
-    1: 'A',
-    2: 'D',
-    3: 'R',
-    4: 'C',
-    5: 'M',
-    6: 'D',
-    7: '?',
-    8: '!',
-    9: 'A',
-    10: 'R',
-    11: 'T',
-    12: 'U',
-    13: 'U',
-    14: 'U',
-    15: 'U',
-    16: 'U',
-    17: 'U',
-    18: 'U',
-  };
-  return statusMap[status] || ' ';
+  return statusLetterByCode.get(status) ?? ' ';
 }
 
 function getRepositoryRelativePath(repo: Repository, uri: vscode.Uri): string {
