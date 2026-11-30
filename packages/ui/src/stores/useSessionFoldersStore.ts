@@ -1,3 +1,4 @@
+import type { JsonValue } from '@openchamber/sdk';
 import { z } from 'zod';
 import { create } from 'zustand';
 import { devtools } from 'zustand/middleware';
@@ -183,14 +184,14 @@ const isVSCodeWebview = (): boolean => {
   return (window as { __VSCODE_CONFIG__?: unknown }).__VSCODE_CONFIG__ !== undefined;
 };
 
-const readPersistedFolders = (runtimeKey = activeFolderRuntimeKey): SessionFoldersMap => {
+const readPersistedFolders = (runtimeKey = activeFolderRuntimeKey) => {
   try {
     claimLegacyStorage(runtimeKey);
     const raw = safeStorage.getItem(runtimeStorageKey(FOLDERS_STORAGE_KEY, runtimeKey));
     if (!raw) {
       return {};
     }
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parsed = JSON.parse(raw) as Record<string, JsonValue>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return {};
     }
@@ -202,7 +203,7 @@ const readPersistedFolders = (runtimeKey = activeFolderRuntimeKey): SessionFolde
       const folders: SessionFolder[] = [];
       for (const entry of value) {
         if (!entry || typeof entry !== 'object') continue;
-        const candidate = entry as Record<string, unknown>;
+        const candidate = entry as Record<string, JsonValue>;
         const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
         const name = typeof candidate.name === 'string' ? candidate.name.trim() : '';
         const createdAt = typeof candidate.createdAt === 'number' ? candidate.createdAt : 0;
