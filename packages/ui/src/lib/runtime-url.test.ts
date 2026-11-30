@@ -8,7 +8,13 @@ import {
 import { setLocalRuntimeUrlAuthToken, setRuntimeBearerToken, setRuntimeExtraHeaders, setRuntimeUrlAuthToken } from './runtime-auth';
 
 describe('createRuntimeUrlResolver', () => {
-  const withWindow = <T>(value: unknown, callback: () => T): T => {
+  type WindowStub = {
+    location: { origin: string; href: string };
+    __OPENCHAMBER_API_BASE_URL__?: string;
+    __OPENCHAMBER_LOCAL_ORIGIN__?: string;
+  };
+
+  const withWindow = <T>(value: WindowStub, callback: () => T): T => {
     const originalWindow = globalThis.window;
     try {
       Object.defineProperty(globalThis, 'window', {
