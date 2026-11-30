@@ -49,15 +49,14 @@ export const ScrollShadow = React.forwardRef<HTMLElement, ScrollShadowProps>(
   ) => {
     const internalRef = React.useRef<HTMLElement>(null);
 
-    const dataScrollShadow = (rest as Record<string, unknown>)["data-scroll-shadow"];
-    delete (rest as Record<string, unknown>)["data-scroll-shadow"];
+    // SAFETY: rest is the typed HTML-attributes remainder; the intersection adds the one data attribute this component consumes and removes before spreading.
+    const restAttrs = rest as React.HTMLAttributes<HTMLElement> & { "data-scroll-shadow"?: string | boolean };
+    const dataScrollShadow = restAttrs["data-scroll-shadow"];
+    delete restAttrs["data-scroll-shadow"];
 
     const mergedStyle = React.useMemo<React.CSSProperties>(() => {
-      const next: React.CSSProperties = {
-        ...(style as React.CSSProperties),
-      };
-      (next as Record<string, string>)["--scroll-shadow-size"] = `${size}px`;
-      return next;
+      // SAFETY: the custom property is consumed by the scroll-shadow styles alongside the typed CSS properties.
+      return { ...style, "--scroll-shadow-size": `${size}px` } as React.CSSProperties;
     }, [size, style]);
 
     useScrollShadow(internalRef, {
