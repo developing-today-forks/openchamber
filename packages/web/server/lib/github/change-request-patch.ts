@@ -166,8 +166,11 @@ export async function readGitHubChangeRequestFile(input: ChangeRequestFileInput,
     if (isNumber(blob.data?.size) && blob.data.size > MAX_DOCUMENT_BYTES) throw fileTooLargeToCompare();
     // A response without a size is still judged before decoding: base64
     // length grows monotonically with the decoded length, so an encoded body
-    // longer than the encoding of a cap-sized file is over the cap.
-    if (isString(blob.data?.content) && blob.data.content.length > 4 * Math.ceil(MAX_DOCUMENT_BYTES / 3)) throw fileTooLargeToCompare();
+    // longer than the encoding of a cap-sized file is over the cap. The blob
+    // API wraps base64 with a newline every 60 characters, so whitespace is
+    // stripped before measuring — the wrapped length of an at-cap file runs
+    // ~1/60 longer than its unwrapped encoding and must not trip the bound.
+    if (isString(blob.data?.content) && blob.data.content.replace(/\s/g, '').length > 4 * Math.ceil(MAX_DOCUMENT_BYTES / 3)) throw fileTooLargeToCompare();
     return documentDataUrl(Buffer.from(blob.data.content, 'base64'));
   };
 
