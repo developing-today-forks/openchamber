@@ -69,6 +69,8 @@ type SetWorkingDirectoryResult =
   | { success: true; path: string }
   | { success: false; error: string };
 
+type OpenCodeAuthHeaders = { Authorization: string } | Record<string, never>;
+
 export interface OpenCodeManager {
   start(workdir?: string): Promise<void>;
   stop(): Promise<void>;
@@ -712,7 +714,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     return null;
   };
 
-  const getOpenCodeAuthHeaders = () => {
+  const getOpenCodeAuthHeaders = (): OpenCodeAuthHeaders => {
     const password = (managedPassword || userProvidedEnvPassword || readEnvOpenCodePassword() || servicePassword || '').trim();
     if (!password) {
       return {};
