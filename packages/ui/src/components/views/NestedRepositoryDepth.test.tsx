@@ -55,14 +55,14 @@ test('a nested repository row keeps the separate-repository note without recursi
     checkIsGitRepository: async () => true,
     getGitStatus: async (directory: string) => {
       statusRequests.push(directory);
-      const filesByDirectory: Record<string, Array<{ path: string; index: string; working_dir: string }>> = {
-        '/repo/nested': [
+      const filesByDirectory = new Map<string, Array<{ path: string; index: string; working_dir: string }>>([
+        ['/repo/nested', [
           { path: 'src/inner.ts', index: ' ', working_dir: 'M' },
           { path: 'inner-lib/', index: ' ', working_dir: 'M' },
-        ],
-        '/repo/nested/inner-lib': [{ path: 'deep.ts', index: ' ', working_dir: 'M' }],
-      };
-      const files = filesByDirectory[directory] ?? [];
+        ]],
+        ['/repo/nested/inner-lib', [{ path: 'deep.ts', index: ' ', working_dir: 'M' }]],
+      ]);
+      const files = filesByDirectory.get(directory) ?? [];
       return { current: 'main', tracking: null, ahead: 0, behind: 0, files, isClean: files.length === 0, diffStats: { staged: {}, working: { 'src/inner.ts': { insertions: 3, deletions: 1 } } } };
     },
     getGitDiff: async (directory: string, options: { path: string }) => {

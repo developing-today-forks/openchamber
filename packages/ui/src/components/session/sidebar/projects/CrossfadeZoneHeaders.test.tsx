@@ -62,7 +62,9 @@ test('uses virtual row starts for zone handoffs', async () => {
     const button = layer?.querySelector('button');
     if (!button) throw new Error('Missing focusable header');
     button.focus();
-    const prototype = dom.HTMLElement.prototype as unknown as { moveBefore?: (node: Node, child: Node | null) => void };
+    const prototypeValue: unknown = dom.HTMLElement.prototype;
+    // SAFETY: moveBefore is a Chromium-only prototype method absent from this project's HTMLElement type; prototypeValue is the prototype widened to unknown, so this single assertion states the exact assumed shape.
+    const prototype = prototypeValue as { moveBefore?: (node: Node, child: Node | null) => void };
     prototype.moveBefore = function moveBefore(this: HTMLElement, node: Node, child: Node | null) {
       const movesFocus = node.contains(document.activeElement);
       this.insertBefore(node, child);

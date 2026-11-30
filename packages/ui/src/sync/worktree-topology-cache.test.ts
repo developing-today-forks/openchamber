@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test"
+import type { JsonValue } from "@openchamber/sdk"
 import type { WorktreeMetadata } from "@/types/worktree"
 import { persistWorktreeTopology, readPersistedWorktreeTopology } from "./worktree-topology-cache"
 
@@ -41,7 +42,7 @@ describe("worktree topology persistence", () => {
       persistWorktreeTopology(`runtime-${index}`, new Map([[`/repo-${index}`, [worktree(`/repo-${index}/wt`)]]]), storage)
     }
 
-    const envelope = JSON.parse(storage.getItem("oc.worktreeMap.v2") ?? "{}") as { runtimes?: Record<string, unknown> }
+    const envelope = JSON.parse(storage.getItem("oc.worktreeMap.v2") ?? "{}") as { runtimes?: Record<string, JsonValue> }
     expect(Object.keys(envelope.runtimes ?? {})).toHaveLength(8)
   })
 })
