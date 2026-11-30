@@ -426,7 +426,7 @@ export const useSkillsStore = create<SkillsStore>()(
           const request = (async () => {
             set({ isLoading: true });
             const previousSkills = get().skillsByDirectory[cacheKey] ?? (isAmbient ? get().skills : []);
-            let lastError: unknown = null;
+            let lastError: Error | null = null;
 
             const switchWrite = skillSwitchWrites.get(cacheKey);
             const policiesRequest = (async () => {
@@ -501,7 +501,7 @@ export const useSkillsStore = create<SkillsStore>()(
                 }
                 return true;
               } catch (error) {
-                lastError = error;
+                lastError = error instanceof Error ? error : new Error(String(error));
                 const waitMs = 200 * (attempt + 1);
                 await new Promise((resolve) => setTimeout(resolve, waitMs));
               }
@@ -586,7 +586,7 @@ export const useSkillsStore = create<SkillsStore>()(
 
         createSkill: async (config: SkillConfig, requestedDirectory?: string | null) => {
           try {
-            const skillConfig: Record<string, unknown> = {
+            const skillConfig: SkillConfig = {
               name: config.name,
               description: config.description,
             };
@@ -642,7 +642,7 @@ export const useSkillsStore = create<SkillsStore>()(
 
         updateSkill: async (name: string, config: Partial<SkillConfig>, requestedDirectory?: string | null) => {
           try {
-            const skillConfig: Record<string, unknown> = {};
+            const skillConfig: Partial<SkillConfig> = {};
 
             if (config.description !== undefined) skillConfig.description = config.description;
             if (config.instructions !== undefined) skillConfig.instructions = config.instructions;
