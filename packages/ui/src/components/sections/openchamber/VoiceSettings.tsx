@@ -842,7 +842,7 @@ export const VoiceSettings: React.FC = () => {
 
     const playAudioPreview = useCallback(async (
         path: string,
-        body: Record<string, JsonValue>,
+        body: Record<string, JsonValue | undefined>,
         setPlaying: (playing: boolean) => void,
     ) => {
         let audio: HTMLAudioElement | null = null;
