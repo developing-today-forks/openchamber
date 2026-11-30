@@ -3,6 +3,7 @@ import { describe, expect, test, afterEach, beforeEach, jest, mock } from "bun:t
 import { create, type StoreApi } from "zustand"
 import type { SyncEvent, ToolTransition } from "@/lib/opencode/events"
 import type { FormRequest, PermissionRequest, ToolInput } from "@/lib/opencode/model"
+import type { JsonValue } from "@openchamber/sdk"
 
 const listPendingFormsCalls: Array<{ directories?: Array<string | null | undefined> }> = []
 const listPendingPermissionsCalls: Array<{ directories?: Array<string | null | undefined> }> = []
@@ -57,12 +58,12 @@ mock.module("@/stores/permissionStore", () => ({
   },
 }))
 
-const agentCompletions: Array<Record<string, unknown>> = []
+const agentCompletions: Array<Record<string, JsonValue>> = []
 
 mock.module("@/contexts/runtimeAPIRegistry", () => ({
   getRegisteredRuntimeAPIs: () => ({
     notifications: {
-      notifyAgentCompletion: async (payload: Record<string, unknown>) => {
+      notifyAgentCompletion: async (payload: Record<string, JsonValue>) => {
         agentCompletions.push(payload)
       },
     },
