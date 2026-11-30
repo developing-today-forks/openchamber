@@ -395,7 +395,7 @@ const handleRequest = async (request: BrowserControlRequest): Promise<void> => {
         ? (resized as { viewport?: unknown }).viewport ?? null
         : null;
       const budgetMs = Math.max(0, OPEN_ANSWER_BUDGET_MS - (Date.now() - openStartedAt));
-      const settleParameters = request.parameters.dialog === 'accept' ? { budgetMs, dialog: 'accept' } : { budgetMs };
+      const settleParameters: JsonObject = request.parameters.dialog === 'accept' ? { budgetMs, dialog: 'accept' } : { budgetMs };
       const page = settle
         ? settledPageSchema.safeParse(await attached.run('browser.settle', settleParameters).catch(() => null))
         : null;
