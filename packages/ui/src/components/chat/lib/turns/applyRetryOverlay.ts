@@ -1,4 +1,4 @@
-import { getLastConversationRecord, type Message, type StructuredError } from '@/lib/opencode/model';
+import { getLastConversationRecord, type Message } from '@/lib/opencode/model';
 
 import { scheduledRetryOf } from '../../sessionErrorNoticeState';
 import type { RetryOverlay } from '../../timeline/types';
@@ -69,13 +69,15 @@ export const applyRetryOverlay = (
     }
 
     const { message, confirmedAt, fallbackTimestamp } = notice;
-    const retryError: StructuredError = { name: 'SessionRetry', message, data: { message } };
+    const retryError = { name: 'SessionRetry', message, data: { message } };
     const next = messages.slice();
     if (existing) {
         next[targetAssistantIndex] = {
             ...existing,
             // SAFETY: existing.info is a Message and only its error field is
-            // replaced, with a StructuredError, so the result is a Message.
+            // replaced; the replacement keeps the wire shape the error
+            // readers parse (name, message, data), which the generated
+            // StructuredError type does not model in full.
             info: { ...existing.info, error: retryError } as Message,
         };
         return next;
