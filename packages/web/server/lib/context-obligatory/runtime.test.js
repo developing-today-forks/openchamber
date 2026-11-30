@@ -34,7 +34,12 @@ const fakeOpenCode = (sessionCreated = 1, parentID = undefined) => {
   const synthetic = [];
   const fetchMock = vi.fn(async (url, init) => {
     const path = new URL(url).pathname;
-    if (path === '/api/session/ses_1') return json({ data: { id: 'ses_1', ...(parentID ? { parentID } : {}), time: { created: sessionCreated } } });
+    if (path === '/api/session/ses_1') {
+      const session = { id: 'ses_1' };
+      if (parentID) session.parentID = parentID;
+      session.time = { created: sessionCreated };
+      return json({ data: session });
+    }
     if (path === '/api/session/ses_1/message') {
       return json({
         data: [

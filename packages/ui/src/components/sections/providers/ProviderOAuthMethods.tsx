@@ -178,12 +178,11 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
 
     let attempt: OAuthAttempt;
     try {
-      const connectInput: { integrationID: string; methodID: string; answer?: Record<string, FormValue> } = {
+      const { data } = await sdk().integration.oauth.connect({
         integrationID: integrationId,
         methodID: method.id,
-      };
-      if (Object.keys(answer).length > 0) connectInput.answer = answer;
-      const { data } = await sdk().integration.oauth.connect(connectInput);
+        answer: Object.keys(answer).length > 0 ? answer : undefined,
+      });
       attempt = {
         attemptID: data.attemptID,
         mode: data.mode,

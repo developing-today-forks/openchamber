@@ -193,7 +193,11 @@ export const createServiceHost = ({ env }: { env: ServiceHostEnv }): ServiceHost
       lastReply: (sessionId) => call('sessions.lastReply', { sessionId }),
       stop: (sessionId) => call('sessions.stop', { sessionId }),
       answerPermission: (sessionId, requestId, answer) => call('sessions.answerPermission', { sessionId, requestId, ...answer }),
-      answerForm: (sessionId, formId, values, message) => call('sessions.answerForm', { sessionId, formId, values, ...(message === undefined ? {} : { message }) }),
+      answerForm: (sessionId, formId, values, message) => {
+        const input: ServiceHostCalls['sessions.answerForm']['input'] = { sessionId, formId, values };
+        if (message !== undefined) input.message = message;
+        return call('sessions.answerForm', input);
+      },
     },
     setInstructions: (directory, text) => call('instructions.set', { directory, text }),
     emit: (topic, data) => call('panels.emit', { topic, data }),

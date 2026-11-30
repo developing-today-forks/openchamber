@@ -1098,11 +1098,16 @@ export function DesktopHostSwitcherDialog({
           void cancelSwitch();
           return;
         }
-        setSwitchModal((prev) => ({
-          ...prev,
-          open: nextOpen,
-          ...(nextOpen ? {} : { hostId: null, error: null, detail: null, phase: 'idle' as const }),
-        }));
+        setSwitchModal((prev) => {
+          const next = { ...prev, open: nextOpen };
+          if (!nextOpen) {
+            next.hostId = null;
+            next.error = null;
+            next.detail = null;
+            next.phase = 'idle';
+          }
+          return next;
+        });
       }}
     >
       <DialogContent className="w-[min(28rem,calc(100vw-2rem))] max-w-none">

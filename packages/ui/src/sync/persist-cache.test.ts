@@ -228,9 +228,9 @@ describe("persisted directory sessions", () => {
 })
 
 /** A session as OpenCode serves it: usage, a permission ruleset, and a session-assist recap. */
-const fullSession = (index: number, updated: number, sessionDirectory = directory, parentID?: string): Session => ({
+const fullSession = (index: number, updated: number, sessionDirectory = directory, parentID?: string): Session => {
+  const session: Session = {
   id: `ses_${String(index).padStart(3, "0")}`,
-  ...(parentID ? { parentID } : {}),
   projectID: "4f8e2a91c7d3b6e0a5f1c8d2e9b7a3f6c1d4e8b2",
   directory: sessionDirectory,
   title: `Fix the sidebar seed for worktree sessions ${index}`,
@@ -256,7 +256,10 @@ const fullSession = (index: number, updated: number, sessionDirectory = director
     resource: `/Users/someone/projects/repository-${rule}/**/*.{ts,tsx,js,jsx,json,md}`,
     effect: rule % 3 === 0 ? "deny" : "allow",
   })),
-})
+  }
+  if (parentID) session.parentID = parentID
+  return session
+}
 
 describe("forgetting a directory", () => {
   test("drops its snapshot, a pending write of it, and its metadata", async () => {
