@@ -273,16 +273,23 @@ export async function generateCommitMessage(
   try {
     const diffs = await collectSelectedFileDiffs(directory, files);
     const { currentProviderId, currentModelId } = useConfigStore.getState();
+    const requestBody: {
+      system: string;
+      prompt: string;
+      directory: string;
+      preferredProviderID?: string;
+      preferredModelID?: string;
+    } = {
+      system: visiblePrompt,
+      prompt: `${hiddenPrompt}\n\nDiffs of the selected files:\n${diffs}`,
+      directory,
+    };
+    if (currentProviderId) requestBody.preferredProviderID = currentProviderId;
+    if (currentModelId) requestBody.preferredModelID = currentModelId;
     const response = await requestSmallModel({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system: visiblePrompt,
-        prompt: `${hiddenPrompt}\n\nDiffs of the selected files:\n${diffs}`,
-        directory,
-        ...(currentProviderId ? { preferredProviderID: currentProviderId } : {}),
-        ...(currentModelId ? { preferredModelID: currentModelId } : {}),
-      }),
+      body: JSON.stringify(requestBody),
       directory,
     }, { notifyOnError: false });
 
@@ -468,16 +475,23 @@ export async function generatePullRequestDescription(
 
   try {
     const { currentProviderId, currentModelId } = useConfigStore.getState();
+    const requestBody: {
+      system: string;
+      prompt: string;
+      directory: string;
+      preferredProviderID?: string;
+      preferredModelID?: string;
+    } = {
+      system: visiblePrompt,
+      prompt: hiddenPrompt,
+      directory,
+    };
+    if (currentProviderId) requestBody.preferredProviderID = currentProviderId;
+    if (currentModelId) requestBody.preferredModelID = currentModelId;
     const response = await requestSmallModel({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        system: visiblePrompt,
-        prompt: hiddenPrompt,
-        directory,
-        ...(currentProviderId ? { preferredProviderID: currentProviderId } : {}),
-        ...(currentModelId ? { preferredModelID: currentModelId } : {}),
-      }),
+      body: JSON.stringify(requestBody),
       directory,
     }, { notifyOnError: false });
 
