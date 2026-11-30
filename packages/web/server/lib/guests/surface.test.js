@@ -64,17 +64,22 @@ const createFakeService = () => {
         frame = nextFrameAfter(after);
       }
       if (signal?.aborted) throw new GuestServiceError('cancelled', 'CANCELLED');
+      const surfaceHeaders = {
+        'content-type': frame.mime ?? 'image/png',
+        'x-surface-seq': String(frame.seq),
+        'x-surface-width': String(frame.width ?? 320),
+        'x-surface-height': String(frame.height ?? 200),
+      };
+      if (frame.title) {
+        surfaceHeaders['x-surface-title'] = frame.title;
+      }
+      if (frame.agentActive) {
+        surfaceHeaders['x-surface-agent-active'] = '1';
+      }
       response = frame
         ? new Response(frame.bytes, {
           status: 200,
-          headers: {
-            'content-type': frame.mime ?? 'image/png',
-            'x-surface-seq': String(frame.seq),
-            'x-surface-width': String(frame.width ?? 320),
-            'x-surface-height': String(frame.height ?? 200),
-            ...(frame.title ? { 'x-surface-title': frame.title } : {}),
-            ...(frame.agentActive ? { 'x-surface-agent-active': '1' } : {}),
-          },
+          headers: surfaceHeaders,
         })
         : new Response(null, { status: 204 });
     } else if (path === SURFACE_RESIZE_PATH) {
