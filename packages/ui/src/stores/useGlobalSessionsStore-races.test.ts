@@ -41,15 +41,19 @@ const listSessionsPage = async (): Promise<SessionPage> => ({
 })
 const originalListSessionsPage = opencodeClient.listSessionsPage
 
-const session = (id: string, title = id, archived?: number): Session => ({
-  id,
-  projectID: 'project',
-  directory: '',
-  cost: 0,
-  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-  title,
-  time: { created: 1, updated: 1, ...(archived !== undefined ? { archived } : {}) },
-})
+const session = (id: string, title = id, archived?: number): Session => {
+  const time: Session['time'] = { created: 1, updated: 1 };
+  if (archived !== undefined) time.archived = archived;
+  return {
+    id,
+    projectID: 'project',
+    directory: '',
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    title,
+    time,
+  };
+}
 
 describe("global session mutation reconciliation", () => {
   beforeEach(() => {

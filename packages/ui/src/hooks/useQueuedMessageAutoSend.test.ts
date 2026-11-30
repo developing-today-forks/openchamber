@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import type { Message, Session } from '@/lib/opencode/model';
+import type { AssistantMessage, Message, Session } from '@/lib/opencode/model';
 import type { QueuedMessage } from '../stores/messageQueueStore';
 import { ChildStoreManager } from '@/sync/child-store';
 import { setSyncRefs } from '@/sync/sync-refs';
@@ -126,12 +126,16 @@ describe('resolveQueuedSessionStatusType', () => {
     time: { created: 1, updated: 1 },
   });
 
-  const assistantMessage = (id: string, completed?: number): Message => ({
-    id,
-    role: 'assistant',
-    sessionID: 'ses_1',
-    time: { created: 1, ...(completed !== undefined ? { completed } : {}) },
-  } as Message);
+  const assistantMessage = (id: string, completed?: number): Message => {
+    const time: AssistantMessage['time'] = { created: 1 };
+    if (completed !== undefined) time.completed = completed;
+    return {
+      id,
+      role: 'assistant',
+      sessionID: 'ses_1',
+      time,
+    } as Message;
+  };
 
   let childStores: ChildStoreManager;
 
