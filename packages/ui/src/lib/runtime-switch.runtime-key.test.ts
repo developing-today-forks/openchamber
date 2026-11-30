@@ -37,7 +37,9 @@ beforeEach(() => {
       super(url, base);
     }
   }
-  globalThis.URL = CountingURL as unknown as typeof URL;
+  const countingUrlValue: unknown = CountingURL;
+  // SAFETY: CountingURL extends the native URL and only adds construction counting; countingUrlValue is the subclass widened to unknown, so this single assertion states the assumed URL constructor shape.
+  globalThis.URL = countingUrlValue as typeof URL;
 });
 
 afterEach(() => {

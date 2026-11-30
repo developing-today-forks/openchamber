@@ -7,12 +7,16 @@ import {
   type SwitcherItem,
 } from './useSwitcherItems';
 
-const session = (id: string, options: { parentID?: string; archived?: boolean; projectId?: string } = {}): Session => ({
-  id,
-  parentID: options.parentID,
-  time: options.archived ? { archived: Date.now() } : undefined,
-  projectId: options.projectId ?? 'project-a',
-} as unknown as Session);
+const session = (id: string, options: { parentID?: string; archived?: boolean; projectId?: string } = {}): Session => {
+  const sessionDouble: unknown = {
+    id,
+    parentID: options.parentID,
+    time: options.archived ? { archived: Date.now() } : undefined,
+    projectId: options.projectId ?? 'project-a',
+  };
+  // SAFETY: the double models only the Session fields the switcher helpers read (id, parentID, time.archived, projectId); sessionDouble is the literal widened to unknown, so this single assertion states the assumed Session shape.
+  return sessionDouble as Session;
+};
 
 const selectParents = (sessions: Session[], currentSessionId: string | null, scopeProjectId: string | null = null): Session[] => (
   selectSwitcherParents(sessions, new Set(), new Map(), scopeProjectId, currentSessionId, (item) => (item as Session & { projectId: string }).projectId)

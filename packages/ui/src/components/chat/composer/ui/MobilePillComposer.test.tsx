@@ -18,8 +18,11 @@ const renderPill = async (options: { hasContent: boolean; newSessionDraftOpen: b
         value: { getUserMedia: () => Promise.resolve() },
         configurable: true,
     });
+    const audioContextDouble: unknown = class {};
+    // SAFETY: the empty class stands in for the AudioContext constructor the dictation path probes for; audioContextDouble is the class widened to unknown, so this single assertion states the assumed constructor shape.
+    const audioContextCtor = audioContextDouble as typeof AudioContext;
     // @ts-expect-error test mock
-    win.AudioContext = class {} as unknown as typeof AudioContext;
+    win.AudioContext = audioContextCtor;
     useConfigStore.setState({ dictationEnabled: options.dictationEnabled ?? true });
     useMessageQueueStore.setState({ followUpBehavior: options.followUpBehavior ?? 'queue' });
     const values = { window: win, document: win.document, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true };

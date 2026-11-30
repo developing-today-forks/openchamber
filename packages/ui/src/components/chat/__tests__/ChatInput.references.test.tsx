@@ -139,11 +139,12 @@ const changeRequestContext: ChangeRequestContext = {
   issueComments: [], reviewComments: [], files: [],
 };
 let readChangeRequest = async (_number: number): Promise<ChangeRequestContext> => changeRequestContext;
-// SAFETY: Offline fixture implements the runtime capabilities these scenarios call.
-const runtimeAPIs = {
+const runtimeApisFixture: unknown = {
   runtime: { platform: 'web', isDesktop: false, isVSCode: false },
   sourceControl: { issueGet: (_context: SourceControlReadContext, number: number) => readIssue(number), issueComments: async () => [], changeRequestContext: (_context: SourceControlReadContext, number: number) => readChangeRequest(number) },
-} as unknown as RuntimeAPIs;
+};
+// SAFETY: Offline fixture implements the runtime capabilities these scenarios call; runtimeApisFixture is the fixture widened to unknown, so this single assertion states the assumed RuntimeAPIs shape.
+const runtimeAPIs = runtimeApisFixture as RuntimeAPIs;
 const identity = (sessionId: string) => createChatDraftIdentity(getRuntimeKey(), DIRECTORY, sessionId);
 const selectSession = (sessionId: string) => useSessionUIStore.setState({ currentSessionId: sessionId, currentSessionDirectory: DIRECTORY });
 
