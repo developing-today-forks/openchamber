@@ -115,9 +115,9 @@ export type TrackerRuntimeEvent = {
   properties?: {
     [key: string]: JsonValue | undefined;
     sessionID?: string;
-    info?: { [key: string]: JsonValue; sessionID?: string; type?: string };
-    status?: { [key: string]: JsonValue; type?: string };
-    error?: { [key: string]: JsonValue; name?: string };
+    info?: { [key: string]: JsonValue | undefined; sessionID?: string; type?: string };
+    status?: { [key: string]: JsonValue | undefined; type?: string };
+    error?: { [key: string]: JsonValue | undefined; name?: string };
   };
 };
 
