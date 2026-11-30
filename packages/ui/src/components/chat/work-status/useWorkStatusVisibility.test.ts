@@ -12,7 +12,9 @@ type PanelState = {
   zones?: { left: ZoneView; bottom: ZoneView };
 };
 
-let panelByDirectory: Record<string, PanelState> = {};
+/** Panels by directory, in the UI store's own keying. */
+type PanelByDirectory = Record<string, PanelState>;
+let panelByDirectory: PanelByDirectory = {};
 /** The store's surface placement, as far as these tests move anything. */
 type SurfacePlacement = { git?: 'left' };
 let surfaceZones: SurfacePlacement = {};
@@ -27,8 +29,21 @@ let sidebarOpen = true;
 /** The session sidebar as the document has it: drawn width and the width it was set to. */
 let sidebar: { drawn: number; set: number } | null = null;
 
+/** The slice of the UI store these tests stub: exactly the fields the hook reads. */
+type StubUIStoreState = {
+  contextPanelByDirectory: PanelByDirectory;
+  contextSurfaceZones: SurfacePlacement;
+  workStatusPanelEnabled: boolean;
+  fontSize: number;
+  isSidebarOpen: boolean;
+  contextZoneSizes: ZoneSizes;
+  contextEditorVisible: boolean;
+  contextEditorTreeVisible: boolean;
+  contextEditorTreeWidth: number;
+};
+
 mock.module('@/stores/useUIStore', () => ({
-  useUIStore: (selector: (state: unknown) => unknown) =>
+  useUIStore: <T>(selector: (state: StubUIStoreState) => T): T =>
     selector({
       contextPanelByDirectory: panelByDirectory,
       contextSurfaceZones: surfaceZones,
@@ -44,7 +59,7 @@ const { getWorkStatusWidths, useWorkStatusVisibility } = await import('./useWork
 const REQUIRED = getWorkStatusWidths(100).requiredRow;
 
 /** Elements the stubbed ResizeObserver was asked to observe, in order. */
-let observed: unknown[] = [];
+let observed: Element[] = [];
 let notify: ((entries: { contentRect: { width: number } }[]) => void) | null = null;
 
 class StubResizeObserver {
@@ -52,7 +67,7 @@ class StubResizeObserver {
     notify = callback;
   }
 
-  observe(element: unknown) {
+  observe(element: Element) {
     observed.push(element);
   }
 
@@ -61,14 +76,36 @@ class StubResizeObserver {
   }
 }
 
+/** The document stand-in `installMinimalDom` builds: only the surface the hook and React read. */
+type DocumentStub = {
+  nodeType: number;
+  defaultView: Window | null | typeof globalThis;
+  activeElement: Element | null;
+  addEventListener: Document['addEventListener'];
+  removeEventListener: Document['removeEventListener'];
+  querySelector: (selector: string) => { getBoundingClientRect: () => { width: number }; style: { width: string } } | null;
+  documentElement?: ContainerStub;
+  body?: ContainerStub;
+};
+/** The root container stand-in: the members react-dom reads on a root container. */
+type ContainerStub = {
+  nodeType: number;
+  tagName: string;
+  nodeName: string;
+  namespaceURI: string | null;
+  ownerDocument: DocumentStub | null;
+  addEventListener: Element['addEventListener'];
+  removeEventListener: Element['removeEventListener'];
+};
+
 const installMinimalDom = () => {
   const descriptors = new Map<string, PropertyDescriptor | undefined>();
-  const setGlobal = (name: string, value: unknown) => {
+  const setGlobal = <T>(name: string, value: T) => {
     descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   };
   class ElementStub {}
-  const documentStub: Record<string, unknown> = {
+  const documentStub: DocumentStub = {
     nodeType: 9,
     defaultView: globalThis,
     activeElement: null,
@@ -78,7 +115,7 @@ const installMinimalDom = () => {
       ? { getBoundingClientRect: () => ({ width: sidebar?.drawn ?? 0 }), style: { width: `${sidebar.set}px` } }
       : null),
   };
-  const container = {
+  const container: ContainerStub = {
     nodeType: 1,
     tagName: 'DIV',
     nodeName: 'DIV',
@@ -100,7 +137,11 @@ const installMinimalDom = () => {
   setGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0));
   setGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
   return {
-    container: container as unknown as Element,
+    // SAFETY: the container stub carries every member react-dom reads on a
+    // root container (nodeType, nodeName, namespaceURI, ownerDocument, the
+    // listener pair); it is installed as the document's element and body, so
+    // no value lacking them can reach this cast.
+    container: container as Element,
     restore: () => {
       for (const [name, descriptor] of descriptors) {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -112,6 +153,12 @@ const installMinimalDom = () => {
 
 type Args = { isMobile: boolean; isVSCode: boolean };
 
+/** A row node as the hook reads it: its measured width and its marked chat area, if any. */
+type RowNodeStub = {
+  getBoundingClientRect: () => { width: number };
+  closest: (selector: string) => Element | null;
+};
+
 /**
  * Renders the hook with a stand-in row node, attached through the returned
  * callback ref exactly as the real tree does.
@@ -121,10 +168,10 @@ const renderVisibility = (args: Args, rowWidth: number) => {
   const root: Root = createRoot(dom.container);
   // `closest` returns null here, so the hook falls back to the row itself —
   // the fallback path is what these cases exercise.
-  const rowNode = {
+  const rowNode: RowNodeStub = {
     getBoundingClientRect: () => ({ width: rowWidth }),
     closest: () => null,
-  } as unknown as HTMLDivElement;
+  };
   const result = { visible: false, fits: false, roomy: false, roomyBesidePanel: false, renders: 0 };
 
   const Probe: React.FC = () => {
@@ -135,7 +182,9 @@ const renderVisibility = (args: Args, rowWidth: number) => {
     result.roomyBesidePanel = roomyBesidePanel;
     result.renders += 1;
     React.useLayoutEffect(() => {
-      rowRef(rowNode);
+      // SAFETY: the stub carries the two members the hook reads on the row
+      // (its rect and its marked chat area); nothing else is touched.
+      rowRef(rowNode as HTMLDivElement);
       return () => rowRef(null);
     }, [rowRef]);
     return null;
@@ -196,11 +245,13 @@ describe('useWorkStatusVisibility', () => {
     // widened first and narrowed again afterwards.
     const dom = installMinimalDom();
     const root: Root = createRoot(dom.container);
-    const chatArea = { getBoundingClientRect: () => ({ width: REQUIRED }) };
-    const rowNode = {
+    // SAFETY: the chat-area stand-in carries the one member the hook reads on
+    // the value `closest` returns — its measured width.
+    const chatArea = { getBoundingClientRect: () => ({ width: REQUIRED }) } as Element;
+    const rowNode: RowNodeStub = {
       getBoundingClientRect: () => ({ width: 0 }),
       closest: () => chatArea,
-    } as unknown as HTMLDivElement;
+    };
     const result = { visible: false };
 
     const Probe: React.FC = () => {
@@ -210,7 +261,9 @@ describe('useWorkStatusVisibility', () => {
       });
       result.visible = visible;
       React.useLayoutEffect(() => {
-        rowRef(rowNode);
+        // SAFETY: the stub carries the two members the hook reads on the row
+        // (its rect and its marked chat area); nothing else is touched.
+        rowRef(rowNode as HTMLDivElement);
         return () => rowRef(null);
       }, [rowRef]);
       return null;
@@ -241,9 +294,7 @@ describe('useWorkStatusVisibility', () => {
     // Measurement continues so the panel can come back in the same commit that
     // reveals it. Stopping cost a frame: closing the context panel widened the
     // chat, and only then did the panel reappear and narrow it again.
-    panelByDirectory = {
-      '/repo': { isOpen: true, tabs: [{ id: 'tab-1', mode: 'git' }], activeTabId: 'tab-1' },
-    };
+    panelByDirectory['/repo'] = { isOpen: true, tabs: [{ id: 'tab-1', mode: 'git' }], activeTabId: 'tab-1' };
     const { result, rowNode, teardown } = renderVisibility(
       { isMobile: false, isVSCode: false },
       REQUIRED,
@@ -378,9 +429,7 @@ describe('useWorkStatusVisibility', () => {
     // A Chat session carries no repository, so the panel describes no
     // directory. The context panel is still keyed by the directory the app is
     // on, and looking it up under the chat's empty one answered "closed".
-    panelByDirectory = {
-      '/repo': { isOpen: true, tabs: [{ id: 'tab-1', mode: 'git' }], activeTabId: 'tab-1' },
-    };
+    panelByDirectory['/repo'] = { isOpen: true, tabs: [{ id: 'tab-1', mode: 'git' }], activeTabId: 'tab-1' };
     const { result, teardown } = renderVisibility({ isMobile: false, isVSCode: false }, REQUIRED);
     expect(result.visible).toBe(false);
     teardown();
@@ -388,7 +437,7 @@ describe('useWorkStatusVisibility', () => {
 
   test('ignores an open context panel that has no resolvable tab', () => {
     // ContextPanel renders nothing in that state, so it displaces nothing.
-    panelByDirectory = { '/repo': { isOpen: true, tabs: [], activeTabId: null } };
+    panelByDirectory['/repo'] = { isOpen: true, tabs: [], activeTabId: null };
     const { result, teardown } = renderVisibility(
       { isMobile: false, isVSCode: false },
       REQUIRED,
@@ -404,10 +453,10 @@ describe('useWorkStatusVisibility', () => {
     // context panel. The panel must appear as soon as the row exists.
     const dom = installMinimalDom();
     const root: Root = createRoot(dom.container);
-    const rowNode = {
+    const rowNode: RowNodeStub = {
       getBoundingClientRect: () => ({ width: REQUIRED }),
       closest: () => null,
-    } as unknown as HTMLDivElement;
+    };
     const result = { visible: false };
     let attach: (value: boolean) => void = () => undefined;
 
@@ -420,7 +469,9 @@ describe('useWorkStatusVisibility', () => {
       result.visible = visible;
       attach = setAttached;
       React.useLayoutEffect(() => {
-        if (attached) rowRef(rowNode);
+        // SAFETY: the stub carries the two members the hook reads on the row
+        // (its rect and its marked chat area); nothing else is touched.
+        if (attached) rowRef(rowNode as HTMLDivElement);
       }, [attached, rowRef]);
       return null;
     };
