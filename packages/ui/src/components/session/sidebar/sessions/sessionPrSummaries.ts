@@ -100,12 +100,22 @@ const ISSUE_STATE_LOOK = {
   completed: { color: 'var(--pr-merged)', statusKey: 'sessions.sidebar.group.issue.status.completed', priority: 2 },
   not_planned: { color: 'var(--pr-closed)', statusKey: 'sessions.sidebar.group.issue.status.notPlanned', priority: 3 },
 } satisfies Record<IssueLiveSummary['state'], { color: string; statusKey: IssueStatusLabelKey; priority: number }>;
-export const getIssueStateLook = (state: IssueLiveSummary['state']): { color: string; statusKey: IssueStatusLabelKey } => {
+export interface IssueStateLook {
+  color: string;
+  statusKey: IssueStatusLabelKey;
+}
+
+export interface TrackerItemStateLook {
+  color: string;
+  priority: number;
+}
+
+export const getIssueStateLook = (state: IssueLiveSummary['state']): IssueStateLook => {
   const { color, statusKey } = ISSUE_STATE_LOOK[state];
   return { color, statusKey };
 };
 
-export const getTrackerItemStateLook = (category: TrackerStateCategory): { color: string; priority: number } => {
+export const getTrackerItemStateLook = (category: TrackerStateCategory): TrackerItemStateLook => {
   const { color, priority } = ISSUE_STATE_LOOK[trackerIssueLook(category)];
   return { color, priority };
 };

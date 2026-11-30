@@ -255,7 +255,7 @@ export const SETTINGS_PAGE_METADATA: readonly SettingsPageMeta[] = [
   },
 ] as const;
 
-const LEGACY_SIDEBAR_SECTION_TO_SETTINGS_SLUG: Record<SidebarSection, SettingsPageSlug> = {
+const LEGACY_SIDEBAR_SECTION_TO_SETTINGS_SLUG = {
   sessions: 'sessions',
   agents: 'agents',
   commands: 'commands',
@@ -265,7 +265,7 @@ const LEGACY_SIDEBAR_SECTION_TO_SETTINGS_SLUG: Record<SidebarSection, SettingsPa
   usage: 'usage',
   'git-identities': 'git',
   settings: 'home',
-};
+} satisfies Record<SidebarSection, SettingsPageSlug>;
 
 export function getSettingsPageMeta(slug: string): SettingsPageMeta | null {
   const normalized = slug.trim().toLowerCase();
@@ -278,7 +278,10 @@ export function resolveSettingsSlug(value: string | null | undefined): SettingsP
     return 'home';
   }
 
-  const legacy = (LEGACY_SIDEBAR_SECTION_TO_SETTINGS_SLUG as Record<string, SettingsPageSlug>)[normalized];
+  // SAFETY: the hasOwn check proves `normalized` is one of the map's SidebarSection keys before the index.
+  const legacy = Object.hasOwn(LEGACY_SIDEBAR_SECTION_TO_SETTINGS_SLUG, normalized)
+    ? LEGACY_SIDEBAR_SECTION_TO_SETTINGS_SLUG[normalized as SidebarSection]
+    : undefined;
   if (legacy) {
     return legacy;
   }
