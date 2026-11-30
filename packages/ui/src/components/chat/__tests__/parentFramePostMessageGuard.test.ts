@@ -7,7 +7,9 @@ import { describe, expect, test } from 'bun:test';
  * crashed chat open with:
  * TypeError: Cannot read properties of undefined (reading 'postMessage')
  */
-const canPostMessageToParentFrame = (win: { parent?: unknown } | undefined): boolean => {
+type ParentFrameWindowLike = { parent?: unknown };
+
+const canPostMessageToParentFrame = (win: ParentFrameWindowLike | undefined): boolean => {
   if (typeof win === 'undefined' || !win) return false;
   return Boolean(win.parent) && win.parent !== win;
 };
@@ -23,7 +25,7 @@ describe('parent-frame postMessage guard (VS Code webview)', () => {
   });
 
   test('rejects top-level windows where parent === self', () => {
-    const topLevel = {} as { parent?: unknown };
+    const topLevel: ParentFrameWindowLike = {};
     topLevel.parent = topLevel;
     expect(canPostMessageToParentFrame(topLevel)).toBe(false);
   });

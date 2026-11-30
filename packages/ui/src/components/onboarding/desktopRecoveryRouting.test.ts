@@ -8,7 +8,7 @@ import type { RecoveryVariant } from './desktopRecoveryConfig';
 // and every RecoveryPrimaryAction key. Adding a new variant/action to the
 // union without updating this table will cause a type error.
 // ---------------------------------------------------------------------------
-const EXPECTED_ROUTING: Record<RecoveryVariant, Record<RecoveryPrimaryAction, RecoveryNextStep['kind']>> = {
+const EXPECTED_ROUTING = {
   'local-unavailable': {
     'use-local': 'local-setup',
     'use-remote': 'remote-form',
@@ -33,7 +33,7 @@ const EXPECTED_ROUTING: Record<RecoveryVariant, Record<RecoveryPrimaryAction, Re
     'use-local': 'switch-default-to-local',
     'use-remote': 'remote-form',
   },
-};
+} satisfies Record<RecoveryVariant, Record<RecoveryPrimaryAction, RecoveryNextStep['kind']>>;
 
 describe('resolveRecoveryNextStep', () => {
   for (const [variant, actions] of Object.entries(EXPECTED_ROUTING) as [
