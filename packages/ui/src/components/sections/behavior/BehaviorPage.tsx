@@ -221,12 +221,13 @@ export const BehaviorPage: React.FC = () => {
       setPrompt((current) => current === prompt ? content : current);
     }
 
-    const result = await updateDesktopSettings({
-      ...(promptChanged ? { globalBehaviorPrompt: content } : {}),
+    const settingsChanges: Parameters<typeof updateDesktopSettings>[0] = {
       responseStyleEnabled,
       responseStylePreset,
       responseStyleCustomInstructions,
-    });
+    };
+    if (promptChanged) settingsChanges.globalBehaviorPrompt = content;
+    const result = await updateDesktopSettings(settingsChanges);
     if (!result.ok) {
       return autosaveFailed(t('settings.behavior.page.toast.saveFailed'));
     }

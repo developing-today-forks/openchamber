@@ -728,11 +728,12 @@ const TextSelectionMenuImpl: React.FC<TextSelectionMenuProps> = ({ containerRef,
         toast.error(t('chat.textSelection.toast.addToNotesFailed'));
         return;
       }
-      const saved = await useProjectContextStore.getState().createNote(currentProjectRef, {
+      const noteValue: Parameters<ReturnType<typeof useProjectContextStore.getState>['createNote']>[1] = {
         body: insight,
         source: 'selection',
-        ...(currentSessionId ? { origin: { sessionId: currentSessionId } } : {}),
-      });
+      };
+      if (currentSessionId) noteValue.origin = { sessionId: currentSessionId };
+      const saved = await useProjectContextStore.getState().createNote(currentProjectRef, noteValue);
       if (!saved) {
         toast.error(t('chat.textSelection.toast.addToNotesFailed'));
         return;
