@@ -99,7 +99,12 @@ const call = async <T extends z.ZodType>(url: string, schema: T, init?: RequestI
   return schema.parse(payload);
 };
 
-const jsonInit = (method: string, body: object): RequestInit => ({
+type RouteRulesRequestBody =
+  | { text: string; context: RoutingContext }
+  | { text: string; context: RoutingContext; key: string; label: string }
+  | RouteRulesSettings;
+
+const jsonInit = (method: string, body: RouteRulesRequestBody): RequestInit => ({
   method,
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
