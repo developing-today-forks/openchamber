@@ -345,10 +345,12 @@ export async function handleSystemBridgeMessage(
           arch: mapNodeArchToApiArch(archRaw),
           channel: 'stable',
           currentVersion,
-          ...(reportUsage ? { installId: getOrCreateInstallId('vscode') } : {}),
           instanceMode,
           reportUsage,
         };
+        if (reportUsage) {
+          Object.assign(requestBody, { installId: getOrCreateInstallId('vscode') });
+        }
 
         const response = await fetch(deps.updateCheckUrl, {
           method: 'POST',

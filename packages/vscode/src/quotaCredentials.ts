@@ -56,10 +56,16 @@ export const readCredential = (provider: ManagedProvider) => {
   }
   catch (error) { if ((error as { code?: string }).code !== 'ENOENT') console.warn(`Failed to read ${provider} quota credentials`); return null; }
 };
+type ConfiguredCredentialStatus = { configured: true; hasRefreshToken?: boolean; secretMasked: string };
+
 export const credentialStatus = (provider: ManagedProvider) => {
   const value = readCredential(provider);
   if (!value) return { configured: false };
-  return { configured: true, ...(provider === 'cursor' ? { hasRefreshToken: Boolean(value.refreshToken) } : {}), secretMasked: '••••••••' };
+  const status: ConfiguredCredentialStatus = { configured: true, secretMasked: '••••••••' };
+  if (provider === 'cursor') {
+    status.hasRefreshToken = Boolean(value.refreshToken);
+  }
+  return status;
 };
 export const writeCredential = (provider: ManagedProvider, value: ManagedCredential) => {
   const dir = directory(); const file = target(provider); const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
