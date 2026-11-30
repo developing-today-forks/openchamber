@@ -9,8 +9,8 @@ export const shouldIgnorePath = (path: string): boolean => {
   return normalized === 'node_modules' || normalized.endsWith('/node_modules') || normalized.includes('/node_modules/');
 };
 
-export const isDirectoryReadError = (error: unknown): boolean => {
-  const message = error instanceof Error ? error.message : String(error ?? '');
+export const isDirectoryReadError = (cause: unknown): boolean => {
+  const message = cause instanceof Error ? cause.message : String(cause ?? '');
   const normalized = message.toLowerCase();
   return normalized.includes('is a directory') || normalized.includes('eisdir');
 };
