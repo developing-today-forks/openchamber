@@ -34,22 +34,22 @@ import { useI18n } from '@/lib/i18n';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
 
-const ICON_MAP: Record<string, IconName> = {
-  branch: 'git-branch',
-  briefcase: 'briefcase',
-  house: 'home',
-  graduation: 'graduation-cap',
-  code: 'code',
-  heart: 'heart',
-};
+const ICON_MAP = new Map<string, IconName>([
+  ['branch', 'git-branch'],
+  ['briefcase', 'briefcase'],
+  ['house', 'home'],
+  ['graduation', 'graduation-cap'],
+  ['code', 'code'],
+  ['heart', 'heart'],
+]);
 
-const COLOR_MAP: Record<string, string> = {
-  keyword: 'var(--syntax-keyword)',
-  error: 'var(--status-error)',
-  string: 'var(--syntax-string)',
-  function: 'var(--syntax-function)',
-  type: 'var(--syntax-type)',
-};
+const COLOR_MAP = new Map<string, string>([
+  ['keyword', 'var(--syntax-keyword)'],
+  ['error', 'var(--status-error)'],
+  ['string', 'var(--syntax-string)'],
+  ['function', 'var(--syntax-function)'],
+  ['type', 'var(--syntax-type)'],
+]);
 
 export const GitPage: React.FC = () => {
   const { t } = useI18n();
@@ -232,7 +232,7 @@ const IdentityRow: React.FC<IdentityRowProps> = ({
   const [contextMenuOpen, setContextMenuOpen] = React.useState(false);
   const descriptorOf = useSourceControlDescriptorOf();
   const providers = useSourceControlProviderRegistry((state) => state.byId);
-  const iconName = ICON_MAP[profile.icon || 'branch'];
+  const iconName = ICON_MAP.get(profile.icon || 'branch');
   const iconProvider = !iconName && profile.icon ? providers.get(profile.icon) : undefined;
   const accountNoteKey = (account: NonNullable<GitIdentityProfile['account']>) => (
     unavailableAccountReason(
@@ -249,7 +249,7 @@ const IdentityRow: React.FC<IdentityRowProps> = ({
       ? accountNoteKey(profile.account)
       : null;
   const noteIsWarning = noteKey !== null;
-  const iconColor = COLOR_MAP[profile.color || ''];
+  const iconColor = COLOR_MAP.get(profile.color || '');
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.currentTarget !== e.target) return;
@@ -346,3 +346,4 @@ const IdentityRow: React.FC<IdentityRowProps> = ({
     </ContextMenu>
   );
 };
+
