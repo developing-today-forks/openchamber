@@ -115,7 +115,7 @@ const isAncestor = (value: JsonValue | undefined): value is BrowserElementAncest
   && (value.className === undefined || typeof value.className === 'string')
 );
 
-export const isBrowserElementTarget = (value: JsonValue | undefined): value is BrowserElementTarget => (
+export const isBrowserElementTarget = (value: JsonValue | undefined): value is BrowserElementTarget & JsonValue => (
   isRecord(value)
   && typeof value.tag === 'string'
   && typeof value.text === 'string'
@@ -129,7 +129,7 @@ export const isBrowserElementTarget = (value: JsonValue | undefined): value is B
   && value.ancestry.every(isAncestor)
 );
 
-const isAnnotationElement = (value: JsonValue | undefined): value is BrowserAnnotationElement => (
+const isAnnotationElement = (value: JsonValue | undefined): value is BrowserAnnotationElement & JsonValue => (
   isRecord(value) && typeof value.id === 'string' && isBrowserElementTarget(value.element)
 );
 
@@ -137,7 +137,7 @@ const isAnnotationRegion = (value: JsonValue | undefined): value is BrowserAnnot
   isRecord(value) && typeof value.id === 'string' && isBrowserRect(value.rect)
 );
 
-const isAnnotationStroke = (value: JsonValue | undefined): value is BrowserAnnotationStroke => (
+const isAnnotationStroke = (value: JsonValue | undefined): value is BrowserAnnotationStroke & JsonValue => (
   isRecord(value)
   && typeof value.id === 'string'
   && isBrowserRect(value.bounds)
@@ -145,7 +145,7 @@ const isAnnotationStroke = (value: JsonValue | undefined): value is BrowserAnnot
   && value.points.every(isBrowserPoint)
 );
 
-export const isBrowserAnnotationPayload = (value: JsonValue | undefined): value is BrowserAnnotationPayload => (
+export const isBrowserAnnotationPayload = (value: JsonValue | undefined): value is BrowserAnnotationPayload & JsonValue => (
   isRecord(value)
   && typeof value.id === 'string'
   && typeof value.pageUrl === 'string'

@@ -377,7 +377,8 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     executeJavaScript: async (code: string, userGesture?: boolean) => {
       const webview = webviewRef.current;
       if (!webview) throw new Error('Browser view is not available');
-      return webview.executeJavaScript(code, userGesture);
+      const parsed = z.json().safeParse(await webview.executeJavaScript(code, userGesture));
+      return parsed.success ? parsed.data : null;
     },
     capturePage: async (): Promise<PageCapture | null> => {
       const webview = webviewRef.current;

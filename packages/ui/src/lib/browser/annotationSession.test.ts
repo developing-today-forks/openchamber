@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
+import type { JsonValue } from '@openchamber/sdk';
+
 import { cancelAnnotationSession, runAnnotationSession, type AnnotationHost, type PageCapture } from './annotationSession';
 import type { BrowserAnnotationOverlayLabels, BrowserAnnotationOverlayTheme } from './annotationOverlay';
 
@@ -54,7 +56,7 @@ const capture: PageCapture = { mime: 'image/jpeg', base64: 'AAAA', width: 1000, 
 type Call = { code: string; gesture?: boolean };
 
 const createHost = (options: {
-  overlayResult: unknown;
+  overlayResult: JsonValue;
   capturePage?: () => Promise<PageCapture | null>;
 }): { host: AnnotationHost; calls: Call[] } => {
   const calls: Call[] = [];
@@ -63,7 +65,7 @@ const createHost = (options: {
       calls.push({ code, gesture });
       if (code.includes('new Promise')) return options.overlayResult;
       if (code.includes('window.innerWidth')) return { width: 1000, height: 700 };
-      return undefined;
+      return null;
     },
     capturePage: options.capturePage ?? (async () => capture),
   };
