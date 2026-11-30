@@ -129,9 +129,9 @@ export const getOpenChamberDataDir = (): string => {
   return path.join(os.homedir(), '.config', 'openchamber');
 };
 
-const isMissingFileError = (error: NodeJS.ErrnoException): boolean => error.code === 'ENOENT';
+const isMissingFileError = (error: Error): boolean => 'code' in error && error.code === 'ENOENT';
 
-const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const describeError = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
 export const createSessionStateStore = ({
   dataDir,
