@@ -17,7 +17,9 @@ environment.respond(async (url) => {
 
 const { useSmallModelStore, selectSmallModelAvailability } = await import('./useSmallModelStore');
 
-const deferredResponse = (body: unknown, status = 200) => {
+type SmallModelAnswerBody = { available: boolean } | { error: string };
+
+const deferredResponse = (body: SmallModelAnswerBody, status = 200) => {
   let resolve!: (response: Response) => void;
   const promise = new Promise<Response>((res) => {
     resolve = res;

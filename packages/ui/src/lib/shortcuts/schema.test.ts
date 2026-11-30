@@ -225,6 +225,6 @@ describe('shortcut defaults', () => {
         expect(getEffectiveShortcutCombo('close_session_tab', overrides)).toBe('alt+q');
         expect(getEffectiveShortcutCombo('open_command_palette', overrides)).toBe('mod+shift+k');
         // Unknown ids stay inert rather than throwing.
-        expect(getEffectiveShortcutCombo('close_session_tab', { ghost_action: 'mod+z', close_session_tab: 'alt+q' } as Record<string, string>)).toBe('alt+q');
+        expect(getEffectiveShortcutCombo('close_session_tab', { ghost_action: 'mod+z', close_session_tab: 'alt+q' })).toBe('alt+q');
     });
 });
