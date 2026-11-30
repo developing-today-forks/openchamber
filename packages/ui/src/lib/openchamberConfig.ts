@@ -45,7 +45,7 @@ const projectActionSchema = z.object({
   desktopOpenSshForward: z.string().optional(),
 });
 
-const starterRefsSchema = z.unknown().transform((value) => sanitizeStarterRefs(value));
+const starterRefsSchema = z.unknown().transform((value) => sanitizeStarterRefs(Array.isArray(value) ? value : []));
 
 const sourcedStartersSchema = z.array(z.object({
   type: z.enum(['command', 'skill']),
