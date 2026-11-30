@@ -23,7 +23,7 @@ const requests: CapturedRequest[] = []
 const responses: Array<Response | Error | ((request: CapturedRequest) => Response | Error | Promise<Response | Error>)> = []
 let runtimeKey = "test-runtime"
 
-const json = (value: unknown, status = 200) =>
+const json = (value: Parameters<typeof JSON.stringify>[0], status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } })
 const noContent = () => new Response(null, { status: 204 })
 const agentList = (...ids: string[]) => json({ data: ids.map((id) => ({ id })) })
@@ -60,7 +60,8 @@ const hangUntilAborted = (signal: AbortSignal | undefined) =>
     else signal.addEventListener("abort", abort, { once: true })
   })
 
-;(mock as unknown as { restore?: () => void }).restore?.()
+// SAFETY: bun:test's mock carries an optional restore hook its public type does not declare; the intersection names it for this one call.
+;(mock as typeof mock & { restore?: () => void }).restore?.()
 
 mock.module("@/contexts/runtimeAPIRegistry", () => ({
   getRegisteredRuntimeAPIs: mock(() => null),
@@ -355,7 +356,7 @@ describe("error normalisation", () => {
       data: { path: "/repo/bad/opencode.json", message: "bad file reference: {file:./.secrets/token} does not exist" },
     }
     responses.push(json(body, 400))
-    const error = await opencodeClient.listAgents("/repo/bad").catch((e: unknown) => e)
+    const error = await opencodeClient.listAgents("/repo/bad").catch((cause: unknown) => cause)
     expect(error).toBeInstanceOf(OpencodeApiError)
     expect(readProjectConfigError(error)).toEqual({
       name: "ConfigInvalidError",
@@ -366,7 +367,7 @@ describe("error normalisation", () => {
 
   test("a tagged error body gets its HTTP status restored", async () => {
     responses.push(json({ _tag: "SessionNotFoundError", sessionID: "ses_x", message: "no such session" }, 404))
-    const error = await opencodeClient.getSession("ses_x").catch((e: unknown) => e)
+    const error = await opencodeClient.getSession("ses_x").catch((cause: unknown) => cause)
     expect(error).toBeInstanceOf(OpencodeApiError)
     expect(error).toMatchObject({ status: 404, tag: "SessionNotFoundError", operation: "session.get" })
   })
@@ -375,7 +376,7 @@ describe("error normalisation", () => {
   // cancels an undeclared status' body and reports the status alone.
   test("a declared 500 body keeps the log ref OpenCode printed next to its stack", async () => {
     responses.push(json({ _tag: "UnknownError", message: "Unexpected server error. Check server logs for details.", ref: "err_07817ddc" }, 500))
-    const error = await opencodeClient.getSessionMessages("ses_x", { limit: 10 }).catch((e: unknown) => e)
+    const error = await opencodeClient.getSessionMessages("ses_x", { limit: 10 }).catch((cause: unknown) => cause)
     expect(error).toBeInstanceOf(OpencodeApiError)
     expect(error).toMatchObject({
       status: 500,
@@ -387,20 +388,20 @@ describe("error normalisation", () => {
 
   test("an undeclared 500 arrives without its body, so no ref can be quoted", async () => {
     responses.push(json({ _tag: "UnknownError", message: "boom", ref: "err_07817ddc" }, 500))
-    const error = await opencodeClient.renameSession("ses_x", "Title").catch((e: unknown) => e)
+    const error = await opencodeClient.renameSession("ses_x", "Title").catch((cause: unknown) => cause)
     expect(error).toBeInstanceOf(OpencodeApiError)
     expect(error).toMatchObject({ status: 500, operation: "session.update", ref: undefined })
   })
 
   test("an undeclared status is reported with that status", async () => {
     responses.push(new Response("boom", { status: 500 }))
-    const error = await opencodeClient.getSession("ses_x").catch((e: unknown) => e)
+    const error = await opencodeClient.getSession("ses_x").catch((cause: unknown) => cause)
     expect(error).toMatchObject({ status: 500, operation: "session.get" })
   })
 
   test("a transport failure has no status and stays outcome-unknown", async () => {
     responses.push(new TypeError("Failed to fetch"))
-    const error = await opencodeClient.getSession("ses_x").catch((e: unknown) => e)
+    const error = await opencodeClient.getSession("ses_x").catch((cause: unknown) => cause)
     expect(error).toBeInstanceOf(OpencodeApiError)
     expect((error as { status?: number }).status).toBeUndefined()
     // A lost response proves nothing about whether the server ran the request,
@@ -412,7 +413,7 @@ describe("error normalisation", () => {
   // request against the requested session, and a miss stays a recognisable 404.
   test("getSessionMessage reads only the requested session and keeps a miss a 404", async () => {
     responses.push(json({ _tag: "MessageNotFoundError", message: "gone" }, 404))
-    const error = await opencodeClient.getSessionMessage("ses_child", "msg_parent").catch((e: unknown) => e)
+    const error = await opencodeClient.getSessionMessage("ses_child", "msg_parent").catch((cause: unknown) => cause)
     expect(error).toBeInstanceOf(OpencodeApiError)
     expect(isOpencodeNotFound(error)).toBe(true)
     expect(requests).toHaveLength(1)
@@ -1317,7 +1318,7 @@ describe("a subagent transcript showing a message its parent stores", () => {
 
   test("pins, references and existence checks read only the requested session", async () => {
     responses.push(messageNotFound(), session("ses_child", "ses_parent"), json({ data: wire }))
-    expect(await opencodeClient.getSessionMessage("ses_child", messageID).catch((error: unknown) => error))
+    expect(await opencodeClient.getSessionMessage("ses_child", messageID).catch((cause: unknown) => cause))
       .toMatchObject({ status: 404 })
     expect(paths()).toEqual([messageURL("ses_child")])
   })
@@ -1351,7 +1352,7 @@ describe("a subagent transcript showing a message its parent stores", () => {
 
   test("a message no ancestor has either still fails with the transcript's own 404", async () => {
     responses.push(messageNotFound(), session("ses_child", "ses_parent"), messageNotFound(), session("ses_parent"))
-    const error = await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((e: unknown) => e)
+    const error = await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((cause: unknown) => cause)
     expect(error).toBeInstanceOf(OpencodeApiError)
     expect(error).toMatchObject({ status: 404, operation: "session.message.get" })
     expect(paths()).toEqual([messageURL("ses_child"), "/api/session/ses_child", messageURL("ses_parent"), "/api/session/ses_parent"])
@@ -1359,7 +1360,7 @@ describe("a subagent transcript showing a message its parent stores", () => {
 
   test("a server failure is not taken as absence and reads no other session", async () => {
     responses.push(json({ _tag: "UnknownError", message: "boom" }, 500))
-    const error = await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((e: unknown) => e)
+    const error = await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((cause: unknown) => cause)
     expect(error).toMatchObject({ status: 500 })
     expect(paths()).toEqual([messageURL("ses_child")])
   })
@@ -1369,7 +1370,7 @@ describe("a subagent transcript showing a message its parent stores", () => {
       messageNotFound(), session("ses_child", "ses_parent"),
       messageNotFound(), session("ses_parent", "ses_child"),
     )
-    const error = await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((e: unknown) => e)
+    const error = await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((cause: unknown) => cause)
     expect(error).toMatchObject({ status: 404 })
     expect(paths()).toHaveLength(4)
   })
@@ -1379,7 +1380,7 @@ describe("a subagent transcript showing a message its parent stores", () => {
       runtimeKey = "other-runtime"
       return session("ses_child", "ses_parent")
     })
-    const error = await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((e: unknown) => e)
+    const error = await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((cause: unknown) => cause)
     expect(error).toMatchObject({ status: 404 })
     expect(paths()).toEqual([messageURL("ses_child"), "/api/session/ses_child"])
   })
@@ -1389,7 +1390,7 @@ describe("a subagent transcript showing a message its parent stores", () => {
       runtimeKey = "other-runtime"
       return json({ data: wire })
     })
-    expect(await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((error: unknown) => error))
+    expect(await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((cause: unknown) => cause))
       .toMatchObject({ status: 404 })
   })
 
@@ -1397,28 +1398,28 @@ describe("a subagent transcript showing a message its parent stores", () => {
     for (let index = 0; index < 32; index++) {
       responses.push(messageNotFound(), session(`ses_${index}`, `ses_${index + 1}`))
     }
-    expect(await opencodeClient.getToolContentMessage("ses_0", messageID, "/repo/app").catch((error: unknown) => error))
+    expect(await opencodeClient.getToolContentMessage("ses_0", messageID, "/repo/app").catch((cause: unknown) => cause))
       .toMatchObject({ status: 404, operation: "session.message.get" })
     expect(paths().filter((path) => path.includes("/message/"))).toHaveLength(32)
   })
 
   test("a non-404 ancestor failure stops without reading further", async () => {
     responses.push(messageNotFound(), session("ses_child", "ses_parent"), json({}, 500))
-    expect(await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((error: unknown) => error))
+    expect(await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((cause: unknown) => cause))
       .toMatchObject({ status: 500 })
     expect(paths()).toHaveLength(3)
   })
 
   test("missing parent metadata preserves the initial message 404", async () => {
     responses.push(messageNotFound(), json({ _tag: "SessionNotFoundError", message: "missing session" }, 404))
-    expect(await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((error: unknown) => error))
+    expect(await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((cause: unknown) => cause))
       .toMatchObject({ status: 404, operation: "session.message.get", detail: "not found" })
     expect(paths()).toHaveLength(2)
   })
 
   test("a parent metadata server failure propagates unchanged", async () => {
     responses.push(messageNotFound(), json({}, 500))
-    expect(await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((error: unknown) => error))
+    expect(await opencodeClient.getToolContentMessage("ses_child", messageID, "/repo/app").catch((cause: unknown) => cause))
       .toMatchObject({ status: 500, operation: "session.get" })
     expect(paths()).toHaveLength(2)
   })
