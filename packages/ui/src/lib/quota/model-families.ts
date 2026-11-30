@@ -79,7 +79,7 @@ function getModelFamily(modelName: string, providerId: QuotaProviderId): ModelFa
 }
 
 export function getAllModelFamilies(providerId: QuotaProviderId): ModelFamily[] {
-  return PROVIDER_MODEL_FAMILIES[providerId] ?? [];
+  return PROVIDER_MODEL_FAMILIES.get(providerId) ?? [];
 }
 
 export function sortModelFamilies(families: ModelFamily[]): ModelFamily[] {
