@@ -96,7 +96,7 @@ function insertedTextOf(transaction: { changes: { iterChanges: (fn: (fromA: numb
 
 // external: https://code.haverbeke.berlin/codemirror/view/src/tag/6.43.15/src/input.ts Deferred synthetic key events carry no modifiers.
 function isDeferredSyntheticEvent(event: KeyboardEvent): boolean {
-    return Boolean((event as unknown as { synthetic?: boolean }).synthetic);
+    return Boolean((event as KeyboardEvent & { synthetic?: boolean }).synthetic);
 }
 
 const editableCompartment = new Compartment();

@@ -10,6 +10,7 @@ import type { useComposerAutocompleteState } from './useComposerAutocompleteStat
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import { resolveGuestMention, type GuestMention } from '@/lib/guests/mentions';
 import type { CommandInfo } from '../../CommandAutocomplete';
+import type { Snippet } from '@/types/snippet';
 import { withoutSnippetToken } from '@/lib/snippetNames';
 import { toast } from '@/components/ui';
 import { sessionLinkText, sessionReference } from '../../composer/sessionReferences';
@@ -144,7 +145,7 @@ export function useComposerCompletions({
         composerRef.current?.focus();
     });
 
-    const handleSnippetSelect = useStableHandler((_snippet: unknown, trigger: string) => {
+    const handleSnippetSelect = useStableHandler((_snippet: Snippet, trigger: string) => {
         const message = composerText.get();
         const textarea = composerRef.current;
         const cursorPosition = textarea?.getSelection().start ?? message.length;

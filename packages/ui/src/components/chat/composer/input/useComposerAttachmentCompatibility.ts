@@ -62,13 +62,13 @@ export function useComposerAttachmentCompatibility({
         if (incompatibleFiles.length === 0) return;
 
         const unsupportedModalities = Array.from(new Set(incompatibleFiles.map(({ modality }) => modality)));
-        const modalityLabels: Record<AttachmentInputModality, string> = {
+        const modalityLabels = {
             text: t('chat.modelControls.modality.text'),
             image: t('chat.modelControls.modality.image'),
             pdf: t('chat.modelControls.modality.pdf'),
             audio: t('chat.modelControls.modality.audio'),
             video: t('chat.modelControls.modality.video'),
-        };
+        } satisfies Record<AttachmentInputModality, string>;
         toast.info(t('chat.chatInput.toast.unsupportedAttachmentModalities', {
             model: modelName,
             modalities: unsupportedModalities.map((modality) => modalityLabels[modality]).join(', '),
