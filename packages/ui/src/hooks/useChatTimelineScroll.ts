@@ -67,14 +67,14 @@ export interface TimelineListHandle {
         ) => () => void;
     };
     getScrollableNode: () => HTMLElement | null;
-    scrollToEnd: (options?: { animated?: boolean }) => unknown;
-    scrollToOffset: (params: { offset: number; animated?: boolean }) => unknown;
+    scrollToEnd: (options?: { animated?: boolean }) => void;
+    scrollToOffset: (params: { offset: number; animated?: boolean }) => void;
     scrollToIndex: (params: {
         index: number;
         animated?: boolean;
         viewPosition?: number;
         viewOffset?: number;
-    }) => unknown;
+    }) => void;
 }
 
 export type LinkedMessageState = 'exists' | 'missing' | 'unknown';
