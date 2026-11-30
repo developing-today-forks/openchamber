@@ -21,18 +21,22 @@ const installNotificationMock = (
   onCreate: (title: string, options?: NotificationOptions) => void,
   captured?: CapturedNotification[],
 ) => {
-  const MockNotification = function Notification(
-    this: Notification & { close: () => void },
-    title: string,
-    options?: NotificationOptions,
-  ) {
-    this.close = vi.fn();
-    onCreate(title, options);
-    captured?.push({ title, options, instance: this });
-    return this;
-  } as unknown as MockNotificationConstructor;
-  MockNotification.permission = 'granted';
-  MockNotification.requestPermission = vi.fn(async () => 'granted' as NotificationPermission);
+  const MockNotification: MockNotificationConstructor = Object.assign(
+    function Notification(
+      this: Notification & { close: () => void },
+      title: string,
+      options?: NotificationOptions,
+    ) {
+      this.close = vi.fn();
+      onCreate(title, options);
+      captured?.push({ title, options, instance: this });
+      return this;
+    },
+    {
+      permission: 'granted' as NotificationPermission,
+      requestPermission: vi.fn(async (): Promise<NotificationPermission> => 'granted'),
+    },
+  );
 
   Object.defineProperty(globalThis, 'Notification', {
     configurable: true,
