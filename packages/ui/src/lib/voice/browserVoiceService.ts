@@ -22,9 +22,6 @@ type VoiceSupportDetails = {
   secureContext: boolean;
 };
 
-type VoiceErrorMessages = {
-  [errorCode: string]: string;
-};
 
 class BrowserVoiceService {
   private recognition: SpeechRecognition | null = null;
@@ -268,8 +265,8 @@ class BrowserVoiceService {
 
   async resumeAudioContext(): Promise<void> {
     if (!this.audioContext) {
-      // SAFETY: webkitAudioContext is the vendor-prefixed AudioContext constructor that the standard Window type does not declare; widening window to unknown first makes the single assertion below state the exact assumed shape.
       const windowValue: unknown = window;
+      // SAFETY: webkitAudioContext is the vendor-prefixed AudioContext constructor that the standard Window type does not declare; windowValue is window widened to unknown, so this single assertion states the exact assumed shape.
       const webkitAudioContext = (windowValue as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.audioContext = new (window.AudioContext || webkitAudioContext)();
     }
@@ -486,22 +483,22 @@ class BrowserVoiceService {
     const isMobileDevice = this.isMobileDevice();
     const isIOS = this.isIOSSafari();
     
-    const errorMessages: VoiceErrorMessages = {
-      'no-speech': 'No speech detected',
-      'aborted': 'Speech recognition aborted',
-      'audio-capture': 'No microphone found',
-      'network': 'Network error - check connection',
-      'not-allowed': isMobileDevice 
-        ? 'Microphone permission denied. Check Settings > Safari > Microphone' 
-        : 'Microphone permission denied',
-      'service-not-allowed': isIOS 
-        ? 'Speech recognition requires a user gesture. Please tap the microphone button again.' 
-        : 'Speech recognition service not allowed',
-      'bad-grammar': 'Grammar error',
-      'language-not-supported': 'Language not supported',
-    };
-    
-    return errorMessages[error] || `Speech recognition error: ${error}`;
+    const errorMessages = new Map<string, string>([
+      ['no-speech', 'No speech detected'],
+      ['aborted', 'Speech recognition aborted'],
+      ['audio-capture', 'No microphone found'],
+      ['network', 'Network error - check connection'],
+      ['not-allowed', isMobileDevice
+        ? 'Microphone permission denied. Check Settings > Safari > Microphone'
+        : 'Microphone permission denied'],
+      ['service-not-allowed', isIOS
+        ? 'Speech recognition requires a user gesture. Please tap the microphone button again.'
+        : 'Speech recognition service not allowed'],
+      ['bad-grammar', 'Grammar error'],
+      ['language-not-supported', 'Language not supported'],
+    ]);
+
+    return errorMessages.get(error) || `Speech recognition error: ${error}`;
   }
 }
 
