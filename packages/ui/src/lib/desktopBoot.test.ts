@@ -189,17 +189,20 @@ describe('shouldRestartDesktopBootFlow', () => {
 
 describe('getInjectedBootOutcome', () => {
   // Bun test runner does not provide `window`. Mock it for these tests.
+  type BootWindowStub = {
+    __OPENCHAMBER_DESKTOP_BOOT_OUTCOME__?: unknown;
+  };
   const mockWindow = () => {
-    const w: Record<string, unknown> = {};
-    (globalThis as Record<string, unknown>).window = w;
+    const w: BootWindowStub = {};
+    Object.defineProperty(globalThis, 'window', { value: w, configurable: true, enumerable: true, writable: true });
     return w;
   };
   const restoreWindow = () => {
-    delete (globalThis as Record<string, unknown>).window;
+    Reflect.deleteProperty(globalThis, 'window');
   };
 
   test('returns null when window global is undefined', () => {
-    delete (globalThis as Record<string, unknown>).window;
+    Reflect.deleteProperty(globalThis, 'window');
     try {
       expect(getInjectedBootOutcome()).toBeNull();
     } finally {
@@ -281,17 +284,20 @@ describe('resolveDesktopBootView validation', () => {
 });
 
 describe('getBootInjectionStatus', () => {
+  type BootWindowStub = {
+    __OPENCHAMBER_DESKTOP_BOOT_OUTCOME__?: unknown;
+  };
   const mockWindow = () => {
-    const w: Record<string, unknown> = {};
-    (globalThis as Record<string, unknown>).window = w;
+    const w: BootWindowStub = {};
+    Object.defineProperty(globalThis, 'window', { value: w, configurable: true, enumerable: true, writable: true });
     return w;
   };
   const restoreWindow = () => {
-    delete (globalThis as Record<string, unknown>).window;
+    Reflect.deleteProperty(globalThis, 'window');
   };
 
   test('returns "not-injected" when window is undefined', () => {
-    delete (globalThis as Record<string, unknown>).window;
+    Reflect.deleteProperty(globalThis, 'window');
     try {
       expect(getBootInjectionStatus()).toBe('not-injected');
     } finally {
