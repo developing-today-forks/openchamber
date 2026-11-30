@@ -63,7 +63,7 @@ function parseOptionsJson(raw: string): OptionsParseResult {
   }
 }
 
-function stringifyOptions(options: Record<string, unknown> | undefined): string {
+function stringifyOptions(options: PluginOptions | undefined): string {
   if (!options || Object.keys(options).length === 0) {
     return '';
   }

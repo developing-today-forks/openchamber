@@ -41,12 +41,12 @@ import {
 import { pluginDisplayName } from './pluginDisplayName';
 import { usePluginPackageUpdate, usePluginRuntimeStatus } from './usePluginRuntimeStatus';
 
-const PARSED_KIND_ICON: Record<PluginParsedKind, IconName> = {
+const PARSED_KIND_ICON = {
   control: 'equalizer-2',
   npm: 'code-box',
   path: 'folder',
   git: 'git-branch',
-};
+} satisfies Record<PluginParsedKind, IconName>;
 
 const PARSED_KIND_LABEL_KEY = {
   npm: 'settings.plugins.sidebar.kind.npm',
