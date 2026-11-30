@@ -158,15 +158,14 @@ const summarize = (drafts, until, assumed) => {
   return `${actions}: ${scope}, until ${when}${assumed ? ' (assumed a day; say otherwise to change it)' : ''}`;
 };
 
-const draftFor = ({ action, providers = [], models = [], factor, fixed, until, text }) => ({
-  action,
-  providers,
-  models,
-  ...(action === 'prefer' ? { factor } : {}),
-  fixed,
-  until,
-  text,
-});
+const draftFor = ({ action, providers = [], models = [], factor, fixed, until, text }) => {
+  const draft = { action, providers, models };
+  if (action === 'prefer') draft.factor = factor;
+  draft.fixed = fixed;
+  draft.until = until;
+  draft.text = text;
+  return draft;
+};
 
 const decided = (stage, confidence, drafts, until, assumed) => ({
   status: 'decided',
@@ -385,18 +384,21 @@ export const interpret = async ({ text, context, learned = {}, toggles = DEFAULT
 };
 
 export const toOverrides = (drafts, { source = 'user', now, summary = '', origin }) =>
-  drafts.map((draft, index) => ({
-    id: `${source}:${now}:${index}:${draft.action}`,
-    action: draft.action,
-    providers: draft.providers,
-    models: draft.models,
-    routes: [],
-    fixed: draft.fixed !== false,
-    ...(draft.factor !== undefined ? { factor: draft.factor } : {}),
-    until: draft.until,
-    text: draft.text,
-    summary,
-    source,
-    createdAt: now,
-    ...(origin ? { origin } : {}),
-  }));
+  drafts.map((draft, index) => {
+    const override = {
+      id: `${source}:${now}:${index}:${draft.action}`,
+      action: draft.action,
+      providers: draft.providers,
+      models: draft.models,
+      routes: [],
+      fixed: draft.fixed !== false,
+    };
+    if (draft.factor !== undefined) override.factor = draft.factor;
+    override.until = draft.until;
+    override.text = draft.text;
+    override.summary = summary;
+    override.source = source;
+    override.createdAt = now;
+    if (origin) override.origin = origin;
+    return override;
+  });
