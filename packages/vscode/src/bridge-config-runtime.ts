@@ -135,8 +135,8 @@ const parseSkillsCatalogSources = (settings: import('./bridge-settings-runtime')
         label,
         description: source,
         source,
-        ...(subpath ? { defaultSubpath: subpath } : {}),
       };
+      if (subpath) normalized.defaultSubpath = subpath;
       return normalized;
     })
     .filter((value): value is SkillsCatalogSourceConfig => value !== null);
@@ -751,21 +751,21 @@ export async function handleConfigBridgeMessage(
       if (!name && normalizedMethod === 'GET') {
         const openCodeSkills = await deps.fetchOpenCodeSkillsFromApi(ctx, workingDirectory);
         const skills = mergeDiscoveredSkills(openCodeSkills || [], discoverSkills(workingDirectory));
+        const mappedSkills = skills.map((skill) => ({
+          ...skill,
+          renamable: Boolean(
+            skill.path
+            && skill.path !== '<built-in>'
+            && isManagedSkillPath(skill.path, workingDirectory)
+          ),
+        }));
+        const data: { skills: typeof mappedSkills; openCodeSkillsUnavailable?: boolean } = { skills: mappedSkills };
+        if (openCodeSkills === null) data.openCodeSkillsUnavailable = true;
         return {
           id,
           type,
           success: true,
-          data: {
-            ...(openCodeSkills === null ? { openCodeSkillsUnavailable: true } : {}),
-            skills: skills.map((skill) => ({
-              ...skill,
-              renamable: Boolean(
-                skill.path
-                && skill.path !== '<built-in>'
-                && isManagedSkillPath(skill.path, workingDirectory)
-              ),
-            })),
-          },
+          data,
         };
       }
 
