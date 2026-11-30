@@ -183,18 +183,27 @@ type SessionDisplayStore = {
   setWorktreeSortOrder: (order: WorktreeSortOrder) => void;
 };
 
+/**
+ * The shape the migration reads: the current store's fields plus the keys
+ * older versions wrote and later versions removed. Storage guarantees none
+ * of it — `persist` hands over whatever was saved — so the migrate slot
+ * below restates the delivered value onto this contract, and the migration
+ * only ever reads or deletes the keys named here.
+ */
+type PersistedSessionDisplayState = Partial<SessionDisplayStore> & {
+  displayMode?: string;
+  sessionGroupingMode?: string;
+  stickyZoneHeaders?: boolean;
+  showRecentSection?: boolean;
+  detailedZoneRows?: boolean;
+  sidebarLayout?: { timelineCompactRows?: unknown };
+};
+
 export const migrateSessionDisplayState = (
-  persisted: unknown,
+  persisted: PersistedSessionDisplayState | null | undefined,
   version: number,
 ): Partial<SessionDisplayStore> => {
-  const state = (persisted ?? {}) as Partial<SessionDisplayStore> & {
-    displayMode?: string;
-    sessionGroupingMode?: string;
-    stickyZoneHeaders?: boolean;
-    showRecentSection?: boolean;
-    detailedZoneRows?: boolean;
-    sidebarLayout?: { timelineCompactRows?: unknown };
-  };
+  const state: PersistedSessionDisplayState = persisted ?? {};
   if (version < 2) {
     state.projectSortOrder = 'manual';
   }
@@ -315,7 +324,13 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       // v12→v13 folds sidebarLayout.timelineCompactRows into
       // sessionRowDisplay.listLines and adds chatsLines/projectLines.
       // v13→v14 adds headerlessSidebar (off by default).
-      migrate: migrateSessionDisplayState,
+      migrate: (persisted, version) => {
+        // SAFETY: `persist` delivers the stored value unvalidated; the
+        // migration only reads and deletes the keys named on
+        // PersistedSessionDisplayState, and `merge` below parses the
+        // load-bearing fields before anything is drawn from them.
+        return migrateSessionDisplayState(persisted as PersistedSessionDisplayState | null | undefined, version);
+      },
       // Hydration parses the sidebar layout and the row display whatever the
       // stored version: a missing one keeps the default, a stored one (also
       // from a newer version or edited by hand) keeps what this version

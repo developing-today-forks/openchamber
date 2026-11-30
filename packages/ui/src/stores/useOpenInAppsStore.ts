@@ -6,6 +6,11 @@ import { type SettingsSyncedDetail, updateDesktopSettings } from '@/lib/persiste
 
 export type OpenInAppOption = OpenInApp;
 
+/** The window slot the desktop shell sets once its bridge is ready. */
+type OpenChamberAppWindow = Window & {
+  __openchamberAppReady?: boolean;
+};
+
 type OpenInAppsState = {
   selectedAppId: string;
   availableApps: OpenInAppOption[];
@@ -189,7 +194,9 @@ export const useOpenInAppsStore = create<OpenInAppsState>()((set, get) => ({
     window.addEventListener('openchamber:app-ready', appReadyHandler);
     window.addEventListener('openchamber:installed-apps-updated', updateHandler);
 
-    const appReady = (window as unknown as { __openchamberAppReady?: boolean }).__openchamberAppReady;
+    // SAFETY: the assertion only restates the shell's own flag slot named on
+    // OpenChamberAppWindow; the read below is the same optional read as before.
+    const appReady = (window as OpenChamberAppWindow).__openchamberAppReady;
     if (appReady) {
       void loadInstalledApps();
     }
