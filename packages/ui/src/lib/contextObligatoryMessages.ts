@@ -1,4 +1,4 @@
-import type { Session } from '@/lib/opencode/model';
+import type { JsonValue, Session } from '@/lib/opencode/model';
 
 import { getSessionMetadata, type SessionMetadataRecord } from './sessionReviewMetadata';
 
@@ -9,7 +9,7 @@ export type ContextObligatoryMessage = {
   sessionID?: string;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: JsonValue): value is Record<string, JsonValue> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
 export const getContextObligatoryMessages = (
