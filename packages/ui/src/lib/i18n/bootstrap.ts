@@ -308,7 +308,7 @@ export const getBootstrapMessages = (locale: Locale): BootstrapMessages => {
   return BOOTSTRAP_MESSAGES[locale];
 };
 
-const BOOTSTRAP_MESSAGES: Record<Locale, BootstrapMessages> = {
+const BOOTSTRAP_MESSAGES = {
   en: EN_MESSAGES,
   de: DE_MESSAGES,
   fr: FR_MESSAGES,
@@ -324,7 +324,7 @@ const BOOTSTRAP_MESSAGES: Record<Locale, BootstrapMessages> = {
   tr: TR_MESSAGES,
   ar: AR_MESSAGES,
   he: HE_MESSAGES,
-};
+} satisfies Record<Locale, BootstrapMessages>;
 
 export const readStoredLocaleForBootstrap = (): Locale => {
   if (typeof window === 'undefined') {
