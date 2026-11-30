@@ -341,7 +341,7 @@ const parseMaybeJson = (value: JsonValue): JsonValue => {
 const getJsonRequestData = (body: BodyInit | null | undefined): JsonValue | BodyInit | undefined => {
   if (typeof body !== 'string') return body ?? undefined;
   try {
-    return JSON.parse(body) as unknown;
+    return JSON.parse(body) as JsonValue;
   } catch {
     return body;
   }
