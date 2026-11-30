@@ -128,7 +128,7 @@ export const getWorkStatusPanelPresentation = ({
   contentMounted: boolean;
   renderedSections: number;
   allSectionsHidden: boolean;
-}): { interactive: boolean; showEmptyState: boolean } => ({
+}) => ({
   interactive: visible && (renderedSections > 0 || allSectionsHidden),
   showEmptyState: contentMounted && allSectionsHidden,
 });
