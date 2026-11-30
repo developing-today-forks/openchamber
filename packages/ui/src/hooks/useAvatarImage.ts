@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-export const useAvatarImage = (url: string | null | undefined): { broken: boolean; onError: () => void } => {
+export const useAvatarImage = (url: string | null | undefined) => {
     const [broken, setBroken] = React.useState(false);
     const lastUrl = React.useRef(url);
     if (lastUrl.current !== url) {
