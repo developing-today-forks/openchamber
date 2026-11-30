@@ -79,7 +79,7 @@ after(() => {
 // A real Response, not a json()-only stand-in: quota modules that read the
 // body through the bounded reader need genuine headers/body streams, and a
 // faithful mock keeps every provider honest about the Fetch surface it uses.
-const mockResponse = (body: unknown, init: MockResponseInit = {}): Response =>
+const mockResponse = (body: JsonValue, init: MockResponseInit = {}): Response =>
   new Response(JSON.stringify(body), {
     status: init.status ?? 200,
     headers: { 'Content-Type': 'application/json' },
@@ -153,16 +153,20 @@ test('quota auth JSON reader rejects array roots', () => {
 });
 
 // A fake answer is a Response or a response-shaped object; each case reads only what it set.
-type StubResolver = (url: string, init?: RequestInit) => Promise<unknown>;
-type StubJson = () => Promise<unknown>;
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+type StubJson = () => Promise<JsonValue>;
+type StubResponse = { ok?: boolean; status?: number; json: StubJson };
+type StubResolver = (url: string, init?: RequestInit) => Promise<Response | StubResponse>;
 
 const stubFetchReturning = (resolver: StubResolver): void => {
-  globalThis.fetch = (async (input: unknown, init?: RequestInit) =>
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
     resolver(String(input), init)) as typeof fetch;
 };
 
 const stubFetchFailing = (json: StubJson, init: MockResponseInit): void => {
-  globalThis.fetch = (async () => ({ json, ...init }) as unknown as Response) as typeof fetch;
+  const response: StubResponse = { json, ...init };
+  // SAFETY: the double carries exactly the ok/status/json surface the quota readers consume.
+  globalThis.fetch = (async () => response as Response) as typeof fetch;
 };
 
 describe('quota timestamp helpers', () => {
@@ -667,17 +671,17 @@ describe('OpenCode Zen quota provider (VS Code parity)', () => {
   });
   const zenModel = (model: string, requests: number | string) => modelRow(model, 'opencode', requests);
   const goModel = (model: string, requests: number | string) => modelRow(model, 'opencode-go', requests);
-  const modelsPage = (items: unknown[], page = 1, pageCount = 1) => ({
+  const modelsPage = (items: JsonValue[], page = 1, pageCount = 1) => ({
     items,
     pageInfo: { page, pageSize: 50, total: items.length, pageCount },
   });
   const modelsUrl = (range: string, page = 1) => `${CONSOLE_API_BASE}/usage/models?range=${range}&page=${page}&pageSize=50`;
 
   const stubConsole = (options: {
-    daily?: unknown[];
-    weekly?: unknown[];
-    monthly?: unknown[];
-    budget?: unknown[];
+    daily?: JsonValue[];
+    weekly?: JsonValue[];
+    monthly?: JsonValue[];
+    budget?: JsonValue;
   } = {}) => {
     const requests: string[] = [];
     stubFetchReturning(async (url) => {
@@ -1348,11 +1352,13 @@ describe('OpenRouter quota provider (VS Code parity)', () => {
   }
 
   test('reports invalid JSON as a parse failure', async () => {
-    globalThis.fetch = (async () => ({
+    // SAFETY: the double carries exactly the ok/status/json surface the quota reader consumes.
+    const stubResponse: StubResponse = {
       ok: true,
       status: 200,
       json: async () => { throw new SyntaxError('Unexpected token'); },
-    }) as unknown as Response) as typeof fetch;
+    };
+    globalThis.fetch = (async () => stubResponse as Response) as typeof fetch;
 
     const result = await fetchQuotaForProvider('openrouter');
 
@@ -1784,7 +1790,11 @@ describe('Codex quota provider (VS Code parity)', () => {
   for (const unit of ['usd', 'credits', undefined]) {
     test(`formats the individual allowance for unit ${unit}`, async () => {
       stubFetchReturning(() => Promise.resolve(mockResponse({
-        spend_control: { individual_limit: { unit, used: '8.104', limit: '150', used_percent: 5 } },
+        spend_control: {
+          individual_limit: unit === undefined
+            ? { used: '8.104', limit: '150', used_percent: 5 }
+            : { unit, used: '8.104', limit: '150', used_percent: 5 },
+        },
       })));
 
       const result = await fetchQuotaForProvider('codex');
@@ -1963,7 +1973,11 @@ describe('GitHub Copilot quota provider (VS Code parity)', () => {
     test(`handles unlimited credits_used ${String(creditsUsed)}`, async () => {
       for (const provider of ['github-copilot']) {
         stubFetchReturning(() => Promise.resolve(mockResponse({
-          quota_snapshots: { premium_interactions: { unlimited: true, credits_used: creditsUsed } },
+          quota_snapshots: {
+            premium_interactions: creditsUsed === undefined
+              ? { unlimited: true }
+              : { unlimited: true, credits_used: creditsUsed },
+          },
         })));
         const result = await fetchQuotaForProvider(provider);
         const window = result.usage!.windows.premium_interactions!;
@@ -3078,11 +3092,13 @@ describe('NeuralWatt quota provider (VS Code parity)', () => {
   });
 
   test('reports invalid-response on JSON parse failure', async () => {
-    globalThis.fetch = (async () => ({
+    // SAFETY: the double carries exactly the ok/status/json surface the quota reader consumes.
+    const stubResponse: StubResponse = {
       ok: true,
       status: 200,
       json: async () => { throw new SyntaxError('Unexpected token'); },
-    }) as unknown as Response) as typeof fetch;
+    };
+    globalThis.fetch = (async () => stubResponse as Response) as typeof fetch;
 
     const result = await fetchQuotaForProvider('neuralwatt');
 
@@ -3278,7 +3294,9 @@ describe('Cursor quota provider (VS Code parity)', () => {
     fs.rmSync(cursorCredentialPath, { force: true });
   });
 
-  const routeCursorApi = (routes: Record<string, { status?: number; body?: unknown }>, capture?: (url: string, body: string) => void): void => {
+  type CursorRoutes = Record<string, { status?: number; body?: JsonValue }>;
+
+  const routeCursorApi = (routes: CursorRoutes, capture?: (url: string, body: string) => void): void => {
     globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
       const target = String(url);
       const match = Object.entries(routes).find(([fragment]) => target.includes(fragment));
@@ -3291,7 +3309,7 @@ describe('Cursor quota provider (VS Code parity)', () => {
 
   const sparseEnterpriseUsage = { billingCycleStart: '1787932328088', billingCycleEnd: '1787932328088', displayThreshold: 100 };
 
-  const enterpriseRoutes: Record<string, { status?: number; body?: unknown }> = {
+  const enterpriseRoutes: CursorRoutes = {
     GetCurrentPeriodUsage: { body: sparseEnterpriseUsage },
     GetPlanInfo: { body: { planInfo: { planName: 'Enterprise', price: 'Custom', billingCycleEnd: '1788220800000' } } },
     GetCreditGrantsBalance: { body: {} },
@@ -4638,7 +4656,8 @@ describe('Meta quota provider', () => {
   });
 
   test('reports an empty reading when subs_usage is empty or its windows are null', async () => {
-    for (const subsUsage of [{}, { window: null, weekly: null }]) {
+    const subsUsageCases: JsonValue[] = [{}, { window: null, weekly: null }];
+    for (const subsUsage of subsUsageCases) {
       const result = await fetchMetaQuota({
         readAuth: () => ({ meta: { type: 'key', key: 'LLM|test-minted-key' } }),
         readAccountToken: () => 'dca:test-account-token',
