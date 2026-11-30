@@ -48,7 +48,7 @@ export const registerModelPoolRoutes = (app: Application, {
     readConfigSources,
   });
   registerModelRouteStatsRoutes(app, { buildOpenCodeUrl, getOpenCodeAuthHeaders, isOpenCodeLocal });
-  registerMessageModelAttributionRoutes(app, { isOpenCodeLocal });
+  registerMessageModelAttributionRoutes(app, { buildOpenCodeUrl, getOpenCodeAuthHeaders, isOpenCodeLocal });
   registerPlanRoutes(app);
   registerPoolPlanLinkRoutes(app, { openchamberDataDir });
   registerPoolHealthRoutes(app, { readConfigLayers, openchamberDataDir, buildOpenCodeUrl, getOpenCodeAuthHeaders, isOpenCodeLocal });

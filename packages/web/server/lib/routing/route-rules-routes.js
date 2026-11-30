@@ -167,6 +167,14 @@ const createRouteRules = ({
     return store.list();
   };
 
+  // This module's one direct-database read stays direct (openchamber#3057,
+  // item 2): the wait estimator needs per-target cooldown samples from
+  // `route_attempt` (the raw rows `cooldownHistory` percentiles over), and
+  // no server surface serves them — the attribution endpoint is per-message
+  // route attribution, the decisions read is per-session selections, and
+  // the attempts read cannot be filtered by target, so riding any of them
+  // would change this answer's window and samples. The route_decision
+  // joins that did move server-side are message-model-attribution's.
   const wait = async ({ providerID, modelID }) => {
     const { waitPercentile, waitMinSamples } = settings.read();
     let db;

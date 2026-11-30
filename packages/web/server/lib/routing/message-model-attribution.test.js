@@ -5,7 +5,12 @@ import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
-import { queryMessageModelAttribution, registerMessageModelAttributionRoutes } from './message-model-attribution.js';
+import {
+  queryMessageModelAttribution,
+  queryMessageModelAttributionFromApi,
+  registerMessageModelAttributionRoutes,
+} from './message-model-attribution.js';
+import { createRouteAttemptClient } from './model-route-stats.js';
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'message-model-attribution-'));
 
@@ -106,6 +111,86 @@ describe('queryMessageModelAttribution', () => {
   });
 });
 
+describe('queryMessageModelAttributionFromApi', () => {
+  it('re-keys API rows by message id with the direct-read answer shape', async () => {
+    const client = {
+      attribution: async () => [
+        {
+          messageID: 'm1',
+          providerID: 'github-copilot',
+          modelID: 'gpt-6-luna',
+          variant: null,
+          routeID: 'fast-strong',
+          selection: { mode: 'ordered', reason: 'ordered' },
+          failover: {
+            providerID: 'openai',
+            modelID: 'gpt-6-luna',
+            variant: null,
+            errorTag: 'Timeout',
+            errorMessage: 'first-token timeout',
+          },
+        },
+        {
+          messageID: 'm2',
+          providerID: 'anthropic',
+          modelID: 'claude-sonnet-5.5',
+          variant: 'high',
+          routeID: null,
+          selection: null,
+          failover: null,
+        },
+      ],
+    };
+    const result = await queryMessageModelAttributionFromApi(client, { sessionID: 's1' });
+    expect(result.available).toBe(true);
+    expect(result.messages.m1).toEqual({
+      providerID: 'github-copilot',
+      modelID: 'gpt-6-luna',
+      variant: null,
+      routeID: 'fast-strong',
+      selection: { mode: 'ordered', reason: 'ordered' },
+      failover: {
+        providerID: 'openai',
+        modelID: 'gpt-6-luna',
+        variant: null,
+        errorTag: 'Timeout',
+        errorMessage: 'first-token timeout',
+      },
+    });
+    expect(result.messages.m2.routeID).toBeNull();
+    expect(Object.keys(result.messages)).toEqual(['m1', 'm2']);
+  });
+
+  it('rejects a missing sessionID', async () => {
+    await expect(queryMessageModelAttributionFromApi({ attribution: async () => [] }, {})).rejects.toThrow(/sessionID/);
+  });
+});
+
+describe('createRouteAttemptClient.attribution', () => {
+  const clientWith = (fetchImpl) =>
+    createRouteAttemptClient({
+      buildOpenCodeUrl: (pathname) => `http://opencode.test${pathname}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl,
+    });
+
+  it('reads the attribution endpoint with the session query', async () => {
+    const seen = [];
+    const client = clientWith(async (url) => {
+      seen.push(String(url));
+      return { status: 200, ok: true, json: async () => ({ data: [{ messageID: 'm1' }] }) };
+    });
+    await expect(client.attribution('s1')).resolves.toEqual([{ messageID: 'm1' }]);
+    expect(seen[0]).toContain('/api/experimental/route/attribution');
+    expect(seen[0]).toContain('session=s1');
+  });
+
+  it('maps a 404 to no-attribution-endpoint, not no-tables', async () => {
+    const client = clientWith(async () => ({ status: 404, ok: false, json: async () => ({}) }));
+    await expect(client.attribution('s1')).rejects.toMatchObject({ code: 'no-attribution-endpoint' });
+  });
+});
+
 describe('GET /api/model-routes/turns', () => {
   const createApp = (resolveDbPath) => {
     const app = express();
@@ -135,6 +220,60 @@ describe('GET /api/model-routes/turns', () => {
     );
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ available: false, reason: 'no-database' });
+  });
+
+  it('answers from the attribution API and never resolves a database path when a client is wired', async () => {
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      resolveDbPath: () => {
+        throw new Error('must not resolve a local database path');
+      },
+      routeAttributionClient: {
+        attribution: async (sessionID) => {
+          expect(sessionID).toBe('s1');
+          return [
+            {
+              messageID: 'm1',
+              providerID: 'github-copilot',
+              modelID: 'gpt-6-luna',
+              variant: 'low',
+              routeID: 'fast-strong',
+              selection: { mode: 'round-robin', reason: 'drawn' },
+              failover: null,
+            },
+          ];
+        },
+      },
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      available: true,
+      messages: {
+        m1: {
+          providerID: 'github-copilot',
+          modelID: 'gpt-6-luna',
+          variant: 'low',
+          routeID: 'fast-strong',
+          selection: { mode: 'round-robin', reason: 'drawn' },
+          failover: null,
+        },
+      },
+    });
+  });
+
+  it('answers available:false naming the missing endpoint for an OpenCode without it', async () => {
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      routeAttributionClient: {
+        attribution: async () => {
+          throw Object.assign(new Error('no endpoint'), { code: 'no-attribution-endpoint', status: 404 });
+        },
+      },
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ available: false, reason: 'no-attribution-endpoint' });
   });
 
   it('reads no local database and answers remote-opencode when OpenCode is remote', async () => {
