@@ -932,7 +932,9 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     quarantinedLegacyMessages: state.quarantinedLegacyMessages,
                     followUpBehavior: state.followUpBehavior,
                 }),
-                migrate: migrateMessageQueueState,
+                // SAFETY: zustand hands migrate the JSON-parsed persisted state,
+                // so the value is a JsonValue by construction.
+                migrate: (persistedState, version) => migrateMessageQueueState(persistedState as JsonValue, version),
             }
         ),
         {
