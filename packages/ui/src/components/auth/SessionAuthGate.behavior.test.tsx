@@ -1,7 +1,31 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
 import type { AuthSessionState } from '@/lib/runtime-auth-expiry';
 
-type ComponentFn<P extends Record<string, unknown> = Record<string, unknown>> = (props: P) => unknown;
+/** The rendered-tree shape this harness produces and walks: text, numbers,
+ *  booleans and empty values render as themselves, elements are the plain
+ *  `{ type, props }` objects the jsx factory below builds, and children may
+ *  nest in arrays. */
+type RenderedNode =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | RenderedElement
+  | RenderedNode[];
+
+type RenderedElement = { type: unknown; props: JSXProps };
+
+/** A prop value is a rendered node, an event handler, or a nested plain
+ *  object (style/config bags); nothing else crosses the jsx boundary. */
+type PropValue =
+  | RenderedNode
+  | ((...args: Array<never>) => RenderedNode | Promise<RenderedNode>)
+  | { [key: string]: PropValue };
+
+type JSXProps = { [key: string]: PropValue; children?: RenderedNode };
+
+type ComponentFn<P extends JSXProps = JSXProps> = (props: P) => RenderedNode;
 
 type HookRecord = {
   values: unknown[];
@@ -9,11 +33,10 @@ type HookRecord = {
 };
 
 type HookEffect = () => void | (() => void);
-type HookCallback = (...args: unknown[]) => unknown;
-type JSXProps = Record<string, unknown> & { children?: unknown };
-type JSXElementType<P extends Record<string, unknown> = Record<string, unknown>> = ComponentFn<P> | string | symbol;
+type HookCallback = (...args: unknown[]) => RenderedNode | Promise<RenderedNode>;
+type JSXElementType<P extends JSXProps = JSXProps> = ComponentFn<P> | string | symbol;
 
-const hookRecords = new Map<unknown, HookRecord>();
+const hookRecords = new Map<object, HookRecord>();
 let currentRecord: HookRecord | null = null;
 let hookIndex = 0;
 let pendingEffects: Array<() => void> = [];
@@ -75,7 +98,7 @@ const shallowEqualDeps = (left?: unknown[], right?: unknown[]): boolean => {
   return left.every((value, index) => Object.is(value, right[index]));
 };
 
-const getRecord = (component: unknown): HookRecord => {
+const getRecord = (component: object): HookRecord => {
   const existing = hookRecords.get(component);
   if (existing) return existing;
   const record: HookRecord = { values: [], deps: [] };
@@ -90,7 +113,7 @@ const getHookRecord = (): HookRecord => {
   return currentRecord;
 };
 
-const renderComponent = <P extends Record<string, unknown>>(component: ComponentFn<P>, props: P): unknown => {
+const renderComponent = <P extends JSXProps>(component: ComponentFn<P>, props: P): RenderedNode => {
   const previousRecord = currentRecord;
   const previousHookIndex = hookIndex;
   currentRecord = getRecord(component);
@@ -165,7 +188,7 @@ function useState<T>(initialValue: T | (() => T)): readonly [T, (next: T | ((pre
   return [record.values[index] as T, setState] as const;
 }
 
-function jsx<P extends Record<string, unknown>>(type: JSXElementType<P>, props: JSXProps & P): unknown {
+function jsx<P extends JSXProps>(type: JSXElementType<P>, props: JSXProps & P): RenderedNode {
   if (type === reactJsxRuntime.Fragment) {
     return props.children ?? null;
   }
@@ -203,7 +226,10 @@ let finishHomeResolution: () => void = () => undefined;
 let runtimeApiBaseUrl = '';
 let runtimeKey = 'local';
 let runtimeEndpointChangedListener: (() => void) | null = null;
-let desktopInvoke: () => Promise<unknown> = async () => null;
+/** The desktop bridge login outcome this harness models: a token on success,
+ *  null when no login completed. */
+type DesktopInvokeOutcome = { token: string } | null;
+let desktopInvoke: () => Promise<DesktopInvokeOutcome> = async () => null;
 let desktopHostsGetCalls = 0;
 let desktopHostsSetCalls = 0;
 let runtimeSwitchCalls = 0;
@@ -359,7 +385,7 @@ const authSessionStore = {
 mock.module('@/lib/runtime-auth-expiry', () => ({
   installAuthSessionFocusWatch: mock(() => undefined),
   useAuthSessionStore: Object.assign(
-    (selector: (store: typeof authSessionStore) => unknown) => selector(authSessionStore),
+    <T>(selector: (store: typeof authSessionStore) => T): T => selector(authSessionStore),
     { getState: () => authSessionStore },
   ),
 }));
@@ -388,18 +414,18 @@ const renderGate = async () => {
   return secondPass ?? firstPass;
 };
 
-const collectText = (node: unknown): string => {
+const collectText = (node: RenderedNode): string => {
   if (node === null || node === undefined || typeof node === 'boolean') return '';
   if (typeof node === 'string' || typeof node === 'number') return String(node);
   if (Array.isArray(node)) return node.map((child) => collectText(child)).join(' ');
   if (typeof node === 'object') {
-    const element = node as { props?: { children?: unknown } };
+    const element = node as { props?: { children?: RenderedNode } };
     return collectText(element.props?.children);
   }
   return '';
 };
 
-const findElement = (node: unknown, type: string): { type: string; props: JSXProps } | null => {
+const findElement = (node: RenderedNode, type: string): { type: string; props: JSXProps } | null => {
   if (!node || typeof node !== 'object') return null;
   const element = node as { type?: unknown; props?: JSXProps };
   if (element.type === type && element.props) return { type, props: element.props };
@@ -510,7 +536,7 @@ describe('SessionAuthGate status-check failure behavior', () => {
     runtimeFetchRejects = false;
     runtimeApiBaseUrl = 'https://host-a.example';
     runtimeKey = 'host:a';
-    let resolveLogin: (value: unknown) => void = () => {
+    let resolveLogin: (value: DesktopInvokeOutcome) => void = () => {
       throw new Error('Password login did not start');
     };
     desktopInvoke = () => new Promise((resolve) => { resolveLogin = resolve; });
