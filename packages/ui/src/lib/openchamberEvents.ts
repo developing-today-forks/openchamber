@@ -653,10 +653,10 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     const nextEvent: AgentMemoryChangedEvent = {
       type: 'agent-memory-changed',
       scope,
-      ...(typeof properties?.projectId === 'string' && properties.projectId.length > 0
-        ? { projectId: properties.projectId }
-        : {}),
     };
+    if (typeof properties?.projectId === 'string' && properties.projectId.length > 0) {
+      nextEvent.projectId = properties.projectId;
+    }
     for (const listener of listeners) {
       listener(nextEvent);
     }
@@ -678,10 +678,10 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
       createdAt: typeof properties?.createdAt === 'number' ? properties.createdAt : Date.now(),
       promptDispatched: properties?.promptDispatched === true,
       dispatchedAsCommand: properties?.dispatchedAsCommand === true,
-      ...(typeof properties?.projectId === 'string' && properties.projectId.length > 0
-        ? { projectId: properties.projectId }
-        : {}),
     };
+    if (typeof properties?.projectId === 'string' && properties.projectId.length > 0) {
+      nextEvent.projectId = properties.projectId;
+    }
     for (const listener of listeners) {
       listener(nextEvent);
     }
@@ -726,10 +726,10 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
     taskId,
     ranAt,
     status,
-    ...(typeof properties?.sessionId === 'string' && properties.sessionId.length > 0
-      ? { sessionId: properties.sessionId }
-      : {}),
   };
+  if (typeof properties?.sessionId === 'string' && properties.sessionId.length > 0) {
+    nextEvent.sessionId = properties.sessionId;
+  }
   for (const listener of listeners) {
     listener(nextEvent);
   }
