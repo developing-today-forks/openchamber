@@ -1,3 +1,5 @@
+import type { JsonValue } from '@openchamber/sdk';
+
 const LEGACY_DEFAULT_NOTIFICATION_TEMPLATES = {
   completion: { title: '{agent_name} is ready', message: '{last_message}' },
   error: { title: 'Tool error', message: '{last_message}' },
@@ -20,7 +22,7 @@ const isSameTemplateValue = (
   return a.title === b.title && a.message === b.message;
 };
 
-export const isLegacyDefaultTemplates = (value: unknown): boolean => {
+export const isLegacyDefaultTemplates = (value: JsonValue): boolean => {
   if (!value || typeof value !== 'object') {
     return false;
   }
