@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { create } from 'zustand';
+import type { JsonValue } from '@openchamber/sdk';
 import type { SessionTurnStart } from '@/lib/opencode/events';
 import { getSafeStorage } from '@/stores/utils/safeStorage';
 import { countSyncPerformance } from './performance-diagnostics';
@@ -15,6 +16,11 @@ export type SessionActivityTimingMutation =
 type ActivityTimingDraft = {
   startedAt: Map<string, number> | null;
   settledMs: Map<string, number> | null;
+};
+
+type TransitionDraft = {
+  started: Map<string, number> | null;
+  settled: Map<string, number> | null;
 };
 
 type SessionActivityTimingState = {
@@ -136,10 +142,10 @@ const isResumable = (entry: PersistedStart, now: number): boolean => (
   && pageLoadAt - entry.seen <= MAX_AWAY_MS
 );
 
-const parseEntry = (value: unknown): PersistedStart | null => {
+const parseEntry = (value: JsonValue): PersistedStart | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  // SAFETY: value is a non-array object here; start and seen are read as unknown and typeof/isFinite checked before they are returned.
-  const { start, seen } = value as { start?: unknown; seen?: unknown };
+  // SAFETY: value is a non-array object here; start and seen are read as JsonValue and typeof/isFinite checked before they are returned.
+  const { start, seen } = value;
   if (typeof start !== 'number' || !Number.isFinite(start)) return null;
   if (typeof seen !== 'number' || !Number.isFinite(seen)) return null;
   return { start, seen };
@@ -165,7 +171,7 @@ const readRestoredStarts = (): Map<string, PersistedStart> => {
 
   const now = Date.now();
   // SAFETY: parsed is a non-array object per the guard above; each value is passed to parseEntry, which validates its shape before use.
-  for (const [sessionId, value] of Object.entries(parsed as Record<string, unknown>)) {
+  for (const [sessionId, value] of Object.entries(parsed as Record<string, JsonValue>)) {
     const entry = parseEntry(value);
     if (entry && isResumable(entry, now)) restored.set(sessionId, entry);
   }
@@ -256,7 +262,7 @@ const applyTransitions = (
   const restored = getAdoptableStarts(now);
   const state = useSessionActivityTimingStore.getState();
 
-  const next: { started: Map<string, number> | null; settled: Map<string, number> | null } = {
+  const next: TransitionDraft = {
     started: null,
     settled: null,
   };
