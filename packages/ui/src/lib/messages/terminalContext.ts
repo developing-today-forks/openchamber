@@ -8,6 +8,11 @@ type TerminalContext = {
 
 type ParsedTerminalContext = Omit<TerminalContext, 'terminalId'>;
 
+type ExtractedTerminalContexts = {
+  visibleText: string;
+  contexts: ParsedTerminalContext[];
+};
+
 const BLOCK = /\n*<terminal_context>\n([\s\S]*?)\n<\/terminal_context>\s*$/;
 
 export const normalizeTerminalContext = (context: TerminalContext): TerminalContext | null => {
@@ -34,7 +39,7 @@ export const appendTerminalContexts = (prompt: string, contexts: readonly Termin
   return prompt.trim() ? `${prompt.trim()}\n\n${block}` : block;
 };
 
-export const extractTerminalContexts = (prompt: string): { visibleText: string; contexts: ParsedTerminalContext[] } => {
+export const extractTerminalContexts = (prompt: string): ExtractedTerminalContexts => {
   const match = BLOCK.exec(prompt);
   if (!match) return { visibleText: prompt, contexts: [] };
   const contexts: ParsedTerminalContext[] = [];
