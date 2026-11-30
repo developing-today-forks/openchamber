@@ -24,7 +24,7 @@ const state = {
     refreshVoiceApiKeys: async () => {},
 };
 mock.module('@/stores/useConfigStore', () => ({
-    useConfigStore: Object.assign((select: (value: typeof state) => unknown) => select(state), { getState: () => state }),
+    useConfigStore: Object.assign(<T,>(select: (value: typeof state) => T) => select(state), { getState: () => state }),
 }));
 mock.module('@/lib/device', () => ({ useDeviceInfo: () => ({ isMobile: false }) }));
 mock.module('@/lib/i18n', () => ({
@@ -69,7 +69,7 @@ mock.module('@/lib/platform', () => ({ getClientPlatform: () => 'android', isCap
 
 const deferred = <T,>() => {
     let resolve!: (value: T) => void;
-    let reject!: (reason: unknown) => void;
+    let reject!: (reason: Error | DOMException) => void;
     const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
     return { promise, resolve, reject };
 };

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 
 import { adoptRelayTunnel, getActiveRelayTunnel } from '@/lib/relay/runtime-tunnel';
 import type { RelayTunnelClient } from '@/lib/relay/tunnel-client';
@@ -464,10 +465,10 @@ describe('mobile connection storage', () => {
       expect(saved.clientToken).toBe('oc_client_secret');
 
       // Persisted metadata carries only the three transport fields — no grant/token.
-      const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '[]') as Array<Record<string, unknown>>;
-      const rawCandidate = (raw[0].candidates as Array<Record<string, unknown>>)[0];
+      const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '[]') as Array<Record<string, JsonValue>>;
+      const rawCandidate = (raw[0].candidates as Array<Record<string, JsonValue>>)[0];
       expect(rawCandidate.kind).toBe('relay');
-      expect(Object.keys(rawCandidate.relay as object).sort()).toEqual(['hostEncPubJwk', 'relayUrl', 'serverId']);
+      expect(Object.keys(rawCandidate.relay as Record<string, JsonValue>).sort()).toEqual(['hostEncPubJwk', 'relayUrl', 'serverId']);
     } finally {
       restoreGlobals();
     }
