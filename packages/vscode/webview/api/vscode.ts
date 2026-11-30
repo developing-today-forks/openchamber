@@ -1,4 +1,11 @@
-import type { VSCodeAPI } from '@openchamber/ui/lib/api/types';
+import type {
+  VSCodeAPI,
+  VSCodePickFilesResult,
+  VSCodeSaveImageInput,
+  VSCodeSaveImageResult,
+  VSCodeSaveMarkdownInput,
+  VSCodeSaveMarkdownResult,
+} from '@openchamber/ui/lib/api/types';
 import { executeVSCodeCommand, openVSCodeExternalUrl, sendBridgeMessage, sendBridgeMessageWithOptions } from './bridge';
 
 export const createVSCodeActionsAPI = (): VSCodeAPI => ({
@@ -19,15 +26,15 @@ export const createVSCodeActionsAPI = (): VSCodeAPI => ({
     return Array.isArray(result?.workspaceFolders) ? result.workspaceFolders : [];
   },
 
-  async pickFiles(options): Promise<unknown> {
-    return sendBridgeMessageWithOptions('api:files/pick', options, { timeoutMs: 0 });
+  async pickFiles(options): Promise<VSCodePickFilesResult> {
+    return sendBridgeMessageWithOptions<VSCodePickFilesResult>('api:files/pick', options, { timeoutMs: 0 });
   },
 
-  async saveImage(payload: unknown): Promise<unknown> {
-    return sendBridgeMessageWithOptions('api:files/save-image', payload, { timeoutMs: 0 });
+  async saveImage(payload: VSCodeSaveImageInput): Promise<VSCodeSaveImageResult> {
+    return sendBridgeMessageWithOptions<VSCodeSaveImageResult>('api:files/save-image', payload, { timeoutMs: 0 });
   },
 
-  async saveMarkdown(payload: unknown): Promise<unknown> {
-    return sendBridgeMessageWithOptions('api:files/save-markdown', payload, { timeoutMs: 0 });
+  async saveMarkdown(payload: VSCodeSaveMarkdownInput): Promise<VSCodeSaveMarkdownResult> {
+    return sendBridgeMessageWithOptions<VSCodeSaveMarkdownResult>('api:files/save-markdown', payload, { timeoutMs: 0 });
   },
 });
