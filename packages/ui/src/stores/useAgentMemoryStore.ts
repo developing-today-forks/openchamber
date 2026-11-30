@@ -82,8 +82,8 @@ const withList = (
   scope === 'global' ? { global: entries } : { project: entries }
 );
 
-const errorMessage = (error: unknown, fallback: string): string => (
-  error instanceof Error && error.message ? error.message : fallback
+const errorMessage = (cause: unknown, fallback: string): string => (
+  cause instanceof Error && cause.message ? cause.message : fallback
 );
 
 export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
