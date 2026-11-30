@@ -1,4 +1,4 @@
-import type { Metadata, Session } from '@/lib/opencode/model';
+import type { JsonValue, Metadata, Session } from '@/lib/opencode/model';
 
 export type SessionMetadataRecord = Metadata;
 
@@ -8,7 +8,7 @@ type OpenChamberMetadata = {
   reviewSessionID?: string;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
 export const getSessionMetadata = (session: Session | null | undefined): SessionMetadataRecord => (
