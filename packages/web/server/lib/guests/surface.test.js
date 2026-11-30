@@ -64,19 +64,26 @@ const createFakeService = () => {
         frame = nextFrameAfter(after);
       }
       if (signal?.aborted) throw new GuestServiceError('cancelled', 'CANCELLED');
-      response = frame
-        ? new Response(frame.bytes, {
+      if (frame) {
+        const surfaceHeaders = {
+          'content-type': frame.mime ?? 'image/png',
+          'x-surface-seq': String(frame.seq),
+          'x-surface-width': String(frame.width ?? 320),
+          'x-surface-height': String(frame.height ?? 200),
+        };
+        if (frame.title) {
+          surfaceHeaders['x-surface-title'] = frame.title;
+        }
+        if (frame.agentActive) {
+          surfaceHeaders['x-surface-agent-active'] = '1';
+        }
+        response = new Response(frame.bytes, {
           status: 200,
-          headers: {
-            'content-type': frame.mime ?? 'image/png',
-            'x-surface-seq': String(frame.seq),
-            'x-surface-width': String(frame.width ?? 320),
-            'x-surface-height': String(frame.height ?? 200),
-            ...(frame.title ? { 'x-surface-title': frame.title } : {}),
-            ...(frame.agentActive ? { 'x-surface-agent-active': '1' } : {}),
-          },
-        })
-        : new Response(null, { status: 204 });
+          headers: surfaceHeaders,
+        });
+      } else {
+        response = new Response(null, { status: 204 });
+      }
     } else if (path === SURFACE_RESIZE_PATH) {
       response = resizeAnswer ? resizeAnswer() : Response.json({ width: 640, height: 400 });
     } else if (path === SURFACE_CLIPBOARD_PATH) {
