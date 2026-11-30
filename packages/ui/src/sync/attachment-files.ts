@@ -1,3 +1,5 @@
+import type { JsonValue } from '@openchamber/sdk';
+
 type OpenCodeAttachmentMimeType =
   | "image/png"
   | "image/jpeg"
@@ -140,16 +142,16 @@ const attachmentMime = (
   return inspectTextContent(file)
 }
 
-const sourceText = (source: unknown): string => {
+const sourceText = (source: JsonValue | undefined): string => {
   if (typeof source === "string") return source
   if (Array.isArray(source)) return source.filter((line): line is string => typeof line === "string").join("")
   return ""
 }
 
-const notebookText = (value: unknown, filename: string): string | undefined => {
+const notebookText = (value: JsonValue, filename: string): string | undefined => {
   if (!value || typeof value !== "object") return
-  // SAFETY: value is a non-null object per the guard above; cells and kernelspec.language are read as unknown and Array.isArray or typeof checked before use.
-  const notebook = value as { cells?: unknown; metadata?: { kernelspec?: { language?: unknown } } }
+  // SAFETY: value is a non-null object per the guard above; cells and kernelspec.language are read as JsonValue and Array.isArray or typeof checked before use.
+  const notebook = value as { cells?: JsonValue; metadata?: { kernelspec?: { language?: JsonValue } } }
   if (!Array.isArray(notebook.cells)) return
   const language = typeof notebook.metadata?.kernelspec?.language === "string"
     ? notebook.metadata.kernelspec.language
@@ -159,7 +161,7 @@ const notebookText = (value: unknown, filename: string): string | undefined => {
   notebook.cells.forEach((rawCell, index) => {
     if (!rawCell || typeof rawCell !== "object") return
     // SAFETY: rawCell is a non-null object per the guard above; each field is read as unknown and checked (typeof or Array.isArray) before use.
-    const cell = rawCell as { cell_type?: unknown; source?: unknown; outputs?: unknown }
+    const cell = rawCell as { cell_type?: JsonValue; source?: JsonValue; outputs?: JsonValue }
     const content = sourceText(cell.source).trimEnd()
     if (cell.cell_type === "markdown") {
       sections.push(`## Markdown cell ${index + 1}\n\n${content}`)
@@ -173,7 +175,7 @@ const notebookText = (value: unknown, filename: string): string | undefined => {
     for (const rawOutput of cell.outputs) {
       if (!rawOutput || typeof rawOutput !== "object") continue
       // SAFETY: rawOutput is a non-null object per the guard above; text/traceback/data use sourceText or object guards, while ename/evalue are unchecked String coercions.
-      const output = rawOutput as { text?: unknown; traceback?: unknown; data?: unknown; ename?: unknown; evalue?: unknown }
+      const output = rawOutput as { text?: JsonValue; traceback?: JsonValue; data?: JsonValue; ename?: JsonValue; evalue?: JsonValue }
       const text = sourceText(output.text) || sourceText(output.traceback)
       if (text) {
         outputs.push(text.trimEnd())
@@ -181,7 +183,7 @@ const notebookText = (value: unknown, filename: string): string | undefined => {
       }
       if (output.data && typeof output.data === "object") {
         // SAFETY: output.data is checked as a non-null object above; Object.keys and the text/plain lookup accept any value, and sourceText checks its type.
-        const data = output.data as Record<string, unknown>
+        const data = output.data as { [key: string]: JsonValue }
         const plain = sourceText(data["text/plain"])
         if (plain) outputs.push(plain.trimEnd())
         const omitted = Object.keys(data).filter((type) => type !== "text/plain")
@@ -210,13 +212,13 @@ const redactUrl = (value: string): string => {
   }
 }
 
-const sanitizeHarValue = (value: unknown, key?: string): unknown => {
+const sanitizeHarValue = (value: JsonValue, key?: string): JsonValue => {
   if (key && SENSITIVE_NAMES.test(key)) return REDACTED
   if (key === "cookies" && Array.isArray(value)) {
     return value.map((cookie) => {
       if (!cookie || typeof cookie !== "object") return cookie
       // SAFETY: cookie is a non-null object per the guard above; the spread copies its fields and only the value field is replaced.
-      return { ...(cookie as Record<string, unknown>), value: REDACTED }
+      return { ...(cookie as { [key: string]: JsonValue }), value: REDACTED }
     })
   }
   if (key === "text" || key === "encoding") return OMITTED
@@ -224,8 +226,8 @@ const sanitizeHarValue = (value: unknown, key?: string): unknown => {
   if (Array.isArray(value)) return value.map((item) => sanitizeHarValue(item))
   if (!value || typeof value !== "object") return value
 
-  // SAFETY: value is a non-null, non-string, non-array object here; its entries are read as unknown and each is passed through sanitizeHarValue.
-  const record = value as Record<string, unknown>
+  // SAFETY: value is a non-null, non-string, non-array object here; its entries are JsonValue and each is passed through sanitizeHarValue.
+  const record = value
   const sensitiveEntry = typeof record.name === "string" && SENSITIVE_NAMES.test(record.name)
   return Object.fromEntries(Object.entries(record).map(([entryKey, entryValue]) => [
     entryKey,
