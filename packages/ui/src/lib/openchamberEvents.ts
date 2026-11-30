@@ -404,11 +404,11 @@ const parseEnvelope = (raw: string): { type: string; properties: JsonValue } | n
   }
 };
 
-const getEventProperties = (properties: unknown): Record<string, unknown> | null => {
-  if (!properties || typeof properties !== 'object') {
+const getEventProperties = (properties: JsonValue): Record<string, JsonValue> | null => {
+  if (!properties || typeof properties !== 'object' || Array.isArray(properties)) {
     return null;
   }
-  return properties as Record<string, unknown>;
+  return properties;
 };
 
 const guestServiceEventSchema = z.object({ guestId: z.string().min(1), topic: z.string().min(1), data: z.json() });
