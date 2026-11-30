@@ -1,10 +1,19 @@
 import type { ModelMetadata } from '@/types';
 
-type LiveProviderModel = Record<string, unknown> & { id?: string; name?: string };
+type LiveProviderModelLimit = {
+  context?: number;
+  output?: number;
+};
 
-const getNumericLimit = (limit: unknown, key: 'context' | 'output') => {
-  if (!limit || typeof limit !== 'object') return undefined;
-  const value = (limit as Record<string, unknown>)[key];
+type LiveProviderModel = {
+  id?: string;
+  name?: string;
+  limit?: LiveProviderModelLimit;
+};
+
+const getNumericLimit = (limit: LiveProviderModelLimit | undefined, key: 'context' | 'output') => {
+  if (!limit) return undefined;
+  const value = limit[key];
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 };
 
