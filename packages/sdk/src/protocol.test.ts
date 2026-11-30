@@ -936,11 +936,12 @@ describe('actions, commands, and badge wire shapes', () => {
 
   test('drops a message item over the text cap and an item with an unknown kind', () => {
     expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: { ...messageItem, text: 'x'.repeat(200_001) } } })).toBeNull();
-    // Junk on purpose: a kind the contract does not know.
-    const threadItem = { ...messageItem, kind: 'thread' } as unknown;
-    expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: threadItem as typeof messageItem } })).toBeNull();
-    const systemItem = { ...messageItem, role: 'system' } as unknown;
-    expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: systemItem as typeof messageItem } })).toBeNull();
+    // Junk on purpose: a kind the contract does not know. Object.assign
+    // overwrites the field on a mutable copy, so no assertion is needed.
+    const threadItem = Object.assign({ ...messageItem }, { kind: 'thread' });
+    expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: threadItem } })).toBeNull();
+    const systemItem = Object.assign({ ...messageItem }, { role: 'system' });
+    expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: systemItem } })).toBeNull();
   });
 
   test('accepts resolve and both resolve-result shapes', () => {
