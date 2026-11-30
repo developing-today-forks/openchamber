@@ -17,7 +17,7 @@ type ToolDiagnosticSection = {
 
 const TOOL_DIAGNOSTICS_MAX_PER_FILE = 5;
 
-const isRecord = (value: JsonValue): value is Record<string, JsonValue> => {
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> => {
     return typeof value === 'object' && value !== null;
 };
 
