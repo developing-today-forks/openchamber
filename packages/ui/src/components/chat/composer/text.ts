@@ -76,17 +76,17 @@ export function shouldWrapSelectionAsLink(url: string, selected: string): boolea
         && !selected.includes('](');
 }
 
-const MARKDOWN_WRAP_PAIRS = {
-    '`': ['`', '`'],
-    '*': ['*', '*'],
-    '_': ['_', '_'],
-    '~': ['~', '~'],
-    '(': ['(', ')'],
-    '[': ['[', ']'],
-    '{': ['{', '}'],
-    '"': ['"', '"'],
-    "'": ["'", "'"],
-} satisfies Record<string, [string, string]>;
+const MARKDOWN_WRAP_PAIRS = new Map<string, [string, string]>([
+    ['`', ['`', '`']],
+    ['*', ['*', '*']],
+    ['_', ['_', '_']],
+    ['~', ['~', '~']],
+    ['(', ['(', ')']],
+    ['[', ['[', ']']],
+    ['{', ['{', '}']],
+    ['\"', ['\"', '\"']],
+    ["'", ["'", "'"]],
+]);
 
 export function getMarkdownAutoPairEdit(
     value: string,
@@ -100,7 +100,7 @@ export function getMarkdownAutoPairEdit(
     selectionStart: number;
     selectionEnd: number;
 } | null {
-    const pair = MARKDOWN_WRAP_PAIRS[key];
+    const pair = MARKDOWN_WRAP_PAIRS.get(key);
     if (selectionEnd > selectionStart && pair) {
         const selected = value.slice(selectionStart, selectionEnd);
         const [open, close] = pair;
