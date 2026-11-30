@@ -7,7 +7,7 @@ import { type SettingsSyncedDetail, updateDesktopSettings } from '@/lib/persiste
 export type OpenInAppOption = OpenInApp;
 
 /** The window slot the desktop shell sets once its bridge is ready. */
-type OpenChamberAppWindow = Window & {
+export type OpenChamberAppWindow = Window & {
   __openchamberAppReady?: boolean;
 };
 

@@ -14,6 +14,7 @@ import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { setStreamPerfMemoryDebugEnabled } from '@/stores/utils/streamDebug';
 import { setRequestsInFlightTrackingEnabled } from '@/stores/utils/requestsInFlight';
+import type { OpenChamberAppWindow } from '@/stores/useOpenInAppsStore';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 // useEventStream removed — replaced by SyncProvider + SyncBridge
 import { useMenuActions } from '@/hooks/useMenuActions';
@@ -650,7 +651,9 @@ function App({ apis }: AppProps) {
     if (!isInitialized || isSwitchingDirectory) return;
     if (appReadyDispatchedRef.current) return;
     appReadyDispatchedRef.current = true;
-    (window as unknown as { __openchamberAppReady?: boolean }).__openchamberAppReady = true;
+    // SAFETY: the assertion only restates the shell's own flag slot named on
+    // OpenChamberAppWindow; the write below sets the same flag as before.
+    (window as OpenChamberAppWindow).__openchamberAppReady = true;
     window.dispatchEvent(new Event('openchamber:app-ready'));
   }, [isInitialized, isSwitchingDirectory]);
 
