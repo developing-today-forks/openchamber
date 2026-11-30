@@ -1,5 +1,7 @@
 import React from 'react';
 
+import type { JsonValue } from '@openchamber/sdk';
+
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import { BlockLine } from './BlockLine';
@@ -7,7 +9,9 @@ import { ChatExternalLink } from './ChatExternalLink';
 
 const IDENTITY_KEYS = new Set(['id', 'identifier', 'title', 'name']);
 
-const isRecord = (value: unknown): value is Record<string, unknown> => (
+type JsonRecord = { [key: string]: JsonValue };
+
+const isRecord = (value: JsonValue): value is JsonRecord => (
     typeof value === 'object' && value !== null && !Array.isArray(value)
 );
 
@@ -16,14 +20,14 @@ const formatKey = (key: string) => key
     .replace(/[_-]/g, ' ')
     .replace(/^./, (character) => character.toUpperCase());
 
-const getIdentity = (record: Record<string, unknown>): string | null => {
+const getIdentity = (record: JsonRecord): string | null => {
     const id = typeof record.id === 'string' ? record.id : typeof record.identifier === 'string' ? record.identifier : '';
     const title = typeof record.title === 'string' ? record.title : typeof record.name === 'string' ? record.name : '';
     if (id && title) return `${id} · ${title}`;
     return title || id || null;
 };
 
-const formatObjectPreview = (entries: [string, unknown][]): string => {
+const formatObjectPreview = (entries: [string, JsonValue][]): string => {
     if (entries.length === 0) return '{}';
 
     const previewEntries = entries.slice(0, 2).map(([key, value]) => {
@@ -89,7 +93,7 @@ const JsonSummaryValue = React.memo(({
     label,
     depth,
 }: {
-    value: unknown;
+    value: JsonValue;
     label?: string;
     depth: number;
 }) => {
@@ -149,7 +153,7 @@ const JsonSummaryValue = React.memo(({
 
 JsonSummaryValue.displayName = 'JsonSummaryValue';
 
-export const JsonSummaryView = React.memo(({ data }: { data: unknown }) => (
+export const JsonSummaryView = React.memo(({ data }: { data: JsonValue }) => (
     <div className="space-y-1">
         <JsonSummaryValue value={data} depth={0} />
     </div>
