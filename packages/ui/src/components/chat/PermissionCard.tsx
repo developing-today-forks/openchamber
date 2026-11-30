@@ -2,6 +2,7 @@ import React from 'react';
 import { cn, formatPathForDisplay } from '@/lib/utils';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import type { PermissionReply, PermissionRequest } from '@/types/permission';
+import type { JsonValue } from '@/lib/opencode/model';
 import { useRoutingStore } from '@/stores/useRoutingStore';
 import { HighlightedCode } from '@/components/code/HighlightedCode';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -195,7 +196,7 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
     if (tool === 'webfetch' || tool === 'fetch' || tool === 'curl' || tool === 'wget') {
       const url = getMeta('url') || getMeta('uri') || getMeta('endpoint');
       const method = getMeta('method') || 'GET';
-      const headers = metadata.headers && typeof metadata.headers === 'object' ? (metadata.headers as Record<string, unknown>) : undefined;
+      const headers = metadata.headers && typeof metadata.headers === 'object' ? (metadata.headers as Record<string, JsonValue>) : undefined;
       const body = getMeta('body') || getMeta('data') || getMeta('payload');
       const timeout = getMetaNum('timeout');
       const format = getMeta('format') || getMeta('responseType');
@@ -338,7 +339,12 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
   );
 };
 
-const useAlwaysLabel = (permission: PermissionRequest): { label: string; full: string | undefined } => {
+interface AlwaysLabel {
+  label: string;
+  full: string | undefined;
+}
+
+const useAlwaysLabel = (permission: PermissionRequest): AlwaysLabel => {
   const { t } = useI18n();
   const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
   const always = describeSavePatterns(permission.action || '', permission.save ?? [])
