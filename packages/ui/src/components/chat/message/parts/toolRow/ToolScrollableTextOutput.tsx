@@ -1,6 +1,6 @@
 import React from 'react';
 import { SimpleMarkdownRenderer } from '../../../MarkdownRenderer';
-import type { ToolPart as ToolPartType } from '@/lib/opencode/model';
+import type { Metadata, ToolInput, ToolPart as ToolPartType } from '@/lib/opencode/model';
 import { HighlightedCode } from '@/components/code/HighlightedCode';
 import type { ToolPopupContent } from '../../types';
 import { tryParseJsonOutput } from '../../toolRenderers';
@@ -17,8 +17,8 @@ import { CommandOutput } from './CommandOutput';
 export const ToolScrollableTextOutput: React.FC<{
     output: string;
     part: ToolPartType;
-    metadata: Record<string, unknown> | undefined;
-    input: Record<string, unknown> | undefined;
+    metadata: Metadata | undefined;
+    input: ToolInput | undefined;
     isStreaming?: boolean;
     presentation?: GuestToolRule | null;
     onShowPopup?: (content: ToolPopupContent) => void;
