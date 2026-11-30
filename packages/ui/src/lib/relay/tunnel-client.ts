@@ -55,7 +55,7 @@ const toSendableFrame = (data: string | ArrayBuffer | ArrayBufferView): string |
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-const toError = (value: unknown): Error => (value instanceof Error ? value : new Error(String(value)));
+const toError = (cause: unknown): Error => (cause instanceof Error ? cause : new Error(String(cause)));
 const abortError = (): DOMException => new DOMException('The operation was aborted.', 'AbortError');
 
 export interface TunnelWireSocket {
@@ -196,11 +196,11 @@ const TERMINAL_RELAY_CLOSE_CODES = new Set<number>([
   RelayCloseCode.LimitExceeded,
 ]);
 
-const RELAY_CLOSE_MESSAGES: Record<number, string> = {
-  [RelayCloseCode.AuthFailed]: 'relay authentication failed',
-  [RelayCloseCode.DuplicateClient]: 'relay connection replaced by another client',
-  [RelayCloseCode.LimitExceeded]: 'relay connection limit reached',
-};
+const RELAY_CLOSE_MESSAGES = new Map<number, string>([
+  [RelayCloseCode.AuthFailed, 'relay authentication failed'],
+  [RelayCloseCode.DuplicateClient, 'relay connection replaced by another client'],
+  [RelayCloseCode.LimitExceeded, 'relay connection limit reached'],
+]);
 
 type StreamHandler = {
   handleFrame(frameType: number, payload: Uint8Array): void;
@@ -601,7 +601,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
     const handleRelayClose = (code: number): void => {
       const terminal = TERMINAL_RELAY_CLOSE_CODES.has(code);
       failAttemptLocal(
-        new Error(RELAY_CLOSE_MESSAGES[code] ?? `relay socket closed (code ${code})`),
+        new Error(RELAY_CLOSE_MESSAGES.get(code) ?? `relay socket closed (code ${code})`),
         terminal,
         terminal ? code : null,
       );
@@ -627,8 +627,8 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
               failAttemptLocal(new Error(`relay handshake failed: ${action.reason}`));
             }
           })
-          .catch((error: unknown) => {
-            failAttemptLocal(toError(error));
+          .catch((cause: unknown) => {
+            failAttemptLocal(toError(cause));
           });
         return;
       }
@@ -663,8 +663,8 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
           }
           if (flowControlNegotiated && receivedBytes - acknowledgedBytes >= 16 * 1024) acknowledgeDelivery();
         })
-        .catch((error: unknown) => {
-          failAttemptLocal(toError(error));
+        .catch((cause: unknown) => {
+          failAttemptLocal(toError(cause));
         });
     };
 
@@ -876,7 +876,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
     });
   };
 
-  const splitPathQuery = (pathWithQuery: string): { path: string; query: string } => {
+  const splitPathQuery = (pathWithQuery: string) => {
     const index = pathWithQuery.indexOf('?');
     if (index === -1) return { path: pathWithQuery, query: '' };
     return { path: pathWithQuery.slice(0, index), query: pathWithQuery.slice(index + 1) };
