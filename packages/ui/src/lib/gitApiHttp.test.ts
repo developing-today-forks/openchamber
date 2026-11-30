@@ -246,12 +246,13 @@ const restoreMocks = () => {
   }
 };
 
-const captureError = async (callback: () => Promise<void>): Promise<unknown> => {
+const captureError = async (callback: () => Promise<void>): Promise<Error | null> => {
   try {
     await callback();
     return null;
-  } catch (error) {
-    return error;
+  } catch (cause) {
+    // SAFETY: the callbacks in this suite invoke the git API layer, which only ever throws Error instances; this assertion is type-only and the returned value is unchanged.
+    return cause as Error;
   }
 };
 
