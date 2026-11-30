@@ -332,14 +332,15 @@ export function useComposerQueueActions({
                     contextText: part.text,
                 });
             } else if (payload.kind === 'repository-issue') {
-                restored.push({
+                const restoredIssue: Extract<ComposerReference, { kind: 'repository-issue' }> = {
                     kind: 'repository-issue',
-                    ...(payload.provider ? { provider: payload.provider } : {}),
                     number: payload.number,
                     title: payload.title,
                     url: payload.url,
                     contextText: part.text,
-                });
+                };
+                if (payload.provider) restoredIssue.provider = payload.provider;
+                restored.push(restoredIssue);
             } else if (payload.kind === 'repository-discussion') {
                 restored.push({
                     kind: 'repository-discussion',

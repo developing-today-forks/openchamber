@@ -59,7 +59,8 @@ export const readCredential = (provider: ManagedProvider) => {
 export const credentialStatus = (provider: ManagedProvider) => {
   const value = readCredential(provider);
   if (!value) return { configured: false };
-  return { configured: true, ...(provider === 'cursor' ? { hasRefreshToken: Boolean(value.refreshToken) } : {}), secretMasked: '••••••••' };
+  if (provider === 'cursor') return { configured: true, hasRefreshToken: Boolean(value.refreshToken), secretMasked: '••••••••' };
+  return { configured: true, secretMasked: '••••••••' };
 };
 export const writeCredential = (provider: ManagedProvider, value: ManagedCredential) => {
   const dir = directory(); const file = target(provider); const temp = `${file}.${process.pid}.${Date.now()}.tmp`;

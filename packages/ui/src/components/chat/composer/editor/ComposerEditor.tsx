@@ -116,6 +116,16 @@ const enterKeyHintExtension = (send: boolean): Extension => {
 const composerEmptyClass = EditorView.contentAttributes.of((view) =>
     view.state.doc.length === 0 ? { class: 'cm-composer-empty' } : null);
 
+function editorContentAttributes(props: ComposerEditorProps) {
+    const attributes = {
+        spellcheck: String(props.spellCheck ?? false),
+        autocorrect: props.autoCorrect ?? 'off',
+        autocapitalize: props.autoCapitalize ?? 'none',
+    };
+    if (!props['aria-label']) return EditorView.contentAttributes.of(attributes);
+    return EditorView.contentAttributes.of({ ...attributes, 'aria-label': props['aria-label'] });
+}
+
 function placeholderContentAttributes(text: string) {
     return EditorView.contentAttributes.of({
         'aria-placeholder': text,
@@ -261,14 +271,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                             blur: () => { handlersRef.current.onBlur?.(); return false; },
                             paste: (event) => { handlersRef.current.onPaste?.(event); return false; },
                         }),
-                        EditorView.contentAttributes.of({
-                            spellcheck: String(handlersRef.current.spellCheck ?? false),
-                            autocorrect: handlersRef.current.autoCorrect ?? 'off',
-                            autocapitalize: handlersRef.current.autoCapitalize ?? 'none',
-                            ...(handlersRef.current['aria-label']
-                                ? { 'aria-label': handlersRef.current['aria-label'] }
-                                : {}),
-                        }),
+                        editorContentAttributes(handlersRef.current),
                     ] satisfies Extension[],
                 }),
                 parent: host,
