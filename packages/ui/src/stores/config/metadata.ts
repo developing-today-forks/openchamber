@@ -126,7 +126,9 @@ const deriveModelMetadata = (providerId: string, model: ProviderModel): ModelMet
         } : undefined,
         limit: { context: model.limit.context, output: model.limit.output },
     };
-    if (hasReasoningSignal) metadata.reasoning = true;
+    if (hasReasoningSignal) {
+        metadata.reasoning = true;
+    }
     if (releaseDate) metadata.release_date = releaseDate;
     return metadata;
 };

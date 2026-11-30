@@ -412,9 +412,7 @@ const useOpenPull = ({ pull, project, repository, context, projectOwnsDirectory,
             kind: 'pr', number: pull.number, sourceRepo: { owner: pull.sourceRepo.owner, repo: pull.sourceRepo.repo },
             linked: context.linked,
         };
-        if (revision) {
-            source.revision = revision;
-        }
+        if (revision) source.revision = revision;
         const ui = useUIStore.getState();
         const target = resolvePullLinkTarget({
             projectPath: project.path,

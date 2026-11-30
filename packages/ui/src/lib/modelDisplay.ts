@@ -1,7 +1,7 @@
-export type DisplayModel = Record<string, unknown> & {
-  id?: unknown;
-  modelID?: unknown;
-  name?: unknown;
+export type DisplayModel = {
+  id?: string | null;
+  modelID?: string | null;
+  name?: string | null;
 };
 
 export type DisplayProvider = {
@@ -13,7 +13,7 @@ type ModelDisplayOptions = {
   maxLength?: number;
 };
 
-const normalizeString = (value: unknown): string => {
+const normalizeString = (value: string | null | undefined): string => {
   return typeof value === 'string' ? value.trim() : '';
 };
 
@@ -29,7 +29,11 @@ const truncate = (value: string, maxLength?: number): string => {
   return `${value.slice(0, maxLength - 3)}...`;
 };
 
-const TOKEN_LABELS: Record<string, string> = {
+interface TokenLabelMap {
+  [token: string]: string;
+}
+
+const TOKEN_LABELS: TokenLabelMap = {
   ai: 'AI',
   api: 'API',
   ernie: 'ERNIE',
@@ -82,7 +86,12 @@ const stripProviderPrefix = (value: string): string => {
   return slashIndex >= 0 ? withoutAliasMarker.slice(slashIndex + 1) : withoutAliasMarker;
 };
 
-const splitColonSuffix = (value: string): { base: string; suffix: string } => {
+type ColonSplit = {
+  base: string;
+  suffix: string;
+};
+
+const splitColonSuffix = (value: string): ColonSplit => {
   const colonIndex = value.lastIndexOf(':');
   if (colonIndex <= 0 || colonIndex >= value.length - 1) {
     return { base: value, suffix: '' };

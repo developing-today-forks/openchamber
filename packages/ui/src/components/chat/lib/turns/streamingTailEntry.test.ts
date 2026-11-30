@@ -6,16 +6,19 @@ import { isSessionNoticePart, readSessionNotice, sessionNoticePart } from '@/lib
 import { buildLiveStreamingEntry, type StreamingTailEntry } from './streamingTailEntry';
 import type { ChatMessageEntry, TurnRecord } from './types';
 
-const message = (id: string, role: 'user' | 'assistant', parentID?: string, parts: Part[] = []): ChatMessageEntry => ({
-    info: {
+const message = (id: string, role: 'user' | 'assistant', parentID?: string, parts: Part[] = []): ChatMessageEntry => {
+    const info = {
         id,
         role,
         sessionID: 'ses_1',
-        ...(parentID ? { parentID } : {}),
         time: { created: 1 },
-    } as Message,
-    parts,
-});
+    };
+    if (parentID) Object.assign(info, { parentID });
+    return {
+        info: info as Message,
+        parts,
+    };
+};
 
 const textPart = (id: string, text: string): Part => ({
     id,

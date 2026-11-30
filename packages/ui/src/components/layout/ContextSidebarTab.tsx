@@ -1,5 +1,5 @@
 import React from 'react';
-import type { Message, Part } from '@/lib/opencode/model';
+import type { JsonValue, Message, Part } from '@/lib/opencode/model';
 import { HighlightedCode } from '@/components/code/HighlightedCode';
 
 import { Icon } from "@/components/icon/Icon";
@@ -67,7 +67,7 @@ const EMPTY_BUCKETS: ContextBuckets = {
   other: 0,
 };
 
-const toNonNegativeNumber = (value: unknown): number => {
+const toNonNegativeNumber = (value: JsonValue | undefined): number => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     return 0;
   }
@@ -75,11 +75,11 @@ const toNonNegativeNumber = (value: unknown): number => {
 };
 
 const extractTokenBreakdown = (message: SessionMessage): TokenBreakdown => {
-  const tokenCandidate = (message.info as { tokens?: unknown }).tokens;
+  const tokenCandidate = (message.info as { tokens?: JsonValue }).tokens;
   const source =
     tokenCandidate !== undefined
       ? tokenCandidate
-      : (message.parts.find((part) => (part as { tokens?: unknown }).tokens !== undefined) as { tokens?: unknown } | undefined)?.tokens;
+      : (message.parts.find((part) => (part as { tokens?: JsonValue }).tokens !== undefined) as { tokens?: JsonValue } | undefined)?.tokens;
 
   if (typeof source === 'number') {
     return {
@@ -93,11 +93,11 @@ const extractTokenBreakdown = (message: SessionMessage): TokenBreakdown => {
   }
 
   const breakdown = source as {
-    total?: unknown;
-    input?: unknown;
-    output?: unknown;
-    reasoning?: unknown;
-    cache?: { read?: unknown; write?: unknown };
+    total?: JsonValue;
+    input?: JsonValue;
+    output?: JsonValue;
+    reasoning?: JsonValue;
+    cache?: { read?: JsonValue; write?: JsonValue };
   };
 
   const input = toNonNegativeNumber(breakdown.input);
@@ -126,7 +126,7 @@ const pickString = (...values: unknown[]): string => {
   return '';
 };
 
-const estimateTextLength = (value: unknown): number => {
+const estimateTextLength = (value: JsonValue | undefined): number => {
   if (typeof value === 'string') {
     return value.length;
   }
@@ -134,16 +134,31 @@ const estimateTextLength = (value: unknown): number => {
     return String(value).length;
   }
   if (Array.isArray(value)) {
-    return value.reduce((sum, item) => sum + estimateTextLength(item), 0);
+    return value.reduce<number>((sum, item) => sum + estimateTextLength(item), 0);
   }
   if (value && typeof value === 'object') {
-    return Object.values(value as Record<string, unknown>).reduce<number>((sum, item) => sum + estimateTextLength(item), 0);
+    return Object.values(value).reduce<number>((sum, item) => sum + estimateTextLength(item), 0);
   }
   return 0;
 };
 
+type PartFieldView = {
+  type?: JsonValue;
+  text?: JsonValue;
+  content?: JsonValue;
+  value?: JsonValue;
+  source?: JsonValue;
+  input?: JsonValue;
+  output?: JsonValue;
+  error?: JsonValue;
+  call?: JsonValue;
+  raw?: JsonValue;
+  metadata?: JsonValue;
+  state?: JsonValue;
+};
+
 const estimatePartChars = (part: Part, role: 'user' | 'assistant' | 'tool' | 'other'): ContextBuckets => {
-  const partRecord = part as Record<string, unknown>;
+  const partRecord = part as PartFieldView;
   const type = typeof partRecord.type === 'string' ? partRecord.type : '';
 
   if (type === 'reasoning') {
@@ -157,8 +172,8 @@ const estimatePartChars = (part: Part, role: 'user' | 'assistant' | 'tool' | 'ot
     partRecord.text,
     partRecord.content,
     partRecord.value,
-    (partRecord.source as { value?: unknown; text?: { value?: unknown } } | undefined)?.value,
-    (partRecord.source as { value?: unknown; text?: { value?: unknown } } | undefined)?.text?.value,
+    (partRecord.source as { value?: JsonValue; text?: { value?: JsonValue } } | undefined)?.value,
+    (partRecord.source as { value?: JsonValue; text?: { value?: JsonValue } } | undefined)?.text?.value,
   );
 
   if (type === 'tool' || role === 'tool') {
@@ -166,9 +181,9 @@ const estimatePartChars = (part: Part, role: 'user' | 'assistant' | 'tool' | 'ot
       estimateTextLength(partRecord.input)
       + estimateTextLength(partRecord.output)
       + estimateTextLength(partRecord.error)
-      + estimateTextLength((partRecord.call as { input?: unknown; output?: unknown; error?: unknown } | undefined)?.input)
-      + estimateTextLength((partRecord.call as { input?: unknown; output?: unknown; error?: unknown } | undefined)?.output)
-      + estimateTextLength((partRecord.call as { input?: unknown; output?: unknown; error?: unknown } | undefined)?.error);
+      + estimateTextLength((partRecord.call as { input?: JsonValue; output?: JsonValue; error?: JsonValue } | undefined)?.input)
+      + estimateTextLength((partRecord.call as { input?: JsonValue; output?: JsonValue; error?: JsonValue } | undefined)?.output)
+      + estimateTextLength((partRecord.call as { input?: JsonValue; output?: JsonValue; error?: JsonValue } | undefined)?.error);
 
     const toolPayloadLength =
       toolInputOutputLength
@@ -254,11 +269,17 @@ const formatDateTime = (timestamp: number | null, timeFormatPreference: TimeForm
   });
 };
 
+type ProviderModelResolution = {
+  providerName: string;
+  modelName: string;
+  contextLimit: number | null;
+};
+
 const resolveProviderAndModel = (
   providers: ProviderLike[],
   providerID: string,
   modelID: string,
-): { providerName: string; modelName: string; contextLimit: number | null } => {
+): ProviderModelResolution => {
   const provider = providers.find((entry) => entry.id === providerID);
   const model = provider?.models?.find((entry) => entry.id === modelID);
 
@@ -497,7 +518,7 @@ export const ContextPanelContent: React.FC = () => {
     const totalAssistantCost = Number.isFinite(currentSession?.cost)
       ? toNonNegativeNumber(currentSession?.cost)
       : assistantMessages.reduce((sum, message) => {
-        const cost = toNonNegativeNumber((message.info as { cost?: unknown }).cost);
+        const cost = toNonNegativeNumber((message.info as { cost?: JsonValue }).cost);
         return sum + cost;
       }, 0);
 

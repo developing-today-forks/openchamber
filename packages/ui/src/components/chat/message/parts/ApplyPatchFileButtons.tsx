@@ -7,19 +7,20 @@ import { Text } from '@/components/ui/text';
 import { cn } from '@/lib/utils';
 
 import { getRelativeFilePath } from '@/lib/path-utils';
+import type { JsonValue, Metadata } from '@/lib/opencode/model';
 
 import { getApplyPatchFilePath } from './toolDiffUtils';
 import { DiffCount } from '@/components/ui/diff-count';
 
 type ApplyPatchFileEntry = {
-    file: Record<string, unknown>;
+    file: Metadata;
     path: string;
     name: string;
     added: number | null;
     removed: number | null;
 };
 
-const parseCount = (value: unknown): number | null => {
+const parseCount = (value: JsonValue | undefined): number | null => {
     if (typeof value === 'number' && Number.isFinite(value)) {
         return Math.max(0, Math.trunc(value));
     }
@@ -36,13 +37,13 @@ const combineCounts = (base: number | null, incoming: number | null): number | n
     return base + incoming;
 };
 
-const getApplyPatchFileEntries = (metadata: Record<string, unknown> | undefined, currentDirectory: string): ApplyPatchFileEntry[] => {
+const getApplyPatchFileEntries = (metadata: Metadata | undefined, currentDirectory: string): ApplyPatchFileEntry[] => {
     const files = Array.isArray(metadata?.files) ? metadata.files : [];
     const entriesByPath = new Map<string, ApplyPatchFileEntry>();
 
     for (const file of files) {
         if (!file || typeof file !== 'object') continue;
-        const fileRecord = file as Record<string, unknown>;
+        const fileRecord = file as Metadata;
         const rawPath = getApplyPatchFilePath(fileRecord);
         const displayPath = rawPath ? getRelativeFilePath(rawPath, currentDirectory) : '';
         if (!displayPath) continue;
@@ -79,8 +80,8 @@ export const ApplyPatchFileButtons = ({
 }: {
     animate?: boolean;
     currentDirectory?: string;
-    metadata: Record<string, unknown> | undefined;
-    onFileClick?: (file: Record<string, unknown>, event: React.MouseEvent<HTMLButtonElement>) => void;
+    metadata: Metadata | undefined;
+    onFileClick?: (file: Metadata, event: React.MouseEvent<HTMLButtonElement>) => void;
     openDiffLabel: string;
     showFileIcons?: boolean;
     textClassName?: string;

@@ -10,7 +10,7 @@ const UNKNOWN_BROWSER_CONTROL_CONTEXT: BrowserControlRequestContext = { director
 const browserControlRequestSchema = z.object({
   requestId: z.string().min(1),
   action: z.string().min(1),
-  parameters: z.record(z.string(), z.unknown()).catch({}),
+  parameters: z.record(z.string(), z.json()).catch({}),
   context: browserControlRequestContextSchema.catch(UNKNOWN_BROWSER_CONTROL_CONTEXT),
   preferredConnectionId: z.string().min(1).nullable().catch(null),
 });
