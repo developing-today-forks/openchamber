@@ -15,7 +15,7 @@ const ERR_ABORTED = -3;
 
 const documentAnswerSchema = z.object({ httpResponseCode: z.number().int().positive() });
 
-const isRealPageUrl = (url: unknown): url is string => (
+const isRealPageUrl = (url: string | undefined): url is string => (
   typeof url === 'string' && url.length > 0 && url !== 'about:blank'
 );
 
@@ -28,9 +28,9 @@ type FailLoadDetail = {
 
 // external: https://www.electronjs.org/docs/latest/api/webview-tag#event-did-fail-load Electron webview events expose payload fields directly on the event.
 export const readEventPayload = <T extends object>(event: Event): Partial<T> => {
-  const record = event as unknown as { detail?: unknown };
-  if (record.detail && typeof record.detail === 'object') return record.detail as Partial<T>;
-  return event as unknown as Partial<T>;
+  const { detail } = event as Event & { detail?: unknown };
+  if (detail && typeof detail === 'object') return detail as Partial<T>;
+  return event as Event & Partial<T>;
 };
 
 export type WebviewNavigation = {
