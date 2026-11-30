@@ -171,10 +171,11 @@ const proxyTwoRequests = async (proxyAgent) => {
 
   try {
     const upstreamPort = await listen(upstream);
-    middleware = createProxyMiddleware({
+    const middlewareOptions = {
       target: `http://127.0.0.1:${upstreamPort}`,
-      ...(proxyAgent ? { agent: proxyAgent } : {}),
-    });
+    };
+    if (proxyAgent) middlewareOptions.agent = proxyAgent;
+    middleware = createProxyMiddleware(middlewareOptions);
 
     const frontPort = await listen(front);
     await request(frontPort, clientAgent);
