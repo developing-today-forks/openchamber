@@ -16,7 +16,7 @@ const NO_CONSOLE_SUBSCRIPTION = 'No active OpenCode Go subscription on the selec
 export const OPENCODE_GO_KEY_EXPIRED = 'OpenCode Go key expired. Connect an OpenCode Console account on the OpenCode card in Providers.';
 const KEY_AUTH_FAILED = 'OpenCode Go authentication failed';
 const KEY_REFUSALS = new Set([NO_CONSOLE_SUBSCRIPTION, OPENCODE_GO_KEY_EXPIRED, KEY_AUTH_FAILED]);
-export const isOpenCodeGoKeyRefusal = (error: unknown) => error instanceof Error && KEY_REFUSALS.has(error.message);
+export const isOpenCodeGoKeyRefusal = (cause: unknown) => cause instanceof Error && KEY_REFUSALS.has(cause.message);
 
 const numericValue = z.union([
   z.string().transform((value) => Number(value)),
