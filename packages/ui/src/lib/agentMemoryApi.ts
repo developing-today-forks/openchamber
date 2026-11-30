@@ -1,4 +1,5 @@
 
+import type { JsonValue } from '@openchamber/sdk';
 import { z } from 'zod';
 
 import { createProjectIdFromPath } from './projectId';
@@ -85,8 +86,8 @@ const failed = async (response: Response, fallback: string): Promise<never> => {
   throw new Error(message);
 };
 
-const parseEntry = (value: unknown): AgentMemoryEntry | null => {
-  const record = value as Partial<AgentMemoryEntry> | null;
+const parseEntry = (value: JsonValue): AgentMemoryEntry | null => {
+  const record = value as Record<string, JsonValue> | null;
   if (!record || typeof record !== 'object') {
     return null;
   }
@@ -106,9 +107,17 @@ const parseEntry = (value: unknown): AgentMemoryEntry | null => {
   return entry;
 };
 
-const parseEntries = (value: unknown): AgentMemoryEntry[] => (
+const parseEntries = (value: JsonValue): AgentMemoryEntry[] => (
   Array.isArray(value) ? value.map(parseEntry).filter((entry): entry is AgentMemoryEntry => entry !== null) : []
 );
+
+interface AgentMemoryAllPayload {
+  global?: JsonValue;
+  project?: JsonValue;
+  globalFailed?: JsonValue;
+  projectFailed?: JsonValue;
+  dream?: JsonValue;
+}
 
 export const fetchAgentMemory = async (
   projectPath: string | null,
@@ -124,13 +133,13 @@ export const fetchAgentMemory = async (
     return failed(response, 'Failed to load agent memory');
   }
 
-  const payload = await response.json() as Record<string, unknown> | null;
+  const payload = await response.json() as AgentMemoryAllPayload | null;
   if (!payload || typeof payload !== 'object') {
     throw new Error('Malformed agent memory response');
   }
   return {
-    global: parseEntries(payload.global),
-    project: parseEntries(payload.project),
+    global: parseEntries(payload.global ?? null),
+    project: parseEntries(payload.project ?? null),
     globalFailed: payload.globalFailed === true,
     projectFailed: payload.projectFailed === true,
     dream: dreamsSchema.parse(payload.dream ?? {}),
@@ -180,8 +189,8 @@ export const updateAgentMemory = async (
     return failed(response, 'Failed to save memory');
   }
 
-  const payload = await response.json() as { entry?: unknown } | null;
-  const entry = parseEntry(payload?.entry);
+  const payload = await response.json() as { entry?: JsonValue } | null;
+  const entry = parseEntry(payload?.entry ?? null);
   if (!entry) {
     throw new Error('Malformed agent memory response');
   }
