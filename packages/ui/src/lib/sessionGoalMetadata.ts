@@ -1,3 +1,4 @@
+import type { JsonValue } from '@openchamber/sdk';
 import type { Session } from '@/lib/opencode/model';
 import { SESSION_GOAL_CHAR_LIMIT_MAX } from '@/lib/sessionGoalLimits';
 
@@ -30,10 +31,10 @@ export interface SessionGoalPayload {
   updatedAt: number;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-const isGoalStatus = (value: unknown): value is SessionGoalStatus =>
+const isGoalStatus = (value: JsonValue | undefined): value is SessionGoalStatus =>
   typeof value === 'string' && (SESSION_GOAL_STATUSES as string[]).includes(value);
 
 export function getSessionGoal(session: Pick<Session, 'metadata'> | null | undefined): SessionGoalPayload | null {
@@ -52,7 +53,7 @@ export function getSessionGoal(session: Pick<Session, 'metadata'> | null | undef
   const tokenBudget = typeof goal.tokenBudget === 'number' && Number.isFinite(goal.tokenBudget) && goal.tokenBudget > 0
     ? Math.floor(goal.tokenBudget)
     : null;
-  const asCount = (value: unknown): number =>
+  const asCount = (value: JsonValue | undefined): number =>
     typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
 
   return {
