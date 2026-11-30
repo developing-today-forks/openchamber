@@ -27,9 +27,9 @@ const waitArgSchema = (name: string, param: GuestWaitParam): WaitArgSchema => {
 
 export const waitArgsSchema = (params: Readonly<Record<string, GuestWaitParam>> = {}) => {
   const names = Object.keys(params);
-  const shape: Record<string, WaitArgSchema> = {};
-  for (const [name, param] of Object.entries(params)) shape[name] = waitArgSchema(name, param);
-  return z.strictObject(shape, {
+  const argSchemas: Record<string, WaitArgSchema> = {};
+  for (const [name, param] of Object.entries(params)) argSchemas[name] = waitArgSchema(name, param);
+  return z.strictObject(argSchemas, {
     error: (issue) => (issue.code === 'unrecognized_keys'
       ? `Unknown argument "${issue.keys[0]}"; this wait takes ${names.length > 0 ? names.join(', ') : 'none'}`
       : 'args must be an object'),
