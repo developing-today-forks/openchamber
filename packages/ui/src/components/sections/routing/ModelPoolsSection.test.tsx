@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 
-import type { ModelRoute } from '@/lib/routing/modelRoutesApi';
+import type { ModelRoute, ModelRouteTuning } from '@/lib/routing/modelRoutesApi';
 import type { RoutingConfig } from '@/lib/routing/routingApi';
 import type { ScheduleList, ScheduleListValue, StoredSchedules } from '@/lib/routing/scheduleSchema';
 import type { RoutingDraftAccess } from './PoolCategories';
@@ -16,7 +16,7 @@ const tuningSaves: unknown[] = [];
 const scheduleSaves: unknown[] = [];
 let serverRoutes: Record<string, ModelRoute> = {};
 let serverTimeouts: Record<string, { applied: number | false; longest: number | false; shortest: number | false; nested: string[] }> = {};
-let serverTuning: unknown = null;
+let serverTuning: ModelRouteTuning | null = null;
 let serverSchedules: ScheduleList | null = null;
 let serverOtherSchedules: { path: string; schedules: StoredSchedules }[] = [];
 let serverOtherRoutes: { path: string; routes: typeof serverRoutes }[] = [];
@@ -27,13 +27,13 @@ const fetchModelRoutes = async () => {
   routeFetches.push('fetch');
   return { routes: serverRoutes, timeouts: serverTimeouts, tuning: serverTuning, schedules: serverSchedules, otherSchedules: serverOtherSchedules, otherRoutes: serverOtherRoutes, available: serverAvailable };
 };
-const saveModelRoutes = async (routes: unknown) => {
+const saveModelRoutes = async (routes: Record<string, ModelRoute>) => {
   routeSaves.push(routes);
   if (saveError) throw saveError;
-  serverRoutes = routes as typeof serverRoutes;
+  serverRoutes = routes;
   return { routes, tuning: serverTuning, otherRoutes: serverOtherRoutes, available: true };
 };
-const saveModelRouteTuning = async (tuning: unknown) => {
+const saveModelRouteTuning = async (tuning: ModelRouteTuning | null) => {
   tuningSaves.push(tuning);
   if (saveError) throw saveError;
   serverTuning = tuning;
@@ -360,7 +360,7 @@ describe('ModelPoolsSection', () => {
   });
 
   test('a failed save rolls back to the last server-confirmed state', async () => {
-    serverRoutes = { kept: { targets: ['p/cheap'] } };
+    Object.assign(serverRoutes, { kept: { targets: ['p/cheap'] } });
     saveError = new Error('nope');
     const { dom, cleanup } = await renderSection();
     try {
@@ -378,7 +378,7 @@ describe('ModelPoolsSection', () => {
   });
 
   test('advanced editor saves a changed attempts count when the field is left', async () => {
-    serverRoutes = { kept: { targets: ['p/cheap'] } };
+    Object.assign(serverRoutes, { kept: { targets: ['p/cheap'] } });
     const { dom, cleanup } = await renderSection();
     try {
       await openAdvanced(dom.container);
@@ -391,7 +391,7 @@ describe('ModelPoolsSection', () => {
   });
 
   test('advanced editor refuses an out-of-range value and saves nothing', async () => {
-    serverRoutes = { kept: { targets: ['p/cheap'] } };
+    Object.assign(serverRoutes, { kept: { targets: ['p/cheap'] } });
     const { dom, cleanup } = await renderSection();
     try {
       await openAdvanced(dom.container);
@@ -404,7 +404,7 @@ describe('ModelPoolsSection', () => {
   });
 
   test('advanced editor converts hedge seconds to milliseconds', async () => {
-    serverRoutes = { kept: { targets: ['p/cheap'] } };
+    Object.assign(serverRoutes, { kept: { targets: ['p/cheap'] } });
     const { dom, cleanup } = await renderSection();
     try {
       await openAdvanced(dom.container);
@@ -416,7 +416,7 @@ describe('ModelPoolsSection', () => {
   });
 
   test('advanced editor saves per-target budgets with the soft limit as a fraction', async () => {
-    serverRoutes = { kept: { targets: ['p/cheap'] } };
+    Object.assign(serverRoutes, { kept: { targets: ['p/cheap'] } });
     const { dom, cleanup } = await renderSection();
     try {
       await openAdvanced(dom.container);
@@ -430,7 +430,7 @@ describe('ModelPoolsSection', () => {
   });
 
   test('display name saves when left and an empty name removes it', async () => {
-    serverRoutes = { kept: { targets: ['p/cheap'] } };
+    Object.assign(serverRoutes, { kept: { targets: ['p/cheap'] } });
     const { dom, cleanup } = await renderSection();
     try {
       await expandPool(dom.container);

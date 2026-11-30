@@ -7,7 +7,20 @@ import {
     INTERNAL_FILE_PATH_TYPE,
 } from '../dataTransfer';
 
-/** A minimal DataTransfer stand-in; only what the helpers read is modelled. */
+/** A DataTransfer stand-in carrying the full member shape; the helpers read
+ * only types, files, items and getData, the rest are inert no-ops. */
+type DataTransferStandIn = {
+    types: string[];
+    files: FileList;
+    items: DataTransferItemList;
+    getData: (type: string) => string;
+    dropEffect: string;
+    effectAllowed: string;
+    clearData: (type?: string) => void;
+    setData: (type: string, data: string) => void;
+    setDragImage: (image: Element, x: number, y: number) => void;
+};
+
 function fakeTransfer(options: {
     types?: string[];
     data?: Record<string, string>;
@@ -16,20 +29,35 @@ function fakeTransfer(options: {
     throwOnGetData?: boolean;
 }): DataTransfer {
     const data = options.data ?? {};
-    // SAFETY: the stand-in models only the members the helpers read, so it
-    // is widened to unknown and asserted once onto DataTransfer.
-    const standIn: unknown = {
+    const files = options.files ?? [];
+    const items: DataTransferItem[] = (options.items ?? []).map((item) => ({
+        kind: item.kind,
+        type: item.file?.type ?? '',
+        getAsFile: () => item.file ?? null,
+        getAsString: () => undefined,
+        webkitGetAsEntry: () => null,
+    }));
+    const standIn: DataTransferStandIn = {
         types: options.types ?? Object.keys(data),
-        files: options.files ?? [],
-        items: (options.items ?? []).map((item) => ({
-            kind: item.kind,
-            getAsFile: () => item.file ?? null,
-        })),
+        files: Object.assign(files, { item: (index: number) => files[index] ?? null }),
+        items: Object.assign(items, {
+            item: (index: number) => items[index] ?? null,
+            add: () => null,
+            clear: () => undefined,
+            remove: () => undefined,
+        }),
         getData: (type: string) => {
             if (options.throwOnGetData) throw new Error('unavailable during dragover');
             return data[type] ?? '';
         },
+        dropEffect: 'none',
+        effectAllowed: 'none',
+        clearData: () => undefined,
+        setData: () => undefined,
+        setDragImage: () => undefined,
     };
+    // SAFETY: the stand-in carries DataTransfer's full member shape with the
+    // values the helpers read, so it is asserted once onto DataTransfer.
     return standIn as DataTransfer;
 }
 
