@@ -1,3 +1,5 @@
+import type { JsonValue } from '@openchamber/sdk';
+
 import {
   BATCH_CONTAINER_TAG_BATCH,
   BATCH_CONTAINER_TAG_SINGLE,
@@ -80,8 +82,8 @@ const textDecoder = new TextDecoder();
 
 export const encodeJsonPayload = (value: unknown): Uint8Array => textEncoder.encode(JSON.stringify(value));
 
-export const decodeJsonPayload = <T>(payload: Uint8Array, validate: (parsed: unknown) => parsed is T): T => {
-  let parsed: unknown;
+export const decodeJsonPayload = <T>(payload: Uint8Array, validate: (parsed: JsonValue) => parsed is T & JsonValue): T => {
+  let parsed: JsonValue;
   try {
     parsed = JSON.parse(textDecoder.decode(payload));
   } catch {
