@@ -73,7 +73,7 @@ mock.module('@/lib/opencode/client', () => ({
   ascendingId: (prefix: string) => `${prefix}_${(sequence += 1).toString().padStart(6, '0')}`,
   isOpencodeNotFound: () => false,
   OpencodeApiError: Error,
-  normalizeOpencodeError: (operation: string, error: unknown) => new Error(`${operation}: ${String(error)}`),
+  normalizeOpencodeError: (operation: string, cause: unknown) => new Error(`${operation}: ${String(cause)}`),
   OPENCODE_DIRECTORY_HEADER: 'x-opencode-directory',
   opencodeClient: {
     listSessionsPage,

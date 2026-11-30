@@ -64,7 +64,7 @@ describe('terminal context drafts', () => {
     const draft = useInlineCommentDraftStore.getState().getDrafts(target)[0];
     const originalStringify = JSON.stringify;
     let envelopeSerializations = 0;
-    JSON.stringify = ((value: unknown, ...rest: unknown[]) => {
+    JSON.stringify = ((value: Parameters<typeof JSON.stringify>[0], ...rest: unknown[]) => {
       if (value && typeof value === 'object' && 'drafts' in value) {
         envelopeSerializations += 1;
       }

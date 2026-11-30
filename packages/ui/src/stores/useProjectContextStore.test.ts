@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
-import type { ProjectTodoChange } from '@/lib/projectContextApi';
+import type { ProjectRef, ProjectTodoChange } from '@/lib/projectContextApi';
 
 interface NotePayload {
   id: string;
@@ -75,7 +75,7 @@ mock.module('@/lib/projectContextApi', () => ({
     calls.fetch += 1;
     return handlers.fetch();
   },
-  saveProjectTodos: (_project: unknown, todos: ContextPayload['todos'], todosStore: string | null) => {
+  saveProjectTodos: (_project: ProjectRef, todos: ContextPayload['todos'], todosStore: string | null) => {
     calls.saveTodos += 1;
     savedStores.push(todosStore);
     return handlers.saveTodos(todos);
