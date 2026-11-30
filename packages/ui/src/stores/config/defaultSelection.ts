@@ -308,13 +308,13 @@ export const createDefaultSelection: ConfigSlice<
                     || heldVariantSelection?.override !== undefined
                     ? heldVariantSelection
                     : { override: undefined, inherited: nextSelection.variant },
-                selectionSource: nextSelection.selectionSource,
             };
             if (nextSelection.providerId && nextSelection.modelId) {
                 nextSnapshot.currentProviderId = nextSelection.providerId;
                 nextSnapshot.currentModelId = nextSelection.modelId;
                 nextSnapshot.currentVariant = nextVariant;
             }
+            nextSnapshot.selectionSource = nextSelection.selectionSource;
 
             const selectionChanged = baseSnapshot.currentAgentName !== nextSnapshot.currentAgentName
                 || baseSnapshot.currentProviderId !== nextSnapshot.currentProviderId
