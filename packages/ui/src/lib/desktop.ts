@@ -662,17 +662,29 @@ export const getDesktopHomeDirectory = async (): Promise<string | null> => {
   return null;
 };
 
+type DesktopOpenDialogOptions = {
+  directory: boolean;
+  multiple: boolean;
+  title: string;
+  returnGrant?: boolean;
+  filters?: Array<{ name: string; extensions: string[] }>;
+  defaultPath?: string;
+};
+
 export const requestDirectoryAccess = async (
   directoryPath: string
 ): Promise<{ success: boolean; path?: string; projectId?: string; error?: string }> => {
   if (canRequestNativeDirectoryAccess()) {
     try {
-      const selected = await getDesktopBridge()?.openDialog?.({
+      const dialogOptions: DesktopOpenDialogOptions = {
         directory: true,
         multiple: false,
         title: 'Select Working Directory',
-        ...(directoryPath ? { defaultPath: directoryPath } : {}),
-      });
+      };
+      if (directoryPath) {
+        dialogOptions.defaultPath = directoryPath;
+      }
+      const selected = await getDesktopBridge()?.openDialog?.(dialogOptions);
       if (!selected || typeof selected !== 'string') {
         return { success: false, error: 'Directory selection cancelled' };
       }
@@ -697,14 +709,19 @@ export const requestFileAccess = async (
 ): Promise<{ success: boolean; path?: string; error?: string }> => {
   if (hasDesktopInvoke() && isDesktopLocalOriginActive()) {
     try {
-      const selected = await getDesktopBridge()?.openDialog?.({
+      const dialogOptions: DesktopOpenDialogOptions = {
         directory: false,
         multiple: false,
         title: 'Select File',
         returnGrant: true,
-        ...(options?.filters ? { filters: options.filters } : {}),
-        ...(options?.defaultPath ? { defaultPath: options.defaultPath } : {}),
-      });
+      };
+      if (options?.filters) {
+        dialogOptions.filters = options.filters;
+      }
+      if (options?.defaultPath) {
+        dialogOptions.defaultPath = options.defaultPath;
+      }
+      const selected = await getDesktopBridge()?.openDialog?.(dialogOptions);
       if (!selected) {
         return { success: false, error: 'File selection cancelled' };
       }
