@@ -120,14 +120,15 @@ const normalizePairingCandidate = (value: unknown): PairingEndpointCandidate | n
     const hostEncPubJwk = normalizeEcPublicJwk(record.hostEncPubJwk);
     if (!hostEncPubJwk) return null;
     const grant = typeof record.grant === 'string' && record.grant.trim() ? record.grant.trim() : undefined;
-    return {
+    const candidate: PairingRelayCandidate = {
       type: 'relay',
       relayUrl,
       serverId,
       hostEncPubJwk,
-      ...(grant ? { grant } : {}),
-      ...(priority === undefined ? {} : { priority }),
     };
+    if (grant) candidate.grant = grant;
+    if (priority !== undefined) candidate.priority = priority;
+    return candidate;
   }
 
   return null;
@@ -151,26 +152,31 @@ const normalizePairingPayload = (value: unknown): PairingConnectionPayload | nul
   }
   const label = typeof record.label === 'string' && record.label.trim() ? record.label.trim() : undefined;
   const fingerprint = typeof record.fingerprint === 'string' && record.fingerprint.trim() ? record.fingerprint.trim() : undefined;
-  return {
+  const payload: Omit<PairingConnectionPayload, 'candidates'> = {
     v: 2,
     pairingId,
     secret,
-    ...(label ? { label } : {}),
-    ...(fingerprint ? { fingerprint } : {}),
-    ...(expiresAt ? { expiresAt } : {}),
-    candidates,
   };
+  if (label) payload.label = label;
+  if (fingerprint) payload.fingerprint = fingerprint;
+  if (expiresAt) payload.expiresAt = expiresAt;
+  return { ...payload, candidates };
 };
 
-export const buildPairingConnectionPayload = (input: Omit<PairingConnectionPayload, 'v'>): PairingConnectionPayload => ({
-  v: 2,
-  pairingId: input.pairingId.trim(),
-  secret: input.secret.trim(),
-  ...(input.label?.trim() ? { label: input.label.trim() } : {}),
-  ...(input.fingerprint?.trim() ? { fingerprint: input.fingerprint.trim() } : {}),
-  ...(input.expiresAt?.trim() ? { expiresAt: input.expiresAt.trim() } : {}),
-  candidates: input.candidates,
-});
+export const buildPairingConnectionPayload = (input: Omit<PairingConnectionPayload, 'v'>): PairingConnectionPayload => {
+  const payload: Omit<PairingConnectionPayload, 'candidates'> = {
+    v: 2,
+    pairingId: input.pairingId.trim(),
+    secret: input.secret.trim(),
+  };
+  const label = input.label?.trim();
+  if (label) payload.label = label;
+  const fingerprint = input.fingerprint?.trim();
+  if (fingerprint) payload.fingerprint = fingerprint;
+  const expiresAt = input.expiresAt?.trim();
+  if (expiresAt) payload.expiresAt = expiresAt;
+  return { ...payload, candidates: input.candidates };
+};
 
 export const encodePairingConnectionPayload = (payload: PairingConnectionPayload): string => {
   const normalized = normalizePairingPayload(payload);
