@@ -17,14 +17,14 @@ interface WalkthroughTocProps {
   width?: number;
 }
 
-const CHAPTER_ICONS: Record<WalkthroughChapterIcon, IconName> = {
+const CHAPTER_ICONS = {
   bug: 'bug',
   wrench: 'tools',
   path: 'compass-3',
   flask: 'flask',
   doc: 'file-text',
   gear: 'settings-3',
-};
+} satisfies Record<WalkthroughChapterIcon, IconName>;
 
 const TocStop = ({
   stopView,

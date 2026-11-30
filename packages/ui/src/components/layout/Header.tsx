@@ -154,7 +154,9 @@ export const Header: React.FC = () => {
       return null;
     }
 
-    const injected = (window as unknown as { __OPENCHAMBER_MACOS_MAJOR__?: unknown }).__OPENCHAMBER_MACOS_MAJOR__;
+    const windowValue: unknown = window;
+    // SAFETY: __OPENCHAMBER_MACOS_MAJOR__ is injected by the desktop host and is not declared on the standard Window type; windowValue is window widened to unknown, so this single assertion states the exact assumed shape.
+    const injected = (windowValue as { __OPENCHAMBER_MACOS_MAJOR__?: unknown }).__OPENCHAMBER_MACOS_MAJOR__;
     if (typeof injected === 'number' && Number.isFinite(injected) && injected > 0) {
       return injected;
     }
