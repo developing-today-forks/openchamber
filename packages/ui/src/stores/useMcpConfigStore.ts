@@ -454,8 +454,22 @@ export const useMcpConfigStore = create<McpConfigStore>()(
 );
 
 
-function buildMcpBody(config: Partial<McpDraft>): Record<string, unknown> {
-  const body: Record<string, unknown> = {};
+interface McpConfigBody {
+  scope?: McpScope;
+  type?: 'local' | 'remote';
+  command?: string[];
+  url?: string;
+  environment?: Record<string, string>;
+  headers?: Record<string, string>;
+  oauth?: McpOAuthConfig | false;
+  timeout?: McpTimeout | null;
+  codemode?: boolean | null;
+  disabled?: boolean;
+  protocol?: McpProtocol | null;
+}
+
+function buildMcpBody(config: Partial<McpDraft>): McpConfigBody {
+  const body: McpConfigBody = {};
 
   if (config.scope !== undefined) body.scope = config.scope;
 
