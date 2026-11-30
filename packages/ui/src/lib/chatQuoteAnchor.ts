@@ -4,6 +4,7 @@ import { unified, type Plugin } from 'unified';
 import remarkParse from 'remark-parse';
 import { defaultRemarkPlugins } from 'streamdown';
 import type { Root, RootContent } from 'mdast';
+import type { JsonValue } from '@/lib/opencode/model';
 
 export type ChatQuoteAnchor = {
     text: string;
@@ -222,7 +223,7 @@ export function resolveChatQuoteAnchor(root: Element, anchor: ChatQuoteAnchor): 
     return resolveChatQuoteRanges([root], anchor)?.[0] ?? null;
 }
 
-const gfmEntry = defaultRemarkPlugins.gfm as [Plugin<[{ singleTilde?: boolean }?], Root>, Record<string, unknown>];
+const gfmEntry = defaultRemarkPlugins.gfm as [Plugin<[{ singleTilde?: boolean }?], Root>, Record<string, JsonValue>];
 const legacyQuoteParser = unified().use(remarkParse).use(gfmEntry[0], { singleTilde: false });
 
 export function legacyChatQuoteAnchor(quote: string): ChatQuoteAnchor {
