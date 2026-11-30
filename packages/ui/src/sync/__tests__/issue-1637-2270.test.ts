@@ -3,6 +3,9 @@ import type { Session } from "@/lib/opencode/model"
 import type { ProjectEntry } from "@/lib/api/types"
 import type { WorktreeMetadata } from "@/types/worktree"
 import { resolveProjectForSessionDirectory } from "@/lib/projectResolution"
+import type { opencodeClient } from "@/lib/opencode/client"
+
+type CreateSessionParams = Parameters<typeof opencodeClient.createSession>[0]
 
 // Recorded call info
 const setCurrentSessionCalls: Array<{ id: string | null; directoryHint: string | null | undefined }> = []
@@ -13,7 +16,7 @@ const markSessionAsOpenChamberCreatedCalls: string[] = []
 // Configurable opencodeClient.createSession — set per test
 // SAFETY: test fixture: the literal carries the exact fields the create flow reads on this path (id, time.created, and directory in the scenarios that set it); the mock returns it as the server response.
 let nextCreateSessionResponse: Session = { id: "ses_default", time: { created: 1 } } as Session
-let nextCreateSessionCalls: Array<{ params: unknown; directory: string | null | undefined }> = []
+let nextCreateSessionCalls: Array<{ params: CreateSessionParams; directory: string | null | undefined }> = []
 
 // Configurable current directory (used as fallback when no directoryOverride is set)
 let currentDirectory: string | null = null
@@ -29,7 +32,7 @@ mock.module("@/lib/opencode/client", () => ({
     captureSessionCleanup: async () => async () => undefined,
     getDirectory: () => currentDirectory,
     setDirectory: mock(() => undefined),
-    createSession: mock(async (params: unknown, directory?: string | null) => {
+    createSession: mock(async (params: CreateSessionParams, directory?: string | null) => {
       nextCreateSessionCalls.push({ params, directory })
       return nextCreateSessionResponse
     }),

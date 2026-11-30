@@ -165,11 +165,14 @@ describe("document attachment extraction", () => {
       id: `rId${index}`,
       target: `media/image${index}.png`,
     }))
-    const entries: Record<string, string | Uint8Array> = {
+    const entries = {
       "word/document.xml": `<w:document xmlns:w="w" xmlns:a="a" xmlns:r="r"><w:body>${imageTags}</w:body></w:document>`,
       "word/_rels/document.xml.rels": relationships(relationshipItems),
+      ...Object.fromEntries(Array.from({ length: 51 }, (_, index) => [
+        `word/media/image${index}.png`,
+        pngBytes(index),
+      ])),
     }
-    for (let index = 0; index < 51; index += 1) entries[`word/media/image${index}.png`] = pngBytes(index)
 
     const result = await extractDocumentAttachments(zippedFile("gallery.docx", entries))
     const text = await result?.textFile.text() ?? ""
