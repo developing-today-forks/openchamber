@@ -283,7 +283,7 @@ export const sanitizeContextPanelByDirectory = (
       label?: unknown;
     };
 
-    let tabs = sanitizeContextPanelTabs(candidate.tabs);
+    let tabs = sanitizeContextPanelTabs(Array.isArray(candidate.tabs) ? candidate.tabs : []);
     let activeTabId = typeof candidate.activeTabId === 'string' ? candidate.activeTabId : null;
 
     if (tabs.length === 0 && (candidate.mode === 'diff' || candidate.mode === 'file' || candidate.mode === 'context' || candidate.mode === 'chat' || candidate.mode === 'terminal')) {
