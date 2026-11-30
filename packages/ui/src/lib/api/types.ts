@@ -1449,7 +1449,7 @@ export interface VSCodePickFilesResult {
 }
 
 export interface VSCodeAPI {
-  executeCommand(command: string, ...args: unknown[]): Promise<JsonValue>;
+  executeCommand(command: string, ...args: unknown[]): Promise<JsonValue | undefined>;
   openExternalUrl(url: string): Promise<void>;
   pickFiles?(options?: { extensions?: string[] }): Promise<VSCodePickFilesResult>;
   saveImage?(payload: VSCodeSaveImageRequest): Promise<VSCodeSaveImageResult>;
