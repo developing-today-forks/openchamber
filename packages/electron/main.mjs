@@ -711,10 +711,10 @@ const desktopDeviceMetadata = () => {
   } catch {
     appVersion = undefined;
   }
-  return {
-    ...(devicePlatform ? { devicePlatform } : {}),
-    ...(appVersion ? { appVersion } : {}),
-  };
+  const metadata = {};
+  if (devicePlatform) metadata.devicePlatform = devicePlatform;
+  if (appVersion) metadata.appVersion = appVersion;
+  return metadata;
 };
 
 const getOrCreateDesktopInstallId = async () => {
@@ -1317,13 +1317,14 @@ const maybeShowNativeNotification = (rawInput) => {
   const runtimeKey = readTrimmedString(payload.runtimeKey) || null;
 
   const notificationId = globalThis.crypto.randomUUID();
-  const notification = new Notification({
+  const notificationOptions = {
     id: notificationId,
     title,
     body,
     silent: false,
-    ...(process.platform === 'darwin' ? { sound: 'Glass' } : {}),
-  });
+  };
+  if (process.platform === 'darwin') notificationOptions.sound = 'Glass';
+  const notification = new Notification(notificationOptions);
   if (process.platform === 'darwin' && sessionId) {
     const ids = deliveredNotificationIdsBySession.get(sessionId) ?? [];
     ids.push(notificationId);
@@ -3911,8 +3912,8 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
       const settingsArgs = {
         openAtLogin: enabled,
         ...(process.platform === 'win32' ? getLoginItemOptions() : { args: enabled ? [BACKGROUND_START_ARG] : [] }),
-        ...(process.platform === 'win32' ? { enabled } : {}),
       };
+      if (process.platform === 'win32') settingsArgs.enabled = enabled;
       app.setLoginItemSettings(settingsArgs);
       const settings = app.getLoginItemSettings(getLoginItemOptions());
       return { supported: true, enabled: settings.openAtLogin === true };
@@ -5822,11 +5823,13 @@ app.whenReady().then(async () => {
   // from it would point the user's login item at this copy.
   if ((process.platform === 'darwin' || process.platform === 'win32') && app.isPackaged && !userDataOverridden()) {
     const openAtLogin = loginItemSettings?.openAtLogin === true;
-    app.setLoginItemSettings({
-      openAtLogin,
-      ...(process.platform === 'darwin' ? { args: openAtLogin ? [BACKGROUND_START_ARG] : [] } : {}),
-      ...(process.platform === 'win32' ? { ...getLoginItemOptions(), enabled: openAtLogin } : {}),
-    });
+    const loginItemArgs = { openAtLogin };
+    if (process.platform === 'darwin') loginItemArgs.args = openAtLogin ? [BACKGROUND_START_ARG] : [];
+    if (process.platform === 'win32') {
+      Object.assign(loginItemArgs, getLoginItemOptions());
+      loginItemArgs.enabled = openAtLogin;
+    }
+    app.setLoginItemSettings(loginItemArgs);
   }
 
   if (process.platform === 'linux' && app.isPackaged) {
