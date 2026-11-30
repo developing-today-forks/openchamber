@@ -19,6 +19,42 @@ import { getAttachedSessionDirectory } from '@/sync/session-worktree-contract';
 import { useStreamingStore } from '@/sync/streaming';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import type { JsonValue } from '@/lib/opencode/model';
+
+type DebugLocationInfo = Awaited<ReturnType<typeof opencodeClient.getLocation>>;
+type DebugProjectInfo = Awaited<ReturnType<typeof opencodeClient.getCurrentProject>>;
+
+interface DebugFetchError {
+  error: string;
+}
+
+interface OpencodeHealthBody {
+  openCodePort?: unknown;
+  openCodeRunning?: unknown;
+  openCodeSecureConnection?: unknown;
+  openCodeAuthSource?: unknown;
+  isOpenCodeReady?: unknown;
+  lastOpenCodeError?: unknown;
+}
+
+interface OpencodeHealthReport {
+  status: number;
+  ok: boolean;
+  contentType: string;
+  type: 'json' | 'html';
+  openCodePort: unknown;
+  openCodeRunning: unknown;
+  openCodeSecureConnection: unknown;
+  openCodeAuthSource: unknown;
+  isOpenCodeReady: unknown;
+  lastOpenCodeError: unknown;
+  preview: string | null;
+}
+
+interface GitCheckResult {
+  isGitRepo: boolean | null;
+  error?: string;
+}
 
 interface DebugMessageInfo {
   messageId: string;
@@ -253,7 +289,7 @@ export const debugUtils = {
       }
     };
 
-    const safeFetchJson = async (url: string): Promise<unknown> => {
+    const safeFetchJson = async (url: string): Promise<JsonValue> => {
       try {
         const resp = await runtimeFetch(url);
         return resp.ok ? await safeJson(resp) : { status: resp.status };
@@ -262,10 +298,10 @@ export const debugUtils = {
       }
     };
 
-    let pathInfo: unknown = null;
-    let projectInfo: unknown = null;
-    let settingsInfo: unknown = null;
-    let opencodeHealth: unknown = null;
+    let pathInfo: DebugLocationInfo | DebugFetchError | null = null;
+    let projectInfo: DebugProjectInfo | DebugFetchError | null = null;
+    let settingsInfo: JsonValue = null;
+    let opencodeHealth: OpencodeHealthReport | DebugFetchError | null = null;
 
     try {
       pathInfo = await opencodeClient.getLocation(currentDirectory);
@@ -286,12 +322,12 @@ export const debugUtils = {
       const contentType = resp.headers.get('content-type') || '';
       const body = await safeText(resp);
       const isJson = contentType.toLowerCase().includes('application/json');
-      let parsed: Record<string, unknown> | null = null;
+      let parsed: OpencodeHealthBody | null = null;
       if (isJson && body) {
         try {
           const candidate = JSON.parse(body) as unknown;
           if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
-            parsed = candidate as Record<string, unknown>;
+            parsed = candidate as OpencodeHealthBody;
           }
         } catch {
           parsed = null;
@@ -314,7 +350,7 @@ export const debugUtils = {
       opencodeHealth = { error: error instanceof Error ? error.message : String(error) };
     }
 
-    let gitCheck: { isGitRepo: boolean | null; error?: string } = { isGitRepo: null };
+    let gitCheck: GitCheckResult = { isGitRepo: null };
     if (currentDirectory) {
       try {
         gitCheck.isGitRepo = await checkIsGitRepository(currentDirectory);
@@ -622,7 +658,7 @@ export const debugUtils = {
       withReasoning: 0,
     };
 
-    const toNumber = (value: unknown): number | null =>
+    const toNumber = (value: number | null | undefined): number | null =>
       typeof value === 'number' && Number.isFinite(value) ? value : null;
 
     const getLatestTimestamp = (timestamps: Array<number | null>): number | null => {
