@@ -15,7 +15,17 @@ export const staticImportClosure = (bundle: Bundle, fileName: string): string[] 
   return [...seen];
 };
 
-export const chunkHasModule = (modules: object, moduleId: string): boolean => {
+type ChunkModule = {
+  code: string | null;
+  originalLength: number;
+  removedExports: string[];
+  renderedExports: string[];
+  renderedLength: number;
+};
+
+type ChunkModules = Record<string, ChunkModule>;
+
+export const chunkHasModule = (modules: ChunkModules, moduleId: string): boolean => {
   const target = moduleId.replace(/\\/g, '/');
   return Object.keys(modules).some((id) => id.replace(/\\/g, '/') === target);
 };
