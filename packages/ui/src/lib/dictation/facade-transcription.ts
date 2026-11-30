@@ -16,6 +16,8 @@
  * `FacadeVoiceCapture`; everything here is testable without a DOM.
  */
 
+import type { JsonValue } from '@openchamber/sdk';
+
 import { formatMessage, useI18nStore } from '@/lib/i18n/store';
 
 /** Façade route on the opencode server (design §2.1/§2.2). */
@@ -247,13 +249,13 @@ export interface TranscriptionResult {
     provenance: TranscriptProvenance;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
     typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const optionalString = (value: unknown): string | undefined =>
+const optionalString = (value: JsonValue | undefined): string | undefined =>
     typeof value === 'string' && value.length > 0 ? value : undefined;
 
-const optionalNumber = (value: unknown): number | undefined =>
+const optionalNumber = (value: JsonValue | undefined): number | undefined =>
     typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 /**
@@ -261,7 +263,7 @@ const optionalNumber = (value: unknown): number | undefined =>
  * fields are present exactly when the provider reported them — absence
  * means "not reported", so nothing is fabricated here either.
  */
-export const parseTranscriptionEnvelope = (data: unknown): TranscriptionResult => {
+export const parseTranscriptionEnvelope = (data: JsonValue | undefined): TranscriptionResult => {
     if (!isRecord(data) || typeof data.text !== 'string') {
         throw new FacadeTranscriptionError(
             'invalid_response',
@@ -364,7 +366,7 @@ const KNOWN_ERROR_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /** Map a non-2xx façade response to a typed error (design §2.4). */
-export const parseFacadeError = (status: number, data: unknown): FacadeTranscriptionError => {
+export const parseFacadeError = (status: number, data: JsonValue | undefined): FacadeTranscriptionError => {
     const error = isRecord(data) && isRecord(data.error) ? data.error : undefined;
     const bodyCode = optionalString(error?.code);
     const bodyMessage = optionalString(error?.message);
@@ -427,7 +429,7 @@ interface TranscriptionFetchInit {
 interface TranscriptionFetchResponse {
     ok: boolean;
     status: number;
-    json: () => Promise<unknown>;
+    json: () => Promise<JsonValue>;
 }
 
 /** The slice of the runtime transport this client needs (runtimeFetch in the app). */
@@ -529,7 +531,7 @@ export const transcribeViaFacade = async (input: TranscribeViaFacadeInput): Prom
                 cause instanceof Error ? t('chat.facadeDictation.errorNetworkWithCause', { cause: cause.message }) : t('chat.facadeDictation.errorNetworkGeneric'),
             );
         }
-        const data: unknown = await response.json().catch(() => undefined);
+        const data: JsonValue | undefined = await response.json().catch(() => undefined);
         if (!response.ok) {
             throw parseFacadeError(response.status, data);
         }
@@ -556,12 +558,18 @@ export const transcribeViaFacade = async (input: TranscribeViaFacadeInput): Prom
  * Insertion appends at the cursor or replaces the selection; it is
  * marked un-sent draft like any typed text and is never auto-sent.
  */
+/** §6.3 insertion result: the new draft text and where the cursor lands in it. */
+export interface DraftInsertion {
+    value: string;
+    cursor: number;
+}
+
 export const insertTranscriptIntoDraft = (
     draft: string,
     selectionStart: number,
     selectionEnd: number,
     transcript: string,
-): { value: string; cursor: number } => {
+): DraftInsertion => {
     const start = Math.max(0, Math.min(selectionStart, draft.length));
     const end = Math.max(start, Math.min(selectionEnd, draft.length));
     if (!transcript) {
