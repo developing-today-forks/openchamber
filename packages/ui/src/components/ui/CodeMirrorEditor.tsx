@@ -14,7 +14,7 @@ import { createVimModeExtensions } from '@/lib/codemirror/vimModeExtension';
 import { cn } from '@/lib/utils';
 import { searchKeymapWithFindShortcut } from '@/lib/codemirror/findShortcut';
 
-const buttonTooltips: Record<string, string> = {
+const buttonTooltips = {
   next: 'Next match',
   prev: 'Previous match',
   select: 'Select all matches',
@@ -22,7 +22,7 @@ const buttonTooltips: Record<string, string> = {
   replaceAll: 'Replace all',
   close: 'Close',
 };
-const checkboxTooltips: Record<string, string> = {
+const checkboxTooltips = {
   case: 'Match case',
   re: 'Regular expression',
   word: 'Match whole word',
@@ -163,9 +163,13 @@ const vimCompartment = new Compartment();
 
 const createSearchExtensions = () => [search({ top: true }), searchPanelSpace(), searchKeymapWithFindShortcut()];
 
-const forceParsingCompat = forceParsing as unknown as (view: EditorView, upto?: number, timeout?: number) => boolean;
-const openSearchPanelCompat = openSearchPanel as unknown as (view: EditorView) => void;
-const closeSearchPanelCompat = closeSearchPanel as unknown as (view: EditorView) => void;
+// SAFETY: single restatement of forceParsing's call shape; the runtime function is unchanged.
+const forceParsingCompat = forceParsing as (view: EditorView, upto?: number, timeout?: number) => boolean;
+// SAFETY: @codemirror/search types openSearchPanel as a StateCommand over a {state, dispatch}
+// target; an EditorView satisfies that target at runtime, and callers ignore the boolean result.
+const openSearchPanelCompat = openSearchPanel as (view: EditorView) => void;
+// SAFETY: same StateCommand restatement as openSearchPanelCompat above.
+const closeSearchPanelCompat = closeSearchPanel as (view: EditorView) => void;
 
 class BlockWidget extends WidgetType {
   constructor(readonly id: string, readonly containerMap: Map<string, HTMLElement>) {
