@@ -1,4 +1,5 @@
 import { HoverTooltip } from '@/components/ui/row-tooltip';
+import type { JsonValue } from '@openchamber/sdk';
 import React from 'react';
 
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
@@ -12,14 +13,17 @@ import { getApplyPatchFilePath } from './toolDiffUtils';
 import { DiffCount } from '@/components/ui/diff-count';
 
 type ApplyPatchFileEntry = {
-    file: Record<string, unknown>;
+    file: Record<string, JsonValue>;
     path: string;
     name: string;
     added: number | null;
     removed: number | null;
 };
 
-const parseCount = (value: unknown): number | null => {
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const parseCount = (value: JsonValue | undefined): number | null => {
     if (typeof value === 'number' && Number.isFinite(value)) {
         return Math.max(0, Math.trunc(value));
     }
@@ -36,13 +40,13 @@ const combineCounts = (base: number | null, incoming: number | null): number | n
     return base + incoming;
 };
 
-const getApplyPatchFileEntries = (metadata: Record<string, unknown> | undefined, currentDirectory: string): ApplyPatchFileEntry[] => {
+const getApplyPatchFileEntries = (metadata: Record<string, JsonValue> | undefined, currentDirectory: string): ApplyPatchFileEntry[] => {
     const files = Array.isArray(metadata?.files) ? metadata.files : [];
     const entriesByPath = new Map<string, ApplyPatchFileEntry>();
 
     for (const file of files) {
-        if (!file || typeof file !== 'object') continue;
-        const fileRecord = file as Record<string, unknown>;
+        if (!isRecord(file)) continue;
+        const fileRecord = file;
         const rawPath = getApplyPatchFilePath(fileRecord);
         const displayPath = rawPath ? getRelativeFilePath(rawPath, currentDirectory) : '';
         if (!displayPath) continue;
@@ -79,8 +83,8 @@ export const ApplyPatchFileButtons = ({
 }: {
     animate?: boolean;
     currentDirectory?: string;
-    metadata: Record<string, unknown> | undefined;
-    onFileClick?: (file: Record<string, unknown>, event: React.MouseEvent<HTMLButtonElement>) => void;
+    metadata: Record<string, JsonValue> | undefined;
+    onFileClick?: (file: Record<string, JsonValue>, event: React.MouseEvent<HTMLButtonElement>) => void;
     openDiffLabel: string;
     showFileIcons?: boolean;
     textClassName?: string;
