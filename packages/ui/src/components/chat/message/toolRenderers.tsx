@@ -21,10 +21,7 @@ const cleanOutput = (output: string) => {
  * through JSON.stringify, with the fallback when serialization fails
  * (for example on circular structures).
  */
-/** The object shapes a tool part can hand over: a JSON-style record or an array of further tool values. */
-type ToolTextObject = Record<string, unknown> | readonly unknown[];
-
-type ToolTextValue = string | number | boolean | bigint | ToolTextObject | null | undefined;
+type ToolTextValue = JsonValue | bigint | undefined;
 
 export const coerceToText = (value: ToolTextValue, fallback = ''): string => {
     if (typeof value === 'string') return value;
