@@ -2,6 +2,7 @@
 import { Capacitor } from '@capacitor/core';
 import React from 'react';
 import { z } from 'zod';
+import type { JsonValue } from '@openchamber/sdk';
 
 import { useI18n } from '@/lib/i18n';
 import type { PairingConnectionPayload, PairingEndpointCandidate } from '@/lib/connectionPayload';
@@ -115,8 +116,69 @@ type MobileFetchResponse = {
   ok: boolean;
   status: number;
   source: 'native-http' | 'browser-fetch';
-  json: () => Promise<unknown>;
+  json: () => Promise<JsonValue>;
 };
+
+type RelayConfigView = {
+  relayUrl?: unknown;
+  serverId?: unknown;
+  hostEncPubJwk?: unknown;
+};
+
+type RelayKeyView = {
+  kty?: unknown;
+  crv?: unknown;
+  x?: unknown;
+  y?: unknown;
+};
+
+type SessionStatusView = {
+  authenticated?: unknown;
+  disabled?: unknown;
+  scope?: unknown;
+};
+
+type HealthServerIdView = {
+  serverId?: unknown;
+};
+
+type CandidateView = {
+  kind?: unknown;
+  url?: unknown;
+  relay?: JsonValue;
+};
+
+type SavedConnectionView = {
+  id?: unknown;
+  candidates?: unknown;
+  clientToken?: unknown;
+  label?: unknown;
+  serverId?: unknown;
+  pushServerId?: unknown;
+  lastUsedAt?: unknown;
+  requestHeadersKey?: unknown;
+  requestHeaders?: unknown;
+  hasToken?: unknown;
+  mode?: unknown;
+  url?: unknown;
+  relay?: JsonValue;
+};
+
+type LegacyTokenRecordView = {
+  url?: unknown;
+  clientToken?: unknown;
+};
+
+type LanCandidateView = {
+  type?: unknown;
+  url?: unknown;
+};
+
+type MobileConnectLogDetail = Record<string, JsonValue>;
+
+type SerializedTransportCandidate =
+  | { kind: 'relay'; relay: MobileRelayConfig }
+  | { kind: 'direct'; url: string };
 
 type MobileSessionStatus = {
   authenticated?: boolean;
@@ -237,14 +299,16 @@ const buildCandidatesFromInput = (input: MobileConnectInput): MobileTransportCan
   return list;
 };
 
-const parseRelayConfig = (value: unknown): MobileRelayConfig | null => {
+const parseRelayConfig = (value: JsonValue | RelayConfigView | undefined): MobileRelayConfig | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
+  // SAFETY: the view names only the fields this parser reads, and each is typeof-checked before use.
+  const record = value as RelayConfigView;
   if (typeof record.relayUrl !== 'string' || !record.relayUrl.trim()) return null;
   if (typeof record.serverId !== 'string' || !record.serverId.trim()) return null;
   const jwk = record.hostEncPubJwk;
   if (!jwk || typeof jwk !== 'object' || Array.isArray(jwk)) return null;
-  const key = jwk as Record<string, unknown>;
+  // SAFETY: the view names only the key fields checked on the next lines before the JWK is rebuilt.
+  const key = jwk as RelayKeyView;
   if (key.kty !== 'EC' || key.crv !== 'P-256') return null;
   if (typeof key.x !== 'string' || !key.x || typeof key.y !== 'string' || !key.y) return null;
   return {
@@ -255,29 +319,29 @@ const parseRelayConfig = (value: unknown): MobileRelayConfig | null => {
 };
 
 
-const logConnect = (step: string, detail: Record<string, unknown> = {}): void => {
+const logConnect = (step: string, detail: MobileConnectLogDetail = {}): void => {
   const serialized = logDetail(detail);
   console.info('[mobile-connect]', step, serialized);
   recordMobileConnectDebug(step, serialized);
 };
 
-export const logMobileConnectEvent = (step: string, detail: Record<string, unknown> = {}): void => {
+export const logMobileConnectEvent = (step: string, detail: MobileConnectLogDetail = {}): void => {
   logConnect(step, detail);
 };
 
-const parseMaybeJson = (value: unknown): unknown => {
+const parseMaybeJson = (value: JsonValue): JsonValue => {
   if (typeof value !== 'string') return value;
   try {
-    return JSON.parse(value) as unknown;
+    return JSON.parse(value) as JsonValue;
   } catch {
     return value;
   }
 };
 
-const getJsonRequestData = (body: BodyInit | null | undefined): unknown => {
+const getJsonRequestData = (body: BodyInit | null | undefined): JsonValue | BodyInit | undefined => {
   if (typeof body !== 'string') return body ?? undefined;
   try {
-    return JSON.parse(body) as unknown;
+    return JSON.parse(body) as JsonValue;
   } catch {
     return body;
   }
@@ -355,11 +419,12 @@ export const requestWithTimeout = async (
   );
 };
 
-const readSessionStatus = async (response: { json: () => Promise<unknown> } | null): Promise<MobileSessionStatus | null> => {
+const readSessionStatus = async (response: { json: () => Promise<JsonValue> } | null): Promise<MobileSessionStatus | null> => {
   if (!response) return null;
   const payload = await response.json().catch(() => null);
   if (!payload || typeof payload !== 'object') return null;
-  const record = payload as Record<string, unknown>;
+  // SAFETY: the view names only the status fields read below, and each is typeof-checked before use.
+  const record = payload as SessionStatusView;
   return {
     authenticated: typeof record.authenticated === 'boolean' ? record.authenticated : undefined,
     disabled: typeof record.disabled === 'boolean' ? record.disabled : undefined,
@@ -369,7 +434,8 @@ const readSessionStatus = async (response: { json: () => Promise<unknown> } | nu
 
 export const readHealthServerId = async (response: MobileFetchResponse): Promise<string | undefined> => {
   const payload = await response.json().catch(() => null);
-  const reported = payload && typeof payload === 'object' ? (payload as Record<string, unknown>).serverId : null;
+  // SAFETY: the view names only the serverId field read here, and it is typeof-checked before it is returned.
+  const reported = payload && typeof payload === 'object' ? (payload as HealthServerIdView).serverId : null;
   return typeof reported === 'string' && reported ? reported : undefined;
 };
 
@@ -463,9 +529,10 @@ const switchToRelayRuntime = (
 };
 
 
-const parseCandidate = (value: unknown): MobileTransportCandidate | null => {
+const parseCandidate = (value: JsonValue): MobileTransportCandidate | null => {
   if (!value || typeof value !== 'object') return null;
-  const c = value as Record<string, unknown>;
+  // SAFETY: the view names only the fields this parser reads, and each is checked before use.
+  const c = value as CandidateView;
   if (c.kind === 'direct') {
     return typeof c.url === 'string' && c.url.trim() ? { kind: 'direct', url: c.url } : null;
   }
@@ -476,7 +543,7 @@ const parseCandidate = (value: unknown): MobileTransportCandidate | null => {
   return null;
 };
 
-const migrateLegacyCandidates = (c: Record<string, unknown>): MobileTransportCandidate[] => {
+const migrateLegacyCandidates = (c: SavedConnectionView): MobileTransportCandidate[] => {
   if (c.mode === 'relay') {
     const relay = parseRelayConfig(c.relay);
     return relay ? [{ kind: 'relay', relay }] : [];
@@ -497,7 +564,8 @@ export const readConnections = (): MobileSavedConnection[] => {
   return parsed
     .flatMap((item): MobileSavedConnection[] => {
       if (!item || typeof item !== 'object') return [];
-      const c = item as Record<string, unknown>;
+      // SAFETY: the view names only the stored fields read below, and each is typeof- or schema-checked before use.
+      const c = item as SavedConnectionView;
       if (typeof c.id !== 'string') return [];
       const candidates = Array.isArray(c.candidates)
         ? c.candidates.map(parseCandidate).filter((x): x is MobileTransportCandidate => Boolean(x))
@@ -521,7 +589,7 @@ export const readConnections = (): MobileSavedConnection[] => {
     .sort((a, b) => b.lastUsedAt - a.lastUsedAt);
 };
 
-const serializeCandidate = (c: MobileTransportCandidate): unknown =>
+const serializeCandidate = (c: MobileTransportCandidate): SerializedTransportCandidate =>
   c.kind === 'relay'
     ? { kind: 'relay', relay: { relayUrl: c.relay.relayUrl, serverId: c.relay.serverId, hostEncPubJwk: c.relay.hostEncPubJwk } }
     : { kind: 'direct', url: c.url };
@@ -623,7 +691,8 @@ export const migrateLegacyInlineTokenRecords = async (
   let failed = 0;
   const next = await Promise.all(records.map(async (item) => {
     if (!item || typeof item !== 'object') return item;
-    const record = item as Record<string, unknown>;
+    // SAFETY: the view names only the url and clientToken fields read below, and each is typeof-checked before use; the spread keeps the record's remaining fields untouched.
+    const record = item as LegacyTokenRecordView;
     const url = typeof record.url === 'string' ? record.url : null;
     const token = typeof record.clientToken === 'string' ? record.clientToken.trim() : '';
     if (!url || !token) return item;
@@ -1296,7 +1365,8 @@ const refreshActiveConnectionCandidates = async (): Promise<CandidateRefreshResu
     const lanUrls: string[] = [];
     for (const entry of reported) {
       if (!entry || typeof entry !== 'object') continue;
-      const record = entry as Record<string, unknown>;
+      // SAFETY: the view names only the type and url fields read below, and url is typeof-checked before use.
+      const record = entry as LanCandidateView;
       if (record.type !== 'lan' || typeof record.url !== 'string') continue;
       try {
         const url = normalizeConnectionUrl(record.url);
