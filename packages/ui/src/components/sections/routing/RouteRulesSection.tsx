@@ -21,7 +21,7 @@ import { useConfigStore } from '@/stores/useConfigStore';
 
 type PendingQuestion = { sentence: string; key: string; question: string; options: string[] };
 
-const errorText = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
+const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 /** Rules made from one sentence share a creation time and summary; they are undone together. */
 const interpretationKey = (rule: RouteRule) => `${rule.createdAt}|${rule.text}|${rule.summary}`;
@@ -45,8 +45,8 @@ export const RouteRulesSection: React.FC = () => {
       .then((next) => {
         if (!cancelled) setRules(next);
       })
-      .catch((failure: unknown) => {
-        if (!cancelled) setError(t('settings.rules.loadError', { error: errorText(failure) }));
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(t('settings.rules.loadError', { error: errorText(cause) }));
       });
     return () => {
       cancelled = true;

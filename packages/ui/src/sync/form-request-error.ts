@@ -2,18 +2,18 @@ import { AgentUnavailableError } from '@/lib/opencode/agent-unavailable-error'
 import type { I18nKey, I18nParams } from '@/lib/i18n'
 import { ConnectionLostError } from './connection-lost-error'
 
-export function isFormRequestNotFoundError(error: unknown): boolean {
-  if (error && typeof error === "object") {
-    // SAFETY: error is narrowed to a non-null object by the guard; `status` is compared with === 404 before it is trusted.
-    const status = (error as { status?: unknown }).status
+export function isFormRequestNotFoundError(cause: unknown): boolean {
+  if (cause && typeof cause === "object") {
+    // SAFETY: cause is narrowed to a non-null object by the guard; `status` is compared with === 404 before it is trusted.
+    const status = (cause as { status?: unknown }).status
     if (status === 404) return true
   }
 
   let message = ""
-  if (error instanceof Error) {
-    message = error.message
-  } else if (typeof error === "string") {
-    message = error
+  if (cause instanceof Error) {
+    message = cause.message
+  } else if (typeof cause === "string") {
+    message = cause
   }
 
   return /Form(?:\.)?NotFoundError|Form request not found/i.test(message)

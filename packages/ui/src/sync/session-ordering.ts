@@ -113,7 +113,7 @@ export const resetSessionOrdering = (): void => {
   useSessionOrderingStore.setState({ rankById: new Map() });
 };
 
-const finiteTime = (value: unknown): number => (
+const finiteTime = (value: number | undefined): number => (
   typeof value === 'number' && Number.isFinite(value) ? value : 0
 );
 
