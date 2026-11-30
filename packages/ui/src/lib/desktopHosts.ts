@@ -86,18 +86,19 @@ export const importDesktopHostPairing = async (
   if (!payload) throw new Error('invalid-connect-link');
 
   const installId = await desktopInstallIdGet().catch(() => '');
+  const redeemBase = {
+    pairingId: payload.pairingId,
+    secret: payload.secret,
+    clientLabel: payload.label || 'OpenChamber Desktop',
+    clientKind: 'desktop',
+    deviceName: 'OpenChamber Desktop',
+    devicePlatform: desktopPlatformName(),
+  };
+  const redeemPayload = installId ? { ...redeemBase, dedupeKey: `desktop:${installId}` } : redeemBase;
   const redeemInit: RequestInit = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      pairingId: payload.pairingId,
-      secret: payload.secret,
-      clientLabel: payload.label || 'OpenChamber Desktop',
-      clientKind: 'desktop',
-      deviceName: 'OpenChamber Desktop',
-      devicePlatform: desktopPlatformName(),
-      ...(installId ? { dedupeKey: `desktop:${installId}` } : {}),
-    }),
+    body: JSON.stringify(redeemPayload),
   };
   const readToken = async (response: Response): Promise<string | null> => {
     if (!response.ok) return null;
@@ -112,12 +113,13 @@ export const importDesktopHostPairing = async (
   );
   for (const candidate of candidates) {
     if (candidate.type === 'relay') {
-      const tunnel = createRelayTunnelClient({
+      const tunnelBase = {
         relayUrl: candidate.relayUrl,
         serverId: candidate.serverId,
         hostEncPubJwk: candidate.hostEncPubJwk,
-        ...(candidate.grant ? { grant: candidate.grant } : {}),
-      });
+      };
+      const tunnelOptions = candidate.grant ? { ...tunnelBase, grant: candidate.grant } : tunnelBase;
+      const tunnel = createRelayTunnelClient(tunnelOptions);
       try {
         const token = await readToken(await tunnel.fetch('/api/client-auth/pairing/redeem', { ...redeemInit, signal: AbortSignal.timeout(PAIRING_REDEEM_TIMEOUT_MS) }));
         if (token) {
@@ -175,8 +177,10 @@ export const importDesktopHostPairing = async (
     url,
     apiUrl: directUrl,
     clientToken: redeemed.token,
-    ...(relay ? { relay } : {}),
   };
+  if (relay) {
+    nextHost.relay = relay;
+  }
   return {
     hostId,
     hosts: existing
@@ -315,11 +319,11 @@ const parseHost = (value: unknown): DesktopHost | null => {
     id,
     label,
     url,
-    ...(apiUrl ? { apiUrl } : {}),
-    ...(clientToken ? { clientToken } : {}),
-    ...(requestHeaders ? { requestHeaders } : {}),
-    ...(relay ? { relay } : {}),
   };
+  if (apiUrl) host.apiUrl = apiUrl;
+  if (clientToken) host.clientToken = clientToken;
+  if (requestHeaders) host.requestHeaders = requestHeaders;
+  if (relay) host.relay = relay;
   if (value.sshForwarded === true) host.sshForwarded = true;
   return host;
 };
@@ -462,7 +466,14 @@ export const probeRelayDesktopHost = async (
     }
     if (!sessionResponse.ok) return { status: 'unreachable', latencyMs: 0 };
     keep = options?.keepTunnel === true;
-    return { status: 'ok', latencyMs: Math.max(0, Date.now() - startedAt), ...(keep ? { tunnel } : {}) };
+    const okResult: HostProbeResult & { tunnel?: ReturnType<typeof createRelayTunnelClient> } = {
+      status: 'ok',
+      latencyMs: Math.max(0, Date.now() - startedAt),
+    };
+    if (keep) {
+      okResult.tunnel = tunnel;
+    }
+    return okResult;
   } catch {
     return { status: isRelayLimitReached(tunnel.getStatus()) ? 'relay-limit' : 'unreachable', latencyMs: 0 };
   } finally {
