@@ -14,7 +14,7 @@ export const RouteTuningFields: React.FC<{
   const { t } = useI18n();
   const current: ModelRouteTuning = tuning ?? {};
 
-  const update = (key: keyof ModelRouteTuning, value: unknown) =>
+  const update = (key: keyof ModelRouteTuning, value: ModelRouteTuning[keyof ModelRouteTuning]) =>
     onSave(tuningToSave(withOptional(current, key, value) as ModelRouteTuning));
 
   return (

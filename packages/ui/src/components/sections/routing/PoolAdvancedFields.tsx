@@ -40,7 +40,7 @@ export const PoolAdvancedFields: React.FC<{ route: ModelRoute; onChange: (route:
   const references = [...new Set(concrete.map(targetReference))];
   const modelReferences = [...new Set(concrete.filter((target) => routeReferenceID(target) === null).map(targetReference))];
 
-  const setHealth = (key: keyof Health, value: unknown) =>
+  const setHealth = (key: keyof Health, value: Health[keyof Health]) =>
     onChange(setRouteField(route, 'health', pruneEmpty(withOptional(route.health, key, value))));
 
   const setBudget = (reference: string, key: keyof Budget, value: number | undefined) => {

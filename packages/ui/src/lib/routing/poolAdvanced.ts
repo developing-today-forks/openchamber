@@ -1,3 +1,5 @@
+import type { JsonValue } from '@openchamber/sdk';
+
 import { AUTONOMY_LEVELS, type AutonomyLevel, type ModelRoute, type ModelRouteTarget, type ModelRouteTuning } from '@/lib/routing/modelRoutesApi';
 
 /** A target in its object form: a plain `provider/model` string reads as `{ model }`. */
@@ -28,8 +30,8 @@ export const parseFormNumber = (value: string): number | undefined => {
 };
 
 /** Sets or removes one key; an undefined value removes it so OpenCode's default applies again. */
-export const withOptional = <T extends object>(record: T | undefined, key: string, value: unknown): Record<string, unknown> => {
-  const next: Record<string, unknown> = { ...(record ?? {}) };
+export const withOptional = <T extends Record<string, JsonValue>>(record: T | undefined, key: string, value: JsonValue | undefined): T => {
+  const next: T = { ...record };
   if (value === undefined) delete next[key];
   else next[key] = value;
   return next;
@@ -38,11 +40,11 @@ export const withOptional = <T extends object>(record: T | undefined, key: strin
 /** An object with no keys left is removed entirely rather than saved as `{}`. */
 export const pruneEmpty = <T extends object>(record: T): T | undefined => (Object.keys(record).length === 0 ? undefined : record);
 
-export const setRouteField = (route: ModelRoute, key: keyof ModelRoute, value: unknown): ModelRoute => {
-  const next: Record<string, unknown> = { ...route };
+export const setRouteField = <K extends keyof ModelRoute>(route: ModelRoute, key: K, value: ModelRoute[K]): ModelRoute => {
+  const next = { ...route };
   if (value === undefined) delete next[key];
   else next[key] = value;
-  return next as ModelRoute;
+  return next;
 };
 
 /** Writes one field of a per-target map (budgets or weights), dropping the map when it empties. */
@@ -51,7 +53,7 @@ export const setTargetEntry = <T extends object>(
   reference: string,
   entry: T | undefined,
 ): Record<string, T> | undefined => {
-  const next: Record<string, T> = { ...(map ?? {}) };
+  const next = { ...(map ?? {}) };
   if (entry === undefined || Object.keys(entry).length === 0) delete next[reference];
   else next[reference] = entry;
   return pruneEmpty(next);
