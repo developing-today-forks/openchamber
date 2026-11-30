@@ -133,8 +133,8 @@ export class TerminalRequestError extends Error {
 export const terminalSnapshotSize = (event: Pick<TerminalStreamEvent, 'cols' | 'rows'>): TerminalChunkSize | undefined =>
   event.cols !== undefined && event.rows !== undefined ? { cols: event.cols, rows: event.rows } : undefined;
 
-export const isTerminalCwdMissingError = (error: unknown): boolean =>
-  error instanceof TerminalRequestError && error.code === TERMINAL_CWD_MISSING_CODE;
+export const isTerminalCwdMissingError = (cause: unknown): boolean =>
+  cause instanceof TerminalRequestError && cause.code === TERMINAL_CWD_MISSING_CODE;
 
 const terminalErrorBodySchema = z.object({ error: z.string().optional(), code: z.string().optional() });
 
@@ -249,7 +249,7 @@ export const parseTerminalSession = (value: TerminalSessionInput): TerminalSessi
 };
 
 type TerminalTransportDependencies = {
-  refreshAuth: () => Promise<unknown>;
+  refreshAuth: () => Promise<void>;
   openSocket: () => RelayTunnelWebSocket;
   clearUrlAuthToken?: () => void;
 };
@@ -652,7 +652,7 @@ export async function listTerminalShells(): Promise<TerminalShellOption[]> {
 export function connectTerminalStream(sessionId: string, onEvent: TerminalHandlers['onEvent'], onError?: TerminalHandlers['onError'], directory?: string | null): () => void { return transportFor(directory).subscribe(sessionId, { onEvent, onError }); }
 export async function sendTerminalInput(sessionId: string, data: string, directory?: string | null): Promise<void> { await transportFor(directory).write(sessionId, data); }
 
-async function command(path: string, method: string, body?: unknown, directory?: string | null): Promise<Response> {
+async function command<T extends object>(path: string, method: string, body?: T, directory?: string | null): Promise<Response> {
   const options: RuntimeFetchOptions = { method, directory };
   if (body !== undefined) {
     options.headers = { 'Content-Type': 'application/json' };

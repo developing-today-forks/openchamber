@@ -151,7 +151,7 @@ describe('terminal transport', () => {
 
   test('carries the PTY size through snapshots, projection replays, and accepted resizes', async () => {
     const socket = new FakeSocket();
-    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const transport = new TerminalTransport({ refreshAuth: async () => {}, openSocket: () => socket });
     const sizes: Array<[number | undefined, number | undefined]> = [];
     transport.subscribe('term-1', { onEvent: (event) => { if (event.type === 'snapshot') sizes.push([event.cols, event.rows]); } });
     await tick();
@@ -181,7 +181,7 @@ describe('terminal transport', () => {
 
   test('hydrates simultaneous subscribers and rejects duplicate sequences', async () => {
     const socket = new FakeSocket();
-    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const transport = new TerminalTransport({ refreshAuth: async () => {}, openSocket: () => socket });
     const firstEvents: string[] = [];
     transport.subscribe('term-1', { onEvent: (event) => firstEvents.push(`${event.type}:${event.data ?? ''}`) });
     await tick();
@@ -210,7 +210,7 @@ describe('terminal transport', () => {
 
   test('asks for a gzipped snapshot and applies it before the output that arrived behind it', async () => {
     const socket = new FakeSocket();
-    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const transport = new TerminalTransport({ refreshAuth: async () => {}, openSocket: () => socket });
     const events: string[] = [];
     transport.subscribe('term-1', { onEvent: (event) => events.push(`${event.type}:${event.data ?? ''}`) });
     await tick();
@@ -233,7 +233,7 @@ describe('terminal transport', () => {
 
   test('keeps projection encoding proportional to new output after the history fills', async () => {
     const socket = new FakeSocket();
-    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const transport = new TerminalTransport({ refreshAuth: async () => {}, openSocket: () => socket });
     transport.subscribe('term-1', { onEvent: () => {} });
     await tick();
     socket.open();
@@ -263,7 +263,7 @@ describe('terminal transport', () => {
 
   test('replays UTF-8-aligned history across output, split surrogates, and restart', async () => {
     const socket = new FakeSocket();
-    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const transport = new TerminalTransport({ refreshAuth: async () => {}, openSocket: () => socket });
     transport.subscribe('term-1', { onEvent: () => {} });
     await tick();
     socket.open();
@@ -304,7 +304,7 @@ describe('terminal transport', () => {
     let attempts = 0;
     const events: string[] = [];
     const transport = new TerminalTransport({
-      refreshAuth: async () => '',
+      refreshAuth: async () => {},
       openSocket: () => {
         attempts += 1;
         if (attempts === 1) throw new Error('offline');
@@ -324,7 +324,7 @@ describe('terminal transport', () => {
     const socket = new FakeSocket();
     let cleared = 0;
     const transport = new TerminalTransport({
-      refreshAuth: async () => '',
+      refreshAuth: async () => {},
       openSocket: () => socket,
       clearUrlAuthToken: () => { cleared += 1; },
     });
@@ -343,7 +343,7 @@ describe('terminal transport', () => {
     const socket = new FakeSocket();
     let cleared = 0;
     const transport = new TerminalTransport({
-      refreshAuth: async () => '',
+      refreshAuth: async () => {},
       openSocket: () => socket,
       clearUrlAuthToken: () => { cleared += 1; },
     });
@@ -362,7 +362,7 @@ describe('terminal transport', () => {
     let socketIndex = 0;
     const replacementEvents: string[] = [];
     const transport = new TerminalTransport({
-      refreshAuth: async () => '',
+      refreshAuth: async () => {},
       openSocket: () => sockets[socketIndex++]!,
     });
 
@@ -386,7 +386,7 @@ describe('terminal transport', () => {
     const firstEvents: number[] = [];
     const replacementEvents: number[] = [];
     const transport = new TerminalTransport({
-      refreshAuth: async () => '',
+      refreshAuth: async () => {},
       openSocket: () => { throw new Error('offline'); },
     });
 
@@ -442,7 +442,7 @@ describe('terminal transport', () => {
 
     try {
       transport = new TerminalTransport({
-        refreshAuth: async () => '',
+        refreshAuth: async () => {},
         openSocket: () => { throw new Error('offline'); },
       });
       transport.subscribe('term-1', { onEvent: () => {} });
@@ -460,7 +460,7 @@ describe('terminal transport', () => {
 
   test('attaches a remaining same-terminal subscriber after the first one leaves', async () => {
     const socket = new FakeSocket();
-    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const transport = new TerminalTransport({ refreshAuth: async () => {}, openSocket: () => socket });
 
     const unsubscribeOther = transport.subscribe('term-other', { onEvent: () => {} });
     await tick();
@@ -480,7 +480,7 @@ describe('terminal transport', () => {
 
   test('releases replay projections when the last subscriber detaches', async () => {
     const socket = new FakeSocket();
-    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const transport = new TerminalTransport({ refreshAuth: async () => {}, openSocket: () => socket });
     const unsubscribe = transport.subscribe('term-1', { onEvent: () => {} });
     await tick();
     socket.open();
@@ -497,7 +497,7 @@ describe('terminal transport', () => {
 
   test('uses replay-safe output for projections and preserves terminal error codes', async () => {
     const socket = new FakeSocket();
-    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const transport = new TerminalTransport({ refreshAuth: async () => {}, openSocket: () => socket });
     let errorCode: string | undefined;
     transport.subscribe('term-1', { onEvent: () => {}, onError: (error) => { errorCode = error.code; } });
     await tick();
@@ -519,7 +519,7 @@ describe('terminal transport', () => {
 
   test('preserves valid snapshot purpose and rejects a malformed restarted frame', async () => {
     const socket = new FakeSocket();
-    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const transport = new TerminalTransport({ refreshAuth: async () => {}, openSocket: () => socket });
     const purposes: Array<string | null> = [];
     transport.subscribe('term-1', {
       onEvent: (event) => {
@@ -567,7 +567,7 @@ describe('terminal transport', () => {
   test('disposing closes a socket that was being held for reuse', async () => {
     const sockets: FakeSocket[] = [];
     const transport = new TerminalTransport({
-      refreshAuth: async () => '',
+      refreshAuth: async () => {},
       openSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket; },
     });
 
@@ -585,7 +585,7 @@ describe('terminal transport', () => {
   test('does not reconnect after the last subscriber detaches', async () => {
     let attempts = 0;
     const transport = new TerminalTransport({
-      refreshAuth: async () => '',
+      refreshAuth: async () => {},
       openSocket: () => {
         attempts += 1;
         throw new Error('offline');
