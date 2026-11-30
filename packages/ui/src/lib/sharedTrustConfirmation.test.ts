@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
-import type { ProjectSetup } from './openchamberConfig';
+import type { ProjectRef, ProjectSetup, ProjectSetupPatch } from './openchamberConfig';
 
 const project = { id: 'p', path: '/repo' };
 
 let setup: ProjectSetup;
-let patches: Array<Record<string, unknown>> = [];
+let patches: Array<ProjectSetupPatch> = [];
 let saveOk = true;
 
 let readFails = false;
@@ -16,7 +16,7 @@ mock.module('./openchamberConfig', () => ({
     if (readFails) throw new Error('HTTP 500');
     return setup;
   }),
-  updateProjectSetup: mock(async (_project: unknown, patch: Record<string, unknown>) => {
+  updateProjectSetup: mock(async (_project: ProjectRef, patch: ProjectSetupPatch) => {
     patches.push(patch);
     return saveOk;
   }),

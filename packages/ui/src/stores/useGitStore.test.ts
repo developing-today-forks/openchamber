@@ -10,7 +10,9 @@ import { clearWorktreeBootstrapState, markWorktreeBootstrapPending } from '@/lib
 // The real transport has no server in tests and fails as a generic error.
 // Tests that exercise other failure modes swap this implementation; the
 // default keeps every pre-existing expectation (generic failure → null).
-const listGitDirectoriesControl: { impl: (root: string) => Promise<string[]> } = {
+type ListGitDirectoriesControl = { impl: (root: string) => Promise<string[]> };
+
+const listGitDirectoriesControl: ListGitDirectoriesControl = {
   impl: async () => {
     throw new Error('network unavailable');
   },
@@ -24,7 +26,7 @@ mock.module('@/lib/gitApiHttp', () => ({
 type Deferred<T> = {
   promise: Promise<T>;
   resolve: (value: T) => void;
-  reject: (error: unknown) => void;
+  reject: (error: Error) => void;
 };
 
 type GitAPI = Parameters<ReturnType<typeof useGitStore.getState>['fetchStatus']>[1];
@@ -32,7 +34,7 @@ type DirectoryGitState = NonNullable<ReturnType<ReturnType<typeof useGitStore.ge
 
 const createDeferred = <T>(): Deferred<T> => {
   let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
+  let reject!: (error: Error) => void;
   const promise = new Promise<T>((res, rej) => {
     resolve = res;
     reject = rej;
