@@ -1,18 +1,12 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
+import type { ReactNode } from 'react';
 import type { AuthSessionState } from '@/lib/runtime-auth-expiry';
 
-/** The rendered-tree shape this harness produces and walks: text, numbers,
- *  booleans and empty values render as themselves, elements are the plain
- *  `{ type, props }` objects the jsx factory below builds, and children may
- *  nest in arrays. */
-type RenderedNode =
-  | string
-  | number
-  | boolean
-  | null
-  | undefined
-  | RenderedElement
-  | RenderedNode[];
+/** The rendered-tree shape this harness produces and walks: a component's
+ *  declared ReactNode return (at runtime the mocked jsx runtime below is
+ *  what actually builds the tree, so what comes back is the plain
+ *  `{ type, props }` element shape), or one of those elements directly. */
+type RenderedNode = ReactNode | RenderedElement;
 
 type RenderedElement = { type: unknown; props: JSXProps };
 
@@ -98,7 +92,7 @@ const shallowEqualDeps = (left?: unknown[], right?: unknown[]): boolean => {
   return left.every((value, index) => Object.is(value, right[index]));
 };
 
-const getRecord = (component: object): HookRecord => {
+const getRecord = (component: (props: never) => RenderedNode): HookRecord => {
   const existing = hookRecords.get(component);
   if (existing) return existing;
   const record: HookRecord = { values: [], deps: [] };
@@ -113,7 +107,7 @@ const getHookRecord = (): HookRecord => {
   return currentRecord;
 };
 
-const renderComponent = <P extends JSXProps>(component: ComponentFn<P>, props: P): RenderedNode => {
+const renderComponent = <C extends (props: never) => RenderedNode>(component: C, props: Parameters<C>[0]): RenderedNode => {
   const previousRecord = currentRecord;
   const previousHookIndex = hookIndex;
   currentRecord = getRecord(component);
