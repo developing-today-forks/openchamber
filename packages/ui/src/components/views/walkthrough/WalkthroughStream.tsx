@@ -34,11 +34,11 @@ interface WalkthroughStreamProps {
 
 const JUMP_SETTLE_MS = 1200;
 
-const IMPORTANCE_CLASS: Record<WalkthroughStopImportance, string> = {
+const IMPORTANCE_CLASS = {
   critical: 'oc-tile-inset font-medium text-foreground',
   normal: 'oc-tile-inset text-muted-foreground',
   context: 'oc-tile-inset text-muted-foreground',
-};
+} satisfies Record<WalkthroughStopImportance, string>;
 
 const OBSERVATION_LABEL_KEY = {
   decision: 'walkthrough.observation.decision',
