@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { devtools, persist, type StorageValue } from 'zustand/middleware';
 import { z } from 'zod';
+import type { JsonValue } from '@openchamber/sdk';
 import type { SyncEvent } from '@/lib/opencode/events';
 import { createInputHistoryIdentity, createInputHistorySubmission, useInputHistoryStore } from './useInputHistoryStore';
 import { createDeferredSafeJSONStorage } from './utils/safeStorage';
@@ -20,12 +21,12 @@ export type FollowUpBehavior = 'steer' | 'queue';
 
 const DEFAULT_FOLLOW_UP_BEHAVIOR: FollowUpBehavior = 'queue';
 
-const isFollowUpBehavior = (value: unknown): value is FollowUpBehavior => (
+const isFollowUpBehavior = (value: JsonValue | undefined): value is FollowUpBehavior => (
     value === 'steer' || value === 'queue'
 );
 
 const normalizeFollowUpBehavior = (
-    value: unknown,
+    value: JsonValue | undefined,
     legacyQueueModeEnabled?: boolean | null,
 ): FollowUpBehavior => {
     if (value === 'immediate') {
@@ -241,7 +242,7 @@ type ServerQueueRequestBody =
 
 const QUEUE_REQUEST_BUDGET_BYTES = 40 * 1024 * 1024;
 
-const jsonBytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+const jsonBytes = <T>(value: T): number => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
 const withOriginalsWithinBudget = (item: ServerQueueItemInput): ServerQueueItemInput => {
     const originals = item.attachments.map((attachment) => attachment.original);
@@ -364,7 +365,7 @@ const withDeliveryText = (queues: Record<string, PersistedQueuedMessage[]>): Rec
 
 type PersistedQueueStore = Pick<MessageQueueState, 'queuedMessages' | 'quarantinedLegacyMessages' | 'followUpBehavior'>;
 
-export const migrateMessageQueueState = (persistedState: unknown, version: number): PersistedQueueStore => {
+export const migrateMessageQueueState = (persistedState: JsonValue | undefined, version: number): PersistedQueueStore => {
     const state = (persistedState ?? {}) as PersistedMessageQueueState;
     const legacyQueues = version < 2 ? (state.queuedMessages ?? {}) : {};
     return {
@@ -377,7 +378,7 @@ export const migrateMessageQueueState = (persistedState: unknown, version: numbe
     };
 };
 
-const storedQueueEnvelopeSchema = z.object({ state: z.unknown(), version: z.number().optional() });
+const storedQueueEnvelopeSchema = z.object({ state: z.json().optional(), version: z.number().optional() });
 
 let flushedQueues: Record<string, QueuedMessage[]> = {};
 const clearedQueueKeys = new Set<string>();
@@ -931,7 +932,9 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                     quarantinedLegacyMessages: state.quarantinedLegacyMessages,
                     followUpBehavior: state.followUpBehavior,
                 }),
-                migrate: migrateMessageQueueState,
+                // SAFETY: zustand hands migrate the JSON-parsed persisted state,
+                // so the value is a JsonValue by construction.
+                migrate: (persistedState, version) => migrateMessageQueueState(persistedState as JsonValue, version),
             }
         ),
         {
