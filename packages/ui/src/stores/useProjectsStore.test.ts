@@ -233,7 +233,7 @@ describe("useProjectsStore.addProjects", () => {
     resetProjects()
 
     // SAFETY: the number is deliberate — this test feeds a non-string path to prove it is skipped.
-    const notAString: unknown = 42
+    const notAString = 42 as unknown
     const added = await useProjectsStore.getState().addProjects(["", "   ", notAString as string])
 
     expect(added).toEqual([])
