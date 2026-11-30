@@ -238,7 +238,8 @@ test('opening a surface rescans the repositories under an established root', asy
     isLoadingIdentity: false,
   });
 
-  const captured: { current: ReturnType<typeof useNestedGitDirectory> | null } = { current: null };
+  type Capture = { current: ReturnType<typeof useNestedGitDirectory> | null };
+  const captured: Capture = { current: null };
   function Harness({ enabled = true }: { enabled?: boolean }) {
     captured.current = useNestedGitDirectory(root, { recheckOnOpen: true, enabled });
     return null;

@@ -84,7 +84,8 @@ describe('collapsed activity scalar selector', () => {
     const dom = installHookTestDom();
     const root = createRoot(dom.container);
     replaceGlobalSessionStatusById(new Map());
-    const capture: { state: string | null } = { state: null };
+    type ActivityStateCapture = { state: string | null };
+    const capture: ActivityStateCapture = { state: null };
     const Harness = () => {
       capture.state = useCollapsedSessionActivityState({
         nodes: [node('lane')],
