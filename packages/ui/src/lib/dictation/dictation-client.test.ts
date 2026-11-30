@@ -383,7 +383,7 @@ describe('DictationClient concurrent connection attempts', () => {
     function settle(call: Promise<void>): Promise<string> {
         return call.then(
             () => 'resolved',
-            (error: unknown) => (error instanceof Error ? error.message : String(error)),
+            (cause: unknown) => (cause instanceof Error ? cause.message : String(cause)),
         );
     }
 
