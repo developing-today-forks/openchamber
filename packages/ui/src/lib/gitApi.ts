@@ -1,4 +1,5 @@
 
+import type { JsonValue } from '@openchamber/sdk';
 import * as gitHttp from './gitApiHttp';
 import { mapWithConcurrency } from './concurrency';
 import { opencodeClient } from './opencode/client';
@@ -39,7 +40,7 @@ const requestChatForceScrollBottom = (sessionId: string) => {
   }));
 };
 
-const extractJsonObject = (value: string): Record<string, unknown> | null => {
+const extractJsonObject = (value: string): Record<string, JsonValue> | null => {
   const text = value.trim();
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = (fenced?.[1] ?? text).trim();
@@ -51,7 +52,7 @@ const extractJsonObject = (value: string): Record<string, unknown> | null => {
       try {
         const parsed = JSON.parse(candidate.slice(start, end)) as unknown;
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return parsed as Record<string, unknown>;
+          return parsed as Record<string, JsonValue>;
         }
       } catch {
         // Keep scanning; models sometimes wrap JSON with prose or fences.
@@ -220,15 +221,23 @@ const collectRecentCommitSubjects = async (directory: string): Promise<string> =
   }
 };
 
-const parseCommitStructured = (structured: Record<string, unknown> | null): { subject: string; highlights: string[] } => {
+const parseCommitStructured = (structured: Record<string, JsonValue> | null) => {
   const subject = typeof structured?.subject === 'string' ? structured.subject.trim() : '';
   const highlights = Array.isArray(structured?.highlights)
-    ? structured.highlights.filter((item) => typeof item === 'string').map((item) => item.trim()).filter(Boolean).slice(0, 3)
+    ? structured.highlights.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter(Boolean).slice(0, 3)
     : [];
   if (!subject) {
     throw new Error('Structured output missing subject');
   }
   return { subject, highlights };
+};
+
+type SmallModelGenerationRequest = {
+  system: string;
+  prompt: string;
+  directory: string;
+  preferredProviderID?: string;
+  preferredModelID?: string;
 };
 
 async function generateCommitMessageViaSession(
@@ -273,13 +282,7 @@ export async function generateCommitMessage(
   try {
     const diffs = await collectSelectedFileDiffs(directory, files);
     const { currentProviderId, currentModelId } = useConfigStore.getState();
-    const requestBody: {
-      system: string;
-      prompt: string;
-      directory: string;
-      preferredProviderID?: string;
-      preferredModelID?: string;
-    } = {
+    const requestBody: SmallModelGenerationRequest = {
       system: visiblePrompt,
       prompt: `${hiddenPrompt}\n\nDiffs of the selected files:\n${diffs}`,
       directory,
@@ -468,20 +471,14 @@ export async function generatePullRequestDescription(
     pr_template_block: await collectPullRequestTemplate(directory, payload.changeRequestProvider),
   });
 
-  const parsePrStructured = (structured: Record<string, unknown> | null) => ({
+  const parsePrStructured = (structured: Record<string, JsonValue> | null) => ({
     title: typeof structured?.title === 'string' ? structured.title.trim() : '',
     body: typeof structured?.body === 'string' ? structured.body.trim() : '',
   });
 
   try {
     const { currentProviderId, currentModelId } = useConfigStore.getState();
-    const requestBody: {
-      system: string;
-      prompt: string;
-      directory: string;
-      preferredProviderID?: string;
-      preferredModelID?: string;
-    } = {
+    const requestBody: SmallModelGenerationRequest = {
       system: visiblePrompt,
       prompt: hiddenPrompt,
       directory,
@@ -651,7 +648,7 @@ const runStructuredGenerationInActiveSession = async ({
   hiddenPrompt?: string;
   generationSession: SessionGenerationContext;
   kind: 'commit' | 'pr';
-}): Promise<Record<string, unknown>> => {
+}): Promise<Record<string, JsonValue>> => {
   const requestStartedAt = Date.now();
   console.info('[git-generation][browser] runStructuredGenerationInActiveSession start', {
     kind,
