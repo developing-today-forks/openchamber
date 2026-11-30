@@ -7,11 +7,11 @@ import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { splitSnippet, type MessageSearchHit, type MessageSearchRole } from '@/lib/messageSearch';
 import type { IconName } from '@/components/icon/icons';
 
-const ROLE_ICON: Record<MessageSearchRole, IconName> = {
+const ROLE_ICON = {
   user: 'user-3',
   assistant: 'chat-ai-3',
   reasoning: 'brain-ai-3',
-};
+} satisfies Record<MessageSearchRole, IconName>;
 
 const formatHitDate = (createdAt: number): string => {
   const date = new Date(createdAt);
