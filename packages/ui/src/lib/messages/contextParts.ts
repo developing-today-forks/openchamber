@@ -302,9 +302,13 @@ export function contextPayloadFromDraft(draft: InlineCommentDraft): ContextPartP
                 text: draft.text,
             };
         case 'pr-comment':
-            return { kind: 'pr-comment', label: draft.fileLabel, body: draft.code, text: draft.text, ...(draft.provider ? { provider: draft.provider } : {}) };
+            return draft.provider
+                ? { kind: 'pr-comment', label: draft.fileLabel, body: draft.code, text: draft.text, provider: draft.provider }
+                : { kind: 'pr-comment', label: draft.fileLabel, body: draft.code, text: draft.text };
         case 'pr-check':
-            return { kind: 'pr-check', label: draft.fileLabel, output: draft.code, text: draft.text, ...(draft.provider ? { provider: draft.provider } : {}) };
+            return draft.provider
+                ? { kind: 'pr-check', label: draft.fileLabel, output: draft.code, text: draft.text, provider: draft.provider }
+                : { kind: 'pr-check', label: draft.fileLabel, output: draft.code, text: draft.text };
         case 'file-quote': {
             const payload: FileQuoteContext = { kind: 'file-quote', fileLabel: draft.fileLabel, quote: draft.code, text: draft.text };
             if (draft.startLine > 0 && draft.endLine > 0) {
@@ -586,9 +590,13 @@ export function draftFromContextPayload(
                 text: payload.text,
             };
         case 'pr-comment':
-            return { source: 'pr-comment', fileLabel: payload.label, startLine: 0, endLine: 0, code: payload.body, language: '', text: payload.text, ...(payload.provider ? { provider: payload.provider } : {}) };
+            return payload.provider
+                ? { source: 'pr-comment', fileLabel: payload.label, startLine: 0, endLine: 0, code: payload.body, language: '', text: payload.text, provider: payload.provider }
+                : { source: 'pr-comment', fileLabel: payload.label, startLine: 0, endLine: 0, code: payload.body, language: '', text: payload.text };
         case 'pr-check':
-            return { source: 'pr-check', fileLabel: payload.label, startLine: 0, endLine: 0, code: payload.output, language: '', text: payload.text, ...(payload.provider ? { provider: payload.provider } : {}) };
+            return payload.provider
+                ? { source: 'pr-check', fileLabel: payload.label, startLine: 0, endLine: 0, code: payload.output, language: '', text: payload.text, provider: payload.provider }
+                : { source: 'pr-check', fileLabel: payload.label, startLine: 0, endLine: 0, code: payload.output, language: '', text: payload.text };
         case 'file-quote':
             return {
                 source: 'file-quote',
