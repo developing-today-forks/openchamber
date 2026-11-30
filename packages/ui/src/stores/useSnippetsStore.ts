@@ -132,7 +132,9 @@ export const useSnippetsStore = create<SnippetsStore>()(
           try {
             const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
             const response = await runtimeFetch(`/api/config/snippets${queryParams}`, {
-              headers: { 'Cache-Control': 'no-cache', ...(directory ? { 'x-opencode-directory': directory } : {}) },
+              headers: directory
+                ? { 'Cache-Control': 'no-cache', 'x-opencode-directory': directory }
+                : { 'Cache-Control': 'no-cache' },
               signal: new AbortController().signal,
             });
             if (!response.ok) throw new Error('Failed to load snippets');
@@ -165,7 +167,9 @@ export const useSnippetsStore = create<SnippetsStore>()(
           const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
           const response = await runtimeFetch(`/api/config/snippets/${encodeURIComponent(name)}${queryParams}`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...(directory ? { 'x-opencode-directory': directory } : {}) },
+            headers: directory
+              ? { 'Content-Type': 'application/json', 'x-opencode-directory': directory }
+              : { 'Content-Type': 'application/json' },
             body: JSON.stringify({ content, aliases: options.aliases, description: options.description, scope: options.scope }),
           });
           if (!response.ok) {
@@ -187,7 +191,9 @@ export const useSnippetsStore = create<SnippetsStore>()(
           const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
           const response = await runtimeFetch(`/api/config/snippets/${encodeURIComponent(name)}${queryParams}`, {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', ...(directory ? { 'x-opencode-directory': directory } : {}) },
+            headers: directory
+              ? { 'Content-Type': 'application/json', 'x-opencode-directory': directory }
+              : { 'Content-Type': 'application/json' },
             body: JSON.stringify(updates),
           });
           if (!response.ok) {
