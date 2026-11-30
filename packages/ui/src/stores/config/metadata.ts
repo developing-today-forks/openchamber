@@ -114,7 +114,6 @@ const deriveModelMetadata = (providerId: string, model: ProviderModel): ModelMet
         name: model.name,
         tool_call: model.capabilities.tools,
         attachment: model.capabilities.input.includes('image'),
-        ...(hasReasoningSignal ? { reasoning: true } : {}),
         modalities: {
             input: model.capabilities.input,
             output: model.capabilities.output,
@@ -127,6 +126,9 @@ const deriveModelMetadata = (providerId: string, model: ProviderModel): ModelMet
         } : undefined,
         limit: { context: model.limit.context, output: model.limit.output },
     };
+    if (hasReasoningSignal) {
+        metadata.reasoning = true;
+    }
     if (releaseDate) metadata.release_date = releaseDate;
     return metadata;
 };
