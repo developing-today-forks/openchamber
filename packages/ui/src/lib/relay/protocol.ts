@@ -65,14 +65,14 @@ export interface TunnelHttpRequestPayload {
   hasBody?: boolean;
 }
 
-export interface TunnelHttpResponsePayload {
+export type TunnelHttpResponsePayload = {
   status: number;
   headers: Record<string, string>;
-}
+};
 
-export interface TunnelStreamAbortPayload {
+export type TunnelStreamAbortPayload = {
   reason: string;
-}
+};
 
 export interface TunnelWsOpenPayload {
   path: string;
@@ -80,10 +80,10 @@ export interface TunnelWsOpenPayload {
   protocols?: string[];
 }
 
-export interface TunnelWsClosePayload {
+export type TunnelWsClosePayload = {
   code: number;
   reason: string;
-}
+};
 
 export interface E2eeHelloMessage {
   t: 'hello';

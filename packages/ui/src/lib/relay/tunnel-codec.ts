@@ -81,7 +81,7 @@ const textDecoder = new TextDecoder();
 
 export const encodeJsonPayload = (value: unknown): Uint8Array => textEncoder.encode(JSON.stringify(value));
 
-export const decodeJsonPayload = <T>(payload: Uint8Array, validate: (parsed: JsonValue) => parsed is T): T => {
+export const decodeJsonPayload = <T extends JsonValue>(payload: Uint8Array, validate: (parsed: JsonValue) => parsed is T): T => {
   let parsed: JsonValue;
   try {
     parsed = JSON.parse(textDecoder.decode(payload));
