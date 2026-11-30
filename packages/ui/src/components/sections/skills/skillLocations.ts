@@ -48,7 +48,12 @@ export function locationValueFrom(scope: SkillScope, source: SkillSource): Skill
   return 'user-opencode';
 }
 
-export function locationPartsFrom(value: SkillLocationValue): { scope: SkillScope; source: SkillSource } {
+export interface SkillLocationParts {
+  scope: SkillScope;
+  source: SkillSource;
+}
+
+export function locationPartsFrom(value: SkillLocationValue): SkillLocationParts {
   if (value === 'user-claude') return { scope: 'user', source: 'claude' };
   if (value === 'project-claude') return { scope: 'project', source: 'claude' };
   const match = SKILL_LOCATION_OPTIONS.find((option) => option.value === value);
