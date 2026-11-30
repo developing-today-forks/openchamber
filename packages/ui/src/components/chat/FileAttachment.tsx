@@ -126,13 +126,18 @@ export const ActiveEditorFileSuggestion = memo(() => {
 
 ActiveEditorFileSuggestion.displayName = 'ActiveEditorFileSuggestion';
 
+interface FilePartSource {
+  type?: string;
+  path?: string;
+}
+
 interface FilePart {
   type: string;
   mime?: string;
   url?: string;
   filename?: string;
   size?: number;
-  source?: Record<string, unknown>;
+  source?: FilePartSource;
 }
 
 const issueLinkIcon = (kind: Exclude<IssueLinkKind, 'repository-issue' | 'tracker-item'>): 'git-pull-request' | 'attachment-2' => (
@@ -336,7 +341,7 @@ export const MessageFilesDisplay = memo(({ files, onShowPopup, compact = false, 
 
         const source = file.source;
         const sourceType = typeof source?.type === 'string' ? source.type : undefined;
-        const sourcePath = source && typeof (source as Record<string, unknown>).path === 'string' ? (source as Record<string, unknown>).path as string : undefined;
+        const sourcePath = typeof source?.path === 'string' ? source.path : undefined;
         const filePath = sourceType === 'file' && sourcePath ? sourcePath : (file.url || '');
         const opensInDiagramEditor = filePath && (isDrawioFile(filePath) || isExcalidrawFile(filePath));
 
