@@ -1,6 +1,6 @@
-import { hasDesktopInvoke, invokeDesktop, isDesktopShell } from '@/lib/desktop';
+import { hasDesktopInvoke, invokeDesktop, isDesktopShell, type DesktopInvokeArgs } from '@/lib/desktop';
 
-type InvokeArgs = Record<string, unknown>;
+type InvokeArgs = DesktopInvokeArgs;
 type RelayDevTunnelData = ArrayBuffer | Uint8Array;
 type RelayDevTunnelMessage = { type: 'connect' | 'ready' | 'data' | 'close'; data?: RelayDevTunnelData };
 type RelayDevTunnelEvent = { connectionId: string; remotePort: number; spaceId: string | null; message: RelayDevTunnelMessage };

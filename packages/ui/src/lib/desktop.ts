@@ -42,13 +42,36 @@ type DesktopClipboardBridge = {
   writeSelection?: (text: string) => Promise<boolean>;
 };
 
+export type DesktopInvokeArgValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | DesktopInvokeArgValue[]
+  | { [key: string]: DesktopInvokeArgValue };
+
+export type DesktopInvokeArgs = Record<string, DesktopInvokeArgValue>;
+
+type DesktopThemeFilePick = {
+  name: string;
+  size: number;
+  text: string;
+};
+
+type DesktopFileAccessGrant = {
+  path: string;
+};
+
+type DesktopOpenDialogResult = string | string[] | { path?: string } | null;
+
 type DesktopBridgeGlobal = {
-  pickThemeFile?: () => Promise<unknown>;
+  pickThemeFile?: () => Promise<DesktopThemeFilePick | null>;
   clipboard?: DesktopClipboardBridge;
-  invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
-  openDialog?: (options: Record<string, unknown>) => Promise<unknown>;
-  grantFileAccess?: (path: string) => Promise<unknown>;
-  openExternal?: (url: string) => Promise<unknown>;
+  invoke?: <T>(cmd: string, args?: DesktopInvokeArgs) => Promise<T>;
+  openDialog?: (options: DesktopOpenDialogOptions) => Promise<DesktopOpenDialogResult>;
+  grantFileAccess?: (path: string) => Promise<DesktopFileAccessGrant>;
+  openExternal?: (url: string) => Promise<null>;
   pathForFile?: (file: File) => string;
   listen?: (
     event: string,
@@ -65,19 +88,23 @@ type ElectronRuntimeGlobal = {
 
 const getElectronRuntime = (): ElectronRuntimeGlobal | null => {
   if (typeof window === 'undefined') return null;
-  return (window as unknown as { __OPENCHAMBER_ELECTRON__?: ElectronRuntimeGlobal }).__OPENCHAMBER_ELECTRON__ ?? null;
+  return window.__OPENCHAMBER_ELECTRON__ ?? null;
+};
+
+type DesktopWindowView = Window & {
+  __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal;
 };
 
 const getDesktopBridge = (): DesktopBridgeGlobal | null => {
   if (typeof window === 'undefined') return null;
-  return (window as unknown as { __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal }).__OPENCHAMBER_DESKTOP__ ?? null;
+  return (window as DesktopWindowView).__OPENCHAMBER_DESKTOP__ ?? null;
 };
 
 export const isElectronShell = (): boolean => getElectronRuntime()?.runtime === 'electron';
 
 const getElectronPlatform = (): string | null => {
   if (typeof window === 'undefined') return null;
-  const platform = (window as unknown as { __OPENCHAMBER_PLATFORM__?: string }).__OPENCHAMBER_PLATFORM__;
+  const platform = window.__OPENCHAMBER_PLATFORM__;
   return typeof platform === 'string' ? platform : null;
 };
 
@@ -90,8 +117,10 @@ export const usesFramelessElectronChrome = (): boolean => {
   return platform === 'win32';
 };
 
+type DesktopWindowControlsPreferenceInput = string | null | undefined;
+
 export const normalizeDesktopWindowControlsPosition = (
-  value: unknown,
+  value: DesktopWindowControlsPreferenceInput,
 ): DesktopWindowControlsPosition | undefined => {
   if (value === 'left' || value === 'right') {
     return value;
@@ -148,10 +177,10 @@ export const createDesktopThemeFileAPI = (): RuntimeAPIs['themeFiles'] => {
   };
 };
 
-export const invokeDesktop = async <T = unknown>(command: string, args?: Record<string, unknown>): Promise<T | null> => {
+export const invokeDesktop = async <T = unknown>(command: string, args?: DesktopInvokeArgs): Promise<T | null> => {
   const bridge = getDesktopBridge();
   if (typeof bridge?.invoke !== 'function') return null;
-  return bridge.invoke(command, args ?? {}) as Promise<T>;
+  return bridge.invoke<T>(command, args ?? {});
 };
 
 export const clearDesktopSessionNotifications = (sessionId: string): void => {
@@ -159,7 +188,13 @@ export const clearDesktopSessionNotifications = (sessionId: string): void => {
   void invokeDesktop('desktop_clear_session_notifications', { sessionId }).catch(() => {});
 };
 
-export const getMiniChatRuntimeArgs = (): { apiBaseUrl: string; clientToken: string | null; runtimeKey: string } => ({
+export type MiniChatRuntimeArgs = {
+  apiBaseUrl: string;
+  clientToken: string | null;
+  runtimeKey: string;
+};
+
+export const getMiniChatRuntimeArgs = (): MiniChatRuntimeArgs => ({
   apiBaseUrl: getRuntimeApiBaseUrl(),
   clientToken: getRuntimeBearerTokenSync(),
   runtimeKey: getRuntimeKey(),
@@ -699,8 +734,8 @@ export const requestDirectoryAccess = async (
 };
 
 const isDesktopFileResult = (
-  value: unknown
-): value is { path?: unknown } => (
+  value: DesktopOpenDialogResult
+): value is { path?: string } => (
   value !== null && typeof value === 'object' && !Array.isArray(value)
 );
 
@@ -771,6 +806,12 @@ export const checkForDesktopUpdates = async (): Promise<UpdateInfo | null> => {
   return info as UpdateInfo;
 };
 
+type DesktopUpdateProgressEventData = {
+  contentLength?: unknown;
+  downloaded?: unknown;
+  total?: unknown;
+};
+
 export const downloadDesktopUpdate = async (
   onProgress?: (progress: UpdateProgress) => void
 ): Promise<boolean> => {
@@ -788,9 +829,9 @@ export const downloadDesktopUpdate = async (
       unlisten = await bridge.listen('openchamber:update-progress', (evt) => {
         const payload = evt?.payload;
         if (!payload || typeof payload !== 'object') return;
-        const data = payload as { event?: unknown; data?: unknown };
+        const data = payload as { event?: unknown; data?: DesktopUpdateProgressEventData };
         const eventName = typeof data.event === 'string' ? data.event : null;
-        const eventData = data.data && typeof data.data === 'object' ? (data.data as Record<string, unknown>) : null;
+        const eventData = data.data && typeof data.data === 'object' ? data.data : null;
 
         if (eventName === 'Started') {
           downloaded = 0;
