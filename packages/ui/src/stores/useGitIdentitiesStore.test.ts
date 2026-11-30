@@ -3,6 +3,8 @@ import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolv
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useGitIdentitiesStore } from './useGitIdentitiesStore';
 
+type GlobalIdentityResponse = { userName: string | null; userEmail: string | null };
+
 const originalResolver = getRuntimeUrlResolver();
 const originalFetch = globalThis.fetch;
 const author = { id: 'author-one', name: 'Work', userName: 'Author', userEmail: 'author@example.com' };
@@ -11,7 +13,7 @@ let writes: string[] = [];
 let failWrite = false;
 let pendingProfileRead: Promise<Response> | null = null;
 let pendingProfileWrite: Promise<Response> | null = null;
-let globalIdentityResponse: { userName: string | null; userEmail: string | null } = { userName: 'System Author', userEmail: 'system@example.com' };
+let globalIdentityResponse: GlobalIdentityResponse = { userName: 'System Author', userEmail: 'system@example.com' };
 
 beforeEach(() => {
   configureRuntimeUrlResolver({ apiBaseUrl: 'https://author-profiles.example' });
