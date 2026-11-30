@@ -408,11 +408,10 @@ type PullLinkProps = {
 const useOpenPull = ({ pull, project, repository, context, projectOwnsDirectory, currentDirectory, onLeave, revision = null }: PullLinkProps) => {
     const mobile = useMobileAppActions();
     return (surface: 'diff' | 'walkthrough') => {
-        const source: PullRequestSource = {
-            kind: 'pr', number: pull.number, sourceRepo: { owner: pull.sourceRepo.owner, repo: pull.sourceRepo.repo },
-            ...(revision ? { revision } : {}),
-            linked: context.linked,
-        };
+        const sourceRepo = { owner: pull.sourceRepo.owner, repo: pull.sourceRepo.repo };
+        const source: PullRequestSource = revision
+            ? { kind: 'pr', number: pull.number, sourceRepo, revision, linked: context.linked }
+            : { kind: 'pr', number: pull.number, sourceRepo, linked: context.linked };
         const ui = useUIStore.getState();
         const target = resolvePullLinkTarget({
             projectPath: project.path,

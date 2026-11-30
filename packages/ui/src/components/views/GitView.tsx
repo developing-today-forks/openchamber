@@ -1854,11 +1854,12 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
     setOperationLogs(prev => {
       if (prev.length === 0) return prev;
       const updated = [...prev];
-      updated[updated.length - 1] = {
+      const lastEntry: OperationLogEntry = {
         ...updated[updated.length - 1],
         status,
-        ...(message ? { message } : {}),
       };
+      if (message) lastEntry.message = message;
+      updated[updated.length - 1] = lastEntry;
       return updated;
     });
   }, []);
