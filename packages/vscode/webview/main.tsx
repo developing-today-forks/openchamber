@@ -1378,10 +1378,15 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     try {
       const body = await extractJsonBody(input, init, method);
       const queryDirectory = url.searchParams.get('directory') || undefined;
-      const payload: Record<string, unknown> = {};
+      const payload: JsonObject = {};
       if (body && typeof body === 'object') Object.assign(payload, body);
-      payload.directory = queryDirectory
+      const directory = queryDirectory
         ?? (body && typeof body === 'object' && typeof body.directory === 'string' ? body.directory : undefined);
+      if (directory === undefined) {
+        delete payload.directory;
+      } else {
+        payload.directory = directory;
+      }
       const data = await sendBridgeMessage('api:provider:upsert', payload);
       if (data && typeof data === 'object' && 'success' in data && (data as { success?: boolean }).success === false) {
         const message = (data as { error?: string }).error || 'Failed to save provider config';
