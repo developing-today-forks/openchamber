@@ -62,14 +62,14 @@ const OPENCODE_MODEL_FAMILIES: ModelFamily[] = [
   },
 ];
 
-const PROVIDER_MODEL_FAMILIES: Partial<Record<QuotaProviderId, ModelFamily[]>> = {
-  google: GOOGLE_MODEL_FAMILIES,
-  antigravity: ANTIGRAVITY_MODEL_FAMILIES,
-  opencode: OPENCODE_MODEL_FAMILIES,
-};
+const PROVIDER_MODEL_FAMILIES = new Map<QuotaProviderId, ModelFamily[]>([
+  ['google', GOOGLE_MODEL_FAMILIES],
+  ['antigravity', ANTIGRAVITY_MODEL_FAMILIES],
+  ['opencode', OPENCODE_MODEL_FAMILIES],
+]);
 
 function getModelFamily(modelName: string, providerId: QuotaProviderId): ModelFamily | null {
-  const families = PROVIDER_MODEL_FAMILIES[providerId] ?? [];
+  const families = PROVIDER_MODEL_FAMILIES.get(providerId) ?? [];
   for (const family of families) {
     if (family.matcher(modelName)) {
       return family;
