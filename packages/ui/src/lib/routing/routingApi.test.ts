@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseClassifierTestResult, routingStateSchema } from './routingApi';
+import { classifierTestSchema, routingStateSchema } from './routingApi';
 
 const base = {
   available: true,
@@ -42,7 +42,7 @@ describe('routingStateSchema', () => {
     expect(state.classifier?.sources.map((source) => source.id)).toContain('gemini');
     expect(state.geminiKeyPresent).toBe(true);
     expect(routingStateSchema.parse(base).geminiKeyPresent).toBe(false);
-    expect(parseClassifierTestResult({ ok: true, source: 'gemini', model: 'gemini-decision-1', ms: 160 })).toMatchObject({ source: 'gemini' });
+    expect(classifierTestSchema.parse({ ok: true, source: 'gemini', model: 'gemini-decision-1', ms: 160 })).toMatchObject({ source: 'gemini' });
   });
 
   test('reads a v2.0.2 server, which sends only the classifier view', () => {
@@ -99,7 +99,7 @@ describe('classifier test result', () => {
       { ok: false, reason: 'network', message: 'ECONNREFUSED', source: 'vercel', model: 'm' },
     ];
     for (const answer of answers) {
-      expect(parseClassifierTestResult(answer)).toEqual(answer);
+      expect(classifierTestSchema.parse(answer)).toEqual(answer);
     }
   });
 });
