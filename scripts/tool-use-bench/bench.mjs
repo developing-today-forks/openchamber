@@ -54,7 +54,9 @@ const parseModel = (text) => {
   const [ref, variant] = text.split('#');
   const slash = ref.indexOf('/');
   if (slash < 1) throw new Error(`Model ${text} is not provider/model`);
-  return { providerID: ref.slice(0, slash), id: ref.slice(slash + 1), ...(variant ? { variant } : {}), label: text };
+  return variant
+    ? { providerID: ref.slice(0, slash), id: ref.slice(slash + 1), variant, label: text }
+    : { providerID: ref.slice(0, slash), id: ref.slice(slash + 1), label: text };
 };
 
 // ---------------------------------------------------------------- instance
@@ -192,11 +194,12 @@ const writeClaudeLogin = (home) => {
 };
 
 const api = async (instance, method, route, body) => {
-  const response = await fetch(`${instance.apiBase}${route}`, {
+  const init = {
     method,
     headers: { 'content-type': 'application/json', 'x-opencode-directory': encodeURIComponent(instance.dirs.proj) },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  };
+  if (body !== undefined) init.body = JSON.stringify(body);
+  const response = await fetch(`${instance.apiBase}${route}`, init);
   const text = await response.text();
   if (!response.ok) throw new Error(`${method} ${route}: ${response.status} ${text.slice(0, 300)}`);
   return text ? JSON.parse(text) : null;
@@ -337,10 +340,12 @@ const ensureOtherSession = async (instance, title) => {
 const runOnce = async (instance, testCase, model, timeoutMs) => {
   await resetState(instance);
   if (testCase.otherSession) await ensureOtherSession(instance, testCase.otherSession);
+  const sessionModel = { providerID: model.providerID, id: model.id };
+  if (model.variant) sessionModel.variant = model.variant;
   const created = await api(instance, 'POST', '/api/session', {
     title: `bench ${testCase.id}`,
     location: { directory: instance.dirs.proj },
-    model: { providerID: model.providerID, id: model.id, ...(model.variant ? { variant: model.variant } : {}) },
+    model: sessionModel,
   });
   const sessionId = created.data.id;
   // Without the sync the session has none of the guidance a real session gets.
@@ -402,7 +407,9 @@ const collectCalls = (messages) => {
         continue;
       }
       const result = parseResult(part);
-      calls.push({ tool: part.name, input: part.state?.input ?? {}, status: part.state?.status, ...(result && typeof result.ok === 'boolean' ? { ok: result.ok } : {}) });
+      const call = { tool: part.name, input: part.state?.input ?? {}, status: part.state?.status };
+      if (result && typeof result.ok === 'boolean') call.ok = result.ok;
+      calls.push(call);
     }
   }
   return calls;
@@ -429,7 +436,8 @@ const callMatches = (call, expected) => {
   // A tool with one action (notify) takes a call without `action`; the plugin's answer says whether it went through.
   const actionMatches = action === '' ? call.ok !== false : action.startsWith(expected.action) || expected.action.endsWith(`.${action}`);
   if (expected.action && !actionMatches) return false;
-  const parameters = { ...call.input, ...(typeof call.input?.parameters === 'object' ? call.input.parameters : {}) };
+  const parameters = { ...call.input };
+  if (typeof call.input?.parameters === 'object') Object.assign(parameters, call.input.parameters);
   return Object.entries(expected.args ?? {}).every(([key, value]) => argMatches(readPath(parameters, key), value));
 };
 
