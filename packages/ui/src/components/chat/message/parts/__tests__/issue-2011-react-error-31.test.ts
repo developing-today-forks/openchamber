@@ -1,4 +1,5 @@
 import { describe, test, expect } from 'bun:test';
+import type { JsonValue } from '@/lib/opencode/model';
 import { coerceToText } from '../../toolRenderers';
 
 describe('coerceToText (issue #2011)', () => {
@@ -34,7 +35,7 @@ describe('coerceToText (issue #2011)', () => {
     });
 
     test('handles circular structures without throwing', () => {
-        const obj: Record<string, unknown> = {};
+        const obj: Record<string, JsonValue> = {};
         obj.self = obj;
         // Must not throw, must not recurse forever
         const result = coerceToText(obj);

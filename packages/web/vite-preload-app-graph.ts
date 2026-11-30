@@ -15,9 +15,9 @@ export const staticImportClosure = (bundle: Bundle, fileName: string): string[] 
   return [...seen];
 };
 
-export const chunkHasModule = (modules: object, moduleId: string): boolean => {
+export const chunkHasModule = (moduleIds: readonly string[], moduleId: string): boolean => {
   const target = moduleId.replace(/\\/g, '/');
-  return Object.keys(modules).some((id) => id.replace(/\\/g, '/') === target);
+  return moduleIds.some((id) => id.replace(/\\/g, '/') === target);
 };
 
 export const preloadScript = (hrefs: readonly string[], protocols: readonly string[]): string =>
@@ -40,7 +40,7 @@ export const preloadAppGraph = (options: {
       handler(_html, context) {
         const bundle = context.bundle;
         if (!bundle || !context.chunk || !context.filename.endsWith(`/${options.document}`)) return;
-        const app = Object.values(bundle).find((chunk) => chunk.type === 'chunk' && chunkHasModule(chunk.modules, options.appModule));
+        const app = Object.values(bundle).find((chunk) => chunk.type === 'chunk' && chunkHasModule(Object.keys(chunk.modules), options.appModule));
         if (!app) {
           this.error(`preloadAppGraph: no chunk for ${options.appModule}`);
         }

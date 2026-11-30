@@ -117,10 +117,10 @@ describe('preloadAppGraph', () => {
   });
 
   test('a Windows path finds the module Rollup keys with forward slashes', () => {
-    const modules = { 'D:/a/openchamber/packages/ui/src/main.tsx': {} };
-    expect(chunkHasModule(modules, 'D:\\a\\openchamber\\packages\\ui\\src\\main.tsx')).toBe(true);
-    expect(chunkHasModule(modules, 'D:\\a\\openchamber\\packages\\ui\\src\\other.tsx')).toBe(false);
-    expect(chunkHasModule({ '/repo/packages/ui/src/main.tsx': {} }, '/repo/packages/ui/src/main.tsx')).toBe(true);
+    const moduleIds = ['D:/a/openchamber/packages/ui/src/main.tsx'];
+    expect(chunkHasModule(moduleIds, 'D:\\a\\openchamber\\packages\\ui\\src\\main.tsx')).toBe(true);
+    expect(chunkHasModule(moduleIds, 'D:\\a\\openchamber\\packages\\ui\\src\\other.tsx')).toBe(false);
+    expect(chunkHasModule(['/repo/packages/ui/src/main.tsx'], '/repo/packages/ui/src/main.tsx')).toBe(true);
   });
 });
 
