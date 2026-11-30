@@ -3,6 +3,8 @@ export interface VSCodeBootstrapConfig {
   workspaceFolders?: unknown;
   panelType?: 'chat' | 'settings';
   initialComposer?: unknown;
+  viewMode?: unknown;
+  initialSessionId?: unknown;
 }
 
 export const getVSCodeBootstrapConfig = (): VSCodeBootstrapConfig | null => {
