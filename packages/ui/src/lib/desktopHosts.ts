@@ -1,18 +1,19 @@
 import { z } from 'zod';
-import { hasDesktopInvoke, invokeDesktop, type DesktopInvokeArgs } from '@/lib/desktop';
+import type { JsonValue } from '@openchamber/sdk';
+import { hasDesktopInvoke, invokeDesktop } from '@/lib/desktop';
 import { createRelayTunnelClient, isRelayLimitReached } from '@/lib/relay/tunnel-client';
 import { parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { fetchBypassingRuntimeBridge } from '@/lib/runtime-fetch';
 
-type DesktopInvoke = (cmd: string, args?: DesktopInvokeArgs) => Promise<unknown>;
+type DesktopInvoke = (cmd: string, args?: Record<string, JsonValue>) => Promise<JsonValue>;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => {
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> => {
   return typeof value === 'object' && value !== null;
 };
 
 const isReservedRequestHeaderName = (name: string): boolean => name.trim().toLowerCase() === 'authorization';
 
-const sanitizeRequestHeaders = (headers: unknown): Record<string, string> | undefined => {
+const sanitizeRequestHeaders = (headers: JsonValue | undefined): Record<string, string> | undefined => {
   if (!isRecord(headers)) return undefined;
   const next: Record<string, string> = {};
   for (const [key, value] of Object.entries(headers)) {
@@ -44,7 +45,7 @@ export type DesktopHost = {
 
 export const relayHostDisplayUrl = (serverId: string): string => `relay://${serverId}`;
 
-const parseHostRelay = (value: unknown): DesktopHostRelay | null => {
+const parseHostRelay = (value: JsonValue | undefined): DesktopHostRelay | null => {
   if (!isRecord(value)) return null;
   const relayUrl = readString(value, 'relayUrl') || readString(value, 'relay_url');
   const serverId = readString(value, 'serverId') || readString(value, 'server_id');
@@ -295,17 +296,17 @@ export const locationMatchesHost = (locationHref: string, hostUrl: string): bool
   }
 };
 
-const readString = (obj: Record<string, unknown>, key: string): string | null => {
+const readString = (obj: Record<string, JsonValue>, key: string): string | null => {
   const val = obj[key];
   return typeof val === 'string' ? val : null;
 };
 
-const readNumber = (obj: Record<string, unknown>, key: string): number | null => {
+const readNumber = (obj: Record<string, JsonValue>, key: string): number | null => {
   const val = obj[key];
   return typeof val === 'number' && Number.isFinite(val) ? val : null;
 };
 
-const parseHost = (value: unknown): DesktopHost | null => {
+const parseHost = (value: JsonValue | undefined): DesktopHost | null => {
   if (!isRecord(value)) return null;
   const id = readString(value, 'id');
   const label = readString(value, 'label');
@@ -334,7 +335,7 @@ export const getDesktopHostApiUrl = (host: DesktopHost): string => {
 
 const getInvoke = (): DesktopInvoke | null => {
   if (!hasDesktopInvoke()) return null;
-  return (command, args) => invokeDesktop(command, args) as Promise<unknown>;
+  return (command, args) => invokeDesktop<JsonValue>(command, args);
 };
 
 export const desktopHostsGet = async (): Promise<DesktopHostsConfig> => {
@@ -365,20 +366,87 @@ export const desktopHostsGet = async (): Promise<DesktopHostsConfig> => {
   return { hosts, defaultHostId, initialHostChoiceCompleted, localOrigin };
 };
 
+type JsonWebKeyJson = {
+  alg?: string;
+  crv?: string;
+  d?: string;
+  dp?: string;
+  dq?: string;
+  e?: string;
+  ext?: boolean;
+  k?: string;
+  key_ops?: string[];
+  kty?: string;
+  n?: string;
+  p?: string;
+  q?: string;
+  qi?: string;
+  use?: string;
+  x?: string;
+  y?: string;
+};
+
+type DesktopHostRelayJson = {
+  relayUrl: string;
+  serverId: string;
+  hostEncPubJwk: JsonWebKeyJson;
+};
+
+type DesktopHostWire = {
+  id: string;
+  label: string;
+  url: string;
+  apiUrl?: string;
+  clientToken?: string;
+  requestHeaders?: Record<string, string>;
+  relay?: DesktopHostRelayJson;
+  sshForwarded?: boolean;
+};
+
+const toDesktopHostWire = (host: DesktopHost): DesktopHostWire => {
+  const wire: DesktopHostWire = {
+    id: host.id,
+    label: host.label,
+    url: host.url,
+  };
+  if (host.apiUrl !== undefined) wire.apiUrl = host.apiUrl;
+  if (host.clientToken !== undefined) wire.clientToken = host.clientToken;
+  if (host.requestHeaders !== undefined) wire.requestHeaders = host.requestHeaders;
+  if (host.relay !== undefined) {
+    const hostEncPubJwk: JsonWebKeyJson = { ...host.relay.hostEncPubJwk };
+    wire.relay = {
+      relayUrl: host.relay.relayUrl,
+      serverId: host.relay.serverId,
+      hostEncPubJwk,
+    };
+  }
+  if (host.sshForwarded !== undefined) wire.sshForwarded = host.sshForwarded;
+  return wire;
+};
+
+type DesktopHostsSetArgs = {
+  input: {
+    hosts: DesktopHostWire[];
+    defaultHostId: string | null;
+    initialHostChoiceCompleted?: boolean;
+    localClientToken?: string | null;
+  };
+};
+
 export const desktopHostsSet = async (config: DesktopHostsConfigInput): Promise<void> => {
   const invoke = getInvoke();
   if (!invoke) return;
-  const input: Record<string, unknown> = {
-    hosts: config.hosts,
-    defaultHostId: config.defaultHostId,
-    initialHostChoiceCompleted: config.initialHostChoiceCompleted,
+  const args: DesktopHostsSetArgs = {
+    input: {
+      hosts: config.hosts.map(toDesktopHostWire),
+      defaultHostId: config.defaultHostId,
+      initialHostChoiceCompleted: config.initialHostChoiceCompleted,
+    },
   };
   if (config.localClientToken !== undefined) {
-    input.localClientToken = config.localClientToken;
+    args.input.localClientToken = config.localClientToken;
   }
-  await invoke('desktop_hosts_set', {
-    input: input as DesktopInvokeArgs,
-  });
+  await invoke('desktop_hosts_set', args);
 };
 
 export const desktopLocalClientTokenGet = async (): Promise<string> => {
@@ -481,13 +549,24 @@ export const probeRelayDesktopHost = async (
   }
 };
 
+type DesktopHostProbeArgs = {
+  url: string;
+  clientToken?: string;
+  requestHeaders?: Record<string, string>;
+  expectedServerId?: string;
+};
+
 export const desktopHostProbe = async (url: string, options?: { clientToken?: string | null; requestHeaders?: Record<string, string> | null; expectedServerId?: string | null }): Promise<HostProbeResult> => {
   const invoke = getInvoke();
   if (!invoke) {
     return { status: 'unreachable', latencyMs: 0 };
   }
 
-  const raw = await invoke('desktop_host_probe', { url, clientToken: options?.clientToken || undefined, requestHeaders: options?.requestHeaders || undefined, expectedServerId: options?.expectedServerId || undefined });
+  const args: DesktopHostProbeArgs = { url };
+  if (options?.clientToken) args.clientToken = options.clientToken;
+  if (options?.requestHeaders) args.requestHeaders = options.requestHeaders;
+  if (options?.expectedServerId) args.expectedServerId = options.expectedServerId;
+  const raw = await invoke('desktop_host_probe', args);
   if (!isRecord(raw)) {
     return { status: 'unreachable', latencyMs: 0 };
   }
@@ -546,10 +625,19 @@ export const waitForDesktopHostUpdated = async (
   return 'timeout';
 };
 
+type DesktopOpenNewWindowArgs = {
+  url: string;
+  clientToken?: string;
+  requestHeaders?: Record<string, string>;
+};
+
 export const desktopOpenNewWindowAtUrl = async (url: string, options?: { clientToken?: string | null; requestHeaders?: Record<string, string> | null }): Promise<void> => {
   const invoke = getInvoke();
   if (!invoke) return;
-  await invoke('desktop_new_window_at_url', { url, clientToken: options?.clientToken || undefined, requestHeaders: options?.requestHeaders || undefined });
+  const args: DesktopOpenNewWindowArgs = { url };
+  if (options?.clientToken) args.clientToken = options.clientToken;
+  if (options?.requestHeaders) args.requestHeaders = options.requestHeaders;
+  await invoke('desktop_new_window_at_url', args);
 };
 
 export const desktopOpenNewWindowForHost = async (hostId: string): Promise<void> => {
