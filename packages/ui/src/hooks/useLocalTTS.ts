@@ -153,17 +153,18 @@ export function useLocalTTS(): UseLocalTTSReturn {
         const languageSample = options?.language === 'auto' ? text.slice(0, LANGUAGE_SAMPLE_CHARS) : undefined;
 
         const fetchChunk = async (chunk: string): Promise<ArrayBuffer> => {
+            const speakBody: { text: string; model?: string; speakerId?: number; speed?: number; language?: 'auto'; languageSample?: string } = {
+                text: chunk,
+                model: options?.model,
+            };
+            if (typeof options?.speakerId === 'number') speakBody.speakerId = options.speakerId;
+            if (typeof options?.speed === 'number') speakBody.speed = options.speed;
+            speakBody.language = options?.language;
+            speakBody.languageSample = languageSample;
             const response = await runtimeFetch('/api/dictation/tts/speak', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    text: chunk,
-                    model: options?.model,
-                    ...(typeof options?.speakerId === 'number' ? { speakerId: options.speakerId } : {}),
-                    ...(typeof options?.speed === 'number' ? { speed: options.speed } : {}),
-                    language: options?.language,
-                    languageSample,
-                }),
+                body: JSON.stringify(speakBody),
                 signal: session.abort.signal,
             });
             if (!response.ok) {

@@ -1,3 +1,4 @@
+import type { JsonValue } from '@openchamber/sdk';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getSyncSessions } from '@/sync/sync-refs';
 import { useUIStore } from '@/stores/useUIStore';
@@ -18,36 +19,36 @@ type ProbeResult = {
 };
 
 type OpenChamberHealthSnapshot = {
-  openCodePort?: unknown;
-  openCodeRunning?: unknown;
-  openCodeSecureConnection?: unknown;
-  openCodeAuthSource?: unknown;
-  isOpenCodeReady?: unknown;
-  lastOpenCodeError?: unknown;
-  lastOpenCodeHealthFailure?: unknown;
-  lastManagedOpenCodeProcess?: unknown;
-  lastOpenCodeLaunchDiagnostics?: unknown;
-  opencodeBinaryResolved?: unknown;
-  opencodeBinarySource?: unknown;
-  opencodeLaunchBinary?: unknown;
-  opencodeLaunchArgs?: unknown;
-  opencodeLaunchWrapperType?: unknown;
-  nodeBinaryResolved?: unknown;
-  bunBinaryResolved?: unknown;
+  openCodePort?: JsonValue;
+  openCodeRunning?: JsonValue;
+  openCodeSecureConnection?: JsonValue;
+  openCodeAuthSource?: JsonValue;
+  isOpenCodeReady?: JsonValue;
+  lastOpenCodeError?: JsonValue;
+  lastOpenCodeHealthFailure?: JsonValue;
+  lastManagedOpenCodeProcess?: JsonValue;
+  lastOpenCodeLaunchDiagnostics?: JsonValue;
+  opencodeBinaryResolved?: JsonValue;
+  opencodeBinarySource?: JsonValue;
+  opencodeLaunchBinary?: JsonValue;
+  opencodeLaunchArgs?: JsonValue;
+  opencodeLaunchWrapperType?: JsonValue;
+  nodeBinaryResolved?: JsonValue;
+  bunBinaryResolved?: JsonValue;
 };
 
 type OpenChamberOpencodeResolution = {
-  configured?: unknown;
-  resolved?: unknown;
-  resolvedDir?: unknown;
-  source?: unknown;
-  detectedNow?: unknown;
-  detectedSourceNow?: unknown;
-  launchBinary?: unknown;
-  launchArgs?: unknown;
-  launchWrapperType?: unknown;
-  node?: unknown;
-  bun?: unknown;
+  configured?: JsonValue;
+  resolved?: JsonValue;
+  resolvedDir?: JsonValue;
+  source?: JsonValue;
+  detectedNow?: JsonValue;
+  detectedSourceNow?: JsonValue;
+  launchBinary?: JsonValue;
+  launchArgs?: JsonValue;
+  launchWrapperType?: JsonValue;
+  node?: JsonValue;
+  bun?: JsonValue;
 };
 
 const getCurrentDirectory = (): string => {
@@ -117,7 +118,7 @@ const formatIso = (timestamp: number | null | undefined): string => {
   }
 };
 
-const normalizePort = (value: unknown): number | null => {
+const normalizePort = (value: JsonValue | undefined): number | null => {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
     return Math.trunc(value);
   }
@@ -130,7 +131,7 @@ const normalizePort = (value: unknown): number | null => {
   return null;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: JsonValue | undefined): value is { [key: string]: JsonValue } =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
 const STDERR_TAIL_LINES = 12;
@@ -142,7 +143,7 @@ const joinPath = (base: string, relative: string, windows: boolean): string => {
   return `${trimmed}${separator}${windows ? relative.replace(/\//g, '\\') : relative}`;
 };
 
-const formatUnknown = (value: unknown, fallback = '(n/a)'): string => {
+const formatUnknown = (value: JsonValue | undefined, fallback = '(n/a)'): string => {
   if (typeof value === 'string') return value.trim() || fallback;
   if (typeof value === 'number' && Number.isFinite(value)) return String(value);
   if (typeof value === 'boolean') return value ? 'true' : 'false';
@@ -214,7 +215,7 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
         return { data: null, status: resp.status, error: `http ${resp.status} content-type=${contentType}` };
       }
       const raw = await resp.text();
-      let json: unknown = null;
+      let json: JsonValue = null;
       try {
         json = JSON.parse(raw);
       } catch {
@@ -350,7 +351,7 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
   }
 
   if (typeof window !== 'undefined') {
-    const injected = (window as unknown as { __OPENCHAMBER_MACOS_MAJOR__?: unknown }).__OPENCHAMBER_MACOS_MAJOR__;
+    const injected = window.__OPENCHAMBER_MACOS_MAJOR__;
     if (typeof injected === 'number' && Number.isFinite(injected) && injected > 0) {
       lines.push(`macOS major: ${injected}`);
     }

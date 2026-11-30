@@ -174,10 +174,10 @@ export const DesktopAppSettings: React.FC = () => {
   const restartBlocked = useDesktopRestartDrafts((state) => Boolean(state.blocked.network));
 
   React.useEffect(() => {
-    setRestartDraft('app', restartDraftsDirty ? {
-      ...(draftMacMenuBarEnabled !== savedMacMenuBarEnabled ? { desktopMacMenuBarEnabled: draftMacMenuBarEnabled } : {}),
-      ...(draftLinuxNativeFrame !== savedLinuxNativeFrame ? { desktopLinuxNativeFrame: draftLinuxNativeFrame } : {}),
-    } : null, false);
+    const appPatch: { desktopMacMenuBarEnabled?: boolean; desktopLinuxNativeFrame?: boolean } = {};
+    if (draftMacMenuBarEnabled !== savedMacMenuBarEnabled) appPatch.desktopMacMenuBarEnabled = draftMacMenuBarEnabled;
+    if (draftLinuxNativeFrame !== savedLinuxNativeFrame) appPatch.desktopLinuxNativeFrame = draftLinuxNativeFrame;
+    setRestartDraft('app', restartDraftsDirty ? appPatch : null, false);
   }, [draftLinuxNativeFrame, draftMacMenuBarEnabled, restartDraftsDirty, savedLinuxNativeFrame, savedMacMenuBarEnabled, setRestartDraft]);
   React.useEffect(() => () => setRestartDraft('app', null, false), [setRestartDraft]);
 

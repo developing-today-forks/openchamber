@@ -212,12 +212,6 @@ const isolatedEnv = (home, extra = {}) => {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCHAMBER_|OPENCODE_|ELECTRON_|NODE_OPTIONS$)/.test(key))),
     HOME: home,
     USERPROFILE: home,
-  }
-  // The login-shell probe runs $SHELL; pin it so the isolated .zshrc applies.
-  if (process.platform !== "win32") {
-    env.SHELL = "/bin/zsh"
-  }
-  Object.assign(env, {
     APPDATA: join(home, "AppData", "Roaming"),
     LOCALAPPDATA: join(home, "AppData", "Local"),
     XDG_CONFIG_HOME: join(home, ".config"),
@@ -227,7 +221,10 @@ const isolatedEnv = (home, extra = {}) => {
     OPENCHAMBER_DATA_DIR: join(home, ".config", "openchamber"),
     OPENCHAMBER_DESKTOP_USER_DATA_DIR: join(home, "userData"),
     OPENCHAMBER_STARTUP_PERF: "1",
-  }, extra)
+  }
+  // The login-shell probe runs $SHELL; pin it so the isolated .zshrc applies.
+  if (process.platform !== "win32") env.SHELL = "/bin/zsh"
+  Object.assign(env, extra)
   return env
 }
 
@@ -604,19 +601,14 @@ const launchOnce = async ({ build, run, layout, env, cdpPort, options, outputDir
     codeStart: codeStartedAt !== undefined ? Math.round(codeStartedAt - spawnAt) : undefined,
     ...Object.fromEntries(Object.entries(marks).map(([key, at]) => [key, at - spawnAt])),
     ...seen,
-  }
-  if (recorder) {
-    Object.assign(
-      msSinceSpawn,
-      Object.fromEntries(RECORDER_MARKS.filter((key) => recorder.marks[key] != null).map((key) => [key, Math.round(recorder.marks[key] + recorderShift)])),
-      firstTraceMarks(recorder.trace, recorderShift),
-    )
-  }
-  Object.assign(msSinceSpawn, {
     rendererIdle,
     screenPainted: screen?.painted,
     screenSettled: screen?.settled,
-  })
+  }
+  if (recorder) {
+    Object.assign(msSinceSpawn, Object.fromEntries(RECORDER_MARKS.filter((key) => recorder.marks[key] != null).map((key) => [key, Math.round(recorder.marks[key] + recorderShift)])))
+    Object.assign(msSinceSpawn, firstTraceMarks(recorder.trace, recorderShift))
+  }
   return {
     build: build.label,
     run,
