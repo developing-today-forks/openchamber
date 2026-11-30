@@ -6,6 +6,8 @@ const DEEP_LINK_SCHEME = 'openchamber';
 export type SessionsFilter = 'all' | 'attention' | 'recent';
 export type ViewTarget = 'files' | 'mcp' | 'instances' | 'update';
 
+type SessionDeepLinkIntent = Extract<DeepLinkIntent, { type: 'session' }>;
+
 export type DeepLinkIntent =
   | { type: 'session'; sessionId: string; directory?: string; messageId?: string; serverId?: string }
   | { type: 'new-session'; directory?: string; projectId?: string; agent?: string; model?: string }
@@ -53,12 +55,15 @@ export function parseDeepLink(raw: string | null | undefined): DeepLinkIntent | 
         return null;
       }
       const messageId = query.get('message')?.trim() ?? '';
-      return {
+      const intent: SessionDeepLinkIntent = {
         type: 'session',
         sessionId,
         directory: query.get('dir') ?? undefined,
-        ...(isLinkIdentifier(messageId) ? { messageId } : {}),
       };
+      if (isLinkIdentifier(messageId)) {
+        intent.messageId = messageId;
+      }
+      return intent;
     }
 
     case 'new':
