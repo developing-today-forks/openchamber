@@ -49,7 +49,7 @@ interface CommandEntityEnvelope {
 const withCommandEntry = <T extends { name: string; description?: string }>(cmd: T, data: CommandEntityEnvelope | undefined) => {
   if (!data) return cmd;
   const scope = data.scope === 'project' || data.scope === 'user' ? data.scope : undefined;
-  return {
+  const merged = {
     ...cmd,
     ...data.config,
     name: cmd.name,
@@ -57,8 +57,11 @@ const withCommandEntry = <T extends { name: string; description?: string }>(cmd:
     scope,
     path: data.path,
     legacy: data.legacy === true,
-    ...(data.source === 'none' ? { fromOpenCode: true } : {}),
   };
+  if (data.source === 'none') {
+    return { ...merged, fromOpenCode: true };
+  }
+  return merged;
 };
 
 const readCommandEntries = async (
@@ -72,10 +75,9 @@ const readCommandEntries = async (
   try {
     const response = await runtimeFetch(`/api/config/command-configs?${query.toString()}`, {
       signal,
-      headers: {
-        'Cache-Control': 'no-cache',
-        ...(directory ? { 'x-opencode-directory': directory } : {}),
-      },
+      headers: directory
+        ? { 'Cache-Control': 'no-cache', 'x-opencode-directory': directory }
+        : { 'Cache-Control': 'no-cache' },
     });
     if (!response.ok) return null;
     // SAFETY: `/api/config/command-configs` is OpenChamber's own route; each
@@ -378,10 +380,9 @@ export const useCommandsStore = create<CommandsStore>()(
                       try {
                         const response = await runtimeFetch(`/api/config/commands/${encodeURIComponent(cmd.name)}/config${queryParams}`, {
                           signal,
-                          headers: {
-                            'Cache-Control': 'no-cache',
-                            ...(directory ? { 'x-opencode-directory': directory } : {}),
-                          }
+                          headers: directory
+                            ? { 'Cache-Control': 'no-cache', 'x-opencode-directory': directory }
+                            : { 'Cache-Control': 'no-cache' }
                         });
 
                         if (response.ok) {
@@ -459,10 +460,9 @@ export const useCommandsStore = create<CommandsStore>()(
 
             const response = await runtimeFetch(`/api/config/commands/${encodeURIComponent(config.name)}${queryParams}`, {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(directory ? { 'x-opencode-directory': directory } : {}),
-              },
+              headers: directory
+                ? { 'Content-Type': 'application/json', 'x-opencode-directory': directory }
+                : { 'Content-Type': 'application/json' },
               body: JSON.stringify(commandConfig)
             });
 
@@ -521,10 +521,9 @@ export const useCommandsStore = create<CommandsStore>()(
 
             const response = await runtimeFetch(`/api/config/commands/${encodeURIComponent(name)}${queryParams}`, {
               method: 'PATCH',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(directory ? { 'x-opencode-directory': directory } : {}),
-              },
+              headers: directory
+                ? { 'Content-Type': 'application/json', 'x-opencode-directory': directory }
+                : { 'Content-Type': 'application/json' },
               body: JSON.stringify(commandConfig)
             });
 
