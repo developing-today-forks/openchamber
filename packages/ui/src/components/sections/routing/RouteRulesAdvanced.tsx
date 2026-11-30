@@ -25,7 +25,7 @@ const STAGES = [
 
 const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
 
-const errorText = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
+const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 /** Thresholds and smart-step toggles, collapsed by default: the defaults are meant to work unchanged. */
 export const RouteRulesAdvanced: React.FC = () => {
@@ -44,8 +44,8 @@ export const RouteRulesAdvanced: React.FC = () => {
         setSettings(nextSettings);
         setLocal(nextLocal);
       })
-      .catch((failure: unknown) => {
-        if (!cancelled) setError(errorText(failure));
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(errorText(cause));
       });
     return () => {
       cancelled = true;
@@ -66,13 +66,13 @@ export const RouteRulesAdvanced: React.FC = () => {
     setSettings(next);
     saveRouteSettings(next)
       .then(setSettings)
-      .catch((failure: unknown) => setError(errorText(failure)));
+      .catch((cause: unknown) => setError(errorText(cause)));
   };
 
   const download = () => {
     downloadLocalModel()
       .then(setLocal)
-      .catch((failure: unknown) => setError(errorText(failure)));
+      .catch((cause: unknown) => setError(errorText(cause)));
   };
 
   return (
