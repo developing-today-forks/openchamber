@@ -35,7 +35,7 @@ import { isDesktopShell } from '@/lib/desktop';
 import { useAgentColors } from '@/hooks/useAgentColors';
 import { useDeviceInfo } from '@/lib/device';
 import { mergeModelMetadataWithLiveModel } from '@/lib/modelMetadata';
-import { getModelDisplayName as getSharedModelDisplayName } from '@/lib/modelDisplay';
+import { getModelDisplayName as getSharedModelDisplayName, type DisplayModel } from '@/lib/modelDisplay';
 import { formatCompactNumber } from '@/lib/numberFormat';
 import { getEditModeColors } from '@/lib/permissions/editModeColors';
 import { cn } from '@/lib/utils';
@@ -45,6 +45,7 @@ import { agentLabel } from '@/lib/agentLabel';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { useContextStore } from '@/stores/contextStore';
 import { useConfigStore, isStaleAutoSelection, selectConfigAgentsForDirectory, selectKnownAgent, selectKnownCatalogModel, selectProvidersForDirectory } from '@/stores/useConfigStore';
+import type { ProviderModel } from '@/stores/config/types';
 import { filterVisibleAgents } from '@/stores/useAgentsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSelectionStore } from '@/sync/selection-store';
@@ -75,9 +76,6 @@ import { effortMemoryKey, rememberEffort, resolveEffortChoice, resolveEffortForM
 import { restingAgentColor } from '@/lib/agentColors';
 
 type IconComponent = IconName;
-
-type ProviderModel = Record<string, unknown> & { id?: string; name?: string };
-
 
 const buildModelRefKey = (providerID: string, modelID: string) => `${providerID}:${modelID}`;
 
@@ -206,13 +204,19 @@ type ModalityIcon = {
 
 type ModelApplyResult = 'applied' | 'provider-missing' | 'model-missing';
 
-const MODALITY_ICON_MAP: Record<string, ModalityIconDefinition> = {
+type PermissionSummary = { mode: EditPermissionMode; label: string };
+
+const MODALITY_ICON_MAP = {
     text: { icon: "text", label: 'Text' },
     image: { icon: "file-image", label: 'Image' },
     video: { icon: "file-video", label: 'Video' },
     audio: { icon: "file-music", label: 'Audio' },
     pdf: { icon: "file-pdf", label: 'PDF' },
-};
+} satisfies Record<string, ModalityIconDefinition>;
+
+type ModalityKind = keyof typeof MODALITY_ICON_MAP;
+
+const isModalityKind = (value: string): value is ModalityKind => Object.hasOwn(MODALITY_ICON_MAP, value);
 
 const normalizeModality = (value: string) => value.trim().toLowerCase();
 
@@ -226,7 +230,7 @@ const getModalityIcons = (metadata: ModelMetadata | undefined, direction: 'input
 
     const result: ModalityIcon[] = [];
     for (const modality of uniqueValues) {
-        const definition = MODALITY_ICON_MAP[modality];
+        const definition = isModalityKind(modality) ? MODALITY_ICON_MAP[modality] : undefined;
         if (!definition) {
             continue;
         }
@@ -1524,7 +1528,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         }
     };
 
-    const getModelDisplayName = (model: ProviderModel | undefined, fallbackModelId?: string) => {
+    const getModelDisplayName = (model: DisplayModel | undefined, fallbackModelId?: string) => {
         return getSharedModelDisplayName(model, fallbackModelId, { maxLength: 40 });
     };
 
@@ -1696,7 +1700,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         const hasModelConfig = currentAgent.model?.providerID && currentAgent.model?.id;
         const hasTemperatureOrTopP = agentTemperature(currentAgent) !== undefined || agentTopP(currentAgent) !== undefined;
 
-        const summarizePermission = (permissionName: string): { mode: EditPermissionMode; label: string } => {
+        const summarizePermission = (permissionName: string): PermissionSummary => {
             const rules = currentAgent.permissions ?? [];
             const hasCustom = rules.some((rule) => rule.action === permissionName && rule.resource !== '*');
             const action = resolveWildcardPermissionEffect(rules, permissionName) ?? 'ask';
@@ -2410,7 +2414,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
         const hasModelConfig = currentAgent.model?.providerID && currentAgent.model?.id;
         const hasTemperatureOrTopP = agentTemperature(currentAgent) !== undefined || agentTopP(currentAgent) !== undefined;
 
-        const summarizePermission = (permissionName: string): { mode: EditPermissionMode; label: string } => {
+        const summarizePermission = (permissionName: string): PermissionSummary => {
             const rules = currentAgent.permissions ?? [];
             const hasCustom = rules.some((rule) => rule.action === permissionName && rule.resource !== '*');
             const action = resolveWildcardPermissionEffect(rules, permissionName) ?? 'ask';
