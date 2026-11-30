@@ -1,3 +1,4 @@
+import type { JsonValue } from '@openchamber/sdk';
 import { createDeferredSafeJSONStorage, getSafeStorage } from '../utils/safeStorage';
 import { contextWindowOwnerId } from '@/lib/contextWindow/role';
 import { createContextWindowUIStorage } from '@/lib/contextWindow/storage';
@@ -19,6 +20,23 @@ import {
 import { withoutForeignComparisons, sanitizeContextPanelByDirectory } from './contextPanelState';
 import type { LegacyZoneSizes, UIStore } from './types';
 
+// Shapes of the pre-v14 per-directory context-panel state, as read by the
+// version < 14 migration below. Only the fields that migration inspects are
+// named; the remaining persisted fields are carried untouched by the
+// migration and are given concrete shapes by the sanitizer it calls.
+type LegacyContextPanelTab = {
+  id?: string;
+  mode?: string;
+  targetPath?: string;
+  dedupeKey?: string;
+};
+
+type LegacyContextPanelDirectory = {
+  widthByMode?: Record<string, JsonValue>;
+  tabs?: LegacyContextPanelTab[];
+  activeTabId?: string | null;
+};
+
 const uiStorePersistOptions = {
   name: 'ui-store',
   storage: createDeferredSafeJSONStorage(),
@@ -27,14 +45,14 @@ const uiStorePersistOptions = {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
     }
-    const state = persistedState as Record<string, unknown>;
+    const state = persistedState as Record<string, JsonValue>;
 
     if (version < 23) {
       state.tableCellWrap = true;
     }
 
     if (version < 27 && Array.isArray(state.workStatusSectionOrder)) {
-      state.workStatusSectionOrder = sanitizeWorkStatusSectionOrder(state.workStatusSectionOrder, false);
+      state.workStatusSectionOrder = sanitizeWorkStatusSectionOrder(state.workStatusSectionOrder as string[], false);
     }
 
     if (version < 28 && state.editorFontSize === 13) {
@@ -73,13 +91,13 @@ const uiStorePersistOptions = {
     if (version < 14) {
       const byDirectory = state.contextPanelByDirectory;
       if (byDirectory && typeof byDirectory === 'object') {
-        for (const directoryState of Object.values(byDirectory as Record<string, unknown>)) {
+        for (const directoryState of Object.values(byDirectory as Record<string, LegacyContextPanelDirectory>)) {
           if (!directoryState || typeof directoryState !== 'object') continue;
-          const entry = directoryState as Record<string, unknown>;
+          const entry = directoryState;
 
           const widths = entry.widthByMode;
           if (widths && typeof widths === 'object') {
-            const widthRecord = widths as Record<string, unknown>;
+            const widthRecord = widths;
             if (widthRecord.preview !== undefined) {
               if (widthRecord.browser === undefined) widthRecord.browser = widthRecord.preview;
               delete widthRecord.preview;
@@ -88,10 +106,10 @@ const uiStorePersistOptions = {
 
           if (!Array.isArray(entry.tabs)) continue;
           const seenIds = new Set<string>();
-          const migrated: Array<Record<string, unknown>> = [];
+          const migrated: Array<LegacyContextPanelTab> = [];
           for (const rawTab of entry.tabs as Array<unknown>) {
             if (!rawTab || typeof rawTab !== 'object') continue;
-            const tab = rawTab as Record<string, unknown>;
+            const tab = rawTab as LegacyContextPanelTab;
             if (tab.mode !== 'preview') {
               if (typeof tab.id === 'string') seenIds.add(tab.id);
               migrated.push(tab);
@@ -208,7 +226,7 @@ const uiStorePersistOptions = {
       if (!state.shortcutOverrides || typeof state.shortcutOverrides !== 'object') {
         state.shortcutOverrides = {};
       } else {
-        const overrides = state.shortcutOverrides as Record<string, unknown>;
+        const overrides = state.shortcutOverrides as Record<string, JsonValue>;
         const cleaned: Record<string, string> = {};
         for (const [key, value] of Object.entries(overrides)) {
           if (typeof key === 'string' && typeof value === 'string') {
