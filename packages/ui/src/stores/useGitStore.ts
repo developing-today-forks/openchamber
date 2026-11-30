@@ -154,15 +154,16 @@ const startRequest = (directory: string, channel: string, includeStatusMutation 
   const key = channelKey(runtimeKey, directory, channel);
   const requestGeneration = (requestGenerationByChannel.get(key) ?? 0) + 1;
   requestGenerationByChannel.set(key, requestGeneration);
-  return {
+  const token: GitRequestToken = {
     runtimeKey,
     runtimeGeneration: gitRuntimeGeneration,
     channelKey: key,
     requestGeneration,
-    ...(includeStatusMutation
-      ? { statusMutationRevision: statusMutationRevisionByDirectory.get(runtimeDirectoryKey(runtimeKey, directory)) ?? 0 }
-      : {}),
   };
+  if (includeStatusMutation) {
+    token.statusMutationRevision = statusMutationRevisionByDirectory.get(runtimeDirectoryKey(runtimeKey, directory)) ?? 0;
+  }
+  return token;
 };
 
 const isRequestCurrent = (token: GitRequestToken, directory: string): boolean => (

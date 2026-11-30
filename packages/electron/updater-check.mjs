@@ -56,19 +56,21 @@ export const checkForDesktopUpdate = async ({ autoUpdater, currentVersion, pendi
   const nextVersion = available ? parsedVersion.data : currentVersion;
   const downgrade = available && isDowngrade(nextVersion, currentVersion);
   const sameVersion = pendingUpdate?.version === nextVersion;
+  const resolvedPendingUpdate = {};
+  if (sameVersion) {
+    Object.assign(resolvedPendingUpdate, pendingUpdate);
+  }
+  Object.assign(resolvedPendingUpdate, {
+    version: nextVersion,
+    electronUpdate: updateResult,
+    downgrade,
+  });
   return {
     available,
     updateInfo,
     updateResult,
     nextVersion,
-    pendingUpdate: available
-      ? {
-          ...(sameVersion ? pendingUpdate : {}),
-          version: nextVersion,
-          electronUpdate: updateResult,
-          downgrade,
-        }
-      : null,
+    pendingUpdate: available ? resolvedPendingUpdate : null,
   };
 };
 
