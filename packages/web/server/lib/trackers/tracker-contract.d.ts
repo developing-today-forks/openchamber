@@ -1,4 +1,5 @@
 import type { RegisteredTrackerImplementation } from './registry.js';
+import type { JsonValue } from '../shared/json-values.js';
 export type TrackerProviderId = string;
 export type TrackerStateCategory = 'triage' | 'backlog' | 'todo' | 'in-progress' | 'done' | 'canceled';
 export type TrackerPriority = 'none' | 'urgent' | 'high' | 'medium' | 'low';
@@ -112,11 +113,11 @@ export type TrackerSessionStatusResult = Connected<{ posted?: boolean; skipped?:
 export type TrackerRuntimeEvent = {
   type: string;
   properties?: {
-    [key: string]: unknown;
+    [key: string]: JsonValue | undefined;
     sessionID?: string;
-    info?: { [key: string]: unknown; sessionID?: string; type?: string };
-    status?: { [key: string]: unknown; type?: string };
-    error?: { [key: string]: unknown; name?: string };
+    info?: { [key: string]: JsonValue | undefined; sessionID?: string; type?: string };
+    status?: { [key: string]: JsonValue | undefined; type?: string };
+    error?: { [key: string]: JsonValue | undefined; name?: string };
   };
 };
 
