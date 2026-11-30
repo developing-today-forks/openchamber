@@ -7,11 +7,11 @@ import { getDesktopWindowControlsOrder, invokeDesktop } from '@/lib/desktop';
 import type { DesktopWindowControlAction, DesktopWindowControlsSide } from '@/lib/desktop';
 import { useUIStore } from '@/stores/useUIStore';
 
-const TRAFFIC_LIGHT_FILL: Record<DesktopWindowControlAction, string> = {
+const TRAFFIC_LIGHT_FILL = {
   close: '#FF5F57',
   minimize: '#FEBC2E',
   maximize: '#28C940',
-};
+} satisfies Record<DesktopWindowControlAction, string>;
 const TRAFFIC_LIGHT_GLYPH = 'rgba(0, 0, 0, 0.7)';
 
 const TrafficLightGlyph: React.FC<{ action: DesktopWindowControlAction }> = ({ action }) => {
