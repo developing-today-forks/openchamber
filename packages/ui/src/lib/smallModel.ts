@@ -32,8 +32,8 @@ export async function summarizeSelectionForNotes(text: string, sessionId?: strin
         system: NOTES_SYSTEM_PROMPT,
         sessionID: sessionId || undefined,
         restrictToPreferredProvider: true,
-        ...(preferredProviderID ? { preferredProviderID } : {}),
-        ...(preferredModelID ? { preferredModelID } : {}),
+        preferredProviderID: preferredProviderID || undefined,
+        preferredModelID: preferredModelID || undefined,
       }),
     }, { silentStatuses: [404] });
     if (!response.ok) {
@@ -71,8 +71,8 @@ export async function distillGoalObjective(planContent: string, charLimit: numbe
         prompt: planContent,
         system: goalObjectiveSystemPrompt(charLimit),
         restrictToPreferredProvider: true,
-        ...(currentProviderId ? { preferredProviderID: currentProviderId } : {}),
-        ...(currentModelId ? { preferredModelID: currentModelId } : {}),
+        preferredProviderID: currentProviderId || undefined,
+        preferredModelID: currentModelId || undefined,
       }),
     });
     if (!response.ok) return null;
