@@ -23,7 +23,18 @@ type WorkerPoolStyle = 'unified' | 'split';
 
 const MAIN_THREAD_MAX_CHARACTERS = 64 * 1024;
 
-const WORKER_POOL_CONFIG: Record<WorkerPoolStyle, { poolSize: number; totalASTLRUCacheSize: number; lineDiffType: 'none' | 'word-line' }> = {
+interface WorkerPoolConfig {
+  poolSize: number;
+  totalASTLRUCacheSize: number;
+  lineDiffType: 'none' | 'word-line';
+}
+
+interface RenderTheme {
+  light: string;
+  dark: string;
+}
+
+const WORKER_POOL_CONFIG = {
   unified: {
     poolSize: 1,
     totalASTLRUCacheSize: 24,
@@ -34,7 +45,7 @@ const WORKER_POOL_CONFIG: Record<WorkerPoolStyle, { poolSize: number; totalASTLR
     totalASTLRUCacheSize: 56,
     lineDiffType: 'word-line',
   },
-};
+} satisfies Record<WorkerPoolStyle, WorkerPoolConfig>;
 
 type PoolModules = {
   WorkerPoolManager: typeof WorkerPoolManager;
@@ -64,7 +75,7 @@ const pools: Partial<Record<WorkerPoolStyle, WorkerPoolManager>> = {};
 const poolsRequested = new Set<WorkerPoolStyle>();
 const poolListeners = new Set<() => void>();
 
-let currentRenderTheme: { light: string; dark: string } = {
+let currentRenderTheme: RenderTheme = {
   light: 'pierre-light',
   dark: 'pierre-dark',
 };
@@ -115,7 +126,7 @@ const subscribeToPools = (listener: () => void): (() => void) => {
   return () => poolListeners.delete(listener);
 };
 
-const setRenderTheme = (renderTheme: { light: string; dark: string }) => {
+const setRenderTheme = (renderTheme: RenderTheme) => {
   if (currentRenderTheme.light === renderTheme.light && currentRenderTheme.dark === renderTheme.dark) {
     return;
   }

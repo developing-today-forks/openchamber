@@ -3,20 +3,27 @@ import { cn } from '@/lib/utils';
 import { getToolIcon } from '../toolPresentation';
 import { TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_ERROR_TITLE_STYLE } from './toolRowStyles';
 
-export class ToolPartErrorBoundary extends React.Component<{
+interface ToolPartErrorBoundaryProps {
     children: React.ReactNode;
     displayName: string;
     errorLabel: string;
     resetKey: unknown;
     toolName: string;
-}, { hasError: boolean; error?: Error }> {
-    state: { hasError: boolean; error?: Error } = { hasError: false };
+}
 
-    static getDerivedStateFromError(error: Error): { hasError: boolean; error: Error } {
+interface ToolPartErrorBoundaryState {
+    hasError: boolean;
+    error?: Error;
+}
+
+export class ToolPartErrorBoundary extends React.Component<ToolPartErrorBoundaryProps, ToolPartErrorBoundaryState> {
+    state: ToolPartErrorBoundaryState = { hasError: false };
+
+    static getDerivedStateFromError(error: Error): ToolPartErrorBoundaryState {
         return { hasError: true, error };
     }
 
-    componentDidUpdate(prevProps: { resetKey: unknown }) {
+    componentDidUpdate(prevProps: ToolPartErrorBoundaryProps) {
         if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
             this.setState({ hasError: false, error: undefined });
         }

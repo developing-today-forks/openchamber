@@ -34,6 +34,12 @@ import {
   writeThemePreferencesForRuntime,
 } from './theme-storage';
 
+declare global {
+  interface Window {
+    __OPENCHAMBER_VSCODE_THEME__?: Theme;
+  }
+}
+
 type ThemePreferences = {
   themeMode: ThemeMode;
   lightThemeId: string;
@@ -122,7 +128,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     if (typeof window === 'undefined' || !isVSCodeRuntime()) {
       return null;
     }
-    const existing = (window as unknown as { __OPENCHAMBER_VSCODE_THEME__?: Theme }).__OPENCHAMBER_VSCODE_THEME__;
+    const existing = window.__OPENCHAMBER_VSCODE_THEME__;
     return existing || null;
   });
   const isVSCode = useMemo(() => isVSCodeRuntime(), []);
@@ -309,7 +315,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
       }
     };
 
-    const existing = (window as unknown as { __OPENCHAMBER_VSCODE_THEME__?: Theme }).__OPENCHAMBER_VSCODE_THEME__;
+    const existing = window.__OPENCHAMBER_VSCODE_THEME__;
     if (existing) {
       applyVSCodeTheme(existing);
     }
