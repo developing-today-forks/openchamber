@@ -11,12 +11,13 @@ import {
   removeProviderConfig,
   upsertProviderConfig,
 } from './opencodeConfig';
+import type { JsonValue } from './opencodeConfig';
 import { validateCustomProviderConfig } from '../../web/server/lib/opencode/providers.js';
 import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 
 let projectDir: string;
 
-const writeJson = (filePath: string, value: unknown) => {
+const writeJson = (filePath: string, value: JsonValue) => {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(value, null, 2), 'utf8');
 };

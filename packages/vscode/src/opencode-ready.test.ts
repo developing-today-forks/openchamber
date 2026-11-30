@@ -10,6 +10,7 @@ const createManager = (initial: { status: ConnectionStatus; url: string | null }
   let url = initial.url;
   const listeners = new Set<Listener>();
 
+  // SAFETY: waitForApiUrl only reads the manager members stubbed above.
   const manager = {
     getStatus: () => status,
     getApiUrl: () => url,
@@ -18,7 +19,7 @@ const createManager = (initial: { status: ConnectionStatus; url: string | null }
       cb(status);
       return { dispose: () => listeners.delete(cb) };
     },
-  } as unknown as OpenCodeManager;
+  } as OpenCodeManager;
 
   const transition = (next: ConnectionStatus, nextUrl: string | null) => {
     status = next;

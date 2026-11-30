@@ -64,12 +64,12 @@ const VALID_CONFIG = [
 
 const MAX_CONFIG_FILE_BYTES = 4 * 1024 * 1024;
 
-const isInvalidJsoncError = (error: unknown): boolean => {
-  if (!(error instanceof Error) || !/cannot be loaded safely/.test(error.message)) {
+const isInvalidJsoncError = (cause: unknown): boolean => {
+  if (!(cause instanceof Error) || !/cannot be loaded safely/.test(cause.message)) {
     return false;
   }
   // SAFETY: the config layer throws Error instances carrying the coded `code` field.
-  return (error as Error & { code?: string }).code === 'INVALID_JSONC';
+  return (cause as Error & { code?: string }).code === 'INVALID_JSONC';
 };
 
 describe('opencodeConfig JSONC parse safety (issue #2923)', () => {
