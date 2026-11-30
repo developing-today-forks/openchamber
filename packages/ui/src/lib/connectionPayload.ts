@@ -131,7 +131,7 @@ const normalizeEcPublicJwk = (value: JsonValue | undefined): JsonWebKey | null =
 const normalizePriority = (value: JsonValue | undefined): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
-const normalizePairingCandidate = (value: JsonValue | undefined): PairingEndpointCandidate | null => {
+export const normalizePairingCandidate = (value: JsonValue | undefined): PairingEndpointCandidate | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   // SAFETY: the view names only the candidate fields this normalizer reads, and each is validated before use.
   const record = value as PairingCandidateView;

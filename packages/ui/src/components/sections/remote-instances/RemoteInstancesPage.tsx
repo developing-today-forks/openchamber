@@ -42,9 +42,10 @@ import { copyTextToClipboard } from '@/lib/clipboard';
 import { openExternalUrl } from '@/lib/url';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import type { PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
-import { buildPairingConnectionPayload, encodePairingConnectionPayload, parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
+import type { PairingSessionCreateResult, PendingPairingRecord, RemoteClientRecord } from '@/lib/api/types';
+import { buildPairingConnectionPayload, encodePairingConnectionPayload, normalizePairingCandidate, parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { readPairingResponse } from '@/lib/pairingResponse';
+import type { JsonValue } from '@openchamber/sdk';
 import { RelayConflictNotice } from './RelayConflictNotice';
 import { AddDeviceFallbackOption } from './AddDeviceFallbackOption';
 import {
@@ -85,8 +86,8 @@ const randomPort = (): number => {
   return Math.floor(20000 + Math.random() * 30000);
 };
 
-const isPortInUseError = (error: unknown): boolean => {
-  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
+const isPortInUseError = (cause: unknown): boolean => {
+  const message = (cause instanceof Error ? cause.message : String(cause)).toLowerCase();
   return message.includes('address already in use') || message.includes('eaddrinuse') || message.includes('port already in use');
 };
 
@@ -306,6 +307,16 @@ type HeaderDraft = {
   value: string;
 };
 
+type PairingRedeemPayload = {
+  pairingId: string;
+  secret: string;
+  clientLabel: string;
+  clientKind: string;
+  deviceName: string;
+  devicePlatform: string | undefined;
+  dedupeKey?: string;
+};
+
 const createHeaderDraft = (name = '', value = ''): HeaderDraft => ({
   id: typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -329,6 +340,14 @@ const buildRequestHeaders = (headers: HeaderDraft[]): Record<string, string> | u
 const readRequestHeaderDrafts = (headers: Record<string, string> | undefined): HeaderDraft[] => {
   return Object.entries(headers || {}).map(([name, value]) => createHeaderDraft(name, value));
 };
+
+const readPairingEndpointCandidates = (
+  candidates: PairingSessionCreateResult['server']['candidates'],
+): PairingEndpointCandidate[] =>
+  candidates
+    // SAFETY: each record is re-validated field by field by normalizePairingCandidate before use.
+    .map((candidate) => normalizePairingCandidate(candidate as JsonValue))
+    .filter((candidate): candidate is PairingEndpointCandidate => Boolean(candidate));
 
 const getRuntimePort = (): number | null => {
   if (typeof window === 'undefined') {
@@ -627,15 +646,7 @@ export const RemoteInstancesPage: React.FC = () => {
       return;
     }
     const installId = await desktopInstallIdGet().catch(() => '');
-    const redeemPayload: {
-      pairingId: string;
-      secret: string;
-      clientLabel: string;
-      clientKind: string;
-      deviceName: string;
-      devicePlatform: string | undefined;
-      dedupeKey?: string;
-    } = {
+    const redeemPayload: PairingRedeemPayload = {
       pairingId: payload.pairingId,
       secret: payload.secret,
       clientLabel: payload.label || 'OpenChamber Desktop',
@@ -1013,7 +1024,7 @@ export const RemoteInstancesPage: React.FC = () => {
         label: server.label,
         fingerprint: pairing.fingerprint ?? undefined,
         expiresAt: pairing.expiresAt,
-        candidates: server.candidates as unknown as PairingEndpointCandidate[],
+        candidates: readPairingEndpointCandidates(server.candidates),
       });
       const encoded = encodePairingConnectionPayload(payload);
       setPairingUrl(encoded);
