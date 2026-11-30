@@ -105,13 +105,22 @@ const draftOf = (plan: PlanRecord): PlanDraft => ({
   })),
 });
 
-const quotaPayload = (window: QuotaDraft): QuotaWindow => ({
-  name: window.name.trim(),
-  unit: window.unit,
-  ...(window.limit.trim() === '' ? {} : { limit: Number(window.limit) }),
-  ...(window.windowHours.trim() === '' ? {} : { windowHours: Number(window.windowHours) }),
-  ...(window.resetRule.trim() === '' ? {} : { resetRule: window.resetRule.trim() }),
-});
+const quotaPayload = (window: QuotaDraft): QuotaWindow => {
+  const payload: QuotaWindow = {
+    name: window.name.trim(),
+    unit: window.unit,
+  };
+  if (window.limit.trim() !== '') {
+    payload.limit = Number(window.limit);
+  }
+  if (window.windowHours.trim() !== '') {
+    payload.windowHours = Number(window.windowHours);
+  }
+  if (window.resetRule.trim() !== '') {
+    payload.resetRule = window.resetRule.trim();
+  }
+  return payload;
+};
 
 const feePayload = (draft: PlanDraft): PlanFee | null =>
   draft.feeAmount.trim() === ''
@@ -426,11 +435,11 @@ export const PlansSection: React.FC = () => {
   const addPlan = async () => {
     if (newProvider.trim() === '') return;
     try {
-      const plan = await savePlanRecord({
-        providerID: newProvider.trim(),
-        ...(newPlanName.trim() === '' ? {} : { plan: newPlanName.trim() }),
-        label: newProvider.trim(),
-      });
+      const plan = await savePlanRecord(
+        newPlanName.trim() === ''
+          ? { providerID: newProvider.trim(), label: newProvider.trim() }
+          : { providerID: newProvider.trim(), plan: newPlanName.trim(), label: newProvider.trim() },
+      );
       replacePlan(plan);
       setNewProvider('');
       setNewPlanName('');
@@ -458,11 +467,11 @@ export const PlansSection: React.FC = () => {
     if (noteText.trim() === '') return;
     setAddingNote(true);
     try {
-      const note = await addPlanNote({
-        text: noteText.trim(),
-        kind: noteKind,
-        ...(noteProvider.trim() === '' ? {} : { providerID: noteProvider.trim() }),
-      });
+      const note = await addPlanNote(
+        noteProvider.trim() === ''
+          ? { text: noteText.trim(), kind: noteKind }
+          : { text: noteText.trim(), kind: noteKind, providerID: noteProvider.trim() },
+      );
       setState((current) => (current ? { ...current, notes: [...current.notes, note] } : current));
       setNoteText('');
       toast.success(t('settings.routing.plans.saved'));
