@@ -71,17 +71,17 @@ const entryKey = (directory: string, target: WalkthroughTarget): string => JSON.
 
 const requestKey = (directory: string): string => JSON.stringify([getRuntimeKey(), directory]);
 
-const toError = (error: unknown): WalkthroughEntry['error'] => {
-  if (error instanceof WalkthroughError) {
+const toError = (cause: unknown): WalkthroughEntry['error'] => {
+  if (cause instanceof WalkthroughError) {
     return {
-      message: error.message,
-      code: error.code,
-      model: error.model,
-      requiredChars: error.requiredChars,
-      availableChars: error.availableChars,
+      message: cause.message,
+      code: cause.code,
+      model: cause.model,
+      requiredChars: cause.requiredChars,
+      availableChars: cause.availableChars,
     };
   }
-  return { message: error instanceof Error ? error.message : 'Something went wrong' };
+  return { message: cause instanceof Error ? cause.message : 'Something went wrong' };
 };
 
 interface WalkthroughState {

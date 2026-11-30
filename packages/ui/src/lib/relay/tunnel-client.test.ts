@@ -3,6 +3,7 @@
 // the tunnel codec). No network, no real WebSocket.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 import {
   exportPublicKeyJwk,
   generateEcdhKeyPair,
@@ -35,12 +36,12 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 const isWsOpenPayload = (
-  value: unknown,
+  value: JsonValue,
 ): value is { path: string; query: string; protocols?: string[] } =>
   typeof value === 'object' && value !== null && typeof (value as { path?: unknown }).path === 'string';
 
 const isHttpRequestPayload = (
-  value: unknown,
+  value: JsonValue,
 ): value is { method: string; path: string; query: string; headers: Record<string, string> } =>
   typeof value === 'object' && value !== null && typeof (value as { path?: unknown }).path === 'string';
 
@@ -119,7 +120,7 @@ const attachMiniHost = (endpoint: FakeEndpoint, hostPrivateKey: CryptoKey, optio
     });
   };
 
-  const respondJson = (streamId: number, status: number, body: unknown): void => {
+  const respondJson = (streamId: number, status: number, body: JsonValue): void => {
     sendFrame(encodeTunnelFrame(TunnelFrameType.HttpResponse, streamId, encodeJsonPayload({ status, headers: { 'content-type': 'application/json' } })));
     sendFrame(encodeTunnelFrame(TunnelFrameType.HttpBody, streamId, textEncoder.encode(JSON.stringify(body))));
     sendFrame(encodeTunnelFrame(TunnelFrameType.StreamEnd, streamId, new Uint8Array(0)));
@@ -381,8 +382,8 @@ describe('createRelayTunnelClient', () => {
     track(client);
     const pending = client.fetch('/api/session/s1/prompt_async', { method: 'POST', body: '{}' });
     let caught: unknown = null;
-    const settled = pending.catch((error: unknown) => {
-      caught = error;
+    const settled = pending.catch((cause: unknown) => {
+      caught = cause;
     });
     await wait(20);
     killWire();

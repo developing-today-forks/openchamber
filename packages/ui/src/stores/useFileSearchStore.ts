@@ -136,10 +136,10 @@ export const useFileSearchStore = create<FileSearchStoreState>()(
                   extension: name.includes('.') ? name.split('.').pop()?.toLowerCase() : undefined,
                 };
               })
-            ).catch((error: unknown) => {
+            ).catch((cause: unknown) => {
               supplementalFailed = true;
               if (!walkController.signal.aborted) {
-                console.warn('Supplemental file search failed; keeping indexed results:', error);
+                console.warn('Supplemental file search failed; keeping indexed results:', cause);
               }
               return [];
             })
