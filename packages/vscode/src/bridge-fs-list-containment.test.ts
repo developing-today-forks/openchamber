@@ -41,6 +41,12 @@ const deps = {
   searchDirectory: async () => [],
   resolveFileReadPath: helpers.resolveFileReadPath,
   resolveDirectoryListPath: helpers.resolveDirectoryListPath,
+  resolveDirectoryCreatePath: async () => {
+    throw new Error('not used by fs:list tests');
+  },
+  resolveRevealPath: async () => {
+    throw new Error('not used by fs:list tests');
+  },
   parseDroppedFileReference: () => {
     throw new Error('not used by fs:list tests');
   },

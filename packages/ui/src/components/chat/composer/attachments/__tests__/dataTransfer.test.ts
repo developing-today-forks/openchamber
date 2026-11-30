@@ -17,8 +17,8 @@ function fakeTransfer(options: {
 }): DataTransfer {
     const data = options.data ?? {};
     // SAFETY: the stand-in models only the members the helpers read, so it
-    // is asserted once onto DataTransfer.
-    const standIn = {
+    // is widened to unknown and asserted once onto DataTransfer.
+    const standIn: unknown = {
         types: options.types ?? Object.keys(data),
         files: options.files ?? [],
         items: (options.items ?? []).map((item) => ({
