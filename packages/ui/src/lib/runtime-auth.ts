@@ -26,14 +26,14 @@ const URL_AUTH_MINT_TIMEOUT_MS = 10_000;
 
 const isReservedRuntimeExtraHeaderName = (name: string): boolean => name.toLowerCase() === 'authorization';
 
-const sanitizeRuntimeExtraHeaders = (headers: Record<string, string> | null | undefined): Record<string, string> => {
-  const next: Record<string, string> = {};
+const sanitizeRuntimeExtraHeaders = (headers: Record<string, string> | null | undefined) => {
+  const entries: [string, string][] = [];
   for (const [key, value] of Object.entries(headers || {})) {
     const name = key.trim();
     const headerValue = value.trim();
-    if (name && headerValue && !isReservedRuntimeExtraHeaderName(name)) next[name] = headerValue;
+    if (name && headerValue && !isReservedRuntimeExtraHeaderName(name)) entries.push([name, headerValue]);
   }
-  return next;
+  return Object.fromEntries(entries);
 };
 
 const runtimeExtraHeadersEqual = (left: Record<string, string>, right: Record<string, string>): boolean => {

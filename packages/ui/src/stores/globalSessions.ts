@@ -35,9 +35,11 @@ export const addUnlistedLiveSessions = (active: Session[], archived: readonly Se
   return unlisted.length > 0 ? [...active, ...unlisted] : active;
 };
 
+export type GlobalSessionSplit<T> = { active: T[]; archived: T[] };
+
 export const splitGlobalSessionsByArchived = <T extends GlobalSessionRecord>(
     sessions: T[],
-): { active: T[]; archived: T[] } => {
+): GlobalSessionSplit<T> => {
     const active: T[] = [];
     const archived: T[] = [];
     for (const session of sessions) {
