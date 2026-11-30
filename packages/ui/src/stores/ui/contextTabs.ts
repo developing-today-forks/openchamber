@@ -103,7 +103,7 @@ const normalizeContextTabLabel = (value: string | null | undefined): string | nu
   return clipPairSafe(trimmed, CONTEXT_PANEL_MAX_LABEL_LENGTH);
 };
 
-export const normalizePendingDiffScope = (value: unknown): PendingDiffScope | null => {
+export const normalizePendingDiffScope = (value: string | null | undefined): PendingDiffScope | null => {
   return value === 'working' || value === 'staged' || value === 'turn' || value === 'branch' || value === 'commit' || value === 'pr' ? value : null;
 };
 
@@ -197,7 +197,7 @@ export const clampContextPanelTabs = (
   return removeSet.size === 0 ? tabs : tabs.filter((tab) => !removeSet.has(tab.id));
 };
 
-export const sanitizeContextPanelTabs = (tabs: unknown): ContextPanelTab[] => {
+export const sanitizeContextPanelTabs = (tabs: readonly unknown[]): ContextPanelTab[] => {
   if (!Array.isArray(tabs)) {
     return [];
   }
@@ -259,7 +259,7 @@ export const sanitizeContextPanelTabs = (tabs: unknown): ContextPanelTab[] => {
       sessionTitleFallback: normalizeContextTabLabel(typeof candidate.sessionTitleFallback === 'string' ? candidate.sessionTitleFallback : null),
       readOnly: candidate.readOnly === true,
       stagedDiff: candidate.stagedDiff === true,
-      diffScope: normalizePendingDiffScope(candidate.diffScope) ?? (candidate.stagedDiff === true ? 'staged' : null),
+      diffScope: normalizePendingDiffScope(typeof candidate.diffScope === 'string' ? candidate.diffScope : null) ?? (candidate.stagedDiff === true ? 'staged' : null),
       preview: candidate.mode === 'file' && candidate.preview === true,
       ownerSessionId: normalizeBrowserTabOwner(
         candidate.mode,
