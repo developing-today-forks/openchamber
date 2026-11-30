@@ -25,11 +25,11 @@ const guest = (id: string, overrides: Partial<InstalledGuest> = {}): InstalledGu
   ...overrides,
 });
 
-const entry = (guestId: string, target: GuestMarkEntry['target'], text = 'Checks passed', url?: string): GuestMarkEntry => ({
-  guestId,
-  target,
-  mark: { icon: 'check', tone: 'success', text, ...(url === undefined ? {} : { url }) },
-});
+const entry = (guestId: string, target: GuestMarkEntry['target'], text = 'Checks passed', url?: string): GuestMarkEntry => {
+  const mark: GuestMarkEntry['mark'] = { icon: 'check', tone: 'success', text };
+  if (url !== undefined) mark.url = url;
+  return { guestId, target, mark };
+};
 
 const places: GuestMarkPlace[] = [
   { path: '/work/app', projectId: 'app' },
