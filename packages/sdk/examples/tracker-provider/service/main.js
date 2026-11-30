@@ -1,6 +1,6 @@
-// packages/sdk/examples/tracker-provider/service/main.ts
+// examples/tracker-provider/service/main.ts
 import http from "node:http";
-// packages/sdk/src/scrollbar-style.ts
+// src/scrollbar-style.ts
 var GUEST_SCROLLING_ATTRIBUTE = "data-oc-scrolling";
 var GUEST_SCROLLBAR_CSS = `
 :root {
@@ -59,11 +59,11 @@ function installGuestScrollbarActivity(doc) {
   }, { capture: true, passive: true });
 }
 var GUEST_SCROLLBAR_SCRIPT = `(${installGuestScrollbarActivity.toString()})(document);`;
-// packages/sdk/src/manifest.ts
+// src/manifest.ts
 var GUEST_PROVIDER_LOGO_BYTES_MAX = 1024 * 1024;
 var TRACKER_URL_TOKENS = ["{id}", "{segment}", "{segments+}"];
 var TRACKER_URL_TOKEN_SET = new Set(TRACKER_URL_TOKENS);
-// packages/sdk/src/session-events.ts
+// src/session-events.ts
 var GUEST_SESSION_EVENT_TYPES = [
   "turn-finished",
   "turn-failed",
@@ -76,12 +76,12 @@ var GUEST_SESSION_EVENT_TYPES = [
 ];
 var SESSION_EVENTS_IDLE_MS = 10 * 60000;
 var EVENT_TYPES = new Set(GUEST_SESSION_EVENT_TYPES);
-// packages/sdk/src/service-host.ts
+// src/service-host.ts
 var SERVICE_SCHEDULE_IDLE_MS = 10 * 60000;
 var MENTIONS_IDLE_MS = 10 * 60000;
-// packages/sdk/src/file-editor.ts
+// src/file-editor.ts
 var patternExpressions = new Map;
-// packages/sdk/src/contract.ts
+// src/contract.ts
 var GUEST_FILE_STAT_KINDS = ["file", "directory", "other", "missing"];
 var GUEST_GENERATE_LATE_KEEP_MS = 60 * 60000;
 var HOST_REQUEST_ERROR_CODES = [
@@ -133,7 +133,7 @@ var HOST_PUSH_TYPES = new Set([
   "microphone-audio",
   "microphone-ended"
 ]);
-// packages/sdk/src/service-providers.ts
+// src/service-providers.ts
 var BROWSER_CONTROL_ACTIONS = [
   "browser.open",
   "browser.snapshot",
@@ -268,10 +268,10 @@ var createTrackerOutbound = ({ env }) => {
   };
 };
 var QUOTA_PROVIDER_IDLE_MS = 10 * 60000;
-// packages/sdk/src/service-surface.ts
+// src/service-surface.ts
 var SURFACE_CONTROLLERS = ["none", "agent", "user"];
 var CONTROLLERS = new Set(SURFACE_CONTROLLERS);
-// packages/sdk/examples/tracker-provider/service/main.ts
+// examples/tracker-provider/service/main.ts
 var port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 var serviceToken = process.env.OPENCHAMBER_SERVICE_TOKEN ?? "";
 if (!port || !serviceToken) {
