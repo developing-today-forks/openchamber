@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import type { JsonValue } from './contract.ts';
 import {
   BROWSER_CONTROL_ACTIONS,
   NOTIFICATIONS_PROVIDER_METHODS,
@@ -206,7 +207,7 @@ const referenceLinkSchema = z.object({
   author: referenceAuthorSchema.optional(),
 }).passthrough();
 
-const withValidReferences = <T extends Record<string, unknown>>({ references, ...rest }: T) => {
+const withValidReferences = <T extends Record<string, JsonValue>>({ references, ...rest }: T) => {
   const links = Array.isArray(references)
     ? references.flatMap((entry) => {
       const parsed = referenceLinkSchema.safeParse(entry);

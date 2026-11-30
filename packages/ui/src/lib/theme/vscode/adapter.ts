@@ -125,7 +125,7 @@ export type VSCodeThemePayload = {
   palette: VSCodeThemePalette;
 };
 
-const VARIABLE_MAP: Record<VSCodeThemeColorToken, string> = {
+const VARIABLE_MAP = {
   'editor.background': '--vscode-editor-background',
   'editor.foreground': '--vscode-editor-foreground',
   'editor.selectionBackground': '--vscode-editor-selectionBackground',
@@ -231,7 +231,7 @@ const VARIABLE_MAP: Record<VSCodeThemeColorToken, string> = {
   'editorLineNumber.activeForeground': '--vscode-editorLineNumber-activeForeground',
   'scrollbarSlider.background': '--vscode-scrollbarSlider-background',
   'scrollbarSlider.hoverBackground': '--vscode-scrollbarSlider-hoverBackground',
-};
+} satisfies Record<VSCodeThemeColorToken, string>;
 
 const normalizeColor = (value?: string | null): string | undefined => {
   if (!value) return undefined;
