@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Session } from '@/lib/opencode/model';
+import type { JsonValue, Session } from '@/lib/opencode/model';
 import type { SessionMetadataRecord } from './sessionReviewMetadata';
 import { buildLinkedDiscussion, buildLinkedGuestIssue, buildLinkedIssue, buildLinkedIssueId, buildLinkedTrackerItem, getDistinctLinkedIssues, toStoredLinkedIssue, getLinkedIssues, getLinkedSidebarChanges, getLinkedSidebarIssues, getRepositoryThreadRef, withLinkedIssue, type LinkedIssue } from './linkedIssues';
 import { acmeDescriptor, githubLikeDescriptor, gitlabLikeDescriptor } from './source-control/providers/descriptor.fixture';
@@ -20,8 +20,9 @@ const issue = (overrides: Partial<LinkedRepositoryIssue> = {}): LinkedRepository
   ...overrides,
 });
 
-const sessionWith = (linked: unknown): Session =>
-  ({ metadata: { openchamber: { linked_issues: linked } } } as unknown as Session);
+// SAFETY: the fixture carries only metadata; the readers under test read nothing else.
+const sessionWith = (linked: JsonValue | undefined): Session =>
+  ({ metadata: { openchamber: { linked_issues: linked } } } as Session);
 
 describe('buildLinkedIssueId', () => {
   test('is stable per repository and number', () => {

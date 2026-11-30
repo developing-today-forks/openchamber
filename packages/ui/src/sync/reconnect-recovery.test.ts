@@ -19,7 +19,7 @@ function createAssistantMessage(id: string, sessionID: string, completed?: numbe
     role: "assistant",
     time: completed ? { created: 1, updated: 1, completed } : { created: 1, updated: 1 },
     parts: [],
-  } as unknown as Message
+  } as Message
 }
 
 function createPart(id: string, messageID: string): Part {
@@ -57,7 +57,7 @@ describe("getReconnectCandidateSessionIds", () => {
   })
 
   test("still recovers an incomplete turn when a plumbing message trails it", () => {
-    const synthetic = { id: "s-1", sessionID: "incomplete", role: "synthetic", time: { created: 2 }, text: "plugin prompt" } as unknown as Message
+    const synthetic = { id: "s-1", sessionID: "incomplete", role: "synthetic", time: { created: 2 }, text: "plugin prompt" } as Message
 
     expect(getReconnectCandidateSessionIds({
       session: [createSession("incomplete")],
