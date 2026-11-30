@@ -1,4 +1,5 @@
 import { normalizeToolName, opencodeNamespaceTool } from '@/lib/opencode/tools';
+import type { ToolInput } from '@/lib/opencode/model';
 import {
   isEditTool,
   isPatchTool,
@@ -7,10 +8,12 @@ import {
   isWriteTool,
 } from '@/lib/opencode/tools';
 
-const readInputPath = (input: Record<string, unknown> | undefined): string | null => {
+const readInputPath = (input: ToolInput | undefined): string | null => {
   const value = input?.path ?? input?.filePath ?? input?.file_path ?? input?.sourcePath;
   return typeof value === 'string' && value.length > 0 ? value : null;
 };
+
+const dictionaryValue = <T,>(map: Record<string, T>, key: string): T | undefined => map[key];
 
 export interface ToolMetadata {
   displayName: string;
@@ -41,7 +44,7 @@ const OPENCHAMBER_TOOL_NAMES: [string, string][] = [
   ['openchamber_actions', 'OpenChamber Project Actions'],
 ];
 
-const TOOL_METADATA: Record<string, ToolMetadata> = {
+const TOOL_METADATA = {
 
   read: {
     displayName: 'Read File',
@@ -219,7 +222,7 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
       outputLanguage: 'json',
       inputFields: []
     }
-  };
+  } satisfies Record<string, ToolMetadata>;
 
 function formatUnknownToolDisplayName(toolName: string): string {
   return toolName
@@ -238,7 +241,7 @@ const OPENCODE_NAMESPACE_METADATA: ToolMetadata = {
 
 export function getToolMetadata(toolName: string): ToolMetadata {
   if (toolName === 'opencode' || opencodeNamespaceTool(toolName)) return OPENCODE_NAMESPACE_METADATA;
-  return TOOL_METADATA[toolName] || TOOL_METADATA[normalizeToolName(toolName)] || {
+  return dictionaryValue(TOOL_METADATA, toolName) || dictionaryValue(TOOL_METADATA, normalizeToolName(toolName)) || {
     displayName: formatUnknownToolDisplayName(toolName),
     category: 'system',
     outputLanguage: 'text',
@@ -249,7 +252,7 @@ export function getToolMetadata(toolName: string): ToolMetadata {
 export function detectToolOutputLanguage(
   toolName: string,
   output: string,
-  input?: Record<string, unknown>
+  input?: ToolInput
 ): string {
   const metadata = getToolMetadata(toolName);
 
@@ -286,7 +289,7 @@ export function getLanguageFromExtension(filePath: string): string | null {
   const ext = filePath.split('.').pop()?.toLowerCase();
   
   const filename = filePath.split('/').pop()?.toLowerCase() || '';
-  const filenameMap: Record<string, string> = {
+  const filenameMap = {
     'dockerfile': 'dockerfile',
     'makefile': 'makefile',
     'gnumakefile': 'makefile',
@@ -333,13 +336,14 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'packages.lock.json': 'json',
     'bun.lockb': 'text',
     'bun.lock': 'json',
-  };
+  } satisfies Record<string, string>;
   
-  if (filenameMap[filename]) {
-    return filenameMap[filename];
+  const fromFilename = dictionaryValue(filenameMap, filename);
+  if (fromFilename) {
+    return fromFilename;
   }
 
-  const languageMap: Record<string, string> = {
+  const languageMap = {
     'js': 'javascript',
     'jsx': 'jsx',
     'ts': 'typescript',
@@ -658,9 +662,9 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'kubeconfig': 'yaml',
 
     'ansible': 'yaml',
-  };
+  } satisfies Record<string, string>;
 
-  return languageMap[ext || ''] || null;
+  return dictionaryValue(languageMap, ext || '') || null;
 }
 
 const DIAGRAM_EXTENSIONS = ['drawio', 'dio'];
@@ -800,7 +804,7 @@ export function looksLikeBinaryText(content: string): boolean {
 
 export function getImageMimeType(filePath: string): string {
   const ext = filePath.split('.').pop()?.toLowerCase();
-  const mimeMap: Record<string, string> = {
+  const mimeMap = {
     'png': 'image/png',
     'jpg': 'image/jpeg',
     'jpeg': 'image/jpeg',
@@ -810,11 +814,11 @@ export function getImageMimeType(filePath: string): string {
     'ico': 'image/x-icon',
     'bmp': 'image/bmp',
     'avif': 'image/avif',
-  };
-  return mimeMap[ext || ''] || 'image/png';
+  } satisfies Record<string, string>;
+  return dictionaryValue(mimeMap, ext || '') || 'image/png';
 }
 
-export function formatToolInput(input: Record<string, unknown>, toolName: string): string {
+export function formatToolInput(input: ToolInput, toolName: string): string {
   if (!input) return '';
 
   const getString = (key: string): string | null => {
