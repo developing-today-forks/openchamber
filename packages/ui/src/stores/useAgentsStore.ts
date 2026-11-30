@@ -353,10 +353,9 @@ async function fetchAgentResource<T>(
     const response = await runtimeFetch(
       `/api/config/agents/${encodeURIComponent(name)}/${resource}${query}`,
       {
-        headers: {
-          'Cache-Control': 'no-cache',
-          ...(directory ? { 'x-opencode-directory': directory } : {}),
-        },
+        headers: directory
+          ? { 'Cache-Control': 'no-cache', 'x-opencode-directory': directory }
+          : { 'Cache-Control': 'no-cache' },
       },
     );
     if (!response.ok) return null;
@@ -395,10 +394,9 @@ export const useAgentsStore = create<AgentsStore>()(
           const query = configDirectory ? `?directory=${encodeURIComponent(configDirectory)}` : '';
           try {
             const response = await runtimeFetch(`/api/config/disabled-agents${query}`, {
-              headers: {
-                'Cache-Control': 'no-cache',
-                ...(configDirectory ? { 'x-opencode-directory': configDirectory } : {}),
-              },
+              headers: configDirectory
+                ? { 'Cache-Control': 'no-cache', 'x-opencode-directory': configDirectory }
+                : { 'Cache-Control': 'no-cache' },
             });
             if (!response.ok) return false;
             const parsed = DisabledAgentsResponseSchema.safeParse(await response.json().catch(() => null));
@@ -486,10 +484,9 @@ export const useAgentsStore = create<AgentsStore>()(
                   agents.map(async (agent) => {
                     try {
                       const response = await runtimeFetch(`/api/config/agents/${encodeURIComponent(agent.name)}${queryParams}`, {
-                        headers: {
-                          'Cache-Control': 'no-cache',
-                          ...(configDirectory ? { 'x-opencode-directory': configDirectory } : {}),
-                        }
+                        headers: configDirectory
+                          ? { 'Cache-Control': 'no-cache', 'x-opencode-directory': configDirectory }
+                          : { 'Cache-Control': 'no-cache' }
                       });
 
                       if (response.ok) {
@@ -610,10 +607,9 @@ export const useAgentsStore = create<AgentsStore>()(
 
             const response = await runtimeFetch(`/api/config/agents/${encodeURIComponent(config.name)}${queryParams}`, {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(configDirectory ? { 'x-opencode-directory': configDirectory } : {}),
-              },
+              headers: configDirectory
+                ? { 'Content-Type': 'application/json', 'x-opencode-directory': configDirectory }
+                : { 'Content-Type': 'application/json' },
               body: JSON.stringify(agentConfig)
             });
 
@@ -661,10 +657,9 @@ export const useAgentsStore = create<AgentsStore>()(
 
             const response = await runtimeFetch(`/api/config/agents/${encodeURIComponent(name)}${queryParams}`, {
               method: 'PATCH',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(configDirectory ? { 'x-opencode-directory': configDirectory } : {}),
-              },
+              headers: configDirectory
+                ? { 'Content-Type': 'application/json', 'x-opencode-directory': configDirectory }
+                : { 'Content-Type': 'application/json' },
               body: JSON.stringify(agentConfig)
             });
 
@@ -702,10 +697,9 @@ export const useAgentsStore = create<AgentsStore>()(
 
             const response = await runtimeFetch(`/api/config/agents/${encodeURIComponent(name)}${queryParams}`, {
               method: 'DELETE',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(configDirectory ? { 'x-opencode-directory': configDirectory } : {}),
-              },
+              headers: configDirectory
+                ? { 'Content-Type': 'application/json', 'x-opencode-directory': configDirectory }
+                : { 'Content-Type': 'application/json' },
               body: JSON.stringify({ scope }),
             });
 
