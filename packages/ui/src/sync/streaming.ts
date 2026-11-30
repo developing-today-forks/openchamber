@@ -140,9 +140,9 @@ export function updateStreamingState(state: State, now = Date.now()) {
   }
 }
 
-const collectChangedSessionIds = (
-  current: Record<string, unknown> | undefined,
-  previous: Record<string, unknown> | undefined,
+const collectChangedSessionIds = <T>(
+  current: Record<string, T> | undefined,
+  previous: Record<string, T> | undefined,
   changed: Set<string>,
   countStatusEntries = false,
 ) => {
