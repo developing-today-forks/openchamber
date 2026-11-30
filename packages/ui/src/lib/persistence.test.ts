@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 
-import type { RuntimeAPIs, SettingsPayload } from '@/lib/api/types';
+import type { RuntimeAPIs, SettingsLoadResult, SettingsPayload } from '@/lib/api/types';
 import { registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { startModelPrefsAutoSave } from '@/lib/modelPrefsAutoSave';
 import { startAppearanceAutoSave } from '@/lib/appearanceAutoSave';
@@ -99,7 +99,10 @@ const getWindow = (): TestWindow => {
     });
     createdWindow = true;
   }
-  const testWindow = window as unknown as Partial<TestWindow>;
+  // SAFETY: `window` here is the suite-installed global (or the DOM window);
+  // this helper completes the TestWindow surface on it below before the
+  // value is returned as a TestWindow.
+  const testWindow = window as Partial<TestWindow>;
   if (!testWindow.addEventListener || !testWindow.removeEventListener) {
     const eventTarget = new EventTarget();
     testWindow.addEventListener = eventTarget.addEventListener.bind(eventTarget);
@@ -116,7 +119,7 @@ const getWindow = (): TestWindow => {
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
+  let reject!: (reason?: Error) => void;
   const promise = new Promise<T>((resolvePromise, rejectPromise) => {
     resolve = resolvePromise;
     reject = rejectPromise;
@@ -126,15 +129,18 @@ const deferred = <T>() => {
 
 const registerSettingsApi = (
   save: (changes: Partial<SettingsPayload>, options?: { keepalive?: boolean }) => Promise<SettingsPayload>,
-  load: () => Promise<{ settings: SettingsPayload; source: 'web' | 'vscode' }> = async () => ({ settings: {}, source: 'web' }),
+  load: () => Promise<SettingsLoadResult> = async () => ({ settings: {}, source: 'web' }),
 ): void => {
-  registerRuntimeAPIs({
+  const apis: Pick<RuntimeAPIs, 'runtime' | 'settings'> = {
     runtime: { platform: 'web', isDesktop: false, isVSCode: false },
     settings: {
       load,
       save,
     },
-  } as unknown as RuntimeAPIs);
+  };
+  // SAFETY: this suite registers only the runtime and settings surfaces —
+  // the whole RuntimeAPIs surface the persistence paths under test read.
+  registerRuntimeAPIs(apis as RuntimeAPIs);
 };
 
 const registerSettingsSave = (save: (changes: Partial<SettingsPayload>, options?: { keepalive?: boolean }) => Promise<SettingsPayload>): void => {
@@ -388,7 +394,7 @@ describe('updateDesktopSettings', () => {
   });
 
   test('rejects stale loads by generation across an A to B to A switch', async () => {
-    const originalLoad = deferred<{ settings: SettingsPayload; source: 'web' | 'vscode' }>();
+    const originalLoad = deferred<SettingsLoadResult>();
     switchRuntimeEndpoint({ apiBaseUrl: 'https://load-a.example', runtimeKey: 'load-a' });
     registerSettingsApi(async () => ({}), () => originalLoad.promise);
     const firstSync = syncDesktopSettings();
@@ -745,7 +751,7 @@ describe('updateDesktopSettings', () => {
   });
 
   test('does not broadcast a stale loaded project selection over a newer pending update', async () => {
-    const loadedSettings = deferred<{ settings: SettingsPayload; source: 'web' | 'vscode' }>();
+    const loadedSettings = deferred<SettingsLoadResult>();
     registerSettingsApi(async (changes) => changes as SettingsPayload, () => loadedSettings.promise);
     invalidateSettingsCache();
     const syncedSettings: SettingsPayload[] = [];
@@ -777,7 +783,7 @@ describe('updateDesktopSettings', () => {
   });
 
   test('does not broadcast a stale load after a newer project update has saved', async () => {
-    const loadedSettings = deferred<{ settings: SettingsPayload; source: 'web' | 'vscode' }>();
+    const loadedSettings = deferred<SettingsLoadResult>();
     registerSettingsApi(async (changes) => changes as SettingsPayload, () => loadedSettings.promise);
     invalidateSettingsCache();
     const syncedSettings: SettingsPayload[] = [];
@@ -808,7 +814,7 @@ describe('updateDesktopSettings', () => {
   });
 
   test('preserves only the latest settings values across repeated pending updates', async () => {
-    const loadedSettings = deferred<{ settings: SettingsPayload; source: 'web' | 'vscode' }>();
+    const loadedSettings = deferred<SettingsLoadResult>();
     registerSettingsApi(async (changes) => changes as SettingsPayload, () => loadedSettings.promise);
     invalidateSettingsCache();
     const syncedSettings: SettingsPayload[] = [];
