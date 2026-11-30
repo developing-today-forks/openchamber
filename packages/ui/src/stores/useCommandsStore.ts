@@ -36,6 +36,15 @@ export interface Command extends CommandConfig {
   fromOpenCode?: boolean;
 }
 
+interface CommandConfigPayload {
+  description?: string;
+  agent?: string | null;
+  model?: string | null;
+  template?: string;
+  subagent?: boolean;
+  scope?: CommandScope;
+}
+
 const BUILTIN_COMMAND_NAMES = new Set(['init', 'review']);
 
 interface CommandEntityEnvelope {
@@ -359,7 +368,7 @@ export const useCommandsStore = create<CommandsStore>()(
             set({ isLoading: true });
             const previousCommands = get().commandsByDirectory[cacheKey];
             const previousSignature = buildCommandsSignature(previousCommands ?? EMPTY_COMMANDS);
-            let lastError: unknown = null;
+            let lastError = null;
 
             for (let attempt = 0; attempt < 3; attempt++) {
               try {
@@ -445,7 +454,7 @@ export const useCommandsStore = create<CommandsStore>()(
           try {
             console.log('[CommandsStore] Creating command:', config.name);
 
-            const commandConfig: Record<string, unknown> = {
+            const commandConfig: CommandConfigPayload = {
               template: config.template || '',
             };
 
@@ -508,7 +517,7 @@ export const useCommandsStore = create<CommandsStore>()(
           try {
             console.log('[CommandsStore] Updating command:', name);
 
-            const commandConfig: Record<string, unknown> = {};
+            const commandConfig: CommandConfigPayload = {};
 
             if (config.description !== undefined) commandConfig.description = config.description;
             if (config.agent !== undefined) commandConfig.agent = config.agent;
