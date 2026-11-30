@@ -11,7 +11,7 @@ export const getVSCodeBootstrapConfig = (): VSCodeBootstrapConfig | null => {
   if (typeof window === 'undefined') {
     return null;
   }
-  return (window as unknown as { __VSCODE_CONFIG__?: VSCodeBootstrapConfig }).__VSCODE_CONFIG__ ?? null;
+  return (window as { __VSCODE_CONFIG__?: VSCodeBootstrapConfig }).__VSCODE_CONFIG__ ?? null;
 };
 
 export const getVSCodeBootstrapWorkspaceFolder = (): string | null => {

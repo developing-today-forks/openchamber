@@ -137,7 +137,8 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     });
     const busy = { ...session('busy'), directory: '/workspace/.wt/zeta', time: { created: 1, updated: 99 } };
     const worktreeOrder = (worktreeSortOrder: 'recent' | 'a-z') => {
-      const state: { build?: ReturnType<typeof useSessionGrouping>['buildGroupedSessions'] } = {};
+      type GroupingHarnessState = { build?: ReturnType<typeof useSessionGrouping>['buildGroupedSessions'] };
+      const state: GroupingHarnessState = {};
       const Harness = () => {
         state.build = useSessionGrouping({
           homeDirectory: null,
