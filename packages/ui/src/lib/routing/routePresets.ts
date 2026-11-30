@@ -19,11 +19,11 @@ interface CatalogModel {
   model: Model;
 }
 
-export const PRESET_ROUTE_IDS: Record<PresetId, string> = {
+export const PRESET_ROUTE_IDS = {
   cheap: 'cheap-pool',
   fast: 'fast-pool',
   sturdy: 'sturdy-pool',
-};
+} satisfies Record<PresetId, string>;
 
 const baseCost = (model: Model): number => {
   const entry = model.cost.find((item) => !item.tier) ?? model.cost[0];

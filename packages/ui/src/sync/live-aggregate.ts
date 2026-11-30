@@ -244,7 +244,7 @@ function lowerBound(sessions: readonly Session[], target: Session, compare: (lef
   return low
 }
 
-export function aggregateLiveSessionStatuses(states: Iterable<LiveStateSlice>): Record<string, SessionStatus> {
+export function aggregateLiveSessionStatuses(states: Iterable<LiveStateSlice>) {
   const candidates = new Map<string, StatusCandidate>()
 
   for (const state of states) {
@@ -267,12 +267,9 @@ export function aggregateLiveSessionStatuses(states: Iterable<LiveStateSlice>): 
     }
   }
 
-  const statuses: Record<string, SessionStatus> = {}
-  for (const [sessionId, candidate] of candidates) {
-    statuses[sessionId] = candidate.status
-  }
-
-  return statuses
+  return Object.fromEntries(
+    Array.from(candidates, ([sessionId, candidate]) => [sessionId, candidate.status] as const),
+  )
 }
 
 export function findLiveSession(states: Iterable<LiveStateSlice>, sessionID?: string | null): Session | undefined {

@@ -1,7 +1,7 @@
 import { useI18nStore } from './store';
 import type { Locale } from './runtime';
 
-const INTL_LOCALE_BY_LOCALE: Record<Locale, string> = {
+const INTL_LOCALE_BY_LOCALE = {
   en: 'en-US',
   de: 'de-DE',
   fr: 'fr-FR',
@@ -17,7 +17,7 @@ const INTL_LOCALE_BY_LOCALE: Record<Locale, string> = {
   tr: 'tr-TR',
   ar: 'ar-u-nu-latn',
   he: 'he-IL',
-};
+} satisfies Record<Locale, string>;
 
 const getIntlLocale = (locale: Locale): string => INTL_LOCALE_BY_LOCALE[locale] ?? 'en-US';
 
