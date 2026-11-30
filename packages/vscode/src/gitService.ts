@@ -78,16 +78,16 @@ const setWorktreeBootstrapState = (
   return state;
 };
 
-const setWorktreeBootstrapFailure = (directory: string, error: unknown): void => {
+const setWorktreeBootstrapFailure = (directory: string, cause: unknown): void => {
   const current = worktreeBootstrapState.get(toBootstrapStateKey(directory));
-  const branchNameConflict = error instanceof Error && 'code' in error && error.code === 'BRANCH_NAME_CONFLICT';
+  const branchNameConflict = cause instanceof Error && 'code' in cause && cause.code === 'BRANCH_NAME_CONFLICT';
   const failed = setWorktreeBootstrapState(
     directory,
     WORKTREE_BOOTSTRAP_FAILED,
     current?.phase ?? WORKTREE_PHASE_DIRECTORY_CREATED,
     branchNameConflict
       ? BRANCH_NAME_CONFLICT_MESSAGE
-      : error instanceof Error ? error.message : String(error),
+      : cause instanceof Error ? cause.message : String(cause),
   );
   if (failed && branchNameConflict) failed.errorCode = 'BRANCH_NAME_CONFLICT';
 };

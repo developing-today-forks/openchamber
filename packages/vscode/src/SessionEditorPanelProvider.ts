@@ -15,6 +15,8 @@ import { broadcastRemoval, drainPending } from './inlineCommentSelection';
 import type { LineCommentMessage } from './InlineCommentThreads';
 import type { VSCodeSettingsNavigation } from '../../ui/src/lib/settings/vscodeNavigation';
 import { clearSettingsShortcutFocus, handleSettingsShortcutFocus } from './settingsShortcutFocus';
+import type { SettingsDocument } from './bridge-settings-runtime';
+import type { PermissionAutoAcceptSnapshot } from './bridge-permission-auto-accept-runtime';
 
 const t = vscode.l10n.t;
 const settingsReadyCommandSchema = z.object({ command: z.literal('openchamber.settingsReady') });
@@ -359,7 +361,7 @@ export class SessionEditorPanelProvider {
     }
   }
 
-  public notifySettingsSynced(settings: unknown): void {
+  public notifySettingsSynced(settings: SettingsDocument): void {
     for (const entry of this._allPanels()) {
       entry.panel.webview.postMessage({
         type: 'command',
@@ -369,7 +371,7 @@ export class SessionEditorPanelProvider {
     }
   }
 
-  public notifyPermissionAutoAcceptSynced(snapshot: unknown): void {
+  public notifyPermissionAutoAcceptSynced(snapshot: PermissionAutoAcceptSnapshot): void {
     for (const entry of this._allPanels()) {
       entry.panel.webview.postMessage({
         type: 'command',
@@ -520,7 +522,7 @@ export class SessionEditorPanelProvider {
     this._postViewerState(entry);
   }
 
-  private _postCommandToPanels(command: string, payload: unknown): void {
+  private _postCommandToPanels(command: string, payload: ActiveEditorFilePayload | null): void {
     for (const entry of this._panels.values()) {
       entry.panel.webview.postMessage({
         type: 'command',

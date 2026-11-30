@@ -21,7 +21,7 @@ type UpgradeResult =
   | { status: 409; body: { success: false; code: 'OPENCODE_UPGRADE_UNSUPPORTED'; error: string; upgrade: UpgradeCapability } }
   | { status: 500; body: { success: false; error: string } };
 
-const parseVersion = (value: unknown): { parts: number[]; prerelease: boolean } | null => {
+const parseVersion = (value: string): { parts: number[]; prerelease: boolean } | null => {
   const normalized = String(value || '').replace(/^v/, '').split('+')[0];
   const prereleaseIndex = normalized.indexOf('-');
   const core = prereleaseIndex >= 0 ? normalized.slice(0, prereleaseIndex) : normalized;
@@ -36,7 +36,7 @@ const parseVersion = (value: unknown): { parts: number[]; prerelease: boolean } 
   };
 };
 
-const compareVersions = (left: unknown, right: unknown): number => {
+const compareVersions = (left: string, right: string): number => {
   const a = parseVersion(left);
   const b = parseVersion(right);
   // An unparseable version never claims an update.

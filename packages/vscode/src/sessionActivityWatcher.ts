@@ -4,6 +4,13 @@ import { openCodeTrust } from './opencodeTrust';
 
 type ActivityPhase = 'idle' | 'busy' | 'cooldown';
 
+type SessionActivityMessage = {
+  type: 'openchamber:session-activity';
+  properties: { sessionId: string; phase: ActivityPhase };
+};
+
+type SessionActivityProvider = { postMessage: (message: SessionActivityMessage) => void };
+
 interface SessionActivity {
   sessionId: string;
   phase: ActivityPhase;
@@ -113,7 +120,7 @@ const SESSION_COOLDOWN_DURATION_MS = 2000;
 
 let globalEventWatcherAbortController: AbortController | null = null;
 let sessionActivityWatcherReady = false;
-let chatViewProvider: { postMessage: (message: unknown) => void } | null = null;
+let chatViewProvider: SessionActivityProvider | null = null;
 let globalEventWatcherRetryTimer: NodeJS.Timeout | null = null;
 let sessionActivityPruneTimer: NodeJS.Timeout | null = null;
 let globalEventWatcherStartToken = 0;
@@ -295,7 +302,7 @@ const waitForOpenCodePort = async (manager: OpenCodeManager, timeoutMs = 30000):
 
 export const startGlobalEventWatcher = async (
   manager: OpenCodeManager,
-  provider: { postMessage: (message: unknown) => void }
+  provider: SessionActivityProvider
 ): Promise<void> => {
   if (globalEventWatcherAbortController) {
     return;
@@ -414,6 +421,6 @@ export const stopGlobalEventWatcher = (): void => {
   sessionActivityPhases.clear();
 };
 
-export const setChatViewProvider = (provider: { postMessage: (message: unknown) => void } | null): void => {
+export const setChatViewProvider = (provider: SessionActivityProvider | null): void => {
   chatViewProvider = provider;
 };
