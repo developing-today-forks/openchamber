@@ -1,3 +1,4 @@
+import type { ToolInput } from '@/lib/opencode/model';
 import { normalizeToolName, opencodeNamespaceTool } from '@/lib/opencode/tools';
 import {
   isEditTool,
@@ -7,7 +8,7 @@ import {
   isWriteTool,
 } from '@/lib/opencode/tools';
 
-const readInputPath = (input: Record<string, unknown> | undefined): string | null => {
+const readInputPath = (input: ToolInput | undefined): string | null => {
   const value = input?.path ?? input?.filePath ?? input?.file_path ?? input?.sourcePath;
   return typeof value === 'string' && value.length > 0 ? value : null;
 };
@@ -23,6 +24,22 @@ export interface ToolMetadata {
     language?: string;
   }[];
   category: 'file' | 'search' | 'code' | 'system' | 'ai' | 'web';
+}
+
+interface ToolMetadataMap {
+  [toolName: string]: ToolMetadata;
+}
+
+interface FilenameLanguageMap {
+  [filename: string]: string;
+}
+
+interface ExtensionLanguageMap {
+  [extension: string]: string;
+}
+
+interface ImageMimeTypeMap {
+  [extension: string]: string;
 }
 
 const OPENCHAMBER_TOOL_NAMES: [string, string][] = [
@@ -41,7 +58,7 @@ const OPENCHAMBER_TOOL_NAMES: [string, string][] = [
   ['openchamber_actions', 'OpenChamber Project Actions'],
 ];
 
-const TOOL_METADATA: Record<string, ToolMetadata> = {
+const TOOL_METADATA: ToolMetadataMap = {
 
   read: {
     displayName: 'Read File',
@@ -249,7 +266,7 @@ export function getToolMetadata(toolName: string): ToolMetadata {
 export function detectToolOutputLanguage(
   toolName: string,
   output: string,
-  input?: Record<string, unknown>
+  input?: ToolInput
 ): string {
   const metadata = getToolMetadata(toolName);
 
@@ -286,7 +303,7 @@ export function getLanguageFromExtension(filePath: string): string | null {
   const ext = filePath.split('.').pop()?.toLowerCase();
   
   const filename = filePath.split('/').pop()?.toLowerCase() || '';
-  const filenameMap: Record<string, string> = {
+  const filenameMap: FilenameLanguageMap = {
     'dockerfile': 'dockerfile',
     'makefile': 'makefile',
     'gnumakefile': 'makefile',
@@ -339,7 +356,7 @@ export function getLanguageFromExtension(filePath: string): string | null {
     return filenameMap[filename];
   }
 
-  const languageMap: Record<string, string> = {
+  const languageMap: ExtensionLanguageMap = {
     'js': 'javascript',
     'jsx': 'jsx',
     'ts': 'typescript',
@@ -800,7 +817,7 @@ export function looksLikeBinaryText(content: string): boolean {
 
 export function getImageMimeType(filePath: string): string {
   const ext = filePath.split('.').pop()?.toLowerCase();
-  const mimeMap: Record<string, string> = {
+  const mimeMap: ImageMimeTypeMap = {
     'png': 'image/png',
     'jpg': 'image/jpeg',
     'jpeg': 'image/jpeg',
@@ -814,7 +831,7 @@ export function getImageMimeType(filePath: string): string {
   return mimeMap[ext || ''] || 'image/png';
 }
 
-export function formatToolInput(input: Record<string, unknown>, toolName: string): string {
+export function formatToolInput(input: ToolInput, toolName: string): string {
   if (!input) return '';
 
   const getString = (key: string): string | null => {
