@@ -111,9 +111,30 @@ type BridgeMessageInput = {
 type SystemRuntimeDeps = {
   resolveUserPath: (value: string, baseDirectory: string) => string;
   sessionState: SessionStateStore;
-  fetchModelsMetadata: () => Promise<unknown>;
+  fetchModelsMetadata: () => Promise<JsonValue>;
   updateCheckUrl: string;
   clientReloadDelayMs: number;
+};
+
+type UpdateCheckPayload = {
+  currentVersion?: JsonValue;
+  instanceMode?: JsonValue;
+  deviceClass?: JsonValue;
+  platform?: JsonValue;
+  arch?: JsonValue;
+  reportUsage?: JsonValue;
+};
+
+type UpdateCheckRequestBody = {
+  appType: 'vscode';
+  deviceClass: string;
+  platform: 'macos' | 'windows' | 'linux' | 'android' | 'ios' | 'web';
+  arch: 'arm64' | 'x64' | 'unknown';
+  channel: 'stable';
+  currentVersion: string;
+  installId?: string;
+  instanceMode: string;
+  reportUsage: boolean;
 };
 
 // The local /api/info version probe carries the same 10s deadline as the
@@ -320,7 +341,7 @@ export async function handleSystemBridgeMessage(
 
     case 'api:openchamber:update-check': {
       try {
-        const body = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+        const body = (payload && typeof payload === 'object' ? payload : {}) as UpdateCheckPayload;
         const currentVersion = typeof body.currentVersion === 'string' && body.currentVersion.trim().length > 0
           ? body.currentVersion.trim()
           : String(ctx?.context?.extension?.packageJSON?.version || 'unknown');
@@ -338,17 +359,7 @@ export async function handleSystemBridgeMessage(
           : os.arch();
         const reportUsage = body.reportUsage !== false && !isEnterpriseMode();
 
-        const requestBody: {
-          appType: string;
-          deviceClass: string;
-          platform: string;
-          arch: string;
-          channel: string;
-          currentVersion: string;
-          installId?: string;
-          instanceMode: string;
-          reportUsage: boolean;
-        } = {
+        const requestBody: UpdateCheckRequestBody = {
           appType: 'vscode',
           deviceClass,
           platform: mapNodePlatformToApiPlatform(platformRaw),
