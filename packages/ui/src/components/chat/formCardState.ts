@@ -34,7 +34,7 @@ export type InitialFormValuesOptions = {
     acknowledgeExternal?: boolean;
 };
 
-export function initialFormValues(fields: readonly FormField[], options: InitialFormValuesOptions = {}): FormValues {
+export function initialFormValues(fields: readonly FormField[], options: InitialFormValuesOptions = {}) {
     const values: FormValues = {};
     for (const field of fields) {
         const value = emptyValue();

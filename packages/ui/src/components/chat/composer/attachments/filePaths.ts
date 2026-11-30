@@ -1,4 +1,6 @@
 
+import type { JsonValue } from '@openchamber/sdk';
+
 const FILE_URI_PREFIX = 'file://';
 
 export function encodeFilePath(filepath: string): string {
@@ -38,7 +40,7 @@ export function toLikelyFileDropReference(value: string): string | null {
     return null;
 }
 
-function collectStringLeaves(input: unknown, output: Set<string>, depth = 0): void {
+function collectStringLeaves(input: JsonValue, output: Set<string>, depth = 0): void {
     if (depth > 6 || input == null) return;
 
     if (typeof input === 'string') {
@@ -74,7 +76,7 @@ export function parseDroppedFileReferences(rawPayload: string): string[] {
     addCandidatesFromText(rawPayload);
 
     try {
-        const parsed = JSON.parse(rawPayload) as unknown;
+        const parsed: JsonValue = JSON.parse(rawPayload);
         const leaves = new Set<string>();
         collectStringLeaves(parsed, leaves);
         for (const leaf of leaves) addCandidatesFromText(leaf);
