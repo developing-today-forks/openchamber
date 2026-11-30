@@ -9,7 +9,7 @@ type ApiProxyResponsePayload = {
 
 export const base64EncodeUtf8 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 
-export const collectHeaders = (headers: Headers): Record<string, string> => {
+export const collectHeaders = (headers: Headers) => {
   const result: Record<string, string> = {};
   headers.forEach((value, key) => {
     result[key] = value;
@@ -26,8 +26,8 @@ export const buildUnavailableApiResponse = (): ApiProxyResponsePayload => {
   };
 };
 
-export const sanitizeForwardHeaders = (input: Record<string, string> | undefined): Record<string, string> => {
-  const headers: Record<string, string> = { ...(input || {}) };
+export const sanitizeForwardHeaders = (input: Record<string, string> | undefined) => {
+  const headers = { ...(input || {}) };
   delete headers['content-length'];
   delete headers['host'];
   delete headers['connection'];
