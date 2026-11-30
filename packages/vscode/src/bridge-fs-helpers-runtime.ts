@@ -624,9 +624,11 @@ const getFsAccessRoot = (requestedRoot?: string): string => {
     || os.homedir();
 };
 
+type FsMimeTypeMap = Record<string, string>;
+
 export const getFsMimeType = (filePath: string): string => {
   const ext = path.extname(filePath).toLowerCase();
-  const mimeMap = {
+  const mimeMap: FsMimeTypeMap = {
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
     '.jpeg': 'image/jpeg',
@@ -640,7 +642,7 @@ export const getFsMimeType = (filePath: string): string => {
     '.mermaid': 'text/plain; charset=utf-8',
     '.json': 'application/json; charset=utf-8',
     '.pdf': 'application/pdf',
-  } satisfies Record<string, string>;
+  };
   return mimeMap[ext] || 'application/octet-stream';
 };
 
