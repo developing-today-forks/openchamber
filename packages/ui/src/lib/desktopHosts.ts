@@ -86,7 +86,7 @@ export const importDesktopHostPairing = async (
   if (!payload) throw new Error('invalid-connect-link');
 
   const installId = await desktopInstallIdGet().catch(() => '');
-  const redeemPayload: Record<string, unknown> = {
+  const redeemBase = {
     pairingId: payload.pairingId,
     secret: payload.secret,
     clientLabel: payload.label || 'OpenChamber Desktop',
@@ -94,9 +94,7 @@ export const importDesktopHostPairing = async (
     deviceName: 'OpenChamber Desktop',
     devicePlatform: desktopPlatformName(),
   };
-  if (installId) {
-    redeemPayload.dedupeKey = `desktop:${installId}`;
-  }
+  const redeemPayload = installId ? { ...redeemBase, dedupeKey: `desktop:${installId}` } : redeemBase;
   const redeemInit: RequestInit = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -115,14 +113,12 @@ export const importDesktopHostPairing = async (
   );
   for (const candidate of candidates) {
     if (candidate.type === 'relay') {
-      const tunnelOptions: { relayUrl: string; serverId: string; hostEncPubJwk: JsonWebKey; grant?: string } = {
+      const tunnelBase = {
         relayUrl: candidate.relayUrl,
         serverId: candidate.serverId,
         hostEncPubJwk: candidate.hostEncPubJwk,
       };
-      if (candidate.grant) {
-        tunnelOptions.grant = candidate.grant;
-      }
+      const tunnelOptions = candidate.grant ? { ...tunnelBase, grant: candidate.grant } : tunnelBase;
       const tunnel = createRelayTunnelClient(tunnelOptions);
       try {
         const token = await readToken(await tunnel.fetch('/api/client-auth/pairing/redeem', { ...redeemInit, signal: AbortSignal.timeout(PAIRING_REDEEM_TIMEOUT_MS) }));
