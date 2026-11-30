@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { editableCapabilities, resolveDiscoveredCapabilities } from './model-capabilities';
-import type { Model } from '@/lib/opencode/model';
+import type { JsonValue, Model } from '@/lib/opencode/model';
 import type { CustomProviderIcon } from '@/lib/customProviderIcons';
 import { storedCapabilitiesSchema, storedLimitSchema, storedVariantsSchema, type InheritedCanonical, type StoredProviderSource } from './stored-provider-entry';
 
@@ -157,28 +157,28 @@ export type ValidateCustomProviderResult = {
   result?: CustomProviderPersistPlan;
 };
 
+export type ProviderModelLike = {
+  id?: string;
+  modelID?: string;
+  name?: string;
+  type?: string;
+  package?: string;
+  api?: { npm?: string };
+  variants?: readonly ModelVariantConfig[];
+  limit?: { context?: number; output?: number };
+  capabilities?: { tools?: boolean; input?: string[]; output?: string[] };
+};
+
 export type ProviderLikeForCustomForm = {
   id: string;
   name?: string;
   canonical?: string;
   env?: string[];
   package?: string;
-  settings?: Record<string, unknown> | null;
+  settings?: Record<string, JsonValue> | null;
   headers?: Record<string, string> | null;
-  options?: Record<string, unknown> | null;
-  models?:
-    | Array<{
-      id?: string;
-      modelID?: string;
-      name?: string;
-      type?: string;
-      package?: string;
-      api?: { npm?: string };
-      variants?: readonly ModelVariantConfig[];
-      limit?: { context?: number; output?: number };
-      capabilities?: { tools?: boolean; input?: string[]; output?: string[] };
-    }>
-    | Record<string, unknown>;
+  options?: Record<string, JsonValue> | null;
+  models?: ProviderModelLike[] | Record<string, ProviderModelLike>;
 };
 
 const readPackage = (
@@ -190,7 +190,7 @@ const readPackage = (
   return typeof npm === 'string' && npm ? `aisdk:${npm}` : undefined;
 };
 
-const readSettings = (provider: ProviderLikeForCustomForm): Record<string, unknown> => {
+const readSettings = (provider: ProviderLikeForCustomForm): Record<string, JsonValue> => {
   if (provider.settings && typeof provider.settings === 'object') return provider.settings;
   if (provider.options && typeof provider.options === 'object') return provider.options;
   return {};
@@ -376,7 +376,9 @@ function protocolFromPackage(pkg: string | undefined): CustomProviderProtocol {
   }
 }
 
-function parseEnvApiKey(apiKey: string): { env?: string; key?: string } {
+type ParsedEnvApiKey = { env?: string; key?: string };
+
+function parseEnvApiKey(apiKey: string): ParsedEnvApiKey {
   const trimmed = apiKey.trim();
   if (!trimmed) {
     return {};
@@ -459,7 +461,7 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
   const headersSource = provider.headers && typeof provider.headers === 'object'
     ? provider.headers
     : (settings.headers && typeof settings.headers === 'object' && !Array.isArray(settings.headers)
-      ? settings.headers as Record<string, unknown>
+      ? settings.headers as Record<string, JsonValue>
       : {});
   const headerRows = Object.entries(headersSource)
     .filter((entry): entry is [string, string] => typeof entry[0] === 'string' && typeof entry[1] === 'string')
@@ -469,7 +471,7 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
     ? provider.models
     : (provider.models && typeof provider.models === 'object'
       ? Object.entries(provider.models).map(([id, value]) => {
-          const entry = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+          const entry: ProviderModelLike = value && typeof value === 'object' ? value : {};
           return {
             id,
             modelID: typeof entry.modelID === 'string' ? entry.modelID : id,
@@ -799,15 +801,17 @@ export function buildIntegrationKeyRequest(plan: CustomProviderPersistPlan): {
   };
 }
 
-export function buildProviderUpsertRequest(
-  plan: CustomProviderPersistPlan,
-  options?: { scope?: ProviderConfigScope },
-): {
+export type CustomProviderUpsertRequest = {
   providerID: string;
   config: CustomProviderConfig;
   scope: ProviderConfigScope;
   hasCredential: boolean;
-} {
+};
+
+export function buildProviderUpsertRequest(
+  plan: CustomProviderPersistPlan,
+  options?: { scope?: ProviderConfigScope },
+): CustomProviderUpsertRequest {
   return {
     providerID: plan.providerID,
     config: plan.config,
@@ -819,7 +823,7 @@ export function buildProviderUpsertRequest(
 const KEY_METHOD_RETRY_DELAYS_MS = [250, 500, 1_000, 2_000];
 
 export async function storeKeyAfterConfigWrite(
-  connectKey: () => Promise<unknown>,
+  connectKey: () => Promise<void>,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
