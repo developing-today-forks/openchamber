@@ -7,12 +7,19 @@ import {
   type SwitcherItem,
 } from './useSwitcherItems';
 
-const session = (id: string, options: { parentID?: string; archived?: boolean; projectId?: string } = {}): Session => ({
+type SessionDouble = Session & { projectId: string };
+
+const session = (id: string, options: { parentID?: string; archived?: boolean; projectId?: string } = {}): SessionDouble => ({
   id,
   parentID: options.parentID,
-  time: options.archived ? { archived: Date.now() } : undefined,
+  projectID: options.projectId ?? 'project-a',
   projectId: options.projectId ?? 'project-a',
-} as unknown as Session);
+  directory: '',
+  title: '',
+  cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  time: options.archived ? { created: 0, updated: 0, archived: Date.now() } : { created: 0, updated: 0 },
+});
 
 const selectParents = (sessions: Session[], currentSessionId: string | null, scopeProjectId: string | null = null): Session[] => (
   selectSwitcherParents(sessions, new Set(), new Map(), scopeProjectId, currentSessionId, (item) => (item as Session & { projectId: string }).projectId)
