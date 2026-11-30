@@ -38,21 +38,29 @@ const directory = "/repo/app"
 const sessionID = "ses_child"
 const messageID = "msg_parent_owned"
 const target = { directory, sessionID }
-const wire = (shell: boolean) => ({
-  id: messageID, type: "assistant", time: { created: 1000, completed: 1500 },
-  agent: "build", model: { id: "test-model", providerID: "test-provider" },
-  finish: "stop", cost: 0,
-  tokens: { input: 1, output: 2, reasoning: 0, cache: { read: 0, write: 0 } },
-  content: [{
-    type: "tool", id: "call_1", name: "bash", executed: true,
-    time: { created: 1003, ran: 1004, completed: 1005 },
-    state: {
-      status: "completed", input: { command: "ls" },
-      content: [{ type: "text", text: shell ? "" : "parent-owned output" }],
-      ...(shell ? { metadata: { openchamberContentShell: { chars: 19 } } } : {}),
-    },
-  }],
-})
+const wire = (shell: boolean) => {
+  const toolState: {
+    status: string
+    input: { command: string }
+    content: { type: string; text: string }[]
+    metadata?: { openchamberContentShell: { chars: number } }
+  } = {
+    status: "completed", input: { command: "ls" },
+    content: [{ type: "text", text: shell ? "" : "parent-owned output" }],
+  }
+  if (shell) toolState.metadata = { openchamberContentShell: { chars: 19 } }
+  return {
+    id: messageID, type: "assistant", time: { created: 1000, completed: 1500 },
+    agent: "build", model: { id: "test-model", providerID: "test-provider" },
+    finish: "stop", cost: 0,
+    tokens: { input: 1, output: 2, reasoning: 0, cache: { read: 0, write: 0 } },
+    content: [{
+      type: "tool", id: "call_1", name: "bash", executed: true,
+      time: { created: 1003, ran: 1004, completed: 1005 },
+      state: toolState,
+    }],
+  }
+}
 let stores: ChildStores
 beforeEach(async () => {
   paths.length = 0

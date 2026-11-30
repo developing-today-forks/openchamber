@@ -14,16 +14,19 @@ const userMessage = (id: string): Message => ({
   time: { created: 1 },
 })
 
-const assistantMessage = (id: string, modelID: string, options: { agent?: string; variant?: string } = {}): Message => ({
-  id,
-  sessionID: 'ses_1',
-  role: 'assistant',
-  time: { created: 2, completed: 3 },
-  agent: options.agent ?? 'custom-agent',
-  providerID: 'provider',
-  modelID,
-  ...(options.variant ? { variant: options.variant } : {}),
-})
+const assistantMessage = (id: string, modelID: string, options: { agent?: string; variant?: string } = {}): Message => {
+  const message: Extract<Message, { role: 'assistant' }> = {
+    id,
+    sessionID: 'ses_1',
+    role: 'assistant',
+    time: { created: 2, completed: 3 },
+    agent: options.agent ?? 'custom-agent',
+    providerID: 'provider',
+    modelID,
+  }
+  if (options.variant) message.variant = options.variant
+  return message
+}
 
 const textPart = (id: string, messageID: string, text: string): Part => ({
   id,
