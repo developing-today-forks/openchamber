@@ -31,7 +31,9 @@ const entriesOf = (value: Json[] | { [key: string]: Json }): Array<[string, Json
   Array.isArray(value) ? value.map((item, index) => [String(index), item] as [string, Json]) : Object.entries(value)
 );
 
-const describe = (value: Json): { text: string; meta: string; tone: Tone } => {
+type ValueDescription = { text: string; meta: string; tone: Tone };
+
+const describe = (value: Json): ValueDescription => {
   if (value === null) return { text: 'null', meta: 'null', tone: 'warning' };
   if (typeof value === 'boolean') return { text: value ? 'true' : 'false', meta: 'boolean', tone: value ? 'success' : 'error' };
   if (typeof value === 'number') return { text: String(value), meta: 'number', tone: 'primary' };
@@ -41,8 +43,8 @@ const describe = (value: Json): { text: string; meta: string; tone: Tone } => {
   return { text: `${keys} ${keys === 1 ? 'key' : 'keys'}`, meta: 'object', tone: 'info' };
 };
 
-const errorText = (error: unknown): string => (
-  error instanceof HostRequestError ? `${error.code}: ${error.message}` : String(error)
+const errorText = (cause: unknown): string => (
+  cause instanceof HostRequestError ? `${cause.code}: ${cause.message}` : String(cause)
 );
 
 const host = connectHost();
