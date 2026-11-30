@@ -24,18 +24,18 @@ export class FilesystemError extends Error {
   }
 }
 
-export const isFilesystemError = (error: unknown): error is FilesystemError => (
-  error instanceof FilesystemError
+export const isFilesystemError = (cause: unknown): cause is FilesystemError => (
+  cause instanceof FilesystemError
   || Boolean(
-    error
-    && typeof error === 'object'
-    && 'reason' in error
-    && typeof error.reason === 'string'
+    cause
+    && typeof cause === 'object'
+    && 'reason' in cause
+    && typeof cause.reason === 'string'
   )
 );
 
-export const parseFilesystemErrorReason = (value: unknown): FilesystemErrorReason => {
-  switch (value) {
+export const parseFilesystemErrorReason = (cause: unknown): FilesystemErrorReason => {
+  switch (cause) {
     case 'os-permission':
     case 'already-exists':
     case 'not-found':
@@ -43,7 +43,7 @@ export const parseFilesystemErrorReason = (value: unknown): FilesystemErrorReaso
     case 'too-large':
     case 'outside-workspace':
     case 'invalid-response':
-      return value;
+      return cause;
     default:
       return 'unknown';
   }
@@ -51,12 +51,12 @@ export const parseFilesystemErrorReason = (value: unknown): FilesystemErrorReaso
 
 const messageCarrierSchema = z.object({ message: z.string() });
 
-export const isFileMissingError = (error: unknown): boolean => {
-  if (isFilesystemError(error) && error.reason === 'not-found') {
+export const isFileMissingError = (cause: unknown): boolean => {
+  if (isFilesystemError(cause) && cause.reason === 'not-found') {
     return true;
   }
-  const carrier = messageCarrierSchema.safeParse(error);
-  const message = error instanceof Error ? error.message : carrier.success ? carrier.data.message : String(error ?? '');
+  const carrier = messageCarrierSchema.safeParse(cause);
+  const message = cause instanceof Error ? cause.message : carrier.success ? carrier.data.message : String(cause ?? '');
   const normalized = message.toLowerCase();
   return normalized.includes('file not found')
     || normalized.includes('enoent')
