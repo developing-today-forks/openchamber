@@ -1436,7 +1436,9 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, actions, 
       if (host.kind === 'reply') {
         const answer = replyAnswer(chosen);
         const others = answer.picks.filter((pick) => pick.value !== name);
-        answer.picks = [{ button: text, value: name, ...(trimmedNote ? { note: trimmedNote } : {}) }, ...others];
+        const pick: UiBlockReplyAnswerData['picks'][number] = { button: text, value: name };
+        if (trimmedNote) pick.note = trimmedNote;
+        answer.picks = [pick, ...others];
         await host.submit?.(answer, describeUiBlockReplyAnswer(fields, answer));
       } else {
         const data: UiBlockAnswerData = { button: text, value: name, values: answerValues };
