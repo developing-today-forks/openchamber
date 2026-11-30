@@ -1,5 +1,6 @@
 import type { SourceControlReferenceLink } from '@openchamber/ui/lib/api/types';
 import { z } from 'zod';
+import type { JsonValue } from '../../server/lib/shared/json-values.js';
 
 type BoundaryScalar = string | number | boolean | null | undefined;
 
@@ -27,7 +28,9 @@ const sourceReferenceLinkSchema = z.object({
   willCloseTarget: z.boolean().optional(),
 });
 
-export const parseSourceReferenceLinks = (references: unknown): SourceControlReferenceLink[] => {
+type SourceReferenceLinksInput = JsonValue | readonly SourceControlReferenceLink[] | undefined;
+
+export const parseSourceReferenceLinks = (references: SourceReferenceLinksInput): SourceControlReferenceLink[] => {
   if (!Array.isArray(references)) return [];
   return references.flatMap((reference) => {
     const parsed = sourceReferenceLinkSchema.safeParse(reference);

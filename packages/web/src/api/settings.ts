@@ -1,5 +1,6 @@
 import type { SettingsAPI, SettingsLoadResult, SettingsPayload } from '@openchamber/ui/lib/api/types';
 import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
+import type { JsonValue } from '../../server/lib/shared/json-values.js';
 import { SETTINGS_SURFACE_QUERY, getSettingsSurface } from '@openchamber/ui/lib/settings/surface';
 
 const SETTINGS_ENDPOINT = '/api/config/settings';
@@ -10,7 +11,7 @@ const SETTINGS_ENDPOINT = '/api/config/settings';
 const settingsEndpoint = (): string => `${SETTINGS_ENDPOINT}?${SETTINGS_SURFACE_QUERY}=${getSettingsSurface()}`;
 const RELOAD_ENDPOINT = '/api/config/reload';
 
-const sanitizePayload = (data: unknown): SettingsPayload => {
+const sanitizePayload = (data: JsonValue): SettingsPayload => {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid settings response');
   return data as SettingsPayload;
 };
