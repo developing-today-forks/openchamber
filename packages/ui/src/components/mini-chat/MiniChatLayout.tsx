@@ -30,6 +30,13 @@ import { HeaderPlaceMark } from '@/components/session/spaces/HeaderPlaceMark';
 
 type MiniChatMode = 'session' | 'draft';
 
+// The model limit block arrives untyped at this boundary; its fields stay
+// unknown here and are typeof-checked as numbers at the read site below.
+type ModelLimitReading = {
+  context?: unknown;
+  output?: unknown;
+};
+
 type MiniChatLayoutProps = {
   mode: MiniChatMode;
   autoOpenDraft?: boolean;
@@ -156,8 +163,10 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
     return undefined;
   }, [currentSessionMessages, providers]);
   const modelForLimits = currentModel?.limit ? currentModel : latestAssistantModel;
+  // SAFETY: ModelLimitReading only names the two fields read here; both are
+  // typeof-checked as numbers immediately below before any use.
   const limit = modelForLimits && typeof modelForLimits.limit === 'object' && modelForLimits.limit !== null
-    ? (modelForLimits.limit as Record<string, unknown>)
+    ? (modelForLimits.limit as ModelLimitReading)
     : null;
   const contextLimit = limit && typeof limit.context === 'number' ? limit.context : 0;
   const outputLimit = limit && typeof limit.output === 'number' ? limit.output : 0;

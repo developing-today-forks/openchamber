@@ -15,6 +15,7 @@ import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { CommandAutocomplete, type CommandAutocompleteHandle, type CommandInfo } from '@/components/chat/CommandAutocomplete';
 import { FileMentionAutocomplete, type FileMentionHandle } from '@/components/chat/FileMentionAutocomplete';
 import { SnippetAutocomplete, type SnippetAutocompleteHandle } from '@/components/chat/SnippetAutocomplete';
+import type { Snippet } from '@/types/snippet';
 import { Icon } from "@/components/icon/Icon";
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -475,7 +476,7 @@ export function ScheduledTaskEditorDialog(props: {
     });
   }, [setPromptValue, updateAutocompleteState]);
 
-  const handleSnippetSelect = React.useCallback((_snippet: unknown, trigger: string) => {
+  const handleSnippetSelect = React.useCallback((_snippet: Snippet, trigger: string) => {
     const promptValue = draft.execution.prompt;
     const textarea = promptTextareaRef.current;
     const cursorPosition = textarea?.selectionStart ?? promptValue.length;
