@@ -148,7 +148,12 @@ var createServiceHost = ({ env }) => {
       lastReply: (sessionId) => call("sessions.lastReply", { sessionId }),
       stop: (sessionId) => call("sessions.stop", { sessionId }),
       answerPermission: (sessionId, requestId, answer) => call("sessions.answerPermission", { sessionId, requestId, ...answer }),
-      answerForm: (sessionId, formId, values, message) => call("sessions.answerForm", { sessionId, formId, values, ...message === undefined ? {} : { message } })
+      answerForm: (sessionId, formId, values, message) => {
+        const input = { sessionId, formId, values };
+        if (message !== undefined)
+          input.message = message;
+        return call("sessions.answerForm", input);
+      }
     },
     setInstructions: (directory, text) => call("instructions.set", { directory, text }),
     emit: (topic, data) => call("panels.emit", { topic, data }),
@@ -290,7 +295,10 @@ var route = async (path, body, res) => {
   }
   if (path === "/start") {
     const { directory } = JSON.parse(body);
-    const started = await host.sessions.start({ prompt: "Say hello from Agent Desk in one line.", title: "Agent Desk", ...directory ? { directory } : {} });
+    const startInput = { prompt: "Say hello from Agent Desk in one line.", title: "Agent Desk" };
+    if (directory)
+      startInput.directory = directory;
+    const started = await host.sessions.start(startInput);
     json(res, 200, started);
     await host.setMark({ sessionId: started.sessionId }, { icon: "robot-2", tone: "info", text: "Started from the desk" }).catch(() => {
       return;
