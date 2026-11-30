@@ -65,6 +65,7 @@ import {
 import { Icon } from "@/components/icon/Icon";
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
 import { useI18n } from '@/lib/i18n';
+import type { I18nParams } from '@/lib/i18n';
 import type { McpServerStatus } from '@/lib/opencode/model';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
@@ -428,14 +429,14 @@ const StatusBadge: React.FC<{
   if (!enabled) return null;
   if (!status) return null;
 
-  const colorClassMap: Record<string, { text: string; bg: string }> = {
-    connected: { text: 'text-[var(--status-success)]', bg: 'bg-[var(--status-success)]/10' },
-    failed: { text: 'text-[var(--status-error)]', bg: 'bg-[var(--status-error)]/10' },
-    needs_auth: { text: 'text-[var(--status-warning)]', bg: 'bg-[var(--status-warning)]/10' },
-    blocked: { text: 'text-[var(--status-warning)]', bg: 'bg-[var(--status-warning)]/10' },
-  };
+  const colorClassMap = new Map<string, { text: string; bg: string }>([
+    ['connected', { text: 'text-[var(--status-success)]', bg: 'bg-[var(--status-success)]/10' }],
+    ['failed', { text: 'text-[var(--status-error)]', bg: 'bg-[var(--status-error)]/10' }],
+    ['needs_auth', { text: 'text-[var(--status-warning)]', bg: 'bg-[var(--status-warning)]/10' }],
+    ['blocked', { text: 'text-[var(--status-warning)]', bg: 'bg-[var(--status-warning)]/10' }],
+  ]);
 
-  const colors = colorClassMap[status] ?? { text: 'text-muted-foreground', bg: '' };
+  const colors = colorClassMap.get(status) ?? { text: 'text-muted-foreground', bg: '' };
 
   if (variant === 'pill') {
     return (
@@ -454,7 +455,7 @@ const StatusBadge: React.FC<{
 
 const getStatusDescription = (
   status: string | undefined,
-  t: (key: string, params?: Record<string, unknown>) => string,
+  t: (key: string, params?: I18nParams) => string,
   error?: string
 ): string => {
   switch (status) {
@@ -498,7 +499,7 @@ const buildMcpRuntimeActionKey = (name: string | null, directory?: string | null
 export const McpPage: React.FC = () => {
   const { t } = useI18n();
   const tUnsafe = React.useCallback(
-    (key: string, params?: Record<string, unknown>) => t(key as never, params as never),
+    (key: string, params?: I18nParams) => t(key as never, params as never),
     [t]
   );
   const {
