@@ -168,14 +168,14 @@ const handlers: Handlers = {
   },
 
   'items.list': async (call, input) => {
-    const query = {
+    const query: Record<string, string> = {
       state: STATE_FILTER.get(input.state) ?? input.state,
       people: PEOPLE_FILTER[input.people],
       priority: input.priority === 'all' ? 'all' : String(PRIORITY.indexOf(input.priority)),
-      ...(input.query ? { query: input.query } : {}),
-      ...(input.cursor ? { cursor: input.cursor } : {}),
-      ...(input.containerId ? { project: input.containerId } : {}),
     };
+    if (input.query) query.query = input.query;
+    if (input.cursor) query.cursor = input.cursor;
+    if (input.containerId) query.project = input.containerId;
     const page = await api<TeaboardPage>(call, 'GET', '/api/items', { query });
     return { items: page.items.map((item) => toSummary(call, item)), cursor: page.nextCursor, hasMore: page.nextCursor !== null };
   },
