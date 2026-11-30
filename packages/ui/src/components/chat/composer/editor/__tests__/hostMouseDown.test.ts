@@ -54,7 +54,10 @@ class ComposerViewHarness {
     }
 
     mouseDown(target: Node, clientX = 10, clientY = 20): void {
-        handleComposerHostMouseDown(this as unknown as EditorView, {
+        // SAFETY: the harness stands in for EditorView with only the members
+        // the handler reads; widened to unknown, asserted once.
+        const view: unknown = this;
+        handleComposerHostMouseDown(view as EditorView, {
             target,
             clientX,
             clientY,
