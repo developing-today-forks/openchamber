@@ -29,8 +29,8 @@ mock.module('@/hooks/useDictation', () => ({
         };
     },
 }));
-mock.module('@/stores/useConfigStore', () => ({ useConfigStore: (select: (state: typeof settings) => unknown) => select(settings) }));
-mock.module('@/stores/useUIStore', () => ({ useUIStore: (select: (state: { shortcutOverrides: object }) => unknown) => select({ shortcutOverrides: {} }) }));
+mock.module('@/stores/useConfigStore', () => ({ useConfigStore: <T,>(select: (state: typeof settings) => T): T => select(settings) }));
+mock.module('@/stores/useUIStore', () => ({ useUIStore: <T,>(select: (state: { shortcutOverrides: object }) => T): T => select({ shortcutOverrides: {} }) }));
 mock.module('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }), isRightToLeft: () => false }));
 mock.module('@/contexts/useThemeSystem', () => ({ useThemeSystem: () => ({ currentTheme: { colors: { surface: {}, status: {} } } }) }));
 mock.module('@/lib/utils', () => ({ cn: (...values: unknown[]) => values.filter(Boolean).join(' ') }));
