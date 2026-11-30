@@ -18,11 +18,11 @@ const sshState = {
   instances: [], statusesById: {}, importCandidates: [],
   load: async () => {}, loadImports: async () => {}, refreshStatuses: async () => {},
 };
-mock.module('@/stores/useDesktopSshStore', () => ({ useDesktopSshStore: (select: (state: unknown) => unknown) => select(sshState) }));
+mock.module('@/stores/useDesktopSshStore', () => ({ useDesktopSshStore: <T,>(select: (state: typeof sshState) => T): T => select(sshState) }));
 const uiState = { settingsRemoteInstancesSelectedId: null };
 // useConfigStore subscribes to the UI store when it loads, through the Settings search index.
 mock.module('@/stores/useUIStore', () => ({
-  useUIStore: Object.assign((select: (state: unknown) => unknown) => select(uiState), { getState: () => uiState, subscribe: () => () => {} }),
+  useUIStore: Object.assign(<T,>(select: (state: typeof uiState) => T): T => select(uiState), { getState: () => uiState, subscribe: () => () => {} }),
 }));
 mock.module('@/hooks/useRuntimeAPIs', () => ({ useRuntimeAPIs: () => ({}) }));
 mock.module('@/components/ui', () => ({ toast: { error() {} } }));
@@ -37,14 +37,15 @@ const baseHost: DesktopHost = {
 let host: DesktopHost;
 let saved: DesktopHost[];
 let directStatus: HostProbeResult['status'];
-let directOptions: unknown[];
+let directOptions: DesktopHostProbeOptions[];
 let relayCalls: number;
 const hosts = await import('@/lib/desktopHosts');
+type DesktopHostProbeOptions = Parameters<typeof hosts.desktopHostProbe>[1];
 mock.module('@/lib/desktopHosts', () => ({
   ...hosts,
   desktopHostsGet: async () => ({ hosts: [host], defaultHostId: 'local' }),
   desktopHostsSet: async (config: { hosts: DesktopHost[] }) => { saved = config.hosts; },
-  desktopHostProbe: async (_url: string, options: unknown) => {
+  desktopHostProbe: async (_url: string, options: DesktopHostProbeOptions) => {
     directOptions.push(options);
     return { status: directStatus, latencyMs: 1 };
   },
