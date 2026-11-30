@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { z } from 'zod';
+
 import { renameWithRetry } from './bridge-atomic-write';
 import {
   EMPTY_SHARED_PROJECT_CONFIG,
@@ -42,10 +44,12 @@ class SharedProjectFileError extends Error {
   }
 }
 
+export type ProjectSetupPatch = JsonObject;
+
 export type ProjectSetupStore = {
   read: (projectId: string) => Promise<ProjectSetupView>;
-  update: (projectId: string, patch: unknown) => Promise<ProjectSetupView>;
-  updateShared: (projectId: string, patch: unknown) => Promise<ProjectSetupView>;
+  update: (projectId: string, patch: ProjectSetupPatch | undefined) => Promise<ProjectSetupView>;
+  updateShared: (projectId: string, patch: ProjectSetupPatch | undefined) => Promise<ProjectSetupView>;
   readSharedFile: (projectPath: string) => Promise<SharedProjectFileRead>;
   updateSharedEntry: (
     projectPath: string,
@@ -73,17 +77,17 @@ export const projectPathFromId = (projectId: string): string => {
   return Buffer.from(encoded, 'base64url').toString('utf8');
 };
 
-const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const isJsonObject = (value: JsonValue | undefined): value is JsonObject =>
+  value instanceof Object && !Array.isArray(value);
 
-const sanitizeProjectId = (value: unknown): string => {
+const sanitizeProjectId = (value: string | undefined): string => {
   const projectId = typeof value === 'string' ? value.trim() : '';
   if (!projectId) throw new ProjectSetupValidationError('projectId is required');
   if (!PROJECT_ID_PATTERN.test(projectId)) throw new ProjectSetupValidationError('projectId contains unsupported characters');
   return projectId;
 };
 
-const readJsonDocumentIfPresent = async (filePath: string, missingCodes: string[]): Promise<Record<string, unknown> | null> => {
+const readJsonDocumentIfPresent = async (filePath: string, missingCodes: string[]): Promise<JsonObject | null> => {
   let handle: fs.promises.FileHandle;
   try {
     const openFlags = process.platform === 'win32' ? 'r' : fs.constants.O_RDONLY | fs.constants.O_NONBLOCK;
@@ -114,8 +118,8 @@ const readJsonDocumentIfPresent = async (filePath: string, missingCodes: string[
   } finally {
     await handle.close();
   }
-  const parsed: unknown = JSON.parse(raw);
-  return isObjectRecord(parsed) ? parsed : {};
+  const parsed: JsonValue = JSON.parse(raw);
+  return isJsonObject(parsed) ? parsed : {};
 };
 
 const writeJsonAtomic = async (filePath: string, text: string): Promise<void> => {
@@ -139,14 +143,14 @@ export const createProjectSetupStore = (
     if (projectConfigFileStemOf(safeProjectId) === safeProjectId) return null;
     return path.join(projectsDir, `${safeProjectId}.json`);
   };
-  const readPersonalDocument = async (projectId: string): Promise<Record<string, unknown>> => {
+  const readPersonalDocument = async (projectId: string): Promise<JsonObject> => {
     const current = await readJsonDocumentIfPresent(filePathFor(projectId), ['ENOENT']);
     if (current) return current;
     const legacyPath = legacyFilePathFor(projectId);
     const legacy = legacyPath ? await readJsonDocumentIfPresent(legacyPath, ['ENOENT', 'ENAMETOOLONG']) : null;
     return legacy ?? {};
   };
-  const writePersonalDocument = async (projectId: string, document: Record<string, unknown>): Promise<void> => {
+  const writePersonalDocument = async (projectId: string, document: JsonObject): Promise<void> => {
     await writeJsonAtomic(filePathFor(projectId), JSON.stringify(document, null, 2));
     const legacyPath = legacyFilePathFor(projectId);
     if (legacyPath) await fs.promises.rm(legacyPath, { force: true }).catch(() => {});
@@ -167,7 +171,7 @@ export const createProjectSetupStore = (
     return `shared:${await fs.promises.realpath(resolved).catch(() => resolved)}`;
   };
 
-  const projectPathOf = (projectId: string, personalRaw: Record<string, unknown>): string => {
+  const projectPathOf = (projectId: string, personalRaw: JsonObject): string => {
     const storedPath = personalRaw.projectPath;
     return projectPathFromId(projectId) || (typeof storedPath === 'string' ? storedPath.trim() : '');
   };
@@ -219,7 +223,7 @@ export const createProjectSetupStore = (
     return read.status === 'text' ? parseSharedProjectConfig(read.raw) : read;
   };
 
-  const readShared = async (projectId: string, personalRaw: Record<string, unknown>): Promise<SharedProjectConfigRead> => {
+  const readShared = async (projectId: string, personalRaw: JsonObject): Promise<SharedProjectConfigRead> => {
     const projectPath = projectPathOf(projectId, personalRaw);
     if (!projectPath) return { status: 'missing' };
     return readSharedAt(projectPath);
@@ -269,17 +273,17 @@ export const createProjectSetupStore = (
     });
   };
 
-  const mergedViewOf = async (projectId: string, personalRaw: Record<string, unknown>): Promise<ProjectSetupView> =>
+  const mergedViewOf = async (projectId: string, personalRaw: JsonObject): Promise<ProjectSetupView> =>
     mergeProjectSetup(personalProjectSetupOf(personalRaw), await readShared(projectId, personalRaw));
 
   const read = async (projectId: string): Promise<ProjectSetupView> => mergedViewOf(projectId, await readPersonalDocument(projectId));
 
-  const update = async (projectId: string, patch: unknown): Promise<ProjectSetupView> => {
+  const update = async (projectId: string, patch: ProjectSetupPatch | undefined): Promise<ProjectSetupView> => {
     const filePath = filePathFor(projectId);
     const stored = projectSetupPatchToStored(patch);
     return serialized(filePath, async () => {
       const existing = await readPersonalDocument(projectId);
-      const merged: Record<string, unknown> = { ...existing, ...stored };
+      const merged: JsonObject = { ...existing, ...stored };
       for (const [key, value] of Object.entries(stored)) {
         if (value === undefined) delete merged[key];
       }
@@ -288,7 +292,7 @@ export const createProjectSetupStore = (
     });
   };
 
-  const updateShared = async (projectId: string, patch: unknown): Promise<ProjectSetupView> => {
+  const updateShared = async (projectId: string, patch: ProjectSetupPatch | undefined): Promise<ProjectSetupView> => {
     const filePath = filePathFor(projectId);
     return serialized(filePath, async () => {
       const personalRaw = await readPersonalDocument(projectId);
@@ -321,7 +325,7 @@ export const createProjectSetupStore = (
         return applied;
       });
       const hash = sharedTrustHashOf(nextShared);
-      const personalNext: Record<string, unknown> = { ...personalRaw };
+      const personalNext: JsonObject = { ...personalRaw };
       if (hash) personalNext.sharedTrust = { hash, trustedAt: Date.now() };
       else delete personalNext.sharedTrust;
       await writePersonalDocument(projectId, personalNext);
@@ -332,6 +336,9 @@ export const createProjectSetupStore = (
   return { read, update, updateShared, readSharedFile, updateSharedEntry };
 };
 
+const projectSetupProjectIdSchema = z.object({ projectId: z.string().optional() });
+const projectSetupPatchSchema = z.object({ patch: z.record(z.string(), z.json()).optional() });
+
 export async function handleProjectSetupBridgeMessage(
   message: ProjectSetupBridgeMessage,
   store: ProjectSetupStore,
@@ -340,13 +347,13 @@ export async function handleProjectSetupBridgeMessage(
   if (type !== 'api:project-setup:get' && type !== 'api:project-setup:update' && type !== 'api:project-setup:update-shared') return null;
 
   try {
-    const request = isObjectRecord(payload) ? payload : {};
-    const projectId = sanitizeProjectId(request.projectId);
+    const projectId = sanitizeProjectId(projectSetupProjectIdSchema.safeParse(payload).data?.projectId);
+    const patch = projectSetupPatchSchema.safeParse(payload).data?.patch;
     const data = type === 'api:project-setup:get'
       ? await store.read(projectId)
       : type === 'api:project-setup:update'
-        ? await store.update(projectId, request.patch)
-        : await store.updateShared(projectId, request.patch);
+        ? await store.update(projectId, patch)
+        : await store.updateShared(projectId, patch);
     return { id, type, success: true, data };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Project config request failed';
