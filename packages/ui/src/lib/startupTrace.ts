@@ -3,7 +3,7 @@ import type { JsonValue } from './opencode/model';
 type StartupTraceEvent = {
   t: number;
   name: string;
-  data?: Record<string, JsonValue>;
+  data?: Record<string, JsonValue | undefined>;
 };
 
 declare global {
@@ -27,7 +27,7 @@ const enabled = () => {
 
 export const startupTraceEnabled = () => enabled();
 
-export const markStartupTrace = (name: string, data?: Record<string, JsonValue>) => {
+export const markStartupTrace = (name: string, data?: Record<string, JsonValue | undefined>) => {
   if (!enabled()) return;
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   window.__OPENCHAMBER_STARTUP_TRACE_START__ ??= now;
@@ -75,7 +75,7 @@ if (typeof window !== 'undefined') {
 export const measureStartupTrace = async <T>(
   name: string,
   fn: () => Promise<T>,
-  data?: Record<string, JsonValue>,
+  data?: Record<string, JsonValue | undefined>,
 ): Promise<T> => {
   const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
   markStartupTrace(`${name}:start`, data);
