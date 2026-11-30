@@ -105,9 +105,7 @@ export const buildTrayMenuTemplate = (snapshot, { onAction, statusIcons, locale 
       label: sessionLabel(session, locale),
       icon: statusIcons[statusIconKey(session)] || statusIcons.blank,
     };
-    if (session.subtitle) {
-      item.sublabel = truncate(session.subtitle, 48);
-    }
+    if (session.subtitle) item.sublabel = truncate(session.subtitle, 48);
     item.click = () => onAction({ type: 'focus-session', sessionId: session.id, directory: session.directory || '' });
     return item;
   };

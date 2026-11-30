@@ -105,9 +105,7 @@ export const createNetworkRecorder = (client, { keepSocketPayloads = false } = {
   client.on("Network.webSocketFrameReceived", (params) => {
     const payload = String(params.response?.payloadData ?? "")
     const frame = { timestamp: params.timestamp, bytes: payload.length }
-    if (keepSocketPayloads) {
-      frame.payload = payload
-    }
+    if (keepSocketPayloads) frame.payload = payload
     socketFrames.push(frame)
   })
 
