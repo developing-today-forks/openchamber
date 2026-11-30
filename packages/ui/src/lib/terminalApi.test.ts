@@ -677,7 +677,7 @@ describe('one terminal socket per target', () => {
     socketPaths.length = 0;
     const SPACE = 'a1b2c3d4e5f6';
     const errors: unknown[] = [];
-    const onError = (error: unknown) => { errors.push(error); };
+    const onError = (cause: unknown) => { errors.push(cause); };
     const stopHost = connectTerminalStream('t-host', () => undefined, onError, '/home/me/app');
     const stopSpace = connectTerminalStream('t-space', () => undefined, onError, `/spaces/${SPACE}/app`);
     const stopSpaceAgain = connectTerminalStream('t-space-2', () => undefined, onError, `/spaces/${SPACE}/app/src`);

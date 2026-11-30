@@ -8,10 +8,11 @@ import {
   it,
   test,
   vi,
+  type Mock,
 } from 'vitest';
 
 const mock = Object.assign(
-  <T extends (...args: never[]) => unknown>(implementation?: T) => vi.fn(implementation),
+  <T extends (...args: never[]) => unknown>(implementation?: T): Mock<T> => vi.fn(implementation),
   {
     module: vi.mock,
   },

@@ -381,13 +381,10 @@ describe('createRelayTunnelClient', () => {
     const { client, killWire } = await setupClient({ silent: true });
     track(client);
     const pending = client.fetch('/api/session/s1/prompt_async', { method: 'POST', body: '{}' });
-    let caught: unknown = null;
-    const settled = pending.catch((cause: unknown) => {
-      caught = cause;
-    });
+    const settled = pending.catch((cause: unknown) => cause);
     await wait(20);
     killWire();
-    await settled;
+    const caught = await settled;
     expect(caught).toBeInstanceOf(Error);
     expect(isAmbiguousTransportFailure(caught)).toBe(true);
   });
