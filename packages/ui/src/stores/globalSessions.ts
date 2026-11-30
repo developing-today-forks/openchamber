@@ -92,12 +92,15 @@ export async function listGlobalSessionPages(
             () => runSessionListNetworkTask(async () => {
                 if (!isCurrent()) throw new Error('Runtime instance changed');
                 attempts += 1;
-                return await listPage({
+                const pageRequest: SessionListOptions = {
                     ...(options.directory ? { directory: options.directory } : { global: true }),
                     parentID: options.parentID,
                     limit: options.pageSize,
-                    ...(cursor !== undefined ? { cursor } : {}),
-                });
+                };
+                if (cursor !== undefined) {
+                    pageRequest.cursor = cursor;
+                }
+                return await listPage(pageRequest);
             }),
             { attempts: 3, delay: 500, retryIf: () => isCurrent() },
         ).catch((error) => {

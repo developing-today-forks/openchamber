@@ -358,14 +358,17 @@ export async function setSessionGoalStatus(
   }
   await writeGoal(sessionId, directory, (currentGoal) => {
     if (!currentGoal) return null;
-    return {
+    const nextGoal: Metadata = {
       ...currentGoal,
       status,
       statusReason: status === 'active' ? 'resumed' : (status === 'complete' ? 'marked by user' : ''),
       blockedStreak: 0,
-      ...(status === 'active' ? { turnsUsed: 0 } : {}),
-      updatedAt: Date.now(),
     };
+    if (status === 'active') {
+      nextGoal.turnsUsed = 0;
+    }
+    nextGoal.updatedAt = Date.now();
+    return nextGoal;
   });
 }
 
