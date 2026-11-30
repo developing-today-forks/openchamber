@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
+import type { Metadata } from "@/lib/opencode/model"
 import { cyclePermissionMode } from "../../components/chat/permissionAutoAccept"
 
 const storage = new Map<string, string>()
-const createSessionCalls: Array<{ title?: string; directory: string | null; metadata?: unknown }> = []
+const createSessionCalls: Array<{ title?: string; directory: string | null; metadata?: Metadata }> = []
 const permissionAutoAcceptCalls: Array<[string, string]> = []
 const savedVariantCalls: Array<string | undefined> = []
 const savedAgentModelCalls: Array<[string, string, string, string]> = []
@@ -43,20 +44,45 @@ const projectsState = {
   } | null,
 }
 
-const getMockCalls = (fn: unknown): unknown[][] => ((fn as { mock?: { calls: unknown[][] } }).mock?.calls ?? [])
+// The shape of a bun:test mock's call log, as read by getMockCalls.
+interface MockCallLog {
+  mock?: { calls: unknown[][] }
+}
+
+const getMockCalls = (fn: MockCallLog): unknown[][] => fn.mock?.calls ?? []
+
+// The zustand contract this mock implements, generic over each store's own
+// state shape: an initializer receives (set, get, api) and returns the
+// state; the store is callable with an optional selector and carries the
+// api as its own members.
+type MockStorePatch<State> = Partial<State> | ((state: State) => Partial<State>)
+
+interface MockStoreApi<State> {
+  setState: (patch: MockStorePatch<State>) => void
+  getState: () => State
+  getInitialState: () => State
+  subscribe: () => () => void
+}
+
+type MockStoreInitializer<State> = (
+  set: (patch: MockStorePatch<State>) => void,
+  get: () => State,
+  api: MockStoreApi<State>,
+) => State
+
+interface MockStore<State> extends MockStoreApi<State> {
+  (): State
+  <Selection>(selector: (current: State) => Selection): Selection
+}
 
 mock.module("zustand", () => {
   // Both forms: `create(initializer)` and the curried `create<State>()(initializer)`.
-  const build = (initializer: (
-    set: (patch: unknown | ((state: unknown) => unknown)) => void,
-    get: () => unknown,
-    api?: unknown,
-  ) => Record<string, unknown>) => {
-    let state: Record<string, unknown>
+  const build = <State extends object>(initializer: MockStoreInitializer<State>): MockStore<State> => {
+    let state: State
     const get = () => state
-    const set = (patch: unknown | ((current: Record<string, unknown>) => unknown)) => {
+    const set = (patch: MockStorePatch<State>) => {
       const next = typeof patch === "function" ? patch(state) : patch
-      state = next && typeof next === "object" ? { ...state, ...(next as Record<string, unknown>) } : state
+      state = next && typeof next === "object" ? { ...state, ...next } : state
     }
 
     state = initializer(set, get, {
@@ -64,15 +90,13 @@ mock.module("zustand", () => {
       getState: get,
       getInitialState: get,
       subscribe: () => () => undefined,
-    } as never)
+    })
 
-    const store = ((selector?: (current: Record<string, unknown>) => unknown) => (
+    // SAFETY: the callable is the store function itself; the api members
+    // are attached immediately below, before the store escapes this factory.
+    const store = ((selector?: (current: State) => unknown) => (
       typeof selector === "function" ? selector(state) : state
-    )) as unknown as {
-      getState: () => Record<string, unknown>
-      setState: (patch: unknown | ((current: Record<string, unknown>) => unknown)) => void
-      subscribe: () => () => void
-    }
+    )) as MockStore<State>
 
     store.getState = () => state
     store.setState = (patch) => set(patch)
@@ -80,7 +104,7 @@ mock.module("zustand", () => {
 
     return store
   }
-  return { create: (initializer?: Parameters<typeof build>[0]) => (initializer ? build(initializer) : build) }
+  return { create: (initializer?: MockStoreInitializer<object>) => (initializer ? build(initializer) : build) }
 })
 
 const deferredStorage: Storage = {
@@ -333,7 +357,7 @@ mock.module("../session-actions", () => ({
   createSession: mock(async (
     title: string | undefined,
     directory: string | null,
-    metadata?: unknown,
+    metadata?: Metadata,
     selectionTransition?: "submitted-draft",
   ) => {
     createSessionCalls.push({ title, directory, metadata })
