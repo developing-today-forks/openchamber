@@ -8,7 +8,7 @@ type OpenChamberMetadata = {
   reviewSessionID?: string;
 };
 
-const isMetadataRecord = (value: JsonValue | undefined): value is SessionMetadataRecord =>
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
 export const getSessionMetadata = (session: Session | null | undefined): SessionMetadataRecord => (
@@ -17,7 +17,7 @@ export const getSessionMetadata = (session: Session | null | undefined): Session
 
 const getOpenChamberMetadata = (metadata: SessionMetadataRecord): OpenChamberMetadata => {
   const value = metadata.openchamber;
-  return isMetadataRecord(value) ? value as OpenChamberMetadata : {};
+  return isRecord(value) ? value as OpenChamberMetadata : {};
 };
 
 export const getReviewSessionID = (session: Session | null | undefined): string | null => {

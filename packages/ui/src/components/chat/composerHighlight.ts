@@ -42,7 +42,7 @@ export interface HighlightSegment {
 
 type AnyStyle = HighlightRange['style'];
 
-const STYLE_PRIORITY: Record<AnyStyle, number> = {
+const STYLE_PRIORITY = {
     mentionFile: 100,
     mentionAgent: 100,
     mentionCommand: 100,
@@ -59,9 +59,9 @@ const STYLE_PRIORITY: Record<AnyStyle, number> = {
     blockquote: 40,
     listMarker: 35,
     marker: 10,
-};
+} satisfies Record<AnyStyle, number>;
 
-const STYLE_CLASS: Record<AnyStyle, string> = {
+const STYLE_CLASS = {
     mentionFile: 'text-[var(--status-info)]',
     mentionAgent: 'text-[var(--status-success)]',
     mentionCommand: 'text-[var(--primary)]',
@@ -78,7 +78,7 @@ const STYLE_CLASS: Record<AnyStyle, string> = {
     marker: 'text-muted-foreground',
     strong: 'font-semibold',
     emphasis: 'italic',
-};
+} satisfies Record<AnyStyle, string>;
 
 const ADDITIVE_STYLES = new Set<AnyStyle>(['strong', 'emphasis']);
 

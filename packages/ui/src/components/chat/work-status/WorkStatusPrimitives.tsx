@@ -290,12 +290,12 @@ const PILL_TOUCH_CLASS = 'px-2 py-0.5 typography-micro';
 
 type WorkStatusTone = 'default' | 'muted' | 'success' | 'error' | 'warning' | 'info';
 
-const TONE_COLOR: Record<Exclude<WorkStatusTone, 'default' | 'muted'>, string> = {
+const TONE_COLOR = {
   success: 'var(--status-success)',
   error: 'var(--status-error)',
   warning: 'var(--status-warning)',
   info: 'var(--status-info)',
-};
+} satisfies Record<Exclude<WorkStatusTone, 'default' | 'muted'>, string>;
 
 export const WorkStatusValue: React.FC<{
   children: React.ReactNode;
