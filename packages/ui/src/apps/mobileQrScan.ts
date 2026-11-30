@@ -36,7 +36,7 @@ type BarcodeScannerPlugin = {
 const getScannerPlugin = (): BarcodeScannerPlugin | null => {
   if (typeof window === 'undefined') return null;
   const capacitor = (window as typeof window & {
-    Capacitor?: { Plugins?: Record<string, unknown> };
+    Capacitor?: { Plugins?: { BarcodeScanner?: BarcodeScannerPlugin } };
   }).Capacitor;
   const plugin = capacitor?.Plugins?.BarcodeScanner as BarcodeScannerPlugin | undefined;
   return plugin && (typeof plugin.scan === 'function' || typeof plugin.startScan === 'function') ? plugin : null;
