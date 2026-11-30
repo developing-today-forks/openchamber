@@ -9,9 +9,9 @@ import { opencodeClient } from "@/lib/opencode/client"
 import { applyGlobalSessionStatusSnapshot, getDirectoryOwnedSessionIds } from "./global-session-status"
 import { getViewedSessionMaterializationTarget } from "./viewed-sessions"
 
-const syncSnapshotSignature = (value: unknown): string => JSON.stringify(value)
+const syncSnapshotSignature = (value: SessionStatus | undefined): string => JSON.stringify(value)
 
-function haveEquivalentSyncSnapshots(left: unknown, right: unknown): boolean {
+function haveEquivalentSyncSnapshots(left: SessionStatus | undefined, right: SessionStatus | undefined): boolean {
   return syncSnapshotSignature(left) === syncSnapshotSignature(right)
 }
 
