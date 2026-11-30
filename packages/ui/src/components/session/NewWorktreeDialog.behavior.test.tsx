@@ -16,7 +16,7 @@ for (const [name, descriptor] of previousRendererGlobals) {
 }
 rendererWindow.close();
 
-type ReferenceConfirm = (selections: import('@/components/references/referencePickerItems').ReferencePickerSelection[]) => Promise<unknown>;
+type ReferenceConfirm = (selections: import('@/components/references/referencePickerItems').ReferencePickerSelection[]) => Promise<import('@/components/references/ReferencePickerDialog').ReferencePickerConfirmFailure | null>;
 
 const project = { id: 'project-a', path: '/workspace/project-a' };
 let confirmReference: ReferenceConfirm | null = null;
@@ -150,7 +150,7 @@ mock.module('@/stores/useGitStore', () => ({
 }));
 mock.module('@/lib/worktrees/worktreeManager', () => ({
   ...actualWorktreeManager,
-  validateWorktreeCreate: async (_project: unknown, args: { branchName?: string; worktreeName?: string }) => {
+  validateWorktreeCreate: async (_project: import('@/lib/worktrees/worktreeManager').ProjectRef, args: { branchName?: string; worktreeName?: string }) => {
     validatedNames.push({ branchName: args.branchName, worktreeName: args.worktreeName });
     return { ok: true, errors: [] };
   },
