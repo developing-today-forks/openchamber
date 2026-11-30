@@ -4,12 +4,16 @@ import {
   sessionCookieNameForRequest,
 } from './session-cookie.js';
 
-const req = (host, forwarded) => ({
-  headers: {
-    ...(host ? { host } : {}),
-    ...(forwarded ? { 'x-forwarded-host': forwarded } : {}),
-  },
-});
+const req = (host, forwarded) => {
+  const headers = {};
+  if (host) {
+    headers.host = host;
+  }
+  if (forwarded) {
+    headers['x-forwarded-host'] = forwarded;
+  }
+  return { headers };
+};
 
 describe('sessionCookieNameForRequest', () => {
   test('keeps the bare base name when the host has no explicit port', () => {

@@ -1,3 +1,4 @@
+import type { JsonValue } from '@openchamber/sdk';
 import { create } from 'zustand';
 import { devtools, persist } from 'zustand/middleware';
 
@@ -80,12 +81,21 @@ const isPathWithinRoot = (path: string, root: string): boolean => {
   return comparablePath === comparableRoot || comparablePath.startsWith(`${comparableRoot}/`);
 };
 
-const sanitizeByRoot = (input: unknown): Record<string, RootTabsState> => {
+type PersistedRootTabs = Record<string, JsonValue>;
+
+type PersistedRootTabsState = {
+  openPaths?: JsonValue;
+  selectedPath?: JsonValue;
+  expandedPaths?: JsonValue;
+  touchedAt?: JsonValue;
+};
+
+const sanitizeByRoot = (input: PersistedRootTabs | undefined): Record<string, RootTabsState> => {
   if (!input || typeof input !== 'object') {
     return {};
   }
 
-  const source = input as Record<string, unknown>;
+  const source = input;
   const next: Record<string, RootTabsState> = {};
 
   for (const [rawRoot, rawState] of Object.entries(source)) {
@@ -94,12 +104,7 @@ const sanitizeByRoot = (input: unknown): Record<string, RootTabsState> => {
       continue;
     }
 
-    const state = rawState as {
-      openPaths?: unknown;
-      selectedPath?: unknown;
-      expandedPaths?: unknown;
-      touchedAt?: unknown;
-    };
+    const state = rawState as PersistedRootTabsState;
 
     const openPaths = Array.isArray(state.openPaths)
       ? Array.from(new Set(state.openPaths
@@ -155,7 +160,7 @@ const sanitizeByRoot = (input: unknown): Record<string, RootTabsState> => {
   return clampRoots(next, MAX_ROOTS);
 };
 
-const clampRoots = (byRoot: Record<string, RootTabsState>, maxRoots: number): Record<string, RootTabsState> => {
+const clampRoots = (byRoot: Record<string, RootTabsState>, maxRoots: number) => {
   const entries = Object.entries(byRoot);
   if (entries.length <= maxRoots) {
     return byRoot;

@@ -632,16 +632,13 @@ export function ScheduledTaskEditorDialog(props: {
                     <Select
                       value={draft.schedule.kind}
                       onValueChange={(value: 'daily' | 'weekly' | 'once' | 'cron') => {
-                        setDraft((prev) => ({
-                          ...prev,
-                          schedule: {
-                            ...prev.schedule,
-                            kind: value,
-                            ...(value === 'cron' && !prev.schedule.cronExpression
-                              ? { cronExpression: '0 * * * *' }
-                              : {}),
-                          },
-                        }));
+                        setDraft((prev) => {
+                          const schedule = { ...prev.schedule, kind: value };
+                          if (value === 'cron' && !prev.schedule.cronExpression) {
+                            schedule.cronExpression = '0 * * * *';
+                          }
+                          return { ...prev, schedule };
+                        });
                       }}
                     >
                       <SelectTrigger className="w-fit max-w-full">

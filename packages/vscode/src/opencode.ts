@@ -20,6 +20,7 @@ import { spawnManagedOpenCodeProcess } from './managed-opencode-process';
 import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
 import { isExecutable, isKnownOpenCodeDesktopAppPath, isMacOpenCodeAppBundlePath, resolveDetectedOpencodeCliPath } from './opencodeCliDiscovery';
 import { readCappedFileSync } from './opencodeConfig';
+import type { JsonValue } from './openchamberSessionState';
 import { readMachineSetting } from './machine-settings';
 import { applyPluginSwitchPolicies } from './plugin-switches';
 
@@ -67,6 +68,8 @@ type OpenCodeDebugInfo = {
 type SetWorkingDirectoryResult =
   | { success: true; path: string }
   | { success: false; error: string };
+
+type OpenCodeAuthHeaders = { Authorization: string } | Record<string, never>;
 
 export interface OpenCodeManager {
   start(workdir?: string): Promise<void>;
@@ -120,7 +123,7 @@ function isValidOpenCodePassword(password: string): boolean {
 // (#1746).
 export const MAX_OPENCHAMBER_SETTINGS_BYTES = 8 * 1024 * 1024;
 
-function readOpenChamberSettings(): Record<string, unknown> {
+function readOpenChamberSettings(): Record<string, JsonValue> {
   const settingsPath = path.join(os.homedir(), '.config', 'openchamber', 'settings.json');
   try {
     const raw = readCappedFileSync(settingsPath, MAX_OPENCHAMBER_SETTINGS_BYTES, {
@@ -129,7 +132,7 @@ function readOpenChamberSettings(): Record<string, unknown> {
     });
     const parsed = JSON.parse(raw) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
+      return parsed as Record<string, JsonValue>;
     }
     return {};
   } catch {
@@ -146,7 +149,9 @@ function resolvePortFromUrl(url: string): number | null {
   }
 }
 
-function resolveWindowsLaunchSpec(binary: string, args: string[]): { binary: string; args: string[] } {
+type WindowsLaunchSpec = { binary: string; args: string[] };
+
+function resolveWindowsLaunchSpec(binary: string, args: string[]): WindowsLaunchSpec {
   if (process.platform !== 'win32') {
     return { binary, args };
   }
@@ -182,10 +187,7 @@ function appendToPath(dir: string) {
   process.env.PATH = [trimmed, ...parts].join(path.delimiter);
 }
 
-function normalizeConfiguredOpencodeBinary(raw: unknown): string | null {
-  if (typeof raw !== 'string') {
-    return null;
-  }
+function normalizeConfiguredOpencodeBinary(raw: string): string | null {
   const trimmed = stripWrappingQuotes(raw);
   if (!trimmed) {
     return null;
@@ -712,7 +714,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     return null;
   };
 
-  const getOpenCodeAuthHeaders = (): Record<string, string> => {
+  const getOpenCodeAuthHeaders = (): OpenCodeAuthHeaders => {
     const password = (managedPassword || userProvidedEnvPassword || readEnvOpenCodePassword() || servicePassword || '').trim();
     if (!password) {
       return {};

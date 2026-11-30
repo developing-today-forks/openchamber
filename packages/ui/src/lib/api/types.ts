@@ -3,6 +3,7 @@ import type { DesktopSettings } from '@/lib/settings/registry';
 import type { GitIdentityProfile, GitIdentitySummary } from './git-identity';
 import type { GitPathUnavailableReason } from './git-path-diff';
 import type { PushAPI } from './push';
+import type { JsonValue } from '@openchamber/sdk';
 import type { RepositoryReferenceCommit, RepositoryReferenceReviewer, RepositoryReferenceReviewerState } from './repositoryReferenceTypes';
 export type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
 import type {
@@ -1130,7 +1131,7 @@ export interface GitAPI {
   createGitWorktree?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult>;
   deleteGitWorktree?(directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }>;
   createGitCommit?(directory: string, message: string, options?: CreateGitCommitOptions): Promise<GitCommitResult>;
-  gitPush?(directory: string, options?: { remote?: string; branch?: string; options?: string[] | Record<string, unknown> }): Promise<GitPushResult>;
+  gitPush?(directory: string, options?: { remote?: string; branch?: string; options?: string[] | { [key: string]: JsonValue } }): Promise<GitPushResult>;
   gitPull?(directory: string, options?: GitPullOptions): Promise<GitPullResult>;
   gitFetch?(directory: string, options?: { remote?: string; branch?: string }): Promise<{ success: boolean }>;
   planNetworkOperation(request: GitNetworkOperationRequest): Promise<GitNetworkOperationPlan>;
@@ -1409,12 +1410,49 @@ export interface EditorAPI {
   ): Promise<void>;
 }
 
+export interface VSCodeSaveImageRequest {
+  fileName: string;
+  dataUrl: string;
+}
+
+export interface VSCodeSaveImageResult {
+  saved?: boolean;
+  canceled?: boolean;
+  error?: string;
+}
+
+export interface VSCodeSaveMarkdownRequest {
+  fileName: string;
+  content: string;
+}
+
+export interface VSCodeSaveMarkdownResult {
+  saved?: boolean;
+  path?: string;
+}
+
+export interface VSCodePickedFile {
+  name: string;
+  mimeType?: string;
+  dataUrl?: string;
+}
+
+export interface VSCodeSkippedPickFile {
+  name?: string;
+  reason?: string;
+}
+
+export interface VSCodePickFilesResult {
+  files?: VSCodePickedFile[];
+  skipped?: VSCodeSkippedPickFile[];
+}
+
 export interface VSCodeAPI {
-  executeCommand(command: string, ...args: unknown[]): Promise<unknown>;
+  executeCommand(command: string, ...args: unknown[]): Promise<JsonValue | undefined>;
   openExternalUrl(url: string): Promise<void>;
-  pickFiles?(options?: { extensions?: string[] }): Promise<unknown>;
-  saveImage?(payload: unknown): Promise<unknown>;
-  saveMarkdown?(payload: unknown): Promise<unknown>;
+  pickFiles?(options?: { extensions?: string[] }): Promise<VSCodePickFilesResult>;
+  saveImage?(payload: VSCodeSaveImageRequest): Promise<VSCodeSaveImageResult>;
+  saveMarkdown?(payload: VSCodeSaveMarkdownRequest): Promise<VSCodeSaveMarkdownResult>;
   addWorkspaceFolder?(path: string): Promise<Array<{ name: string; path: string }>>;
 }
 
