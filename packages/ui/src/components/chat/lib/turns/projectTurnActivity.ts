@@ -5,21 +5,35 @@ import type {
     TurnPartRecord,
 } from './types';
 
+interface PartEndTimeView {
+    state?: { time?: { end?: number } };
+    time?: { end?: number };
+}
+
 const getPartEndTime = (part: ChatMessageEntry['parts'][number]): number | undefined => {
-    const stateEnd = (part as { state?: { time?: { end?: unknown } } }).state?.time?.end;
+    // SAFETY: the part union does not expose state/time windows uniformly; this named view names the fields read here, and each value is typeof-checked before use.
+    const view = part as PartEndTimeView;
+    const stateEnd = view.state?.time?.end;
     if (typeof stateEnd === 'number') {
         return stateEnd;
     }
-    const timeEnd = (part as { time?: { end?: unknown } }).time?.end;
+    const timeEnd = view.time?.end;
     return typeof timeEnd === 'number' ? timeEnd : undefined;
 };
 
+interface PartTextView {
+    text?: string;
+    content?: string;
+}
+
 const getPartText = (part: ChatMessageEntry['parts'][number]): string | undefined => {
-    const text = (part as { text?: unknown }).text;
+    // SAFETY: same named-view read as getPartEndTime; each value is typeof-checked before use.
+    const view = part as PartTextView;
+    const text = view.text;
     if (typeof text === 'string' && !isInvisibleText(text)) {
         return text;
     }
-    const content = (part as { content?: unknown }).content;
+    const content = view.content;
     if (typeof content === 'string' && !isInvisibleText(content)) {
         return content;
     }
