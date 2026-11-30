@@ -103,18 +103,21 @@ export function startSessionLoadPerformanceEvent(input: Omit<SessionLoadPerforma
     const requestLimit = nonNegativeInteger(input.requestLimit)
     const retryCount = nonNegativeInteger(details?.retryCount ?? input.retryCount)
     const recordCount = nonNegativeInteger(details?.recordCount ?? input.recordCount)
-    state.events.push({
+    const eventHead: Pick<SessionLoadPerformanceEvent, "operation" | "caller" | "queuedMs" | "requestLimit" | "cursorPresent"> = {
       operation: input.operation,
-      ...(input.caller !== undefined ? { caller: input.caller } : {}),
-      ...(queuedMs !== undefined ? { queuedMs } : {}),
-      ...(requestLimit !== undefined ? { requestLimit } : {}),
-      ...(typeof input.cursorPresent === "boolean" ? { cursorPresent: input.cursorPresent } : {}),
+    }
+    if (input.caller !== undefined) eventHead.caller = input.caller
+    if (queuedMs !== undefined) eventHead.queuedMs = queuedMs
+    if (requestLimit !== undefined) eventHead.requestLimit = requestLimit
+    if (typeof input.cursorPresent === "boolean") eventHead.cursorPresent = input.cursorPresent
+    const event: Omit<SessionLoadPerformanceEvent, "at"> = {
+      ...eventHead,
       outcome,
       durationMs: Math.max(0, now() - startedAt),
-      ...(retryCount !== undefined ? { retryCount } : {}),
-      ...(recordCount !== undefined ? { recordCount } : {}),
-      at: Date.now(),
-    })
+    }
+    if (retryCount !== undefined) event.retryCount = retryCount
+    if (recordCount !== undefined) event.recordCount = recordCount
+    state.events.push({ ...event, at: Date.now() })
     if (state.events.length > MAX_EVENTS) state.events.splice(0, state.events.length - MAX_EVENTS)
     window.__openchamberSessionLoadPerformance = state
   }
