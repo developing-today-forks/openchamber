@@ -52,7 +52,7 @@ export const parseModelString = (modelString: string): { providerId: string; mod
     return parseModelIdentifier(modelString);
 };
 
-export const normalizeOptionalString = (value: JsonValue): string | undefined => {
+export const normalizeOptionalString = (value: JsonValue | undefined): string | undefined => {
     if (typeof value !== "string") {
         return undefined;
     }
