@@ -1,4 +1,6 @@
-export function buildAppliedResponse(message: string, details?: Record<string, unknown> | null) {
+import type { JsonObject } from './opencodeConfig';
+
+export function buildAppliedResponse(message: string, details?: JsonObject | null) {
   const base = {
     success: true,
     message,
