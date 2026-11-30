@@ -1,3 +1,5 @@
+import type { JsonValue } from '@openchamber/sdk';
+
 const MAX_PAIRING_PAYLOAD_LENGTH = 16_384;
 
 type PairingDirectCandidate = {
@@ -25,6 +27,33 @@ export type PairingConnectionPayload = {
   fingerprint?: string;
   expiresAt?: string;
   candidates: PairingEndpointCandidate[];
+};
+
+type EcPublicJwkView = {
+  kty?: JsonValue;
+  crv?: JsonValue;
+  x?: JsonValue;
+  y?: JsonValue;
+};
+
+type PairingCandidateView = {
+  type?: JsonValue;
+  url?: JsonValue;
+  relayUrl?: JsonValue;
+  serverId?: JsonValue;
+  hostEncPubJwk?: JsonValue;
+  grant?: JsonValue;
+  priority?: JsonValue;
+};
+
+type PairingPayloadView = {
+  v?: JsonValue;
+  pairingId?: JsonValue;
+  secret?: JsonValue;
+  label?: JsonValue;
+  fingerprint?: JsonValue;
+  expiresAt?: JsonValue;
+  candidates?: JsonValue;
 };
 
 const globalWithBuffer = globalThis as typeof globalThis & {
@@ -60,7 +89,7 @@ const base64UrlDecode = (value: string): string | null => {
   }
 };
 
-const normalizeHttpUrl = (value: unknown): string | null => {
+const normalizeHttpUrl = (value: JsonValue | undefined): string | null => {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -74,7 +103,7 @@ const normalizeHttpUrl = (value: unknown): string | null => {
   }
 };
 
-const normalizeWsUrl = (value: unknown): string | null => {
+const normalizeWsUrl = (value: JsonValue | undefined): string | null => {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -88,22 +117,24 @@ const normalizeWsUrl = (value: unknown): string | null => {
   }
 };
 
-const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+const isNonEmptyString = (value: JsonValue | undefined): value is string => typeof value === 'string' && value.length > 0;
 
-const normalizeEcPublicJwk = (value: unknown): JsonWebKey | null => {
+const normalizeEcPublicJwk = (value: JsonValue | undefined): JsonWebKey | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  const jwk = value as Record<string, unknown>;
+  // SAFETY: the view names only the JWK fields validated on the next lines before the key is rebuilt.
+  const jwk = value as EcPublicJwkView;
   if (jwk.kty !== 'EC' || jwk.crv !== 'P-256') return null;
   if (!isNonEmptyString(jwk.x) || !isNonEmptyString(jwk.y)) return null;
   return { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y };
 };
 
-const normalizePriority = (value: unknown): number | undefined =>
+const normalizePriority = (value: JsonValue | undefined): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
-const normalizePairingCandidate = (value: unknown): PairingEndpointCandidate | null => {
-  if (!value || typeof value !== 'object') return null;
-  const record = value as Record<string, unknown>;
+const normalizePairingCandidate = (value: JsonValue | undefined): PairingEndpointCandidate | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  // SAFETY: the view names only the candidate fields this normalizer reads, and each is validated before use.
+  const record = value as PairingCandidateView;
   const priority = normalizePriority(record.priority);
 
   if (record.type === 'lan' || record.type === 'tunnel') {
@@ -134,9 +165,10 @@ const normalizePairingCandidate = (value: unknown): PairingEndpointCandidate | n
   return null;
 };
 
-const normalizePairingPayload = (value: unknown): PairingConnectionPayload | null => {
-  if (!value || typeof value !== 'object') return null;
-  const record = value as Record<string, unknown>;
+const normalizePairingPayload = (value: JsonValue | PairingConnectionPayload | undefined): PairingConnectionPayload | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  // SAFETY: the view names only the payload fields this normalizer reads, and each is validated before use.
+  const record = value as PairingPayloadView;
   if (record.v !== 2) return null;
   const pairingId = typeof record.pairingId === 'string' ? record.pairingId.trim() : '';
   const secret = typeof record.secret === 'string' ? record.secret.trim() : '';
@@ -198,7 +230,7 @@ export const parsePairingConnectionPayload = (value: string): PairingConnectionP
     if (!encoded || encoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
     const decoded = base64UrlDecode(encoded);
     if (!decoded || decoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
-    return normalizePairingPayload(JSON.parse(decoded) as unknown);
+    return normalizePairingPayload(JSON.parse(decoded) as JsonValue);
   } catch {
     return null;
   }
@@ -223,7 +255,7 @@ export const parsePairingConnectionPayloadString = (value: string): PairingConne
   const decoded = base64UrlDecode(encoded);
   if (!decoded || decoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
   try {
-    return normalizePairingPayload(JSON.parse(decoded) as unknown);
+    return normalizePairingPayload(JSON.parse(decoded) as JsonValue);
   } catch {
     return null;
   }
