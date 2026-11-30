@@ -12,13 +12,13 @@ const isRecord = (value: JsonValue | undefined): value is Record<string, JsonVal
 const isStringRecord = (value: JsonValue | undefined): value is Record<string, string> =>
   isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
 
-export const isHttpResponsePayload = (value: JsonValue | undefined): value is TunnelHttpResponsePayload =>
+export const isHttpResponsePayload = (value: JsonValue | undefined): value is JsonValue & TunnelHttpResponsePayload =>
   isRecord(value) && typeof value.status === 'number' && isStringRecord(value.headers);
 
-export const isStreamAbortPayload = (value: JsonValue | undefined): value is TunnelStreamAbortPayload =>
+export const isStreamAbortPayload = (value: JsonValue | undefined): value is JsonValue & TunnelStreamAbortPayload =>
   isRecord(value) && typeof value.reason === 'string';
 
-export const isWsClosePayload = (value: JsonValue | undefined): value is TunnelWsClosePayload =>
+export const isWsClosePayload = (value: JsonValue | undefined): value is JsonValue & TunnelWsClosePayload =>
   isRecord(value) && typeof value.code === 'number' && typeof value.reason === 'string';
 
 const ABSOLUTE_URL_PATTERN = /^[a-z][a-z\d+.-]*:\/\//i;
