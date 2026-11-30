@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Textarea } from '@/components/ui/textarea';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
+import type { DesktopSettings } from '@/lib/desktop';
 import {
   Select,
   SelectContent,
@@ -68,12 +69,12 @@ const getResponseStylePreview = (preset: ResponseStyleValue, customInstructions:
   return preset === 'custom' ? customInstructions : getResponseStylePresetInstructions(preset);
 };
 
-const sanitizeResponseStylePreset = (value: unknown): ResponseStyleValue => {
+const sanitizeResponseStylePreset = (value: DesktopSettings['responseStylePreset']): ResponseStyleValue => {
   if (value === 'custom') return 'custom';
   return isResponseStylePreset(value) ? value : 'concise';
 };
 
-const RESPONSE_STYLE_OPTION_LABEL_KEYS: Record<ResponseStylePreset, I18nKey> = {
+const RESPONSE_STYLE_OPTION_LABEL_KEYS = {
   concise: 'settings.behavior.page.responseStyle.option.concise',
   detailed: 'settings.behavior.page.responseStyle.option.detailed',
   mentor: 'settings.behavior.page.responseStyle.option.mentor',
@@ -81,7 +82,7 @@ const RESPONSE_STYLE_OPTION_LABEL_KEYS: Record<ResponseStylePreset, I18nKey> = {
   noFiller: 'settings.behavior.page.responseStyle.option.noFiller',
   matchEnergy: 'settings.behavior.page.responseStyle.option.matchEnergy',
   warmPeer: 'settings.behavior.page.responseStyle.option.warmPeer',
-};
+} satisfies Record<ResponseStylePreset, I18nKey>;
 
 export const BehaviorPage: React.FC = () => {
   const { t } = useI18n();

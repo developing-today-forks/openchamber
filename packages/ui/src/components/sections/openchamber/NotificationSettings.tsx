@@ -249,7 +249,7 @@ export const NotificationSettings: React.FC = () => {
       { label: 'updateViaCache-none', opts: { type: 'classic', updateViaCache: 'none', scope: '/' } },
     ];
 
-    let lastError: unknown = null;
+    let lastError: Error | null = null;
     for (const attempt of attempts) {
       try {
         const promise = attempt.opts
@@ -258,7 +258,7 @@ export const NotificationSettings: React.FC = () => {
 
         return await withTimeout(promise, 10000, `Service worker registration timed out (${attempt.label})`);
       } catch (error) {
-        lastError = error;
+        lastError = error instanceof Error ? error : null;
       }
     }
 
@@ -287,18 +287,18 @@ export const NotificationSettings: React.FC = () => {
     return registered;
   };
 
-  const formatUnknownError = (error: unknown) => {
-    const anyError = error as { name?: unknown; message?: unknown; stack?: unknown } | null;
+  const formatUnknownError = (cause: unknown) => {
+    const anyError = cause as { name?: unknown; message?: unknown; stack?: unknown } | null;
     const parts = [
-      `type=${typeof error}`,
-      `toString=${String(error)}`,
+      `type=${typeof cause}`,
+      `toString=${String(cause)}`,
       `name=${String(anyError?.name ?? '')}`,
       `message=${String(anyError?.message ?? '')}`,
     ];
 
     let json = '';
     try {
-      json = JSON.stringify(error);
+      json = JSON.stringify(cause);
     } catch {
       // ignore
     }
