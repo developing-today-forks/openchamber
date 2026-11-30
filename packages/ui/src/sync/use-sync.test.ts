@@ -3,7 +3,7 @@ import type { Message, Part } from '@/lib/opencode/model'
 
 import { shouldFetchSessionForRenderableSync, hasUserMessage } from './use-sync'
 import { confirmedOptimisticIDs } from './optimistic'
-import { materializeSessionSnapshots } from './materialization'
+import { materializeSessionSnapshots, type MaterializedState } from './materialization'
 
 describe('shouldFetchSessionForRenderableSync', () => {
   test('fetches full session detail when a lightweight list session is opened', () => {
@@ -140,9 +140,9 @@ describe('incremental materialization of superset pages (#2084)', () => {
   test('preserves part references for unchanged assistant messages', () => {
     const msg = assistantMessage('a_1')
     const prt = textPart('p_a_1', 'a_1')
-    const state = {
-      message: { ses_1: [msg] } as Record<string, Message[]>,
-      part: { a_1: [prt] } as Record<string, Part[]>,
+    const state: MaterializedState = {
+      message: { ses_1: [msg] },
+      part: { a_1: [prt] },
     }
 
     // Re-materialize with the same message + part (superset adds a new message).
@@ -158,9 +158,9 @@ describe('incremental materialization of superset pages (#2084)', () => {
 
   test('does not create a no-op store update when re-committing the same page', () => {
     const msg = userMessage('u_1')
-    const state = {
-      message: { ses_1: [msg] } as Record<string, Message[]>,
-      part: {} as Record<string, Part[]>,
+    const state: MaterializedState = {
+      message: { ses_1: [msg] },
+      part: {},
     }
 
     const m = materializeSessionSnapshots(state, 'ses_1', [

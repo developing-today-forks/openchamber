@@ -96,7 +96,7 @@ import { tooltipsWorkspaceI18n } from './tooltips-workspace.i18n';
 import { tooltipsPanelI18n } from './tooltips-panel.i18n';
 import { tooltipsChatI18n } from './tooltips-chat.i18n';
 
-export const dict: Record<I18nKey, string> = {
+export const dict = {
   'quota.family.zen': 'Zen モデル',
   'quota.value.requests': 'リクエスト数: {count}',
   'quota.value.spent': '{spent} 使用済み',
@@ -4187,4 +4187,4 @@ export const dict: Record<I18nKey, string> = {
   'chat.promptHistorySearch.hint': "↑ ↓ で閲覧 · Enter で読み込み · Esc で閉じる",
   'helpDialog.item.searchPromptHistory': "プロンプト履歴を検索（チャット入力）",
 
-};
+} satisfies Record<I18nKey, string>;

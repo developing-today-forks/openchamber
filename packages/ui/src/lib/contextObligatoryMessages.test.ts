@@ -9,12 +9,17 @@ const pin = (id: string, createdAt: number, sessionID?: string): ContextObligato
   return message;
 };
 
-const sessionWith = (id: string, created: number | undefined, pins: ContextObligatoryMessage[], parentID?: string) => ({
-  id,
-  parentID,
-  time: { created, updated: created },
-  metadata: { openchamber: { context_obligatory_messages: pins } },
-}) as Session;
+const sessionWith = (id: string, created: number | undefined, pins: ContextObligatoryMessage[], parentID?: string): Session => {
+  const session: Pick<Session, 'id' | 'parentID' | 'time' | 'metadata'> = {
+    id,
+    parentID,
+    // SAFETY: the fixture's created timestamp may be undefined; the time record is restated onto the Session contract and the readers under test tolerate the fixture shape.
+    time: { created, updated: created } as Session['time'],
+    metadata: { openchamber: { context_obligatory_messages: pins } },
+  };
+  // SAFETY: the fixture carries only the members the readers under test read (id/parentID/time/metadata).
+  return session as Session;
+};
 
 describe('context obligatory message metadata', () => {
   test('preserves sibling metadata while pinning and unpinning without duplicates', () => {

@@ -32,15 +32,38 @@ const testDeps: Partial<RuntimeConfigDeps> = {
 
 const originalWindow = globalThis.window;
 
-const installWindow = (value: Record<string, unknown>) => {
+/** The window surface the runtime-config reader touches in these tests. */
+interface RuntimeWindowStub {
+  location: { origin: string; search: string };
+  setTimeout: (callback: () => void, delay?: number) => number;
+  parent?: RuntimeWindowStub;
+  __OPENCHAMBER_API_BASE_URL__?: string;
+  __OPENCHAMBER_CLIENT_TOKEN__?: string;
+  __OPENCHAMBER_LOCAL_ORIGIN__?: string;
+  __OPENCHAMBER_RUNTIME_HEADERS__?: Record<string, string>;
+  __OPENCHAMBER_RELAY_HOST_ID__?: string;
+  __OPENCHAMBER_EXPLICIT_RUNTIME__?: boolean;
+  __OPENCHAMBER_DESKTOP_BOOT_OUTCOME__?: {
+    target: string;
+    status: string;
+    hostId: string;
+    url: string;
+    localAvailable: boolean;
+  };
+  __OPENCHAMBER_DESKTOP__?: {
+    invoke: (command: string, args?: Record<string, string>) => Promise<void>;
+  };
+}
+
+const installWindow = (value: RuntimeWindowStub) => {
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value,
   });
 };
 
-const makeWindow = (search = ''): Record<string, unknown> => {
-  const value: Record<string, unknown> = {
+const makeWindow = (search = ''): RuntimeWindowStub => {
+  const value: RuntimeWindowStub = {
     location: { origin: 'openchamber-ui://app', search },
     setTimeout: vi.fn(() => 1),
   };

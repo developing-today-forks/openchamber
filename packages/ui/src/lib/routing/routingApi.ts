@@ -154,7 +154,7 @@ export const clearCustomEndpoint = async (): Promise<RoutingState> =>
   readState(await runtimeFetch('/api/routing/classifier/custom', { method: 'DELETE' }));
 
 const sourceSchema = classifierSourceSchema.exclude(['off']);
-const classifierTestSchema = z.discriminatedUnion('ok', [
+export const classifierTestSchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), source: sourceSchema, model: z.string(), ms: z.number() }),
   z.object({
     ok: z.literal(false),
@@ -167,8 +167,6 @@ const classifierTestSchema = z.discriminatedUnion('ok', [
 ]);
 export type ClassifierTestResult = z.infer<typeof classifierTestSchema>;
 
-export const parseClassifierTestResult = (payload: unknown): ClassifierTestResult => classifierTestSchema.parse(payload);
-
 export const testClassifier = async (custom?: CustomEndpointInput): Promise<ClassifierTestResult> => {
   const response = await runtimeFetch('/api/routing/classifier/test', {
     method: 'POST',
@@ -180,5 +178,5 @@ export const testClassifier = async (custom?: CustomEndpointInput): Promise<Clas
     const failure = errorPayloadSchema.safeParse(payload);
     throw new Error(failure.success ? failure.data.error : `Routing request failed (${response.status})`);
   }
-  return parseClassifierTestResult(payload);
+  return classifierTestSchema.parse(payload);
 };

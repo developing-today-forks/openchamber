@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { Message, Part, PartType, ToolPart } from "@/lib/opencode/model"
+import type { FilePart, Message, Part, PartType, ToolPart, ToolState } from "@/lib/opencode/model"
 import {
   getSessionMaterializationRequestKey,
   getSessionMaterializationStatus,
@@ -38,6 +38,19 @@ function part(id: string, messageID: string, type: PartType = "text", text = id)
     return { id, messageID, sessionID: "ses_1", type, callID: `call-${id}`, tool: text, state: { status: "pending", input: {}, raw: "" } }
   }
   return { id, messageID, sessionID: "ses_1", type: "text", text }
+}
+
+// The streaming wire payload can carry attachments on a running tool state
+// (the materializer preserves them across snapshot merges), but ToolState's
+// running member does not declare them — only the completed member does.
+// Fixtures for that payload shape use this intersection so the running-state
+// literals stay fully typed without asserting through the model types.
+type RunningToolStateWithAttachments = Extract<ToolState, { status: "running" }> & {
+  attachments: FilePart[]
+}
+
+function runningStateWithAttachments(attachments: FilePart[]): RunningToolStateWithAttachments {
+  return { status: "running", input: {}, time: { start: 100 }, attachments }
 }
 
 describe("getSessionMaterializationRequestKey", () => {
@@ -293,14 +306,15 @@ describe("materializeSessionSnapshots", () => {
   })
 
   test("preserves state.time from existing part when snapshot drops it", () => {
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const livePart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: { status: "completed", time: { start: 1000, end: 2000 } },
-    } as unknown as Part
+      tool: "bash",
+      callID: "call-prt_1",
+      state: { status: "completed", input: {}, output: "", time: { start: 1000, end: 2000 } },
+    } satisfies ToolPart
     // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const snapshotPart = {
       id: "prt_1",
@@ -329,22 +343,24 @@ describe("materializeSessionSnapshots", () => {
   test("does not regress a locally interrupted tool (error + end) when a stale running snapshot arrives", () => {
     // The #2577 mark writes status "error" + end time; a later stale refresh
     // that still reports the part as running must not undo it.
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const interruptedTool = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: { status: "error", error: "Interrupted", time: { start: 1000, end: 5000 } },
-    } as unknown as Part
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
+      tool: "bash",
+      callID: "call-prt_1",
+      state: { status: "error", input: {}, error: "Interrupted", time: { start: 1000, end: 5000 } },
+    } satisfies ToolPart
     const staleRunningTool = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: { status: "running", time: { start: 1000 } },
-    } as unknown as Part
+      tool: "bash",
+      callID: "call-prt_1",
+      state: { status: "running", input: {}, time: { start: 1000 } },
+    } satisfies ToolPart
     const state = {
       message: { ses_1: [message("msg_1")] },
       part: { msg_1: [interruptedTool] },
@@ -413,22 +429,24 @@ describe("materializeSessionSnapshots", () => {
   })
 
   test("does not regress a completed tool when a stale running snapshot arrives", () => {
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const completedTool = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: { status: "completed", output: "done", time: { start: 1000, end: 2000 } },
-    } as unknown as Part
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
+      tool: "bash",
+      callID: "call-prt_1",
+      state: { status: "completed", input: {}, output: "done", time: { start: 1000, end: 2000 } },
+    } satisfies ToolPart
     const staleRunningTool = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: { status: "running", time: { start: 1000 } },
-    } as unknown as Part
+      tool: "bash",
+      callID: "call-prt_1",
+      state: { status: "running", input: {}, time: { start: 1000 } },
+    } satisfies ToolPart
     const state = {
       message: { ses_1: [message("msg_1")] },
       part: { msg_1: [completedTool] },
@@ -469,27 +487,30 @@ describe("materializeSessionSnapshots", () => {
   })
 
   test("preserves state.attachments from existing part when completed snapshot lacks them", () => {
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const livePart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
+      tool: "bash",
+      callID: "call-prt_1",
       state: {
         status: "completed",
+        input: {},
         output: "done",
         time: { start: 100, end: 200 },
-        attachments: [{ id: "att-1", type: "file", mime: "image/png", url: "data:image/png,..." }],
+        attachments: [{ id: "att-1", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }],
       },
-    } as unknown as Part
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
+    } satisfies ToolPart
     const snapshotPart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: { status: "completed", output: "done", time: { start: 100, end: 200 } },
-    } as unknown as Part
+      tool: "bash",
+      callID: "call-prt_1",
+      state: { status: "completed", input: {}, output: "done", time: { start: 100, end: 200 } },
+    } satisfies ToolPart
     const state = {
       message: { ses_1: [message("msg_1")] },
       part: { msg_1: [livePart] },
@@ -509,26 +530,24 @@ describe("materializeSessionSnapshots", () => {
   })
 
   test("preserves state.attachments during streaming merge when snapshot has no end time", () => {
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const livePart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: {
-        status: "running",
-        time: { start: 100 },
-        attachments: [{ id: "att-1", type: "file", mime: "image/png", url: "data:image/png,..." }],
-      },
-    } as unknown as Part
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
+      tool: "bash",
+      callID: "call-prt_1",
+      state: runningStateWithAttachments([{ id: "att-1", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }]),
+    } satisfies ToolPart
     const snapshotPart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: { status: "running", time: { start: 100 } },
-    } as unknown as Part
+      tool: "bash",
+      callID: "call-prt_1",
+      state: { status: "running", input: {}, time: { start: 100 } },
+    } satisfies ToolPart
     const state = {
       message: { ses_1: [message("msg_1")] },
       part: { msg_1: [livePart] },
@@ -548,18 +567,15 @@ describe("materializeSessionSnapshots", () => {
   })
 
   test("preserves both state.attachments and state.time.start during streaming merge when snapshot lacks both", () => {
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const livePart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: {
-        status: "running",
-        time: { start: 100 },
-        attachments: [{ id: "att-1", type: "file", mime: "image/png", url: "data:image/png,..." }],
-      },
-    } as unknown as Part
+      tool: "bash",
+      callID: "call-prt_1",
+      state: runningStateWithAttachments([{ id: "att-1", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }]),
+    } satisfies ToolPart
     // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const snapshotPart = {
       id: "prt_1",
@@ -588,32 +604,36 @@ describe("materializeSessionSnapshots", () => {
   })
 
   test("does not merge existing state.attachments when snapshot has its own", () => {
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const livePart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
+      tool: "bash",
+      callID: "call-prt_1",
       state: {
         status: "completed",
+        input: {},
         output: "done",
         time: { start: 100, end: 200 },
-        attachments: [{ id: "att-old", type: "file", mime: "image/png", url: "data:image/png,..." }],
+        attachments: [{ id: "att-old", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }],
       },
-    } as unknown as Part
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
+    } satisfies ToolPart
     const snapshotPart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
+      tool: "bash",
+      callID: "call-prt_1",
       state: {
         status: "completed",
+        input: {},
         output: "done",
         time: { start: 100, end: 200 },
-        attachments: [{ id: "att-new", type: "file", mime: "image/jpeg", url: "data:image/jpeg,..." }],
+        attachments: [{ id: "att-new", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/jpeg", url: "data:image/jpeg,..." }],
       },
-    } as unknown as Part
+    } satisfies ToolPart
     const state = {
       message: { ses_1: [message("msg_1")] },
       part: { msg_1: [livePart] },
@@ -633,32 +653,36 @@ describe("materializeSessionSnapshots", () => {
   })
 
   test("treats empty state.attachments in completed snapshot as authoritative", () => {
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const livePart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
+      tool: "bash",
+      callID: "call-prt_1",
       state: {
         status: "completed",
+        input: {},
         output: "done",
         time: { start: 100, end: 200 },
-        attachments: [{ id: "att-old", type: "file", mime: "image/png", url: "data:image/png,..." }],
+        attachments: [{ id: "att-old", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }],
       },
-    } as unknown as Part
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
+    } satisfies ToolPart
     const snapshotPart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
+      tool: "bash",
+      callID: "call-prt_1",
       state: {
         status: "completed",
+        input: {},
         output: "done",
         time: { start: 100, end: 200 },
         attachments: [],
       },
-    } as unknown as Part
+    } satisfies ToolPart
     const state = {
       message: { ses_1: [message("msg_1")] },
       part: { msg_1: [livePart] },
@@ -676,26 +700,24 @@ describe("materializeSessionSnapshots", () => {
   })
 
   test("treats empty state.attachments in streaming snapshot as authoritative", () => {
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const livePart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: {
-        status: "running",
-        time: { start: 100 },
-        attachments: [{ id: "att-old", type: "file", mime: "image/png", url: "data:image/png,..." }],
-      },
-    } as unknown as Part
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
+      tool: "bash",
+      callID: "call-prt_1",
+      state: runningStateWithAttachments([{ id: "att-old", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }]),
+    } satisfies ToolPart
     const snapshotPart = {
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
-      state: { status: "running", time: { start: 100 }, attachments: [] },
-    } as unknown as Part
+      tool: "bash",
+      callID: "call-prt_1",
+      state: runningStateWithAttachments([]),
+    } satisfies ToolPart
     const state = {
       message: { ses_1: [message("msg_1")] },
       part: { msg_1: [livePart] },

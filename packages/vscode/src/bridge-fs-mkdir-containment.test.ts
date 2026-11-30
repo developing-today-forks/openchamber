@@ -29,7 +29,9 @@ mock.module('vscode', () => ({
 const { handleFsBridgeMessage } = await import('./bridge-fs-runtime');
 const helpers = await import('./bridge-fs-helpers-runtime');
 
-const deps = {
+// Test double for the handler's deps contract: the real bridge-fs helpers for
+// the routes under test, stubs for the routes these tests do not exercise.
+const deps: Parameters<typeof handleFsBridgeMessage>[1] = {
   resolveUserPath: helpers.resolveUserPath,
   listDirectoryEntries: helpers.listDirectoryEntries,
   normalizeFsPath: helpers.normalizeFsPath,
@@ -45,7 +47,7 @@ const deps = {
   readUriAsAttachment: async () => {
     throw new Error('not used by fs:mkdir tests');
   },
-} as unknown as Parameters<typeof handleFsBridgeMessage>[1];
+};
 
 const createdBases: string[] = [];
 let restoreHomedir: (() => void) | undefined;
@@ -62,8 +64,10 @@ const setupTree = async () => {
   await fs.symlink(outside, path.join(workspace, 'escape-link'), 'dir');
   await fs.symlink(path.join(workspace, 'inner'), path.join(workspace, 'alias-link'), 'dir');
   await fs.symlink(path.join(base, 'nowhere'), path.join(workspace, 'dangling-link'), 'dir');
-  const homedirSpy = spyOn(os, 'homedir').mockReturnValue(home);
-  restoreHomedir = () => (homedirSpy as unknown as { mockRestore: () => void }).mockRestore();
+  const homedirSpy: unknown = spyOn(os, 'homedir').mockReturnValue(home);
+  // SAFETY: bun's spy handle exposes mockRestore at runtime; its static type
+  // does not declare it, so the handle is held as unknown and narrowed once.
+  restoreHomedir = () => (homedirSpy as { mockRestore: () => void }).mockRestore();
   state.workspaceRoot = workspace;
   return { base, workspace, outside, home };
 };
@@ -78,7 +82,11 @@ afterEach(async () => {
   }
 });
 
-const mkdir = async (target: string, extraPayload: Record<string, unknown> = {}) => {
+type FsMkdirExtraPayload = {
+  allowOutsideWorkspace?: boolean;
+};
+
+const mkdir = async (target: string, extraPayload: FsMkdirExtraPayload = {}) => {
   const result = await handleFsBridgeMessage(
     { id: 'mkdir-1', type: 'api:fs:mkdir', payload: { path: target, ...extraPayload } },
     deps,

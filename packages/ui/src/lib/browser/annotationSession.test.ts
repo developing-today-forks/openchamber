@@ -58,7 +58,7 @@ type Call = { code: string; gesture?: boolean };
 const createHost = (options: {
   overlayResult: JsonValue;
   capturePage?: () => Promise<PageCapture | null>;
-}): { host: AnnotationHost; calls: Call[] } => {
+}) => {
   const calls: Call[] = [];
   const host: AnnotationHost = {
     executeJavaScript: async (code: string, gesture?: boolean) => {

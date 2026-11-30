@@ -54,9 +54,21 @@ const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
 const dom = new Window();
 
+type SelectionElementDouble = {
+  tagName: string;
+  value: string;
+  selectionStart: number;
+  selectionEnd: number;
+  closest: (selector: string) => Element | null;
+};
+
+type FocusedElementDouble = {
+  closest: (selector: string) => Element | null;
+};
+
 const installSelectionEnvironment = (options: {
-  activeElement?: Element | null;
-  focusedCodeMirror?: Element | null;
+  activeElement?: Element | SelectionElementDouble | null;
+  focusedCodeMirror?: Element | FocusedElementDouble | null;
 } = {}) => {
   const {
     activeElement = null,
@@ -112,7 +124,7 @@ describe('captureSelectionMarkdownForChat', () => {
       selectionStart: 6,
       selectionEnd: 10,
       closest: () => null,
-    } as HTMLTextAreaElement; // SAFETY: partial DOM double — only the members the capture path reads (tagName/value/selection bounds/closest) are fabricated
+    }; // SAFETY: partial DOM double — only the members the capture path reads (tagName/value/selection bounds/closest) are fabricated; the installer accepts the structural double
 
     installSelectionEnvironment({ activeElement: textarea });
     expect(captureSelectionMarkdownForChat()).toBe('```md\nbeta\n```');
@@ -136,7 +148,7 @@ describe('captureSelectionMarkdownForChat', () => {
   test('captures a focused CodeMirror selection outside the composer and collapses it', () => {
     const focusedEditor = {
       closest: () => null,
-    } as HTMLElement; // SAFETY: partial DOM double — only the closest() surface the capture path reads is fabricated
+    }; // SAFETY: partial DOM double — only the closest() surface the capture path reads is fabricated; the installer accepts the structural double
 
     codeMirrorView = {
       state: {
@@ -228,7 +240,7 @@ describe('addSelectionToChat', () => {
       selectionStart: 0,
       selectionEnd: 8,
       closest: () => null,
-    } as HTMLTextAreaElement; // SAFETY: partial DOM double — only the members the capture path reads (tagName/value/selection bounds/closest) are fabricated
+    }; // SAFETY: partial DOM double — only the members the capture path reads (tagName/value/selection bounds/closest) are fabricated; the installer accepts the structural double
     installSelectionEnvironment({ activeElement: textarea });
 
     expect(addSelectionToChat()).toBe(true);
@@ -246,7 +258,7 @@ describe('addSelectionToChat', () => {
       selectionStart: 0,
       selectionEnd: 8,
       closest: () => null,
-    } as HTMLTextAreaElement; // SAFETY: partial DOM double — only the members the capture path reads (tagName/value/selection bounds/closest) are fabricated
+    }; // SAFETY: partial DOM double — only the members the capture path reads (tagName/value/selection bounds/closest) are fabricated; the installer accepts the structural double
     installSelectionEnvironment({ activeElement: textarea });
 
     expect(addSelectionToChat()).toBe(true);

@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+type MockNotificationConstructor = {
+  new (title: string, options?: NotificationOptions): Notification;
+  permission: NotificationPermission;
+  requestPermission: () => Promise<NotificationPermission>;
+};
+
 const originalNotification = globalThis.Notification;
 const originalNavigator = globalThis.navigator;
 const originalDocument = globalThis.document;
@@ -15,10 +21,7 @@ const installNotificationMock = (
   onCreate: (title: string, options?: NotificationOptions) => void,
   captured?: CapturedNotification[],
 ) => {
-  // The constructor function and its statics are built in one Object.assign
-  // so the mock carries its full shape by construction — no assertion chain
-  // is needed to install it as the global Notification.
-  const MockNotification = Object.assign(
+  const MockNotification: MockNotificationConstructor = Object.assign(
     function Notification(
       this: Notification & { close: () => void },
       title: string,
@@ -31,7 +34,7 @@ const installNotificationMock = (
     },
     {
       permission: 'granted' as NotificationPermission,
-      requestPermission: vi.fn(async () => 'granted' as NotificationPermission),
+      requestPermission: vi.fn(async (): Promise<NotificationPermission> => 'granted'),
     },
   );
 

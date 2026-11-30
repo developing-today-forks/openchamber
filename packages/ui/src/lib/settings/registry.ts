@@ -157,7 +157,7 @@ const sessionDisplayField = <K extends keyof SessionDisplayState>(
 
 const RESPONSE_STYLE_PRESETS = ['concise', 'detailed', 'mentor', 'pushback', 'noFiller', 'matchEnergy', 'warmPeer', 'custom'] as const;
 
-const parseTerminalShell: SettingsParser<TerminalShell> = parseGuarded(isTerminalShell);
+const parseTerminalShell: SettingsParser<TerminalShell> = parseGuarded((value): value is TerminalShell => typeof value === 'string' && isTerminalShell(value));
 const parseUiFont: SettingsParser<UiFontOption> = parseGuarded(isUiFontOption);
 const parseMonoFont: SettingsParser<MonoFontOption> = parseGuarded(isMonoFontOption);
 const parseWorktreeStartFromOverrides: SettingsParser<WorktreeStartFromOverrides> = fromSchema(

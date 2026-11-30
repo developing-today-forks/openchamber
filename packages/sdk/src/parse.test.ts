@@ -222,12 +222,12 @@ describe('parseManifest', () => {
   });
 
   test('rejects filesystem patterns that are relative, escape, or are empty', () => {
-    const attempt = (filesystem: unknown) => parseManifest({
+    const attempt = (filesystem: string[]) => parseManifest({
       apiVersion: 1,
       contributes: {
         panel: validBlock.contributes.panel,
         // Junk on purpose: this is what an untrusted package.json may carry.
-        filesystem: filesystem as string[],
+        filesystem,
       },
     });
     for (const bad of [['relative/path'], ['~/../etc/passwd'], ['/a//b'], ['/a/'], [], ['/x\\y'], ['~'], new Array(17).fill('/ok')]) {
@@ -816,7 +816,7 @@ describe('contributes.actions and contributes.commands', () => {
     expect(contributes({ id: 'a', label: 'A', where: 'file', display: 'icon' }).ok).toBe(false);
   });
 
-  const withContributes = (extra: Record<string, unknown>) => parseManifest({
+  const withContributes = (extra: Record<string, JsonValue>) => parseManifest({
     apiVersion: 1,
     contributes: { panel: validBlock.contributes.panel, ...extra },
   });
@@ -894,7 +894,7 @@ describe('contributes.actions and contributes.commands', () => {
 });
 
 describe('contributes.tools', () => {
-  const withTools = (tools: unknown) => parseManifest({
+  const withTools = (tools: JsonValue) => parseManifest({
     apiVersion: 1,
     contributes: { panel: validBlock.contributes.panel, tools },
   });
@@ -1337,7 +1337,7 @@ describe('page-less extensions', () => {
 
 describe('contributes.statusSection', () => {
   const pageless = { id: 'git-graph', name: 'Git graph', icon: 'git-commit' };
-  const parse = (contributes: Record<string, unknown>) => parseManifestJson(JSON.stringify({ apiVersion: 1, contributes }));
+  const parse = (contributes: Record<string, JsonValue>) => parseManifestJson(JSON.stringify({ apiVersion: 1, contributes }));
 
   test('a status section alone is enough: no panel page, no rail icon', () => {
     const result = parse({ panel: pageless, statusSection: { entry: 'status/index.html', title: 'Recent commits', height: 160 } });

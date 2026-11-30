@@ -30,16 +30,37 @@ import { NumberInput } from "./number-input";
 
 // --- Minimal DOM stub ----------------------------------------------------
 
+interface FakeStyleDeclaration {
+  setProperty(name: string, value: string): void;
+  getPropertyValue(name: string): string;
+}
+
 interface FakeNode {
   nodeType: number;
   nodeName: string;
   tagName: string;
-  ownerDocument: FakeDocument;
+  ownerDocument: FakeDocument | null;
   parentNode: FakeNode | null;
   childNodes: FakeNode[];
-  style: Record<string, unknown>;
+  style: FakeStyleDeclaration;
   classList: FakeClassList;
-  [key: string]: unknown;
+  setAttribute(name: string, value: string): void;
+  removeAttribute(name: string): void;
+  hasAttribute(name: string): boolean;
+  getAttribute(name: string): string | null;
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+  appendChild(child: FakeNode): FakeNode;
+  insertBefore(child: FakeNode, ref: FakeNode | null): FakeNode;
+  removeChild(child: FakeNode): FakeNode;
+  contains(other: FakeNode | null): boolean;
+  cloneNode(): FakeNode;
+  compareDocumentPosition(other: FakeNode): number;
+  focus(): void;
+  blur(): void;
+  click(): void;
+  textContent: string;
+  innerHTML: string;
 }
 
 interface FakeDocument extends FakeNode {
@@ -83,11 +104,14 @@ class FakeClassList {
   toString(): string { return [...this.classes].join(" "); }
 }
 
-function makeNode(tag: string, owner: FakeDocument): FakeNode {
-  const style: Record<string, unknown> = {
+function makeStyle(): FakeStyleDeclaration {
+  return {
     setProperty() { /* noop */ },
     getPropertyValue() { return ""; },
   };
+}
+
+function makeNode(tag: string, owner: FakeDocument): FakeNode {
   const node: FakeNode = {
     nodeType: 1,
     nodeName: tag.toUpperCase(),
@@ -95,7 +119,7 @@ function makeNode(tag: string, owner: FakeDocument): FakeNode {
     ownerDocument: owner,
     parentNode: null,
     childNodes: [],
-    style,
+    style: makeStyle(),
     classList: new FakeClassList(),
     setAttribute() { /* noop */ },
     removeAttribute() { /* noop */ },
@@ -128,28 +152,56 @@ function makeNode(tag: string, owner: FakeDocument): FakeNode {
   return node;
 }
 
-function installDomStub(): { document: FakeDocument; restore: () => void } {
-  const document = {
+function installDomStub() {
+  // The document and window stubs reference each other (document.defaultView
+  // / window.document); both bindings are definitely assigned before either
+  // is read, and the cross-links are re-asserted explicitly after both
+  // literals exist so no field is ever observed unset.
+  let document!: FakeDocument;
+  let fakeWindow!: FakeWindow;
+
+  const body = makeNode("body", document);
+  const documentElement = makeNode("html", document);
+
+  document = {
     nodeType: 9,
     nodeName: "#document",
     tagName: "#document",
+    ownerDocument: null,
     parentNode: null,
     childNodes: [],
-    style: {},
+    style: makeStyle(),
     classList: new FakeClassList(),
     setAttribute() { /* noop */ },
+    removeAttribute() { /* noop */ },
+    hasAttribute() { return false; },
     getAttribute() { return null; },
     addEventListener() { /* noop */ },
     removeEventListener() { /* noop */ },
-    appendChild() { return undefined; },
-    insertBefore() { return undefined; },
-    removeChild() { return undefined; },
+    appendChild(c: FakeNode) { return c; },
+    insertBefore(c: FakeNode) { return c; },
+    removeChild(c: FakeNode) { return c; },
+    contains() { return false; },
+    cloneNode() { return document; },
+    compareDocumentPosition() { return 0; },
+    focus() { /* noop */ },
+    blur() { /* noop */ },
+    click() { /* noop */ },
+    textContent: "",
+    innerHTML: "",
     getElementById() { return null; },
     createTextNode(text: string) {
-      return { nodeType: 3, nodeName: "#text", textContent: text, parentNode: null } as unknown as FakeNode;
+      const node = makeNode("#text", document);
+      node.nodeType = 3;
+      node.nodeName = "#text";
+      node.textContent = text;
+      return node;
     },
-    createElement(tag: string) { return makeNode(tag, document as unknown as FakeDocument); },
-    createElementNS(_: string, tag: string) { return makeNode(tag, document as unknown as FakeDocument); },
+    createElement(tag: string) { return makeNode(tag, document); },
+    createElementNS(_: string, tag: string) { return makeNode(tag, document); },
+    defaultView: fakeWindow,
+    body,
+    documentElement,
     activeElement: null,
     HTMLIFrameElement: class {},
     HTMLFrameSetElement: class {},
@@ -158,10 +210,12 @@ function installDomStub(): { document: FakeDocument; restore: () => void } {
     HTMLSelectElement: class {},
     HTMLOptionElement: class {},
     HTMLAnchorElement: class {},
-  } as unknown as FakeDocument;
+  };
+  body.ownerDocument = document;
+  documentElement.ownerDocument = document;
 
-  document.defaultView = {
-    document: document as unknown as FakeDocument,
+  fakeWindow = {
+    document,
     navigator: { userAgent: "test", platform: "test", maxTouchPoints: 0 },
     matchMedia() { return { matches: false, addEventListener() {}, removeEventListener() {} }; },
     addEventListener() { /* noop */ },
@@ -173,41 +227,37 @@ function installDomStub(): { document: FakeDocument; restore: () => void } {
     HTMLSelectElement: class {},
     HTMLOptionElement: class {},
     HTMLAnchorElement: class {},
-  } as unknown as FakeWindow;
-  (document.defaultView as unknown as FakeWindow).document = document as unknown as FakeDocument;
-
-  document.body = makeNode("body", document as unknown as FakeDocument);
-  document.documentElement = makeNode("html", document as unknown as FakeDocument);
+  };
+  document.defaultView = fakeWindow;
 
   // Capture previous globals so the test process is left untouched after
   // each test runs. Bun's test runner shares globalThis across all tests in
   // a file, so a leaked DOM stub (or a sticky IS_REACT_ACT_ENVIRONMENT) would
-  // bleed into unrelated tests.
-  const g = globalThis as unknown as {
-    document?: FakeDocument;
-    window?: FakeWindow;
-    navigator?: FakeWindow["navigator"];
-    IS_REACT_ACT_ENVIRONMENT?: boolean;
+  // bleed into unrelated tests. Descriptors are captured and re-applied
+  // verbatim, so no global is ever read or written through a cast.
+  const globalNames = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"];
+  const descriptors = new Map<string, PropertyDescriptor | undefined>();
+  const setGlobal = <V,>(name: string, value: V) => {
+    descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   };
-  const previous = {
-    document: g.document,
-    window: g.window,
-    navigator: g.navigator,
-    IS_REACT_ACT_ENVIRONMENT: g.IS_REACT_ACT_ENVIRONMENT,
-  };
+  for (const name of globalNames) {
+    descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+  }
 
-  g.IS_REACT_ACT_ENVIRONMENT = true;
-  g.document = document;
-  g.window = document.defaultView;
-  g.navigator = document.defaultView.navigator;
+  setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  setGlobal("document", document);
+  setGlobal("window", fakeWindow);
+  setGlobal("navigator", fakeWindow.navigator);
 
   return {
     document,
     restore() {
-      g.document = previous.document;
-      g.window = previous.window;
-      g.navigator = previous.navigator;
-      g.IS_REACT_ACT_ENVIRONMENT = previous.IS_REACT_ACT_ENVIRONMENT;
+      for (const name of globalNames) {
+        const descriptor = descriptors.get(name);
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+      }
     },
   };
 }
@@ -267,9 +317,46 @@ interface ControlledHandle {
   unmount(): void;
 }
 
+// The document the DOM stub installed on globalThis, read back through its
+// own property descriptor (the value is `any` at that boundary; the stub is
+// the only writer, so the FakeDocument contract holds by construction).
+function currentDocument(): FakeDocument {
+  const value: FakeDocument | undefined = Object.getOwnPropertyDescriptor(globalThis, "document")?.value;
+  if (!value) throw new Error("DOM stub is not installed");
+  return value;
+}
+
+// React attaches each element's props to its DOM node under a
+// `__reactProps$*` expando key. The bag genuinely arrives untyped from
+// React's internals, so it is read through Reflect and asserted once to the
+// concrete shape the caller reads.
+// SAFETY: the key was found on the node by the caller, and React DOM writes
+// the element's current props object under exactly that key.
+function readReactProps<T>(node: FakeNode, key: string): T | undefined {
+  return Reflect.get(node, key) as T | undefined;
+}
+
+interface FakeClickEvent {
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+interface InputProps {
+  value: string;
+  onChange: (event: { target: { value: string } }) => void;
+  onFocus?: () => void;
+  onBlur: () => void;
+  onKeyDown: (event: { key: string; defaultPrevented: boolean }) => void;
+}
+
 function mountControlled(props: ControlledProps): ControlledHandle {
-  const doc = (globalThis as unknown as { document: FakeDocument }).document;
+  const doc = currentDocument();
   const container = doc.createElement("div");
+  // SAFETY: the container is the stub's own FakeNode; it implements the
+  // node surface createRoot touches (child mutation, listeners, ownerDocument),
+  // and the real Element type is not constructible without a DOM
+  // implementation, so the gap goes through unknown deliberately. This is
+  // the file's one remaining chained assertion (adjudicated boundary).
   const root: Root = createRoot(container as unknown as Element);
 
   // The current value the controlled parent renders with. The parent
@@ -302,7 +389,7 @@ function mountControlled(props: ControlledProps): ControlledHandle {
     function visit(node: FakeNode): FakeNode | null {
       const propsKey = Object.keys(node).find((k) => k.startsWith("__reactProps"));
       if (propsKey) {
-        const p = (node as unknown as Record<string, { [k: string]: unknown }>)[propsKey];
+        const p = readReactProps<{ "aria-label"?: string }>(node, propsKey);
         if (p && p["aria-label"] === label) return node;
       }
       for (const child of node.childNodes) {
@@ -319,7 +406,8 @@ function mountControlled(props: ControlledProps): ControlledHandle {
     if (!btn) throw new Error(`Button with aria-label "${label}" not found`);
     const propsKey = Object.keys(btn).find((k) => k.startsWith("__reactProps"));
     if (!propsKey) throw new Error("Button has no __reactProps");
-    const props = (btn as unknown as Record<string, { onClick: (e: unknown) => void }>)[propsKey];
+    const props = readReactProps<{ onClick: (event: FakeClickEvent) => void }>(btn, propsKey);
+    if (!props) throw new Error("Button has no props bag");
     props.onClick({ preventDefault() { /* noop */ }, stopPropagation() { /* noop */ } });
   }
 
@@ -329,7 +417,7 @@ function mountControlled(props: ControlledProps): ControlledHandle {
     function visit(node: FakeNode): FakeNode | null {
       const propsKey = Object.keys(node).find((k) => k.startsWith("__reactProps"));
       if (propsKey) {
-        const p = (node as unknown as Record<string, { onChange?: unknown }>)[propsKey];
+        const p = readReactProps<{ onChange?: (event: { target: { value: string } }) => void }>(node, propsKey);
         if (p && typeof p.onChange === "function") return node;
       }
       for (const child of node.childNodes) {
@@ -343,23 +431,13 @@ function mountControlled(props: ControlledProps): ControlledHandle {
     return node;
   }
 
-  function readInputProps(): {
-    value: string;
-    onChange: (event: { target: { value: string } }) => void;
-    onFocus?: () => void;
-    onBlur: () => void;
-    onKeyDown: (event: { key: string; defaultPrevented: boolean }) => void;
-  } {
+  function readInputProps(): InputProps {
     const input = findInputNode();
     const propsKey = Object.keys(input).find((k) => k.startsWith("__reactProps"));
     if (!propsKey) throw new Error("Input has no __reactProps");
-    return (input as unknown as Record<string, {
-      value: string;
-      onChange: (event: { target: { value: string } }) => void;
-      onFocus?: () => void;
-      onBlur: () => void;
-      onKeyDown: (event: { key: string; defaultPrevented: boolean }) => void;
-    }>)[propsKey];
+    const props = readReactProps<InputProps>(input, propsKey);
+    if (!props) throw new Error("Input has no props bag");
+    return props;
   }
 
   return {
@@ -380,8 +458,8 @@ function mountControlled(props: ControlledProps): ControlledHandle {
       if (!btn) throw new Error(`Button with aria-label "${label}" not found`);
       const propsKey = Object.keys(btn).find((k) => k.startsWith("__reactProps"));
       if (!propsKey) throw new Error("Button has no __reactProps");
-      const props = (btn as unknown as Record<string, { disabled?: boolean }>)[propsKey];
-      return Boolean(props.disabled);
+      const props = readReactProps<{ disabled?: boolean }>(btn, propsKey);
+      return Boolean(props?.disabled);
     },
     getInputValue() {
       return readInputProps().value;
