@@ -83,7 +83,7 @@ export const getInlineCommentDraftKey = (runtimeKey: string, directory: string, 
 const getCurrentKey = (target: InlineCommentDraftTarget): string | null =>
   getInlineCommentDraftKey(getRuntimeKey(), target.directory, target.sessionKey);
 
-const serializedEntryBytes = (key: string, value: unknown): number =>
+const serializedEntryBytes = (key: string, value: InlineCommentDraft[]): number =>
   encoder.encode(`${JSON.stringify(key)}:${JSON.stringify(value)}`).byteLength;
 
 const indexedTotal = (entries: Map<string, number>): number => {
