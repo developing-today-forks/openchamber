@@ -2,6 +2,12 @@ export type ClipboardCopyResult =
   | { ok: true; method: 'clipboard' | 'execCommand' }
   | { ok: false; error: string };
 
+type ClipboardItemPayload = {
+  'text/plain': Blob;
+  'text/html': Blob;
+  'text/markdown'?: Blob;
+};
+
 export async function copyTextToClipboard(text: string): Promise<ClipboardCopyResult> {
   let clipboardError: string | null = null;
 
@@ -76,7 +82,7 @@ export async function copyMarkdownToClipboard(
     && typeof ClipboardItem !== 'undefined'
   ) {
     try {
-      const payload: Record<string, Blob> = {
+      const payload: ClipboardItemPayload = {
         'text/plain': new Blob([text], { type: 'text/plain' }),
         'text/html': new Blob([html], { type: 'text/html' }),
       };

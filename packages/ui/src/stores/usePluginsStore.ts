@@ -566,12 +566,10 @@ function buildDirectoryHeaders(directory: string | null): HeadersInit | undefine
 }
 
 function buildJsonHeaders(directory: string | null): HeadersInit {
-  const headers: Record<string, string> = {
+  const headers = {
     'Content-Type': 'application/json',
+    ...(directory ? { 'x-opencode-directory': directory } : {}),
   };
-  if (directory) {
-    headers['x-opencode-directory'] = directory;
-  }
   return headers;
 }
 

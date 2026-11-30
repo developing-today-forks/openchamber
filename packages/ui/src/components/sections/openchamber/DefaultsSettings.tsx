@@ -23,7 +23,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useI18n } from '@/lib/i18n';
-import { parseModelIdentifier } from '@/lib/modelIdentifier';
+import { parseModelIdentifier, type ParsedModelIdentifier } from '@/lib/modelIdentifier';
 import { isAutoModel } from '@/lib/routing/autoModel';
 import { useCallableModelProviders } from '@/hooks/useCallableModelProviders';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
@@ -32,7 +32,7 @@ import { ModelVariantSelect } from './ModelVariantSelect';
 
 const getDisplayModel = (
   storedModel: string | undefined
-): { providerId: string; modelId: string } => {
+): ParsedModelIdentifier => {
   const parsed = parseModelIdentifier(storedModel);
   if (parsed) {
     return parsed;
@@ -394,7 +394,7 @@ export const DefaultsSettings: React.FC = () => {
   const variantsOf = React.useCallback((providerId: string, modelId: string) => {
     if (!providerId || !modelId) return [];
     const provider = providers.find((p) => p.id === providerId);
-    const model = provider?.models.find((m: Record<string, unknown>) => (m as { id?: string }).id === modelId) as
+    const model = provider?.models.find((m) => m.id === modelId) as
       | { variants?: ModelVariantSource }
       | undefined;
     return listModelVariantIds(model?.variants);

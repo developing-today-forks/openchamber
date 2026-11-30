@@ -258,13 +258,13 @@ type DirectoryInitialization =
   | { state: "running" | "complete"; token: symbol }
   | { state: "failed"; token: symbol; reason: DirectoryBootstrapFailureReason }
 
-const BOOTSTRAP_PRIORITY: Record<DirectoryBootstrapPriority, number> = {
+const BOOTSTRAP_PRIORITY = {
   selected: 0,
   "active-project": 1,
   expanded: 2,
   visible: 3,
   background: 4,
-}
+} satisfies Record<DirectoryBootstrapPriority, number>
 
 type QueuedBootstrap = DirectoryBootstrapDemand & {
   sequence: number

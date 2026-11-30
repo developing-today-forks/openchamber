@@ -6,6 +6,7 @@ import { hasOpenBackLayer, subscribeBackLayers } from '@/lib/mobileBackLayers';
 import { KEYBOARD_EASING_CSS, KEYBOARD_HIDE_MS, KEYBOARD_SHOW_MS, keyboardKeyframes } from '@/lib/mobileKeyboardTiming';
 import { writeMobileKeyboardVar } from '@/lib/mobileKeyboardInsets';
 import { isBackGuardEntry, pushBackGuard } from '@/lib/router/backGuard';
+import type { JsonValue } from '@/lib/opencode/model';
 import { useUIStore } from '@/stores/useUIStore';
 
 export const isCapacitorMobileApp = (): boolean => {
@@ -150,7 +151,7 @@ export const useNativeMobileChrome = (): void => {
           settleTimer = null;
         }
       };
-      const dispatchKb = (type: 'oc:keyboard-intent' | 'oc:keyboard-anim' | 'oc:keyboard-settled', detail: Record<string, unknown>) => {
+      const dispatchKb = (type: 'oc:keyboard-intent' | 'oc:keyboard-anim' | 'oc:keyboard-settled', detail: Record<string, JsonValue>) => {
         window.dispatchEvent(new CustomEvent(type, { detail }));
       };
       type KbMover = { el: HTMLElement; factor: number; base: 'shell' | 'keyboard' };
@@ -294,7 +295,7 @@ export const useNativeMobileChrome = (): void => {
 
       const hideHandle = await Keyboard.addListener('keyboardWillHide', runHide);
 
-      const isTextInput = (node: unknown): boolean =>
+      const isTextInput = (node: EventTarget | null): boolean =>
         node instanceof HTMLElement
         && (node.tagName === 'TEXTAREA' || node.tagName === 'INPUT' || node.isContentEditable);
       let revealRoom: { scroller: HTMLElement; padding: string } | null = null;

@@ -19,9 +19,13 @@ import { MOBILE_HEADER_BUTTON_CLASS } from '@/components/ui/mobileHeader';
 
 const TABLET_METADATA_POPOVER_WIDTH = 380;
 
-const getNumericLimit = (limit: unknown, key: 'context' | 'output'): number | undefined => {
-  if (!limit || typeof limit !== 'object') return undefined;
-  const value = (limit as Partial<Record<'context' | 'output', unknown>>)[key];
+type ModelLimit = {
+  context?: number;
+  output?: number;
+};
+
+const getNumericLimit = (limit: ModelLimit | undefined, key: 'context' | 'output'): number | undefined => {
+  const value = limit?.[key];
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 };
 
@@ -363,7 +367,7 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
   const provider = modelRef ? providers.find((entry) => entry.id === modelRef.providerID) : undefined;
   const liveModel = provider?.models.find((model) => model.id === modelRef?.modelID);
   const metadata = modelRef ? getModelMetadata(modelRef.providerID, modelRef.modelID) : undefined;
-  const contextLimit = getNumericLimit((liveModel as { limit?: unknown } | undefined)?.limit, 'context')
+  const contextLimit = getNumericLimit((liveModel as { limit?: ModelLimit } | undefined)?.limit, 'context')
     ?? metadata?.limit?.context
     ?? 0;
   const contextFill = React.useMemo(() => findLatestContextFill(activeSessionMessages), [activeSessionMessages]);
