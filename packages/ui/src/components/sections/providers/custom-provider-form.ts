@@ -239,7 +239,7 @@ export const modelRowFromDiscovery = (model: DiscoveredModel): ModelRow => {
   const output = model.limit?.output ?? metadata?.limit?.output;
   const capabilities = resolveDiscoveredCapabilities(model.capabilities, metadata?.capabilities);
   const describedByProvider = Boolean(model.limit || model.capabilities);
-  return {
+  const row: ModelRow = {
     ...createModelRow(),
     id: model.id,
     name: model.name !== model.id ? model.name : (metadata?.name ?? model.id),
@@ -248,10 +248,13 @@ export const modelRowFromDiscovery = (model: DiscoveredModel): ModelRow => {
     ...editableCapabilities(capabilities),
     tools: capabilities.tools ?? true,
     capabilitiesKnown: knownCapabilitiesOf(capabilities),
-    ...(describedByProvider
-      ? { metadataSource: 'provider-api' as const }
-      : metadata ? { metadataSource: 'models.dev' as const } : {}),
   };
+  if (describedByProvider) {
+    row.metadataSource = 'provider-api';
+  } else if (metadata) {
+    row.metadataSource = 'models.dev';
+  }
+  return row;
 };
 
 function customVariantOverlay(protocol: CustomProviderProtocol, effort: string): ModelVariantOverlay {
@@ -653,7 +656,12 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
       if (model.type) entry.type = model.type;
       const context = parsePositiveInteger(model.contextWindow);
       const output = parsePositiveInteger(model.maxOutputTokens);
-      if (context || output) entry.limit = { ...(context ? { context } : {}), ...(output ? { output } : {}) };
+      if (context || output) {
+        const limit: NonNullable<CustomProviderModelConfig['limit']> = {};
+        if (context) limit.context = context;
+        if (output) limit.output = output;
+        entry.limit = limit;
+      }
       const capabilities: NonNullable<CustomProviderModelConfig['capabilities']> = {};
       if (model.capabilitiesKnown.tools) capabilities.tools = model.tools;
       if (model.capabilitiesKnown.input) capabilities.input = model.inputCapabilities;
@@ -723,29 +731,31 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
     return { err, models: modelErrors, headers: headerErrors };
   }
 
+  const plan: CustomProviderPersistPlan = {
+    providerID,
+    name,
+    icon: input.form.icon,
+    logo: logoPlanOf(input.form.logo),
+    apiKey: key,
+    config: buildCustomProviderConfig({
+      protocol: input.form.protocol,
+      package: input.form.package,
+      name,
+      env,
+      baseURL,
+      tls,
+      canonical: input.form.canonical === null ? undefined : input.form.canonical || null,
+      headers: headerConfig,
+      models: modelConfig,
+    }),
+  };
+  if (!env && !key) plan.keepsStoredCredential = true;
+
   return {
     err,
     models: modelErrors,
     headers: headerErrors,
-    result: {
-      providerID,
-      name,
-      icon: input.form.icon,
-      logo: logoPlanOf(input.form.logo),
-      apiKey: key,
-      ...(!env && !key ? { keepsStoredCredential: true } : {}),
-      config: buildCustomProviderConfig({
-        protocol: input.form.protocol,
-        package: input.form.package,
-        name,
-        env,
-        baseURL,
-        tls,
-        canonical: input.form.canonical === null ? undefined : input.form.canonical || null,
-        headers: headerConfig,
-        models: modelConfig,
-      }),
-    },
+    result: plan,
   };
 }
 
