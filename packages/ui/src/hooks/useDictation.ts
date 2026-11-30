@@ -34,8 +34,8 @@ export interface UseDictationResult {
 
 const DURATION_TICK_MS = 1000;
 
-const toError = (value: unknown): Error =>
-    value instanceof Error ? value : new Error(String(value));
+const toError = (cause: unknown): Error =>
+    cause instanceof Error ? cause : new Error(String(cause));
 
 export const getDictationStartOptions = (): DictationStartOptions => {
     const state = useConfigStore.getState();
@@ -115,8 +115,8 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
         }, DURATION_TICK_MS);
     }, []);
 
-    const reportError = useCallback((err: unknown) => {
-        const normalized = toError(err);
+    const reportError = useCallback((cause: unknown) => {
+        const normalized = toError(cause);
         setError(normalized.message);
         const reason = (normalized as Error & { reasonCode?: string }).reasonCode;
         setErrorReason(typeof reason === 'string' ? reason : null);
@@ -190,13 +190,13 @@ export function useDictation(options: UseDictationOptions = {}, client: Dictatio
     );
 
     const handleFailure = useCallback(
-        (failure: unknown) => {
+        (cause: unknown) => {
             if (senderRef.current?.hasSegments()) {
                 setStatus('failed');
             } else {
                 setStatus('idle');
             }
-            reportError(failure);
+            reportError(cause);
         },
         [reportError],
     );
