@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button';
 import { useSessionAssistState } from '@/hooks/useSessionAssist';
 import { patchSessionMetadata } from '@/sync/session-actions';
 import { useI18n } from '@/lib/i18n';
+import type { JsonValue } from '@/lib/opencode/model';
+import type { SessionMetadataRecord } from '@/lib/sessionReviewMetadata';
 
 interface SessionSuggestionChipProps {
   sessionId: string | null;
@@ -13,7 +15,7 @@ interface SessionSuggestionChipProps {
   onApply: (text: string) => void;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: JsonValue | undefined): value is SessionMetadataRecord =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 export const SessionSuggestionChip: React.FC<SessionSuggestionChipProps> = React.memo(({ sessionId, directory, hidden, onApply }) => {
