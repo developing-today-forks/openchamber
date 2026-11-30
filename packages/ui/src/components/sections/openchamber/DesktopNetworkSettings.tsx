@@ -126,10 +126,11 @@ export const DesktopNetworkSettings: React.FC = () => {
   const saveDisabled = isLoading || isSaving || !hasPendingRestart || lanRequiresPassword;
 
   React.useEffect(() => {
-    setRestartDraft('network', isDirty && !lanRequiresPassword ? {
-      ...(draftValue !== savedValue ? { desktopLanAccessEnabled: draftValue } : {}),
-      ...(nextPassword ? { desktopUiPassword: nextPassword } : removePassword ? { desktopUiPassword: '' } : {}),
-    } : null, lanRequiresPassword);
+    const networkPatch: { desktopLanAccessEnabled?: boolean; desktopUiPassword?: string } = {};
+    if (draftValue !== savedValue) networkPatch.desktopLanAccessEnabled = draftValue;
+    if (nextPassword) networkPatch.desktopUiPassword = nextPassword;
+    else if (removePassword) networkPatch.desktopUiPassword = '';
+    setRestartDraft('network', isDirty && !lanRequiresPassword ? networkPatch : null, lanRequiresPassword);
   }, [draftValue, isDirty, lanRequiresPassword, nextPassword, removePassword, savedValue, setRestartDraft]);
   React.useEffect(() => () => setRestartDraft('network', null, false), [setRestartDraft]);
 

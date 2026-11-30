@@ -193,6 +193,15 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                 },
             }];
 
+            const contentAttributes: Parameters<typeof EditorView.contentAttributes.of>[0] = {
+                spellcheck: String(handlersRef.current.spellCheck ?? false),
+                autocorrect: handlersRef.current.autoCorrect ?? 'off',
+                autocapitalize: handlersRef.current.autoCapitalize ?? 'none',
+            };
+            if (handlersRef.current['aria-label']) {
+                contentAttributes['aria-label'] = handlersRef.current['aria-label'];
+            }
+
             const view = new ComposerEditorView({
                 state: EditorState.create({
                     doc: handlersRef.current.value,
@@ -261,14 +270,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                             blur: () => { handlersRef.current.onBlur?.(); return false; },
                             paste: (event) => { handlersRef.current.onPaste?.(event); return false; },
                         }),
-                        EditorView.contentAttributes.of({
-                            spellcheck: String(handlersRef.current.spellCheck ?? false),
-                            autocorrect: handlersRef.current.autoCorrect ?? 'off',
-                            autocapitalize: handlersRef.current.autoCapitalize ?? 'none',
-                            ...(handlersRef.current['aria-label']
-                                ? { 'aria-label': handlersRef.current['aria-label'] }
-                                : {}),
-                        }),
+                        EditorView.contentAttributes.of(contentAttributes),
                     ] satisfies Extension[],
                 }),
                 parent: host,

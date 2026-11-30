@@ -20,7 +20,9 @@ export interface ParsedShortcut {
   chords: ReadonlyArray<ParsedShortcutChord>;
 }
 
-const MODIFIER_KEY_MAP: Record<string, ShortcutModifier> = {
+const dictionaryValue = <T,>(map: Record<string, T>, key: string): T | undefined => map[key];
+
+const MODIFIER_KEY_MAP = {
   mod: 'mod',
   shift: 'shift',
   alt: 'alt',
@@ -31,9 +33,9 @@ const MODIFIER_KEY_MAP: Record<string, ShortcutModifier> = {
   command: 'mod',
   super: 'super',
   win: 'super',
-};
+} satisfies Record<string, ShortcutModifier>;
 
-const MODIFIER_LABELS: Record<ShortcutDisplayPlatform, Record<ShortcutModifier, string>> = {
+const MODIFIER_LABELS = {
   macos: {
     mod: '⌘',
     shift: '⇧',
@@ -55,9 +57,9 @@ const MODIFIER_LABELS: Record<ShortcutDisplayPlatform, Record<ShortcutModifier, 
     ctrl: 'Ctrl',
     super: 'Super',
   },
-};
+} satisfies Record<ShortcutDisplayPlatform, Record<ShortcutModifier, string>>;
 
-const KEY_LABEL_MAP: Record<string, string> = {
+const KEY_LABEL_MAP = {
   comma: ',',
   period: '.',
   minus: '-',
@@ -76,19 +78,19 @@ const KEY_LABEL_MAP: Record<string, string> = {
   end: 'End',
   pageup: 'Page Up',
   pagedown: 'Page Down',
-};
+} satisfies Record<string, string>;
 
 const MODIFIER_PRIORITY: ShortcutModifier[] = ['mod', 'ctrl', 'super', 'shift', 'alt'];
 const RISKY_BROWSER_SHORTCUT_KEYS = new Set(['w', 't', 'r', 'p', 's', 'f', 'l', 'n', 'q', 'd', 'h', 'j', 'o', 'u']);
-const MODIFIER_KEY_ALIASES: Record<ShortcutModifier, readonly string[]> = {
+const MODIFIER_KEY_ALIASES = {
   mod: isMacOS() && isDesktopShell() ? ['meta'] : isMacOS() ? ['meta', 'control'] : ['control'],
   shift: ['shift'],
   alt: ['alt'],
   ctrl: ['control'],
   super: ['meta'],
-};
+} satisfies Record<ShortcutModifier, readonly string[]>;
 
-const SHIFTED_KEY_BASE_MAP: Record<string, string> = {
+const SHIFTED_KEY_BASE_MAP = {
   '{': '[',
   '}': ']',
   ':': ';',
@@ -108,7 +110,7 @@ const SHIFTED_KEY_BASE_MAP: Record<string, string> = {
   '*': '8',
   '(': '9',
   ')': '0',
-};
+} satisfies Record<string, string>;
 
 function isUnassignedShortcut(combo: ShortcutCombo): boolean {
   return combo.trim().toLowerCase() === UNASSIGNED_SHORTCUT;
@@ -128,7 +130,7 @@ export function keyToShortcutToken(key: string): string {
   if (lowered === 'arrowleft') return 'arrowleft';
   if (lowered === 'arrowright') return 'arrowright';
 
-  return SHIFTED_KEY_BASE_MAP[lowered] ?? lowered;
+  return dictionaryValue(SHIFTED_KEY_BASE_MAP, lowered) ?? lowered;
 }
 
 export function normalizeCombo(combo: ShortcutCombo): ShortcutCombo {
@@ -156,7 +158,7 @@ function normalizeChord(combo: ShortcutCombo): ShortcutCombo {
 
   for (const rawPart of rawParts) {
     const part = rawPart === ',' ? 'comma' : rawPart === '.' ? 'period' : rawPart;
-    const modifier = MODIFIER_KEY_MAP[part];
+    const modifier = dictionaryValue(MODIFIER_KEY_MAP, part);
     if (modifier) {
       modifiers.add(modifier);
     } else {
@@ -187,7 +189,7 @@ export function parseShortcut(combo: ShortcutCombo): ParsedShortcut | undefined 
       const modifiers = new Set<ShortcutModifier>();
       let key: ShortcutKey = '';
       for (const part of chord.split('+')) {
-        const modifier = MODIFIER_KEY_MAP[part];
+        const modifier = dictionaryValue(MODIFIER_KEY_MAP, part);
         if (modifier) {
           modifiers.add(modifier);
         } else {
@@ -227,7 +229,7 @@ function formatChordForDisplay(
     .filter((modifier) => parsed.modifiers.has(modifier))
     .map((modifier) => modifierLabels[modifier]);
   if (parsed.key) {
-    parts.push(KEY_LABEL_MAP[parsed.key.toLowerCase()] || parsed.key.toUpperCase());
+    parts.push(dictionaryValue(KEY_LABEL_MAP, parsed.key.toLowerCase()) || parsed.key.toUpperCase());
   }
   return parts.join(' + ');
 }

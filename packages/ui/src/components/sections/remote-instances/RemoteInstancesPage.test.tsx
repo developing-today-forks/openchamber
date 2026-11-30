@@ -78,7 +78,8 @@ const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement
 
 for (const apiUrl of [undefined, 'http://192.0.2.10:3000/']) {
   test(`relay host rename preserves transport fields ${apiUrl ? 'after' : 'before'} learning a LAN address`, async () => {
-    if (apiUrl) host = { ...host, apiUrl };
+    host = { ...host };
+    if (apiUrl) host.apiUrl = apiUrl;
     await render();
     await act(async () => button('Edit').click());
     const dialog = document.querySelector('[role="dialog"]')!;
