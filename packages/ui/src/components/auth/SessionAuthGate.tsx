@@ -203,10 +203,11 @@ const issueDesktopClientTokenViaShell = async (
   }
   const token = (response as { token?: unknown }).token;
   const status = (response as { status?: unknown }).status;
-  return {
+  const result: DesktopPasswordLoginResult = {
     token: typeof token === 'string' ? token.trim() : '',
-    ...(typeof status === 'number' ? { status } : {}),
   };
+  if (typeof status === 'number') result.status = status;
+  return result;
 };
 
 const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: string): Promise<boolean> => {

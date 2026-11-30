@@ -172,16 +172,20 @@ describe('the notification channel role in the service grant', () => {
 });
 
 describe('tracker scope', () => {
-  const tracker = (instances, oauth) => ({
-    ...guest,
-    service: { ...guest.service, provides: ['tracker'] },
-    tracker: {
-      wire: 1, label: 'YouTrack', instances,
-      auth: { token: { header: 'authorization', scheme: 'bearer' }, ...(oauth ? { oauth } : {}) },
-      capabilities: {}, stateFilters: ['open', 'all'], identifier: 'key-number',
-      urls: { item: ['/issue/{id}', '/{segments+}/issue/{id}'] },
-    },
-  });
+  const tracker = (instances, oauth) => {
+    const auth = { token: { header: 'authorization', scheme: 'bearer' } };
+    if (oauth) auth.oauth = oauth;
+    return {
+      ...guest,
+      service: { ...guest.service, provides: ['tracker'] },
+      tracker: {
+        wire: 1, label: 'YouTrack', instances,
+        auth,
+        capabilities: {}, stateFilters: ['open', 'all'], identifier: 'key-number',
+        urls: { item: ['/issue/{id}', '/{segments+}/issue/{id}'] },
+      },
+    };
+  };
   const endpoints = { authorizeUrl: '/hub/api/rest/oauth2/auth', tokenUrl: '/hub/api/rest/oauth2/token' };
 
   test('covers where the accounts live, the OAuth endpoints and the links the tracker claims', () => {

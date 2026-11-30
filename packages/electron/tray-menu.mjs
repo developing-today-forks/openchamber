@@ -100,12 +100,15 @@ export const buildTrayMenuTemplate = (snapshot, { onAction, statusIcons, locale 
     template.push({ type: 'separator' });
   }
 
-  const sessionItem = (session) => ({
-    label: sessionLabel(session, locale),
-    icon: statusIcons[statusIconKey(session)] || statusIcons.blank,
-    ...(session.subtitle ? { sublabel: truncate(session.subtitle, 48) } : {}),
-    click: () => onAction({ type: 'focus-session', sessionId: session.id, directory: session.directory || '' }),
-  });
+  const sessionItem = (session) => {
+    const item = {
+      label: sessionLabel(session, locale),
+      icon: statusIcons[statusIconKey(session)] || statusIcons.blank,
+    };
+    if (session.subtitle) item.sublabel = truncate(session.subtitle, 48);
+    item.click = () => onAction({ type: 'focus-session', sessionId: session.id, directory: session.directory || '' });
+    return item;
+  };
 
   if (sessions.length > 0) {
     template.push({ label: t('sessions'), enabled: false });

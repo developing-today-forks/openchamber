@@ -169,15 +169,15 @@ export const toContextReference = (reference: ComposerReference): ComposerContex
                 contextText: reference.contextText,
             };
         case 'repository-issue': {
-            const issueReference: Extract<ComposerContextReference, { kind: 'repository-issue' }> = {
+            const issue: Extract<ComposerContextReference, { kind: 'repository-issue' }> = {
                 kind: 'repository-issue',
                 number: reference.number,
                 title: reference.title,
                 url: reference.url,
                 contextText: reference.contextText,
             };
-            if (reference.provider) issueReference.provider = reference.provider;
-            return issueReference;
+            if (reference.provider) issue.provider = reference.provider;
+            return issue;
         }
         case 'repository-discussion':
             return {

@@ -116,16 +116,6 @@ const enterKeyHintExtension = (send: boolean): Extension => {
 const composerEmptyClass = EditorView.contentAttributes.of((view) =>
     view.state.doc.length === 0 ? { class: 'cm-composer-empty' } : null);
 
-function editorContentAttributes(props: ComposerEditorProps) {
-    const attributes = {
-        spellcheck: String(props.spellCheck ?? false),
-        autocorrect: props.autoCorrect ?? 'off',
-        autocapitalize: props.autoCapitalize ?? 'none',
-    };
-    if (!props['aria-label']) return EditorView.contentAttributes.of(attributes);
-    return EditorView.contentAttributes.of({ ...attributes, 'aria-label': props['aria-label'] });
-}
-
 function placeholderContentAttributes(text: string) {
     return EditorView.contentAttributes.of({
         'aria-placeholder': text,
@@ -203,6 +193,15 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                 },
             }];
 
+            const contentAttributes: Parameters<typeof EditorView.contentAttributes.of>[0] = {
+                spellcheck: String(handlersRef.current.spellCheck ?? false),
+                autocorrect: handlersRef.current.autoCorrect ?? 'off',
+                autocapitalize: handlersRef.current.autoCapitalize ?? 'none',
+            };
+            if (handlersRef.current['aria-label']) {
+                contentAttributes['aria-label'] = handlersRef.current['aria-label'];
+            }
+
             const view = new ComposerEditorView({
                 state: EditorState.create({
                     doc: handlersRef.current.value,
@@ -271,7 +270,7 @@ export const ComposerEditor = React.memo(React.forwardRef<ComposerEditorHandle, 
                             blur: () => { handlersRef.current.onBlur?.(); return false; },
                             paste: (event) => { handlersRef.current.onPaste?.(event); return false; },
                         }),
-                        editorContentAttributes(handlersRef.current),
+                        EditorView.contentAttributes.of(contentAttributes),
                     ] satisfies Extension[],
                 }),
                 parent: host,

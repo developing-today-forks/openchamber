@@ -24,11 +24,13 @@ export const requestUsageWithDeadline = async (url: string, init: RequestInit): 
 };
 
 export const requestCodexUsage = (accessToken: string, accountId: string | null | undefined): Promise<UsageResponse> => {
-  const headers = new Headers({
+  const headers: Record<string, string> = {
     Authorization: `Bearer ${accessToken}`,
     'Content-Type': 'application/json',
-  });
-  if (accountId) headers.set('ChatGPT-Account-Id', accountId);
+  };
+  if (accountId) {
+    headers['ChatGPT-Account-Id'] = accountId;
+  }
   return requestUsageWithDeadline(CODEX_USAGE_URL, {
     method: 'GET',
     redirect: 'error',

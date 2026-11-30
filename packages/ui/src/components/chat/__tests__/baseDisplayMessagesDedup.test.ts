@@ -33,6 +33,13 @@ function deduplicateMessages(messages: ChatMessageEntry[]): ChatMessageEntry[] {
     return dedupedMessages;
 }
 
+type MessageFixtureInfo = {
+    id: string;
+    role: 'user' | 'assistant' | 'system';
+    parentID?: string;
+    time: { created: number };
+};
+
 function createMessageEntry({
     id,
     role,
@@ -44,13 +51,16 @@ function createMessageEntry({
     parentID?: string;
     createdAt: number;
 }): ChatMessageEntry {
+    const info: MessageFixtureInfo = {
+        id,
+        role,
+        time: { created: createdAt },
+    };
+    if (parentID) {
+        info.parentID = parentID;
+    }
     return {
-        info: {
-            id,
-            role,
-            ...(parentID ? { parentID } : {}),
-            time: { created: createdAt },
-        } as ChatMessageEntry['info'],
+        info: info as ChatMessageEntry['info'],
         parts: [],
     };
 }

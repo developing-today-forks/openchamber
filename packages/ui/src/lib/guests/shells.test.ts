@@ -8,12 +8,15 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useBackgroundShellsStore, type EndedShell, type TrackedShell } from '@/sync/background-shells';
 import { observeGuestShells, readGuestShellOutput, readGuestShells } from './shells';
 
-const session = (id: string, directory: string, projectID: string, parentID?: string): Session => ({
-  id, directory, title: id, projectID, cost: 0,
-  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-  time: { created: 1, updated: 1 },
-  ...(parentID ? { parentID } : {}),
-});
+const session = (id: string, directory: string, projectID: string, parentID?: string): Session => {
+  const value: Session = {
+    id, directory, title: id, projectID, cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 1 },
+  };
+  if (parentID) value.parentID = parentID;
+  return value;
+};
 const shell = (id: string, sessionID: string, startedAt: number, background: boolean): TrackedShell => ({
   id, sessionID, command: `run ${id}`, startedAt, directory: '/repo', background, file: 'shell.log',
 });

@@ -244,11 +244,11 @@ async function main() {
       NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --conditions=openchamber-source --import=${pathToFileURL(path.join(repoRoot, 'packages/web/scripts/register-server-sources.mjs')).href}`.trim(),
       OPENCHAMBER_ELECTRON_DEV_RELAUNCH_EXIT_CODE: String(relaunchExitCode),
       OPENCHAMBER_ELECTRON_HMR_START_FILE: hmrStartFile,
-      OPENCHAMBER_HMR_UI_PORT: hmrUiPort,
-      OPENCHAMBER_HMR_API_PORT: hmrApiPort,
-      OPENCHAMBER_DISABLE_PWA_DEV: '1',
     };
     if (useBundledUi) env.OPENCHAMBER_ELECTRON_USE_BUNDLED_UI = '1';
+    env.OPENCHAMBER_HMR_UI_PORT = hmrUiPort;
+    env.OPENCHAMBER_HMR_API_PORT = hmrApiPort;
+    env.OPENCHAMBER_DISABLE_PWA_DEV = '1';
     return spawnProcess('bun', ['x', 'electron', './entry.mjs'], {
       cwd: electronDir,
       env,

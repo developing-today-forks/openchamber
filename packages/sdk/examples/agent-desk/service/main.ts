@@ -8,7 +8,6 @@ import {
   createServiceHost,
   readServiceScheduleRequest,
   type JsonValue,
-  type ServiceSessionStart,
   type MentionsResolveRequest,
   type MentionsSearchRequest,
 } from '@openchamber/sdk';
@@ -62,9 +61,9 @@ const route = async (path: string, body: string, res: http.ServerResponse): Prom
   }
   if (path === '/start') {
     const { directory }: { directory?: string | null } = JSON.parse(body);
-    const startOptions: ServiceSessionStart = { prompt: 'Say hello from Agent Desk in one line.', title: 'Agent Desk' };
-    if (directory) startOptions.directory = directory;
-    const started = await host.sessions.start(startOptions);
+    const startInput: Parameters<typeof host.sessions.start>[0] = { prompt: 'Say hello from Agent Desk in one line.', title: 'Agent Desk' };
+    if (directory) startInput.directory = directory;
+    const started = await host.sessions.start(startInput);
     json(res, 200, started);
     await host.setMark({ sessionId: started.sessionId }, { icon: 'robot-2', tone: 'info', text: 'Started from the desk' }).catch(() => undefined);
     return;

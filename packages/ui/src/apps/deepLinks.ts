@@ -53,12 +53,15 @@ export function parseDeepLink(raw: string | null | undefined): DeepLinkIntent | 
         return null;
       }
       const messageId = query.get('message')?.trim() ?? '';
-      return {
+      const sessionLink: Extract<DeepLinkIntent, { type: 'session' }> = {
         type: 'session',
         sessionId,
         directory: query.get('dir') ?? undefined,
-        ...(isLinkIdentifier(messageId) ? { messageId } : {}),
       };
+      if (isLinkIdentifier(messageId)) {
+        sessionLink.messageId = messageId;
+      }
+      return sessionLink;
     }
 
     case 'new':
