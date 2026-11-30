@@ -23,7 +23,11 @@ const GENERIC_IMAGE_BASENAMES = new Set([
     'blob',
 ]);
 
-const IMAGE_MIME_EXTENSIONS: Record<string, string> = {
+interface MimeExtensionByType {
+    [mimeType: string]: string;
+}
+
+const IMAGE_MIME_EXTENSIONS: MimeExtensionByType = {
     'image/avif': 'avif',
     'image/bmp': 'bmp',
     'image/gif': 'gif',
@@ -58,7 +62,12 @@ const getMimeExtension = (mimeType?: string): string => {
     return IMAGE_MIME_EXTENSIONS[normalized] ?? 'png';
 };
 
-const splitImageFilename = (candidate: ImageAttachmentCandidate): { base: string; ext: string } => {
+interface SplitImageFilename {
+    base: string;
+    ext: string;
+}
+
+const splitImageFilename = (candidate: ImageAttachmentCandidate): SplitImageFilename => {
     const clean = sanitizeFilename(candidate.name);
     const fallbackExt = getMimeExtension(candidate.type);
     const lastDot = clean.lastIndexOf('.');
