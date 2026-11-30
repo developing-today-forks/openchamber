@@ -3,7 +3,6 @@ import type { DesktopSettings } from '@/lib/settings/registry';
 import type { GitIdentityProfile, GitIdentitySummary } from './git-identity';
 import type { GitPathUnavailableReason } from './git-path-diff';
 import type { PushAPI } from './push';
-import type { PairingEndpointCandidate } from '../connectionPayload';
 import type { JsonValue } from '@openchamber/sdk';
 import type { RepositoryReferenceCommit, RepositoryReferenceReviewer, RepositoryReferenceReviewerState } from './repositoryReferenceTypes';
 export type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
@@ -1861,7 +1860,7 @@ export interface PairingSessionCreateResult {
   };
   server: {
     label: string;
-    candidates: PairingEndpointCandidate[];
+    candidates: Array<Record<string, unknown>>;
   };
 }
 
