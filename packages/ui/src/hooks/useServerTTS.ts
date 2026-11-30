@@ -87,11 +87,10 @@ let sharedAudioContext: AudioContext | null = null;
 
 function getAudioContext(): AudioContext {
   if (!sharedAudioContext) {
-    sharedAudioContext = new (
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext
-    )();
+    const windowValue: unknown = window;
+    // SAFETY: webkitAudioContext is the vendor-prefixed AudioContext constructor that the standard Window type does not declare; windowValue is window widened to unknown, so this single assertion states the exact assumed shape.
+    const webkitAudioContext = (windowValue as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    sharedAudioContext = new (window.AudioContext || webkitAudioContext)();
   }
   return sharedAudioContext;
 }
