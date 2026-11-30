@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import type { JsonValue } from '@openchamber/sdk';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import type { BrowserControlRequestContext } from './controlEvents';
+import type { JsonObject } from './pageDriver';
 import { normalizeContextPanelDirectoryKey } from '@/stores/useUIStore';
 import { canDriveBrowserPage } from './hostCapability';
 import {
@@ -15,7 +17,7 @@ import {
 type BrowserControlRequest = {
   readonly requestId: string;
   readonly action: string;
-  readonly parameters: Record<string, unknown>;
+  readonly parameters: JsonObject;
   readonly context: BrowserControlRequestContext;
   readonly preferredConnectionId: string | null;
 };
@@ -28,7 +30,7 @@ type BrowserTabOwnership = {
 export type BrowserController = BrowserTabOwnership & {
   readonly tabId: string;
   readonly describe: () => { title: string; url: string };
-  readonly run: (action: string, parameters: Record<string, unknown>) => Promise<unknown>;
+  readonly run: (action: string, parameters: JsonObject) => Promise<JsonValue>;
 };
 
 type SleepingBrowserTab = BrowserTabOwnership & {
@@ -393,7 +395,7 @@ const handleRequest = async (request: BrowserControlRequest): Promise<void> => {
         ? (resized as { viewport?: unknown }).viewport ?? null
         : null;
       const budgetMs = Math.max(0, OPEN_ANSWER_BUDGET_MS - (Date.now() - openStartedAt));
-      const settleParameters = request.parameters.dialog === 'accept' ? { budgetMs, dialog: 'accept' } : { budgetMs };
+      const settleParameters: JsonObject = request.parameters.dialog === 'accept' ? { budgetMs, dialog: 'accept' } : { budgetMs };
       const page = settle
         ? settledPageSchema.safeParse(await attached.run('browser.settle', settleParameters).catch(() => null))
         : null;
