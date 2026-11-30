@@ -78,16 +78,16 @@ const setWorktreeBootstrapState = (
   return state;
 };
 
-const setWorktreeBootstrapFailure = (directory: string, error: unknown): void => {
+const setWorktreeBootstrapFailure = (directory: string, cause: unknown): void => {
   const current = worktreeBootstrapState.get(toBootstrapStateKey(directory));
-  const branchNameConflict = error instanceof Error && 'code' in error && error.code === 'BRANCH_NAME_CONFLICT';
+  const branchNameConflict = cause instanceof Error && 'code' in cause && cause.code === 'BRANCH_NAME_CONFLICT';
   const failed = setWorktreeBootstrapState(
     directory,
     WORKTREE_BOOTSTRAP_FAILED,
     current?.phase ?? WORKTREE_PHASE_DIRECTORY_CREATED,
     branchNameConflict
       ? BRANCH_NAME_CONFLICT_MESSAGE
-      : error instanceof Error ? error.message : String(error),
+      : cause instanceof Error ? cause.message : String(cause),
   );
   if (failed && branchNameConflict) failed.errorCode = 'BRANCH_NAME_CONFLICT';
 };
@@ -389,8 +389,10 @@ type GitStatusOptions = {
   mode?: 'light';
 };
 
+type GitStatusLetterMap = Record<number, string>;
+
 function mapStatus(status: Status): string {
-  const statusMap: Record<number, string> = {
+  const statusMap: GitStatusLetterMap = {
     0: 'M',
     1: 'A',
     2: 'D',
@@ -486,14 +488,13 @@ async function resolveGitDir(directory: string): Promise<string> {
   }
   return path.join(directory, '.git');
 }
-async function checkInProgressOperations(directory: string): Promise<{
+type InProgressOperations = {
   mergeInProgress?: GitMergeInProgress | null;
   rebaseInProgress?: GitRebaseInProgress | null;
-}> {
-  const result: {
-    mergeInProgress?: GitMergeInProgress | null;
-    rebaseInProgress?: GitRebaseInProgress | null;
-  } = {};
+};
+
+async function checkInProgressOperations(directory: string): Promise<InProgressOperations> {
+  const result: InProgressOperations = {};
 
   const gitDir = await resolveGitDir(directory);
 
@@ -2806,11 +2807,11 @@ export async function unstageGitFiles(directory: string, filePaths: string[]): P
   }
 }
 
-const HUNK_ACTION_ARGS: Record<'stage' | 'unstage' | 'discard', string[]> = {
+const HUNK_ACTION_ARGS = {
   stage: ['--cached'],
   unstage: ['--cached', '--reverse'],
   discard: ['--reverse'],
-};
+} satisfies Record<'stage' | 'unstage' | 'discard', string[]>;
 
 const parsePatchPathToken = (line: string): string | null => {
   const value = String(line || '').replace(/^(?:-{3}|\+{3})\s+/, '');
