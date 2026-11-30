@@ -1,11 +1,12 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { BridgeOutboundMessage } from './bridge';
 
 describe('VS Code webview bridge requests', () => {
   test('announces the document once before requests and skips already aborted requests', async () => {
     const originalWindow = globalThis.window;
     const originalAcquire = (globalThis as typeof globalThis & { acquireVsCodeApi?: unknown }).acquireVsCodeApi;
-    const messages: unknown[] = [];
+    const messages: BridgeOutboundMessage[] = [];
 
     try {
       Object.defineProperty(globalThis, 'window', {
@@ -15,7 +16,7 @@ describe('VS Code webview bridge requests', () => {
       Object.defineProperty(globalThis, 'acquireVsCodeApi', {
         configurable: true,
         value: () => ({
-          postMessage: (message: unknown) => messages.push(message),
+          postMessage: (message: BridgeOutboundMessage) => messages.push(message),
           getState: () => undefined,
           setState: () => undefined,
         }),
@@ -28,7 +29,7 @@ describe('VS Code webview bridge requests', () => {
       const result = await Promise.race([
         sendBridgeMessageWithOptions('api:proxy', undefined, { signal: controller.signal }).then(
           () => 'resolved',
-          (error: unknown) => error,
+          (cause: unknown) => cause,
         ),
         new Promise((resolve) => setTimeout(() => resolve('timeout'), 20)),
       ]);

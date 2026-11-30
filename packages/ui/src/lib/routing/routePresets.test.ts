@@ -7,25 +7,27 @@ const model = (
   cost: number,
   context: number,
   extra: Partial<Model> = {},
-  capabilities = { tools: true, input: ['text'], output: ['text'] },
-): Model =>
-  ({
-    id,
-    modelID: id,
-    providerID: 'p',
-    name: id,
-    capabilities,
-    variants: [],
-    time: { released: 0 },
-    cost: [{ input: cost, output: cost, cache: { read: 0, write: 0 } }],
-    status: 'active',
-    enabled: true,
-    limit: { context, output: 1000 },
-    ...extra,
-  }) as unknown as Model;
+  capabilities: Model['capabilities'] = { tools: true, input: ['text'], output: ['text'] },
+): Model => ({
+  id,
+  modelID: id,
+  providerID: 'p',
+  name: id,
+  capabilities,
+  variants: [],
+  time: { released: 0 },
+  cost: [{ input: cost, output: cost, cache: { read: 0, write: 0 } }],
+  status: 'active',
+  enabled: true,
+  limit: { context, output: 1000 },
+  ...extra,
+});
 
-const providers = (entries: Array<[string, Array<ReturnType<typeof model>>]>) =>
-  entries.map(([id, models]) => ({ id, models }) as unknown as Provider & { models: Model[] });
+const providers = (entries: Array<[string, Array<ReturnType<typeof model>>]>) => {
+  // SAFETY: the preset functions read only `id` and `models` from each provider
+  // entry; the remaining Provider fields are never consulted under test.
+  return entries.map(([id, models]) => ({ id, models }) as Provider & { models: Model[] });
+};
 
 describe('cheapestTargets', () => {
   test('orders by per-token cost and skips deprecated models', () => {
@@ -70,9 +72,7 @@ describe('text-only eligibility', () => {
     const image = model('img', 0.1, 1000, {}, { tools: false, input: ['image'], output: ['image'] });
     const video = model('vid', 0.1, 1000, {}, { tools: false, input: ['video'], output: ['video'] });
     const text = model('txt', 5, 100000);
-    const catalog = [{ id: 'a', models: [image, video, text] }] as unknown as Parameters<
-      typeof cheapestTargets
-    >[0];
+    const catalog = providers([['a', [image, video, text]]]);
     expect(cheapestTargets(catalog)).toEqual(['a/txt']);
     expect(fastestTargets(catalog)).toEqual(['a/txt']);
     expect(sturdiestTargets([{ id: 'a', models: [image] }, { id: 'b', models: [image] }] as never)).toEqual([]);
