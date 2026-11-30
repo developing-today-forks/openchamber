@@ -529,7 +529,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     action: string,
     parameters: JsonObject,
     holdPageFocus: HoldPageFocus,
-  ): Promise<JsonObject> => {
+  ): Promise<JsonValue> => {
     const webview = await waitForView();
     if (!webview) throw new Error('The browser panel is not ready');
 
