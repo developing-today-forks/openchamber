@@ -16,12 +16,12 @@ const cleanOutput = (output: string) => {
 };
 
 /**
- * Any value a tool part can hand to the text renderer: JSON payloads,
- * primitives (including bigint), and arbitrary objects. Objects render
- * through JSON.stringify, with the fallback when serialization fails
- * (for example on circular structures).
+ * Any value a tool part can hand to the text renderer: a JSON payload
+ * (the named JsonValue contract), a bigint, or no value at all. Objects
+ * render through JSON.stringify, with the fallback when serialization
+ * fails (for example on circular structures).
  */
-type ToolTextValue = string | number | boolean | bigint | object | null | undefined;
+type ToolTextValue = JsonValue | bigint | undefined;
 
 export const coerceToText = (value: ToolTextValue, fallback = ''): string => {
     if (typeof value === 'string') return value;
