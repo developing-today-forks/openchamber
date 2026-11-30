@@ -129,7 +129,7 @@ export const getOpenChamberDataDir = (): string => {
   return path.join(os.homedir(), '.config', 'openchamber');
 };
 
-const isMissingFileError = (error: Error): boolean => 'code' in error && error.code === 'ENOENT';
+const isMissingFileError = (error: NodeJS.ErrnoException): boolean => error.code === 'ENOENT';
 
 const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -376,7 +376,7 @@ const overlaySessionRecord = (
   if (!isJsonObject(value)) return value;
   const id = asSessionId(value.id);
   if (!id) return value;
-  let result: JsonObject = value;
+  let result = value;
   if (archived && Object.prototype.hasOwnProperty.call(archived, id)) {
     const time = isJsonObject(result.time) ? result.time : {};
     const archivedAt = archived[id];
