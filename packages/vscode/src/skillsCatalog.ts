@@ -88,7 +88,6 @@ type CuratedSource = SkillsCatalogSourceConfig;
 type SkillFrontmatter = {
   name?: JsonValue;
   description?: JsonValue;
-  [key: string]: JsonValue;
 };
 
 type SkillMdParseResult = {
