@@ -14,6 +14,11 @@ export const MAX_SEEN_MESSAGE_IDS = 2000;
 // start that was never refreshed (regression #2124, Codex review on #1014).
 const FRESHNESS_WINDOW_MS = 5000;
 
+export type MessageFreshnessDebugInfo = {
+    sessionStartTimes: Map<string, number>;
+    seenMessageIds: Set<string>;
+};
+
 export class MessageFreshnessDetector {
     private static instance: MessageFreshnessDetector;
     private sessionStartTimes: Map<string, number> = new Map();
@@ -98,10 +103,7 @@ export class MessageFreshnessDetector {
         this.seenMessageIds.clear();
     }
 
-    getDebugInfo(): {
-        sessionStartTimes: Map<string, number>;
-        seenMessageIds: Set<string>;
-    } {
+    getDebugInfo(): MessageFreshnessDebugInfo {
         return {
             sessionStartTimes: new Map(this.sessionStartTimes),
             seenMessageIds: new Set(this.seenMessageIds)
