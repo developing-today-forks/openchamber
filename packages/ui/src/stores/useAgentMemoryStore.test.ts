@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 
-import { AgentMemoryDisabledError, type AgentMemoryEntry } from '@/lib/agentMemoryApi';
+import { AgentMemoryDisabledError, type AgentMemoryEntry, type AgentMemoryType } from '@/lib/agentMemoryApi';
+
+/** The patch shape `updateAgentMemory` accepts (agentMemoryApi.ts). */
+type AgentMemoryPatch = { title?: string; body?: string; type?: AgentMemoryType };
 
 function entry(overrides: Partial<AgentMemoryEntry> = {}): AgentMemoryEntry {
   return {
@@ -25,14 +28,18 @@ interface PendingMemoryRead {
   resolve?: (result: MemoryReadResult) => void;
 }
 
+interface PendingGate {
+  release?: () => void;
+}
+
 /**
  * Swappable implementations rather than mock helpers: each test states the one
  * behaviour it needs.
  */
 let readImpl: () => Promise<MemoryReadResult>;
 let deleteImpl: () => Promise<void>;
-let updateImpl: (memoryId: string, patch: Record<string, unknown>) => Promise<AgentMemoryEntry>;
-let lastPatch: Record<string, unknown> | null = null;
+let updateImpl: (memoryId: string, patch: AgentMemoryPatch) => Promise<AgentMemoryEntry>;
+let lastPatch: AgentMemoryPatch | null = null;
 let lastDeletePath: string | null = null;
 
 mock.module('@/lib/agentMemoryApi', () => ({
@@ -46,7 +53,7 @@ mock.module('@/lib/agentMemoryApi', () => ({
     _scope: string,
     _projectPath: string | null,
     memoryId: string,
-    patch: Record<string, unknown>,
+    patch: AgentMemoryPatch,
   ) => {
     lastPatch = patch;
     return updateImpl(memoryId, patch);
@@ -305,7 +312,7 @@ describe('turning the feature off and on', () => {
     // Re-enabling fires a load before the setting has finished being written,
     // so the server truthfully answers "disabled" to a request that is already
     // out of date by the time it lands.
-    const gate: { release?: () => void } = {};
+    const gate: PendingGate = {};
     readImpl = () => new Promise((_resolve, reject) => {
       gate.release = () => reject(new AgentMemoryDisabledError());
     });

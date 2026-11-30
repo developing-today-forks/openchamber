@@ -15,11 +15,14 @@ Object.assign(globalThis, {
   getComputedStyle: dom.getComputedStyle.bind(dom),
 });
 
+type UIStoreMockState = { setSettingsDialogOpen: () => void; setSettingsPage: () => void };
+type ConfigStoreMockState = { isConnected: boolean };
+
 mock.module('@/stores/useUIStore', () => ({
-  useUIStore: (select: (state: unknown) => unknown) => select({ setSettingsDialogOpen() {}, setSettingsPage() {} }),
+  useUIStore: <T,>(select: (state: UIStoreMockState) => T): T => select({ setSettingsDialogOpen() {}, setSettingsPage() {} }),
 }));
 mock.module('@/stores/useConfigStore', () => ({
-  useConfigStore: (select: (state: unknown) => unknown) => select({ isConnected: true }),
+  useConfigStore: <T,>(select: (state: ConfigStoreMockState) => T): T => select({ isConnected: true }),
 }));
 mock.module('@/components/ui', () => ({ toast: { error() {} } }));
 
@@ -35,6 +38,8 @@ let directCalls = 0;
 const switches: Array<{ relay?: unknown; apiBaseUrl: string }> = [];
 let relayCalls = 0;
 
+type HostProbeOptions = { clientToken?: string | null; requestHeaders?: Record<string, string> | null; expectedServerId?: string | null };
+
 const desktop = await import('@/lib/desktop');
 mock.module('@/lib/desktop', () => ({ ...desktop, isDesktopShell: () => true, isElectronShell: () => true }));
 const hosts = await import('@/lib/desktopHosts');
@@ -42,7 +47,7 @@ mock.module('@/lib/desktopHosts', () => ({
   ...hosts,
   desktopHostsGet: async () => ({ hosts: [host], defaultHostId: 'local', localOrigin: 'http://localhost' }),
   desktopLocalClientTokenGet: async () => 'local-token',
-  desktopHostProbe: async (url: string, options: unknown): Promise<HostProbeResult> => {
+  desktopHostProbe: async (url: string, options?: HostProbeOptions): Promise<HostProbeResult> => {
     if (url !== host.apiUrl) return { status: 'ok', latencyMs: 1 };
     directOptions.push(options);
     if (++directCalls === 1) await background;

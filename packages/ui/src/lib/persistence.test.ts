@@ -99,7 +99,10 @@ const getWindow = (): TestWindow => {
     });
     createdWindow = true;
   }
-  const testWindow = window as unknown as Partial<TestWindow>;
+  // SAFETY: `window` here is the suite-installed global (or the DOM window);
+  // this helper completes the TestWindow surface on it below before the
+  // value is returned as a TestWindow.
+  const testWindow = window as Partial<TestWindow>;
   if (!testWindow.addEventListener || !testWindow.removeEventListener) {
     const eventTarget = new EventTarget();
     testWindow.addEventListener = eventTarget.addEventListener.bind(eventTarget);
@@ -116,7 +119,7 @@ const getWindow = (): TestWindow => {
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
+  let reject!: (reason?: Error) => void;
   const promise = new Promise<T>((resolvePromise, rejectPromise) => {
     resolve = resolvePromise;
     reject = rejectPromise;
@@ -128,13 +131,16 @@ const registerSettingsApi = (
   save: (changes: Partial<SettingsPayload>, options?: { keepalive?: boolean }) => Promise<SettingsPayload>,
   load: () => Promise<{ settings: SettingsPayload; source: 'web' | 'vscode' }> = async () => ({ settings: {}, source: 'web' }),
 ): void => {
-  registerRuntimeAPIs({
+  const apis: Pick<RuntimeAPIs, 'runtime' | 'settings'> = {
     runtime: { platform: 'web', isDesktop: false, isVSCode: false },
     settings: {
       load,
       save,
     },
-  } as unknown as RuntimeAPIs);
+  };
+  // SAFETY: this suite registers only the runtime and settings surfaces —
+  // the whole RuntimeAPIs surface the persistence paths under test read.
+  registerRuntimeAPIs(apis as RuntimeAPIs);
 };
 
 const registerSettingsSave = (save: (changes: Partial<SettingsPayload>, options?: { keepalive?: boolean }) => Promise<SettingsPayload>): void => {

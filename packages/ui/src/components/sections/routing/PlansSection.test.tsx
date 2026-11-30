@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { PlanRecordInput } from '@/lib/routing/plansApi';
 
 // Recorders rather than bun's `mock()`: the installed types omit `.mock`, and the behaviour these tests need is simple.
 const commandStarts: string[] = [];
 const pendingTexts: Array<{ text: string; mode: string }> = [];
 const sentMessages: Array<{ content: string; providerID: string; modelID: string }> = [];
-const savedPlans: Array<Record<string, unknown>> = [];
+const savedPlans: PlanRecordInput[] = [];
 
 const serverPlans = [
   {
@@ -31,7 +32,7 @@ mock.module('@/lib/routing/plansApi', () => ({
   PLAN_PERIODS: ['monthly', 'yearly', 'once'],
   NOTE_KINDS: ['experience', 'expectation', 'plan-change', 'correction', 'other'],
   fetchPlanState: async () => ({ plans: serverPlans, models: {}, pools: {}, notes: [], skippedNotes: 0 }),
-  savePlanRecord: async (plan: Record<string, unknown>) => {
+  savePlanRecord: async (plan: PlanRecordInput) => {
     savedPlans.push(plan);
     return { ...serverPlans[0], ...plan };
   },
@@ -89,7 +90,7 @@ const DOM_GLOBAL_NAMES = [
 const installDom = () => {
   const happyWindow = new Window({ url: 'http://localhost' });
   const previous = DOM_GLOBAL_NAMES.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
-  const values: Record<(typeof DOM_GLOBAL_NAMES)[number], unknown> = {
+  const values = {
     window: happyWindow,
     document: happyWindow.document,
     navigator: happyWindow.navigator,
