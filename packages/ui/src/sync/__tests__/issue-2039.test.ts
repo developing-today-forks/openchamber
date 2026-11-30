@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
+import type { Mock } from "bun:test"
 import type { Metadata } from "@/lib/opencode/model"
 import { cyclePermissionMode } from "../../components/chat/permissionAutoAccept"
 
@@ -49,7 +50,14 @@ interface MockCallLog {
   mock?: { calls: unknown[][] }
 }
 
-const getMockCalls = (fn: MockCallLog): unknown[][] => fn.mock?.calls ?? []
+const getMockCalls = <T extends (...args: never[]) => unknown>(fn: Mock<T>): unknown[][] => {
+  // SAFETY: bun's runtime mock objects carry the jest-style call log at
+  // .mock.calls, but this repo's bun:test shim (src/types/bun-test.d.ts)
+  // declares that member only on Spy, not on the Mock that mock()
+  // returns; it is read here through the shim's own Spy log shape.
+  const log = fn as MockCallLog
+  return log.mock?.calls ?? []
+}
 
 // The zustand contract this mock implements, generic over each store's own
 // state shape: an initializer receives (set, get, api) and returns the
@@ -94,7 +102,7 @@ mock.module("zustand", () => {
 
     // SAFETY: the callable is the store function itself; the api members
     // are attached immediately below, before the store escapes this factory.
-    const store = ((selector?: (current: State) => unknown) => (
+    const store = (<U>(selector?: (current: State) => U) => (
       typeof selector === "function" ? selector(state) : state
     )) as MockStore<State>
 

@@ -367,7 +367,7 @@ function mountControlled(props: ControlledProps): ControlledHandle {
   const doc = readDomGlobal("document");
   if (!doc) throw new Error("NumberInput tests require the DOM stub to be installed first");
   const container = doc.createElement("div");
-  const root: Root = createRoot(container as Element);
+  const root: Root = createRoot(container as Element & FakeNode);
 
   // The current value the controlled parent renders with. The parent
   // deliberately DOES NOT update this synchronously inside onValueChange
