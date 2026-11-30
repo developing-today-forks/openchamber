@@ -1,3 +1,4 @@
+import type { JsonValue } from '@openchamber/sdk';
 import { z } from 'zod';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { storedProviderEntrySchema, type InheritedCanonical, type StoredProviderSource } from './stored-provider-entry';
@@ -18,12 +19,12 @@ const sourceInfoSchema = z.object({ exists: z.boolean(), path: z.string().nullab
 const sourceBodySchema = z.object({
   error: z.string(),
   sources: z.object({ user: sourceInfoSchema, project: sourceInfoSchema, custom: sourceInfoSchema.optional() }).loose(),
-  config: z.unknown(),
-  inheritedCanonical: z.unknown(),
+  config: z.json(),
+  inheritedCanonical: z.json(),
 }).partial();
 const sourcePayloadSchema = sourceBodySchema.extend({ data: sourceBodySchema.optional() });
 
-const readStoredProviderSource = (config: unknown, inherited: unknown): StoredProviderSource | null => {
+const readStoredProviderSource = (config: JsonValue | undefined, inherited: JsonValue | undefined): StoredProviderSource | null => {
   const entry = storedProviderEntrySchema.safeParse(config).data;
   if (!entry) return null;
   const inheritedCanonical = inheritedCanonicalSchema.safeParse(inherited).data;

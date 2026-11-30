@@ -23,18 +23,15 @@ type WorkerPoolStyle = 'unified' | 'split';
 
 const MAIN_THREAD_MAX_CHARACTERS = 64 * 1024;
 
-interface WorkerPoolConfig {
+type WorkerPoolConfig = {
   poolSize: number;
   totalASTLRUCacheSize: number;
   lineDiffType: 'none' | 'word-line';
-}
+};
 
-interface RenderTheme {
-  light: string;
-  dark: string;
-}
+type WorkerPoolConfigs = { [Style in WorkerPoolStyle]: WorkerPoolConfig };
 
-const WORKER_POOL_CONFIG = {
+const WORKER_POOL_CONFIG: WorkerPoolConfigs = {
   unified: {
     poolSize: 1,
     totalASTLRUCacheSize: 24,
@@ -45,7 +42,7 @@ const WORKER_POOL_CONFIG = {
     totalASTLRUCacheSize: 56,
     lineDiffType: 'word-line',
   },
-} satisfies Record<WorkerPoolStyle, WorkerPoolConfig>;
+};
 
 type PoolModules = {
   WorkerPoolManager: typeof WorkerPoolManager;
@@ -74,6 +71,11 @@ const loadPoolModules = (): Promise<PoolModules> => {
 const pools: Partial<Record<WorkerPoolStyle, WorkerPoolManager>> = {};
 const poolsRequested = new Set<WorkerPoolStyle>();
 const poolListeners = new Set<() => void>();
+
+type RenderTheme = {
+  light: string;
+  dark: string;
+};
 
 let currentRenderTheme: RenderTheme = {
   light: 'pierre-light',

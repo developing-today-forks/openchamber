@@ -1,3 +1,4 @@
+import type { JsonValue } from '../../server/lib/shared/json-values.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { RepositoryReferenceDetail, SourceControlReferenceLink, SourceControlReadContext } from '@openchamber/ui/lib/api/types';
@@ -113,7 +114,7 @@ describe('reference detail references', () => {
   });
 
   it('drops a malformed cross-reference without failing the rest of the read', async () => {
-    const raw = (references: unknown) => readRaw(JSON.stringify({ connected: true, detail: {
+    const raw = (references: JsonValue) => readRaw(JSON.stringify({ connected: true, detail: {
       number: 2, comments: [], commentTotal: 0, pull: null, references,
     } }));
     const badKind = await raw([{ ...reference, kind: 'sticky' }]);

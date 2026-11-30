@@ -938,7 +938,9 @@ const MAGIC_PROMPT_DEFINITION_BY_ID = new Map<MagicPromptId, MagicPromptDefiniti
   MAGIC_PROMPT_DEFINITIONS.map((definition) => [definition.id, definition])
 );
 
-const LEGACY_PROMPT_KEY_MAP: Record<string, { visible: MagicPromptId; instructions: MagicPromptId }> = {
+type MagicPromptSplitKeys = { visible: MagicPromptId; instructions: MagicPromptId };
+
+const LEGACY_PROMPT_KEY_MAP = {
   'git.commit.generate': {
     visible: 'git.commit.generate.visible',
     instructions: 'git.commit.generate.instructions',
@@ -947,7 +949,7 @@ const LEGACY_PROMPT_KEY_MAP: Record<string, { visible: MagicPromptId; instructio
     visible: 'git.pr.generate.visible',
     instructions: 'git.pr.generate.instructions',
   },
-};
+} satisfies Record<string, MagicPromptSplitKeys>;
 
 type MagicPromptOverrides = ReadonlyMap<string, string>;
 

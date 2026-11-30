@@ -1,10 +1,10 @@
 export type TerminalModifier = 'ctrl' | 'alt';
 export type TerminalQuickKey = 'esc' | 'tab' | 'enter' | 'arrow-up' | 'arrow-down' | 'arrow-left' | 'arrow-right';
 
-const sequences: Record<TerminalQuickKey, string> = {
+const sequences = {
   esc: '\u001b', tab: '\t', enter: '\r',
   'arrow-up': '\u001b[A', 'arrow-down': '\u001b[B', 'arrow-left': '\u001b[D', 'arrow-right': '\u001b[C',
-};
+} satisfies Record<TerminalQuickKey, string>;
 
 export const terminalSequenceForKey = (key: TerminalQuickKey, modifier: TerminalModifier | null): string => {
   if (modifier && key.startsWith('arrow-')) {
