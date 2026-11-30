@@ -602,10 +602,9 @@ export const useSkillsStore = create<SkillsStore>()(
 
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(config.name)}${queryParams}`, {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(directory ? { 'x-opencode-directory': directory } : {}),
-              },
+              headers: directory
+                ? { 'Content-Type': 'application/json', 'x-opencode-directory': directory }
+                : { 'Content-Type': 'application/json' },
               body: JSON.stringify(skillConfig)
             });
 
@@ -656,10 +655,9 @@ export const useSkillsStore = create<SkillsStore>()(
 
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(name)}${queryParams}`, {
               method: 'PATCH',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(directory ? { 'x-opencode-directory': directory } : {}),
-              },
+              headers: directory
+                ? { 'Content-Type': 'application/json', 'x-opencode-directory': directory }
+                : { 'Content-Type': 'application/json' },
               body: JSON.stringify(skillConfig)
             });
 
@@ -703,10 +701,9 @@ export const useSkillsStore = create<SkillsStore>()(
 
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(name)}${queryParams}`, {
               method: 'PATCH',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(directory ? { 'x-opencode-directory': directory } : {}),
-              },
+              headers: directory
+                ? { 'Content-Type': 'application/json', 'x-opencode-directory': directory }
+                : { 'Content-Type': 'application/json' },
               body: JSON.stringify({ renameTo: newName }),
             });
 
@@ -833,10 +830,9 @@ export const useSkillsStore = create<SkillsStore>()(
               `/api/config/skills/${encodeURIComponent(skillName)}/files/${encodeURIComponent(filePath)}${queryParams}`,
               {
                 method: 'PUT',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...(directory ? { 'x-opencode-directory': directory } : {}),
-                },
+                headers: directory
+                  ? { 'Content-Type': 'application/json', 'x-opencode-directory': directory }
+                  : { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ content })
               }
             );
