@@ -123,10 +123,10 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     await onConnected();
   };
 
-  const fail = (methodID: string, error: unknown, fallbackKey: I18nKey) => {
+  const fail = (methodID: string, cause: unknown, fallbackKey: I18nKey) => {
     activeAttemptRef.current = null;
-    console.error('OAuth flow failed:', error);
-    setFlow({ phase: 'failed', methodID, message: describeOAuthError(error, t, fallbackKey) });
+    console.error('OAuth flow failed:', cause);
+    setFlow({ phase: 'failed', methodID, message: describeOAuthError(cause, t, fallbackKey) });
   };
 
   const pollAttempt = async (methodID: string, attemptID: string) => {

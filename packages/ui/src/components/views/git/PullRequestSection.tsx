@@ -17,6 +17,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useUIStore } from '@/stores/useUIStore';
 import { useOpenSourceControlSettings } from '@/hooks/useOpenSourceControlSettings';
 import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
+import type { WalkthroughSource } from '@/lib/walkthrough/types';
 import { SourceControlAccountControl } from '@/components/sourceControl/SourceControlAccountControl';
 import { useRepositoryHost } from '@/components/references/referenceSources';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -1071,7 +1072,7 @@ export const PullRequestSection: React.FC<{
                   size="sm"
                   className="pr-actions__walkthrough-button h-7 shrink-0 gap-1.5 px-2"
                   onClick={() => {
-                    const walkthroughSource: { kind: 'pr'; number: number; sourceRepo?: { owner: string; repo: string } } = {
+                    const walkthroughSource: Extract<WalkthroughSource, { kind: 'pr' }> = {
                       kind: 'pr',
                       number: pr.number,
                     };

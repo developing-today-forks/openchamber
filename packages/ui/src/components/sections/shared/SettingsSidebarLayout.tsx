@@ -73,7 +73,7 @@ export const SettingsSidebarLayout: React.FC<SettingsSidebarLayoutProps> = ({
 
       <div className="relative flex flex-1 min-h-0 flex-col">
         <ScrollableOverlay
-          ref={scrollRef as unknown as React.Ref<HTMLElement>}
+          ref={scrollRef}
           outerClassName="flex-1 min-h-0"
           className="space-y-0.5 px-3 py-2 overflow-x-hidden"
         >
