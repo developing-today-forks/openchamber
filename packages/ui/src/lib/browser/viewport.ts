@@ -1,3 +1,5 @@
+import type { JsonValue } from '@/lib/opencode/model';
+
 export type BrowserViewport =
   | { readonly kind: 'fill' }
   | { readonly kind: 'preset'; readonly id: string; readonly width: number; readonly height: number }
@@ -78,13 +80,13 @@ export const describeViewport = (viewport: BrowserViewport): string => {
 const VIEWPORT_MODES = ['mobile', 'tablet', 'desktop', 'fill'] as const;
 type BrowserViewportMode = (typeof VIEWPORT_MODES)[number];
 
-const MODE_PRESETS: Record<Exclude<BrowserViewportMode, 'fill'>, string> = {
+const MODE_PRESETS = {
   mobile: 'iphone-14',
   tablet: 'ipad-mini',
   desktop: 'desktop',
-};
+} satisfies Record<Exclude<BrowserViewportMode, 'fill'>, string>;
 
-export const isViewportMode = (value: unknown): value is BrowserViewportMode => (
+export const isViewportMode = (value: JsonValue): value is BrowserViewportMode => (
   typeof value === 'string' && (VIEWPORT_MODES as readonly string[]).includes(value)
 );
 
@@ -92,11 +94,13 @@ export const viewportForMode = (mode: BrowserViewportMode): BrowserViewport => (
   mode === 'fill' ? FILL_VIEWPORT : presetViewport(MODE_PRESETS[mode]) ?? FILL_VIEWPORT
 );
 
-export const viewportSummary = (viewport: BrowserViewport): {
+export type ViewportSummary = {
   mode: BrowserViewportMode | 'custom';
   width: number | null;
   height: number | null;
-} => {
+};
+
+export const viewportSummary = (viewport: BrowserViewport): ViewportSummary => {
   const size = viewportSize(viewport);
   if (!size) return { mode: 'fill', width: null, height: null };
 
