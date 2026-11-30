@@ -27,6 +27,14 @@ const requestRelayHostStatus = async (path: string, method: 'GET' | 'POST'): Pro
   return parsed.data;
 };
 
+type PairingSessionRequestBody = {
+  label: string;
+  allowedClientKinds?: Array<'mobile' | 'desktop'>;
+  serverUrl?: string;
+  includeRelay?: boolean;
+  includeDirect?: boolean;
+};
+
 export const createWebClientAuthAPI = (): ClientAuthAPI => ({
   async listClients(): Promise<RemoteClientRecord[]> {
     const response = await runtimeFetch('/api/client-auth/clients', {
@@ -54,16 +62,15 @@ export const createWebClientAuthAPI = (): ClientAuthAPI => ({
   },
 
   async createPairingSession(input = {}): Promise<PairingSessionCreateResult> {
+    const requestBody: PairingSessionRequestBody = { label: input.label ?? '' };
+    if (input.allowedClientKinds) requestBody.allowedClientKinds = input.allowedClientKinds;
+    if (input.serverUrl) requestBody.serverUrl = input.serverUrl;
+    if (typeof input.includeRelay === 'boolean') requestBody.includeRelay = input.includeRelay;
+    if (typeof input.includeDirect === 'boolean') requestBody.includeDirect = input.includeDirect;
     const response = await runtimeFetch('/api/client-auth/pairing/sessions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        label: input.label ?? '',
-        ...(input.allowedClientKinds ? { allowedClientKinds: input.allowedClientKinds } : {}),
-        ...(input.serverUrl ? { serverUrl: input.serverUrl } : {}),
-        ...(typeof input.includeRelay === 'boolean' ? { includeRelay: input.includeRelay } : {}),
-        ...(typeof input.includeDirect === 'boolean' ? { includeDirect: input.includeDirect } : {}),
-      }),
+      body: JSON.stringify(requestBody),
     });
     const payload = await jsonOrNull<PairingSessionCreateResult & { error?: string }>(response);
     if (!response.ok || typeof payload?.pairing?.secret !== 'string' || !payload?.server) {
