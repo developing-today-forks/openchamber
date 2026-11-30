@@ -319,6 +319,26 @@ describe('readGitHubChangeRequestFile', () => {
     await expect(read(null, { path: 'a.pdf', status: 'A', binary: true })).rejects.toMatchObject({ code: 'file-too-large', statusCode: 413 });
   });
 
+  // #3103: the blob API wraps base64 at 60 chars/line; the no-size length
+  // fallback must judge the unwrapped length, not the wrapped one.
+  it('accepts a wrapped base64 blob whose unwrapped length is under the cap, when no size is reported', async () => {
+    const originalRequest = request.getMockImplementation();
+    // Pure base64 length 41,300,000 encodes 30,975,000 bytes (under the
+    // 30 MiB cap); wrapped at 60 chars/line it grows past the unwrapped
+    // bound 4 * ceil(31457280 / 3) = 41,943,040 and the old check 413'd it.
+    const pure = 'A'.repeat(41300000);
+    const wrapped = pure.replace(/(.{60})/g, '$1\n');
+    expect(wrapped.length).toBeGreaterThan(4 * Math.ceil(30 * 1024 * 1024 / 3));
+    request.mockImplementation((route, params) => {
+      if (route === 'GET /repos/{owner}/{repo}/contents/{path}') return { data: { sha: 'blob-sha' } };
+      if (route === 'GET /repos/{owner}/{repo}/git/blobs/{file_sha}') return { data: { encoding: 'base64', content: wrapped } };
+      return originalRequest(route, params);
+    });
+    const result = await read(null, { path: 'a.pdf', status: 'A', binary: true });
+    expect(result.original).toBe('');
+    expect(result.modified.startsWith('data:application/octet-stream;base64,')).toBe(true);
+  });
+
   it('reads a streamed text file and rejects one past the cap while it arrives', async () => {
     const encoder = new TextEncoder();
     const streamOf = (chunks) => new ReadableStream({
