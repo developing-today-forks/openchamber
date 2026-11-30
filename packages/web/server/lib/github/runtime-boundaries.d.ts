@@ -2,7 +2,7 @@ import type { AuthJson } from '../source-control/auth-storage.js';
 
 declare global {
   interface ErrorConstructor {
-    new(message?: string, options?: ErrorOptions): Error;
+    new(message?: unknown, options?: ErrorOptions): Error;
   }
 }
 

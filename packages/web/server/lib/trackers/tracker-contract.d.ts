@@ -113,7 +113,7 @@ export type TrackerSessionStatusResult = Connected<{ posted?: boolean; skipped?:
 export type TrackerRuntimeEvent = {
   type: string;
   properties?: {
-    [key: string]: JsonValue;
+    [key: string]: JsonValue | undefined;
     sessionID?: string;
     info?: { [key: string]: JsonValue; sessionID?: string; type?: string };
     status?: { [key: string]: JsonValue; type?: string };

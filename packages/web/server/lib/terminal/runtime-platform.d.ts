@@ -2,7 +2,7 @@ import 'path';
 
 declare module 'path' {
   interface PlatformPath {
-    resolve(path: string): string;
+    resolve(path: unknown): string;
   }
 }
 
