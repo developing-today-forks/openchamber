@@ -254,14 +254,13 @@ export const createProjectNote = async (
   project: ProjectRef,
   value: { body: string; source?: ProjectNoteSource; origin?: { sessionId: string; messageId?: string } },
 ): Promise<{ note: ProjectNote; context: ProjectContextData }> => {
+  const noteBody: typeof value = { body: value.body };
+  if (value.source) noteBody.source = value.source;
+  if (value.origin) noteBody.origin = value.origin;
   const response = await runtimeFetch(`${basePath(requireProjectId(project))}/notes`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      body: value.body,
-      ...(value.source ? { source: value.source } : {}),
-      ...(value.origin ? { origin: value.origin } : {}),
-    }),
+    body: JSON.stringify(noteBody),
   });
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to create note'));

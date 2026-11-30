@@ -24,15 +24,16 @@ async function summarizeForSpeech(
     preferred: { providerID?: string; modelID?: string },
 ): Promise<string | null> {
     try {
+        const requestBody: { prompt: string; system: string; preferredProviderID?: string; preferredModelID?: string } = {
+            prompt: text,
+            system: SUMMARIZE_SYSTEM_PROMPT,
+        };
+        if (preferred.providerID) requestBody.preferredProviderID = preferred.providerID;
+        if (preferred.modelID) requestBody.preferredModelID = preferred.modelID;
         const response = await requestSmallModel({
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                prompt: text,
-                system: SUMMARIZE_SYSTEM_PROMPT,
-                ...(preferred.providerID ? { preferredProviderID: preferred.providerID } : {}),
-                ...(preferred.modelID ? { preferredModelID: preferred.modelID } : {}),
-            }),
+            body: JSON.stringify(requestBody),
         }, { silentStatuses: [404] });
         if (!response.ok) return null;
         const payload = await response.json().catch(() => null) as { text?: unknown } | null;

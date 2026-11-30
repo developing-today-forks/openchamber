@@ -93,16 +93,17 @@ const parseEntry = (value: unknown): AgentMemoryEntry | null => {
   if (typeof record.id !== 'string' || typeof record.title !== 'string' || typeof record.body !== 'string') {
     return null;
   }
-  return {
+  const entry: AgentMemoryEntry = {
     id: record.id,
     title: record.title,
     body: record.body,
     type: record.type === 'preference' || record.type === 'reference' ? record.type : 'fact',
     createdAt: typeof record.createdAt === 'number' ? record.createdAt : 0,
     updatedAt: typeof record.updatedAt === 'number' ? record.updatedAt : 0,
-    ...(record.flagged === true ? { flagged: true } : {}),
-    ...(typeof record.sessionId === 'string' ? { sessionId: record.sessionId } : {}),
   };
+  if (record.flagged === true) entry.flagged = true;
+  if (typeof record.sessionId === 'string') entry.sessionId = record.sessionId;
+  return entry;
 };
 
 const parseEntries = (value: unknown): AgentMemoryEntry[] => (
