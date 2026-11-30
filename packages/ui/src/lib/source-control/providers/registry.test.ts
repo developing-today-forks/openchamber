@@ -12,7 +12,8 @@ const fakeStorage = {
   setItem: (key: string, value: string) => { store.set(key, value); },
 };
 const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-const fakeWindow: { localStorage: typeof fakeStorage; __OPENCHAMBER_API_BASE_URL__?: string } = { localStorage: fakeStorage };
+type FakeWindow = { localStorage: typeof fakeStorage; __OPENCHAMBER_API_BASE_URL__?: string };
+const fakeWindow: FakeWindow = { localStorage: fakeStorage };
 
 /** Connects to a runtime the way the app does before any switch: through the injected API base URL. */
 const connectTo = (name: string): string => {

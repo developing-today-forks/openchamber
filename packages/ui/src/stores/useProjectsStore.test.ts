@@ -232,7 +232,7 @@ describe("useProjectsStore.addProjects", () => {
   test("skips invalid paths and returns an empty array when nothing is addable", async () => {
     resetProjects()
 
-    const added = await useProjectsStore.getState().addProjects(["", "   ", 42 as unknown as string])
+    const added = await useProjectsStore.getState().addProjects(["", "   ", JSON.parse("42")])
 
     expect(added).toEqual([])
     expect(useProjectsStore.getState().projects).toEqual([])
