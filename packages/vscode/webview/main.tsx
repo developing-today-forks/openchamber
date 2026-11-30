@@ -34,6 +34,9 @@ import { applyVSCodeSessionNavigation, vscodeSessionNavigationSchema } from '@op
 
 type ConnectionStatus = 'connecting' | 'connected' | 'error' | 'disconnected';
 
+type JsonObject = { [key: string]: JsonValue };
+type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
+
 // Session-activity v1 envelope (design #612, #621): the shape the web
 // server's GET /api/session-activity returns and the extension host's
 // snapshot now serves. The host tracks a session's phase and when it last
@@ -85,7 +88,7 @@ declare global {
       initialComposer?: 'parallel' | null;
     };
     __OPENCHAMBER_VSCODE_THEME__?: VSCodeThemePayload['theme'];
-    __OPENCHAMBER_VSCODE_SHIKI_THEMES__?: { light?: Record<string, unknown>; dark?: Record<string, unknown> } | null;
+    __OPENCHAMBER_VSCODE_SHIKI_THEMES__?: { light?: Record<string, JsonValue>; dark?: Record<string, JsonValue> } | null;
     __OPENCHAMBER_CONNECTION__?: { status: ConnectionStatus; error?: string; cliAvailable?: boolean };
     __OPENCHAMBER_HOME__?: string;
   }
@@ -318,7 +321,7 @@ const normalizeUrl = (input: string | URL) => {
   }
 };
 
-const headersToRecord = (headers: HeadersInit | undefined): Record<string, string> => {
+const headersToRecord = (headers: HeadersInit | undefined) => {
   if (!headers) return {};
   const normalized = new Headers(sanitizeHeadersForBrowser(headers) ?? headers);
   const result: Record<string, string> = {};
@@ -328,7 +331,7 @@ const headersToRecord = (headers: HeadersInit | undefined): Record<string, strin
   return result;
 };
 
-const getRequestHeaders = (input?: RequestInfo | URL, init?: RequestInit): Record<string, string> => {
+const getRequestHeaders = (input?: RequestInfo | URL, init?: RequestInit) => {
   const headersFromRequest = input instanceof Request ? headersToRecord(input.headers) : {};
   const headersFromInit = headersToRecord(init?.headers);
   return { ...headersFromRequest, ...headersFromInit };
@@ -358,7 +361,7 @@ const decodeBase64 = (value: string): ArrayBuffer => {
   return buffer;
 };
 
-const jsonResponse = (body: unknown, status = 200): Response => {
+const jsonResponse = (body: JsonValue, status = 200): Response => {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 };
 
@@ -366,9 +369,11 @@ const unsupportedWebRouteResponse = (feature: string): Response => {
   return jsonResponse({ error: `${feature} is not supported in VS Code` }, 501);
 };
 
-const bridgeJsonRoute = async (bridgeType: string, payload: unknown): Promise<Response> => {
+type ParsedJsonBody = Awaited<ReturnType<typeof extractJsonBody>>;
+
+const bridgeJsonRoute = async (bridgeType: string, payload: JsonValue | ParsedJsonBody): Promise<Response> => {
   try {
-    return jsonResponse(await sendBridgeMessage(bridgeType, payload), 200);
+    return jsonResponse(await sendBridgeMessage<JsonValue>(bridgeType, payload), 200);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Request failed';
     return jsonResponse({ error: message }, /must be|is required|session id/.test(message) ? 400 : 500);
@@ -389,7 +394,7 @@ const pluginEntryErrorResponse = (message: string, code: string | undefined): Re
     : code === 'SWITCH_UNAVAILABLE' || code === 'SWITCH_OVERRIDDEN'
       ? 409
       : pluginConfigErrorStatus(message);
-  return jsonResponse({ error: message, code }, status);
+  return jsonResponse(code === undefined ? { error: message } : { error: message, code }, status);
 };
 
 const isNullBodyStatus = (status: number): boolean => status === 204 || status === 205 || status === 304;
@@ -489,7 +494,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
       ? 'api:project-setup:get'
       : projectSetupMatch[2] ? 'api:project-setup:update-shared' : 'api:project-setup:update';
     try {
-      const data = await sendBridgeMessage(bridgeType, payload);
+      const data = await sendBridgeMessage<JsonValue>(bridgeType, payload);
       return jsonResponse(data, 200);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Project config request failed';
@@ -901,7 +906,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     }
   }
 
-  const skillsCatalogStatusFromPayload = (payload: unknown): number => {
+  const skillsCatalogStatusFromPayload = (payload: JsonValue): number => {
     if (!payload || typeof payload !== 'object') return 200;
     const data = payload as { ok?: boolean; error?: { kind?: string } };
     if (data.ok === false) {
@@ -915,7 +920,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
 
   if (pathname === '/api/config/skills/catalog') {
     try {
-      const data = await sendBridgeMessage('api:config/skills:catalog');
+      const data = await sendBridgeMessage<JsonValue>('api:config/skills:catalog');
       return new Response(JSON.stringify(data), { status: skillsCatalogStatusFromPayload(data), headers: { 'Content-Type': 'application/json' } });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -927,7 +932,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     const sourceId = url.searchParams.get('sourceId') ?? '';
     const refresh = url.searchParams.get('refresh') === 'true';
     try {
-      const data = await sendBridgeMessage('api:config/skills:catalog/source', { sourceId, refresh });
+      const data = await sendBridgeMessage<JsonValue>('api:config/skills:catalog/source', { sourceId, refresh });
       return new Response(JSON.stringify(data), { status: skillsCatalogStatusFromPayload(data), headers: { 'Content-Type': 'application/json' } });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -938,7 +943,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   if (pathname === '/api/config/skills/scan') {
     const body = await extractJsonBody(input, init, method);
     try {
-      const data = await sendBridgeMessage('api:config/skills:scan', body);
+      const data = await sendBridgeMessage<JsonValue>('api:config/skills:scan', body);
       return new Response(JSON.stringify(data), { status: skillsCatalogStatusFromPayload(data), headers: { 'Content-Type': 'application/json' } });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -949,7 +954,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   if (pathname === '/api/config/skills/install') {
     const body = await extractJsonBody(input, init, method);
     try {
-      const data = await sendBridgeMessage('api:config/skills:install', body);
+      const data = await sendBridgeMessage<JsonValue>('api:config/skills:install', body);
       return new Response(JSON.stringify(data), { status: skillsCatalogStatusFromPayload(data), headers: { 'Content-Type': 'application/json' } });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1019,7 +1024,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     const request = await readRequest().catch(() => null);
     if (!request) return jsonResponse({ error: 'Invalid magic prompt request' }, 400);
     try {
-      const { status, body } = await sendBridgeMessage<{ status: number; body: unknown }>('api:magic-prompts', request);
+      const { status, body } = await sendBridgeMessage<{ status: number; body: JsonValue }>('api:magic-prompts', request);
       return jsonResponse(body, status);
     } catch (error) {
       return jsonResponse({ error: error instanceof Error ? error.message : 'Magic prompt request failed' }, 500);
@@ -1044,7 +1049,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   if (pathname === '/api/config/plugins' && method === 'GET') {
     try {
       const directory = getRequestDirectoryHint(url, input, init);
-      const data = await sendBridgeMessage('api:config/plugins', { method, target: 'list', directory });
+      const data = await sendBridgeMessage<JsonValue>('api:config/plugins', { method, target: 'list', directory });
       return jsonResponse(data);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1057,7 +1062,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
       const rawSpecs = url.searchParams.get('specs') || '';
       const specs = rawSpecs ? rawSpecs.split(',').map((spec) => spec.trim()).filter(Boolean) : [];
       const directory = getRequestDirectoryHint(url, input, init);
-      const data = await sendBridgeMessage('api:config/plugins', {
+      const data = await sendBridgeMessage<JsonValue>('api:config/plugins', {
         method,
         target: 'registry',
         specs,
@@ -1076,7 +1081,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     try {
       const body = await extractJsonBody(input, init, method);
       const directory = getRequestDirectoryHint(url, input, init);
-      const data = await sendBridgeMessage('api:config/plugins', {
+      const data = await sendBridgeMessage<JsonValue>('api:config/plugins', {
         method,
         target: 'entry',
         action: 'enabled',
@@ -1095,7 +1100,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     try {
       const body = await extractJsonBody(input, init, method);
       const directory = getRequestDirectoryHint(url, input, init);
-      const data = await sendBridgeMessage('api:config/plugins', { method, target: 'entry', body, directory });
+      const data = await sendBridgeMessage<JsonValue>('api:config/plugins', { method, target: 'entry', body, directory });
       return jsonResponse(data);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1108,7 +1113,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     try {
       const body = method === 'GET' || method === 'DELETE' ? undefined : await extractJsonBody(input, init, method);
       const directory = getRequestDirectoryHint(url, input, init);
-      const data = await sendBridgeMessage('api:config/plugins', {
+      const data = await sendBridgeMessage<JsonValue>('api:config/plugins', {
         method,
         target: 'entry',
         pluginId: decodeURIComponent(pluginEntryMatch[1]),
@@ -1127,7 +1132,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     try {
       const body = await extractJsonBody(input, init, method);
       const directory = getRequestDirectoryHint(url, input, init);
-      const data = await sendBridgeMessage('api:config/plugins', {
+      const data = await sendBridgeMessage<JsonValue>('api:config/plugins', {
         method,
         target: 'file',
         action: 'enabled',
@@ -1146,7 +1151,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     try {
       const body = await extractJsonBody(input, init, method);
       const directory = getRequestDirectoryHint(url, input, init);
-      const data = await sendBridgeMessage('api:config/plugins', { method, target: 'file', body, directory });
+      const data = await sendBridgeMessage<JsonValue>('api:config/plugins', { method, target: 'file', body, directory });
       return jsonResponse(data);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1159,7 +1164,7 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
     try {
       const body = method === 'GET' || method === 'DELETE' ? undefined : await extractJsonBody(input, init, method);
       const directory = getRequestDirectoryHint(url, input, init);
-      const data = await sendBridgeMessage('api:config/plugins', {
+      const data = await sendBridgeMessage<JsonValue>('api:config/plugins', {
         method,
         target: 'file',
         pluginId: decodeURIComponent(pluginFileMatch[1]),
@@ -1202,21 +1207,21 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   }
 
   if (pathname === '/api/opencode/compatibility' && method === 'GET') {
-    return jsonResponse(await sendBridgeMessage('api:opencode/compatibility'));
+    return jsonResponse(await sendBridgeMessage<JsonValue>('api:opencode/compatibility'));
   }
 
   if (pathname === '/api/opencode/install-v2' && method === 'POST') {
-    return jsonResponse(await sendBridgeMessageWithOptions('api:opencode/install-v2', undefined, { timeoutMs: 0 }));
+    return jsonResponse(await sendBridgeMessageWithOptions<JsonValue>('api:opencode/install-v2', undefined, { timeoutMs: 0 }));
   }
 
   if (pathname === '/api/opencode/upgrade-status' && method === 'GET') {
-    const data = await sendBridgeMessage('api:opencode/upgrade-status');
+    const data = await sendBridgeMessage<JsonValue>('api:opencode/upgrade-status');
     return jsonResponse(data);
   }
 
   if (pathname === '/api/opencode/upgrade' && method === 'POST') {
     const body = await extractJsonBody(input, init, method);
-    const result = await sendBridgeMessageWithOptions<{ status: number; body: unknown }>('api:opencode/upgrade', body, { timeoutMs: 0 });
+    const result = await sendBridgeMessageWithOptions<{ status: number; body: JsonValue }>('api:opencode/upgrade', body, { timeoutMs: 0 });
     return jsonResponse(result.body, result.status);
   }
 
@@ -1395,11 +1400,11 @@ const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: R
   if (pathname === '/api/provider/discover-models' && method === 'POST') {
     try {
       const body = await extractJsonBody(input, init, method);
-      const data = await sendBridgeMessage('api:provider:discover-models', body);
+      const data = await sendBridgeMessage<JsonValue>('api:provider:discover-models', body);
       if (data && typeof data === 'object' && 'success' in data && (data as { success?: boolean }).success === false) {
         return jsonResponse({ error: (data as { error?: string }).error || 'Failed to discover provider models' }, 400);
       }
-      return jsonResponse((data as { data?: unknown })?.data ?? data);
+      return jsonResponse((data as { data?: JsonValue })?.data ?? data);
     } catch (error) {
       return jsonResponse({ error: error instanceof Error ? error.message : String(error) }, 500);
     }
@@ -1781,7 +1786,7 @@ onCommand('createSessionWithPrompt', (payload) => {
         undefined,
         undefined,
         undefined
-      ).catch((error: unknown) => {
+      ).catch((error: JsonValue | Error) => {
         console.error('[OpenChamber] Failed to send prompt:', error);
       });
     } else {
@@ -1790,7 +1795,7 @@ onCommand('createSessionWithPrompt', (payload) => {
   });
 });
 
-const normalizeWorkspaceFoldersPayload = (value: unknown): Array<{ name: string; path: string }> => {
+const normalizeWorkspaceFoldersPayload = (value: JsonValue | undefined): Array<{ name: string; path: string }> => {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -1816,13 +1821,13 @@ const syncVSCodeWorkspaceProjects = async (
 };
 
 onCommand('workspaceFoldersChanged', (payload) => {
-  const record = payload as { workspaceFolders?: unknown } | undefined;
+  const record = payload as { workspaceFolders?: JsonValue } | undefined;
   const workspaceFolders = normalizeWorkspaceFoldersPayload(record?.workspaceFolders);
   void syncVSCodeWorkspaceProjects(workspaceFolders);
 });
 
 onCommand('newSession', (payload) => {
-  const record = payload as { directory?: unknown; workspaceFolders?: unknown } | undefined;
+  const record = payload as { directory?: unknown; workspaceFolders?: JsonValue } | undefined;
   const directory = record?.directory;
   const directoryOverride = typeof directory === 'string' && directory.trim().length > 0 ? directory.trim() : undefined;
   const workspaceFolders = normalizeWorkspaceFoldersPayload(record?.workspaceFolders);
@@ -1891,7 +1896,7 @@ const truncateNotificationText = (text: string, maxLength: number): string => (
   text.length <= maxLength ? text : `${text.slice(0, maxLength)}...`
 );
 
-const resolvePositiveNotificationNumber = (value: unknown, fallback: number): number => (
+const resolvePositiveNotificationNumber = (value: JsonValue | undefined, fallback: number): number => (
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 );
 
@@ -1987,7 +1992,7 @@ const buildNotificationVariables = (
   directory: string | null,
   sessionId: string,
   lastMessage: string,
-): Record<string, string> => {
+) => {
   const assistant = notificationAssistantMessage(event);
   const worktree = directory || '';
   return {
