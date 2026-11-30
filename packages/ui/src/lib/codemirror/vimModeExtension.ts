@@ -1,7 +1,7 @@
 import type { Extension } from '@codemirror/state';
 import type { EditorView, Panel } from '@codemirror/view';
 import { drawSelection, showPanel } from '@codemirror/view';
-import { getCM, Vim, vim } from '@replit/codemirror-vim';
+import { getCM, Vim, vim, type CodeMirror } from '@replit/codemirror-vim';
 
 import { parseVimMappings, type VimMapping } from './vimMappings';
 import { timerCaretBlink } from './caretBlink';
@@ -10,13 +10,17 @@ type VimStatusPlugin = {
   updateStatus: () => void;
 };
 
-const isVimStatusPlugin = (value: unknown): value is VimStatusPlugin => {
-  return (
-    value !== null
-    && typeof value === 'object'
-    && 'updateStatus' in value
-    && typeof value.updateStatus === 'function'
-  );
+const readVimStatusPlugin = (cm: CodeMirror): VimStatusPlugin | null => {
+  const plugin = cm.state.vimPlugin;
+  if (
+    plugin !== null
+    && typeof plugin === 'object'
+    && 'updateStatus' in plugin
+    && typeof plugin.updateStatus === 'function'
+  ) {
+    return plugin;
+  }
+  return null;
 };
 
 const bottomVimStatusPanel = (view: EditorView): Panel => {
@@ -29,11 +33,8 @@ const bottomVimStatusPanel = (view: EditorView): Panel => {
   }
 
   cm.state.statusbar = dom;
-  const vimPlugin: unknown = cm.state.vimPlugin;
   // external: https://github.com/replit/codemirror-vim The Vim package exposes a top status panel, so the bottom panel reuses its updater.
-  if (isVimStatusPlugin(vimPlugin)) {
-    vimPlugin.updateStatus();
-  }
+  readVimStatusPlugin(cm)?.updateStatus();
 
   return {
     top: false,
