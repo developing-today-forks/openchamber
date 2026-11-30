@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { Message, Part, Session, SessionStatus } from "@/lib/opencode/model"
+import type { AssistantMessage, Message, Part, Session, SessionStatus } from "@/lib/opencode/model"
 import { getReconnectCandidateSessionIds, mergeBootstrapSessions } from "./reconnect-recovery"
 
 function createSession(id: string, overrides: Partial<Session> = {}): Session {
@@ -13,11 +13,12 @@ function createSession(id: string, overrides: Partial<Session> = {}): Session {
 }
 
 function createAssistantMessage(id: string, sessionID: string, completed?: number): Message {
+  // SAFETY: the fixture's time record carries the store's updated stamp; it is restated onto the assistant-message contract, which tracks completion instead — the readers under test read only role and completion.
   return {
     id,
     sessionID,
     role: "assistant",
-    time: completed ? { created: 1, updated: 1, completed } : { created: 1, updated: 1 },
+    time: (completed ? { created: 1, updated: 1, completed } : { created: 1, updated: 1 }) as AssistantMessage["time"],
     parts: [],
   } as Message
 }
