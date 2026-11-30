@@ -62,10 +62,10 @@ type LinkedExternalItem = {
 
 export type LinkedIssue = LinkedRepositoryIssue | LinkedTrackerItem | LinkedGuestIssue | LinkedExternalItem;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
-const isLinkedRepositoryIssue = (value: unknown): value is LinkedRepositoryIssue => (
+const isLinkedRepositoryIssue = (value: JsonValue | undefined): value is LinkedRepositoryIssue => (
   isRecord(value)
   && typeof value.id === 'string'
   && value.id.length > 0
@@ -94,7 +94,7 @@ const linkedTrackerItemSchema = z.union([
     .transform((entry) => ({ ...entry, kind: 'tracker' as const, provider: 'linear' })),
 ]) satisfies z.ZodType<LinkedTrackerItem>;
 
-const isLinkedGuestIssue = (value: unknown): value is LinkedGuestIssue => (
+const isLinkedGuestIssue = (value: JsonValue | undefined): value is LinkedGuestIssue => (
   isRecord(value)
   && typeof value.id === 'string'
   && value.id.length > 0
@@ -109,12 +109,12 @@ const isLinkedGuestIssue = (value: unknown): value is LinkedGuestIssue => (
   && (value.author === undefined || typeof value.author === 'string')
   && (value.head === undefined || typeof value.head === 'string')
   && (value.base === undefined || typeof value.base === 'string')
-  && (value.data === undefined || isJsonValue(value.data as JsonValue))
+  && (value.data === undefined || isJsonValue(value.data))
   && typeof value.linkedAt === 'number'
   && Number.isFinite(value.linkedAt)
 );
 
-const isLinkedExternalItem = (value: unknown): value is LinkedExternalItem => (
+const isLinkedExternalItem = (value: JsonValue | undefined): value is LinkedExternalItem => (
   isRecord(value)
   && typeof value.id === 'string'
   && value.id.length > 0
@@ -128,13 +128,16 @@ const isLinkedExternalItem = (value: unknown): value is LinkedExternalItem => (
   && Number.isFinite(value.linkedAt)
 );
 
-const isLinkedIssue = (value: unknown): value is Exclude<LinkedIssue, LinkedTrackerItem> => (
+const isLinkedIssue = (value: JsonValue | undefined): value is Exclude<LinkedIssue, LinkedTrackerItem> => (
   isLinkedRepositoryIssue(value) || isLinkedGuestIssue(value) || isLinkedExternalItem(value)
 );
 
 const linkedIssueListSchema = z.array(z.unknown()).catch([]).transform((values) => values.flatMap((value): LinkedIssue[] => {
-  if (isLinkedIssue(value)) return [value];
-  const tracker = linkedTrackerItemSchema.safeParse(value);
+  // SAFETY: the assertion only satisfies the guards' JsonValue parameter contract;
+  // both validators re-check every field before the value is used as a LinkedIssue.
+  const candidate = value as JsonValue;
+  if (isLinkedIssue(candidate)) return [candidate];
+  const tracker = linkedTrackerItemSchema.safeParse(candidate);
   return tracker.success ? [tracker.data] : [];
 }));
 
