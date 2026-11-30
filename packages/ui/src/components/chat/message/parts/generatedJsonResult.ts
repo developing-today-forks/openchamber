@@ -1,3 +1,5 @@
+import type { JsonValue } from '@/lib/opencode/model';
+
 type GeneratedCommitResult = {
   kind: 'commit';
   subject: string;
@@ -14,7 +16,7 @@ type GeneratedPrResult = {
 
 export type GeneratedResult = GeneratedCommitResult | GeneratedPrResult;
 
-const parseJsonObjects = (value: string): Record<string, unknown>[] => {
+const parseJsonObjects = (value: string): Record<string, JsonValue>[] => {
   const text = value.trim();
   const candidates: string[] = [];
 
@@ -27,12 +29,12 @@ const parseJsonObjects = (value: string): Record<string, unknown>[] => {
     candidates.push(text);
   }
 
-  const parsed: Record<string, unknown>[] = [];
+  const parsed: Record<string, JsonValue>[] = [];
   for (const candidate of candidates) {
     try {
       const item = JSON.parse(candidate) as unknown;
       if (item && typeof item === 'object' && !Array.isArray(item)) {
-        parsed.push(item as Record<string, unknown>);
+        parsed.push(item as Record<string, JsonValue>);
       }
     } catch {
       // Ignore non-JSON prose; the model may include markdown before the object.
