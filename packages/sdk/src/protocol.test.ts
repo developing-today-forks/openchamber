@@ -937,9 +937,9 @@ describe('actions, commands, and badge wire shapes', () => {
   test('drops a message item over the text cap and an item with an unknown kind', () => {
     expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: { ...messageItem, text: 'x'.repeat(200_001) } } })).toBeNull();
     // Junk on purpose: a kind the contract does not know.
-    const threadItem: unknown = { ...messageItem, kind: 'thread' };
+    const threadItem = { ...messageItem, kind: 'thread' } as unknown;
     expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: threadItem as typeof messageItem } })).toBeNull();
-    const systemItem: unknown = { ...messageItem, role: 'system' };
+    const systemItem = { ...messageItem, role: 'system' } as unknown;
     expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: systemItem as typeof messageItem } })).toBeNull();
   });
 
