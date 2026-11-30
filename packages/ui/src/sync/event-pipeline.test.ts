@@ -80,7 +80,7 @@ function createSdk(
     },
   })
   // SAFETY: the pipeline only touches `event.subscribe` on the client.
-  return { event: { subscribe } } as unknown as OpenCodeClient
+  return { event: { subscribe } } as OpenCodeClient
 }
 
 const describeEvent = (event: SyncEvent): string => {

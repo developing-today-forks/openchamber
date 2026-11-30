@@ -12,7 +12,7 @@ import type { DirectoryStore } from "../child-store"
 import { INITIAL_STATE } from "../types"
 
 function state(overrides: Partial<DirectoryStore> = {}): DirectoryStore {
-  return {
+  const snapshot = {
     ...INITIAL_STATE,
     session_status: {},
     message: {},
@@ -20,7 +20,9 @@ function state(overrides: Partial<DirectoryStore> = {}): DirectoryStore {
     form: {},
     permission: {},
     ...overrides,
-  } as unknown as DirectoryStore
+  }
+  // SAFETY: the fake carries only the state fields; interruptedTurnToolParts reads state and returns its result without calling the store's patch/replace mutators, so the snapshot stands in for the full DirectoryStore here.
+  return snapshot as DirectoryStore
 }
 
 function toolPart(id: string, messageID: string, state: ToolPart["state"]): Part {

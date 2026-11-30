@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
+import type { JsonValue } from '@/lib/opencode/model';
 import { getSafeStorage } from '@/stores/utils/safeStorage';
 import { applyGlobalSessionStatusSnapshot } from './global-session-status';
 import {
@@ -44,7 +45,7 @@ const readPersisted = (): Record<string, PersistedStart> | null => {
  * `loadedAgoMs` places this page's navigation start in the past, which is how a
  * slow bootstrap or an expired adoption window is expressed.
  */
-const seedReload = (payload: unknown, loadedAgoMs = 0): void => {
+const seedReload = (payload: JsonValue, loadedAgoMs = 0): void => {
   getSafeStorage().setItem(STORAGE_KEY, JSON.stringify(payload));
   resetSessionActivityTiming({ pageLoadAt: Date.now() - loadedAgoMs });
 };

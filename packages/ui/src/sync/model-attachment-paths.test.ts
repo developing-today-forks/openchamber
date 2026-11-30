@@ -194,7 +194,7 @@ describe("attachments sent to a model without their input type", () => {
       throw new Error("unexpected write")
     })
     restores.push(() => write.mockRestore())
-    const failure: unknown = await filesForModel(model, [pdf], "/repo", () => !switched).catch((error: unknown) => error)
+    const failure: unknown = await filesForModel(model, [pdf], "/repo", () => !switched).catch((cause: unknown) => cause)
     expect(failure instanceof Error && failure.message).toContain("runtime changed")
     expect(failure instanceof AttachmentPathSaveError).toBe(false)
   })
