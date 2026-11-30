@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 import { updateBrowserURL } from './serializeRoute';
 import type { AppRouteState } from './serializeRoute';
 
@@ -7,8 +8,8 @@ const originalWindow = globalThis.window;
 type HistoryStub = {
   state: unknown;
   lastURL: string | null;
-  replaceState(state: unknown, _title: string, url?: string): void;
-  pushState(state: unknown, _title: string, url?: string): void;
+  replaceState(state: JsonValue, _title: string, url?: string): void;
+  pushState(state: JsonValue, _title: string, url?: string): void;
 };
 
 const installWindow = (href: string): HistoryStub => {
@@ -40,8 +41,12 @@ const installWindow = (href: string): HistoryStub => {
   return history;
 };
 
-const historyOf = (): HistoryStub =>
-  (globalThis.window as unknown as { history: HistoryStub }).history;
+type WindowHistoryDouble = { history: HistoryStub };
+
+const historyOf = (): HistoryStub => {
+  const win: unknown = globalThis.window;
+  return (win as WindowHistoryDouble).history;
+};
 
 beforeEach(() => {
   installWindow('http://127.0.0.1:5173/app');
