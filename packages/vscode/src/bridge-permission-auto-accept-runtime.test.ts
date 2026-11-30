@@ -1,13 +1,14 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handlePermissionAutoAcceptBridgeMessage } from './bridge-permission-auto-accept-runtime';
+import { handlePermissionAutoAcceptBridgeMessage, type PermissionAutoAcceptSnapshot } from './bridge-permission-auto-accept-runtime';
+import type { JsonValue } from './project-setup';
 
 const createContext = () => {
-  const values = new Map<string, unknown>();
+  const values = new Map<string, JsonValue>();
   return {
     globalState: {
       get: (key: string) => values.get(key),
-      update: async (key: string, value: unknown) => { values.set(key, value); },
+      update: async (key: string, value: JsonValue) => { values.set(key, value); },
     },
   };
 };
@@ -16,7 +17,7 @@ describe('VS Code permission auto-accept policy bridge', () => {
   test('persists policy and broadcasts the authoritative snapshot', async () => {
     const context = createContext();
     const broadcasts: unknown[] = [];
-    const dependencies = { broadcast: async (snapshot: unknown) => { broadcasts.push(snapshot); } };
+    const dependencies = { broadcast: async (snapshot: PermissionAutoAcceptSnapshot) => { broadcasts.push(snapshot); } };
     const response = await handlePermissionAutoAcceptBridgeMessage({
       id: '1',
       type: 'api:permission-auto-accept:set',
