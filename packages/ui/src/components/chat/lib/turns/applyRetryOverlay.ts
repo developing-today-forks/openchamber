@@ -1,4 +1,4 @@
-import { getLastConversationRecord, type Message } from '@/lib/opencode/model';
+import { getLastConversationRecord, type Message, type StructuredError } from '@/lib/opencode/model';
 
 import { scheduledRetryOf } from '../../sessionErrorNoticeState';
 import type { RetryOverlay } from '../../timeline/types';
@@ -69,18 +69,23 @@ export const applyRetryOverlay = (
     }
 
     const { message, confirmedAt, fallbackTimestamp } = notice;
-    const retryError = { name: 'SessionRetry', message, data: { message } };
+    const retryError: StructuredError = { name: 'SessionRetry', message, data: { message } };
     const next = messages.slice();
     if (existing) {
         next[targetAssistantIndex] = {
             ...existing,
-            info: { ...existing.info, error: retryError } as unknown as Message,
+            // SAFETY: existing.info is a Message and only its error field is
+            // replaced, with a StructuredError, so the result is a Message.
+            info: { ...existing.info, error: retryError } as Message,
         };
         return next;
     }
 
     const eventTime = confirmedAt ?? fallbackTimestamp ?? 0;
     const synthetic: ChatMessageEntry = {
+        // SAFETY: the synthetic notice entry carries exactly the fields the
+        // timeline reads (id, sessionID, role, time, finish, error); it is a
+        // display-only placeholder and is never persisted or sent upstream.
         info: {
             id: `synthetic_retry_notice_${sessionId}`,
             sessionID: sessionId,
@@ -88,7 +93,7 @@ export const applyRetryOverlay = (
             time: { created: eventTime, completed: eventTime },
             finish: 'stop',
             error: retryError,
-        } as unknown as Message,
+        } as Message,
         parts: [],
     };
 
