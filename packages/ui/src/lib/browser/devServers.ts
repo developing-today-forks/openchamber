@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { normalizePath } from '@/lib/pathNormalization';
+import type { JsonValue } from '@/lib/opencode/model';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 const pageSchema = z.object({
@@ -25,7 +26,7 @@ export type DevServerDiscovery =
   | { readonly kind: 'ready'; readonly servers: ReadonlyArray<DiscoveredDevServer> }
   | { readonly kind: 'unavailable' };
 
-const parseServers = (value: unknown): DiscoveredDevServer[] | null => {
+const parseServers = (value: JsonValue): DiscoveredDevServer[] | null => {
   const body = z.object({ servers: z.array(z.unknown()) }).safeParse(value);
   if (!body.success) return null;
   return body.data.servers.flatMap((entry) => {

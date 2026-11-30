@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { PdfArtifact } from '@/components/views/files/previews/PdfArtifact';
 import { File as PierreFile, PatchDiff } from '@pierre/diffs/react';
+import type { JsonValue } from '@openchamber/sdk';
 import { HighlightedCode } from '@/components/code/HighlightedCode';
 import { createPortal } from 'react-dom';
 
@@ -556,7 +557,7 @@ const DialogReadContent: React.FC<{
     const parsedReadOutput = React.useMemo(() => parseReadToolOutput(popup.content), [popup.content]);
 
     const inputMeta = popup.metadata?.input;
-    const inputObj = typeof inputMeta === 'object' && inputMeta !== null ? (inputMeta as Record<string, unknown>) : {};
+    const inputObj = typeof inputMeta === 'object' && inputMeta !== null ? (inputMeta as Record<string, JsonValue>) : {};
     const offset = typeof inputObj.offset === 'number' ? inputObj.offset : 0;
     const filePath =
         typeof inputObj.file_path === 'string'

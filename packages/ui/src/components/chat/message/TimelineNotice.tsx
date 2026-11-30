@@ -253,11 +253,11 @@ const dispatchedSessionTitle = (
     }
 };
 
-const DISPATCHED_SESSION_ICONS: Record<DispatchedSessionResult['state'], IconName> = {
+const DISPATCHED_SESSION_ICONS = {
     completed: 'chat-ai-3',
     error: 'error-warning',
     cancelled: 'close-circle',
-};
+} satisfies Record<DispatchedSessionResult['state'], IconName>;
 
 const DispatchedSessionNotice: React.FC<{ message: SyntheticMessage; result: DispatchedSessionResult }> = ({ message, result }) => {
     const { t } = useI18n();

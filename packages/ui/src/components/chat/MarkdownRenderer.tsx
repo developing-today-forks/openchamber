@@ -3,7 +3,7 @@ import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
 import { cn } from '@/lib/utils';
 import { getLoadedMarkdownRendererModule, loadMarkdownRendererModule } from './markdownRendererLoader';
-import type { MarkdownContentProps, MarkdownRendererProps, SimpleMarkdownRendererProps as SimpleRendererProps } from './MarkdownRendererImpl';
+import type { MarkdownContentProps, MarkdownRendererProps, MarkdownVariant, SimpleMarkdownRendererProps as SimpleRendererProps } from './MarkdownRendererImpl';
 
 
 const MarkdownRendererLazy = lazyWithChunkRecovery(() =>
@@ -20,13 +20,13 @@ const MarkdownContentLazy = lazyWithChunkRecovery(() =>
 
 const fallback = <div data-chat-quote-pending className="break-words w-full min-w-0" />;
 
-const fallbackContentClassName = (variant: unknown): string => {
+const fallbackContentClassName = (variant: MarkdownVariant | undefined): string => {
   if (variant === 'tool') return 'markdown-content markdown-tool';
   if (variant === 'reasoning') return 'markdown-content markdown-reasoning';
   return 'markdown-content leading-relaxed';
 };
 
-const MobileMarkdownFallback = (props: { content?: unknown; className?: unknown; variant?: unknown }) => {
+const MobileMarkdownFallback = (props: { content?: unknown; className?: unknown; variant?: MarkdownVariant }) => {
   if (!isMobileSurfaceRuntime() || typeof props.content !== 'string' || props.content.length === 0) {
     return fallback;
   }

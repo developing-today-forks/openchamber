@@ -34,7 +34,12 @@ const isPainted = (element: HTMLElement, root: HTMLElement): boolean => {
     return true;
 };
 
-export const widenMessageImageExportOverflow = (root: HTMLElement): { left: number; right: number } => {
+export type MessageImageExportOverflow = {
+    left: number;
+    right: number;
+};
+
+export const widenMessageImageExportOverflow = (root: HTMLElement): MessageImageExportOverflow => {
     const content = root.getBoundingClientRect();
     const elements = Array.from(root.querySelectorAll<HTMLElement>('*')).filter(element => isPainted(element, root));
     const overflowing = elements.filter(element => {
