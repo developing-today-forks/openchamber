@@ -479,7 +479,7 @@ describe('parseHostMessage', () => {
   });
 
   test('accepts the four file result payloads', () => {
-    const result = (payload: unknown) => parseHostMessage({
+    const result = (payload: Record<string, JsonValue>) => parseHostMessage({
       channel: OPENCHAMBER_SDK_CHANNEL,
       v: 1,
       type: 'result',
@@ -937,8 +937,10 @@ describe('actions, commands, and badge wire shapes', () => {
   test('drops a message item over the text cap and an item with an unknown kind', () => {
     expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: { ...messageItem, text: 'x'.repeat(200_001) } } })).toBeNull();
     // Junk on purpose: a kind the contract does not know.
-    expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: { ...messageItem, kind: 'thread' } as unknown as typeof messageItem } })).toBeNull();
-    expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: { ...messageItem, role: 'system' } as unknown as typeof messageItem } })).toBeNull();
+    const threadItem: unknown = { ...messageItem, kind: 'thread' };
+    expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: threadItem as typeof messageItem } })).toBeNull();
+    const systemItem: unknown = { ...messageItem, role: 'system' };
+    expect(parseHostMessage({ ...envelope, type: 'item', payload: { item: systemItem as typeof messageItem } })).toBeNull();
   });
 
   test('accepts resolve and both resolve-result shapes', () => {

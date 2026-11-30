@@ -13,6 +13,7 @@ import {
   GUEST_TOAST_MAX,
   type GuestMessage,
   type HostMessage,
+  type JsonValue,
   type SessionSnapshot,
 } from './contract.ts';
 import { GUEST_SHELL_OUTPUT_TAIL_MAX } from './shells.ts';
@@ -899,7 +900,7 @@ describe('connectHost', () => {
     const guest = createFrame();
     guest.parent = parent.parent;
     const host = connectHost({ target: guest, acceptSource: () => true });
-    const answer = (index: number, payload: Record<string, unknown>) => {
+    const answer = (index: number, payload: Record<string, JsonValue>) => {
       const posted = parent.posted[index] as { id: string; type: string; payload?: unknown };
       guest.dispatch(new MessageEvent('message', {
         data: { channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: posted.id, ok: true, payload },
@@ -915,7 +916,7 @@ describe('connectHost', () => {
 
     const bare = host.generate({ prompt: 'x' });
     expect(answer(2, { text: '' })).toMatchObject({ payload: { prompt: 'x' } });
-    expect((parent.posted[2] as { payload: Record<string, unknown> }).payload).not.toHaveProperty('system');
+    expect((parent.posted[2] as { payload: Record<string, JsonValue> }).payload).not.toHaveProperty('system');
     await expect(bare).resolves.toEqual({ text: '' });
 
     // A wrong-shaped answer (a request result) is a host refusal.
