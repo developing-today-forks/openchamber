@@ -28,7 +28,9 @@ const sourceReferenceLinkSchema = z.object({
   willCloseTarget: z.boolean().optional(),
 });
 
-export const parseSourceReferenceLinks = (references: JsonValue): SourceControlReferenceLink[] => {
+type SourceReferenceLinksInput = JsonValue | readonly SourceControlReferenceLink[] | undefined;
+
+export const parseSourceReferenceLinks = (references: SourceReferenceLinksInput): SourceControlReferenceLink[] => {
   if (!Array.isArray(references)) return [];
   return references.flatMap((reference) => {
     const parsed = sourceReferenceLinkSchema.safeParse(reference);
