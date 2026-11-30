@@ -81,13 +81,15 @@ export const readBoundedResponseBody = async (
 // BOM is stripped, matching what `response.json()` accepts. With a schema,
 // the parsed value is schema-validated and errors (including
 // ResponseBodyTooLargeError) propagate to the caller.
-export function readBoundedResponseJson(response: Response, maxBytes: number): Promise<unknown>;
+export type BoundedJsonValue = string | number | boolean | null | BoundedJsonValue[] | { [key: string]: BoundedJsonValue };
+
+export function readBoundedResponseJson(response: Response, maxBytes: number): Promise<BoundedJsonValue>;
 export function readBoundedResponseJson<T>(response: Response, maxBytes: number, schema: ZodType<T>): Promise<T>;
 export async function readBoundedResponseJson<T>(
   response: Response,
   maxBytes: number,
   schema?: ZodType<T>,
-): Promise<unknown> {
+): Promise<BoundedJsonValue | T> {
   if (schema) {
     const body = await readBoundedResponseBody(response, maxBytes);
     return schema.parse(JSON.parse(new TextDecoder().decode(body)));
@@ -95,7 +97,8 @@ export async function readBoundedResponseJson<T>(
   try {
     const bytes = await readBoundedResponseBody(response, maxBytes);
     const text = new TextDecoder().decode(bytes).replace(/^\uFEFF/, '');
-    return JSON.parse(text) as unknown;
+    // SAFETY: JSON.parse output is by construction a JSON value (string, number, boolean, null, array, or plain object).
+    return JSON.parse(text) as BoundedJsonValue;
   } catch {
     return null;
   }
