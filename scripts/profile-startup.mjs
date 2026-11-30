@@ -207,23 +207,26 @@ const homeLayout = (home) => {
 
 // ELECTRON_RUN_AS_NODE would turn the launched app into a bare Node process
 // (an agent host or an Electron-based terminal sets it for its own children).
-const isolatedEnv = (home, extra = {}) => ({
-  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCHAMBER_|OPENCODE_|ELECTRON_|NODE_OPTIONS$)/.test(key))),
-  HOME: home,
-  USERPROFILE: home,
+const isolatedEnv = (home, extra = {}) => {
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(OPENCHAMBER_|OPENCODE_|ELECTRON_|NODE_OPTIONS$)/.test(key))),
+    HOME: home,
+    USERPROFILE: home,
+    APPDATA: join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: join(home, "AppData", "Local"),
+    XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_DATA_HOME: join(home, ".local", "share"),
+    XDG_STATE_HOME: join(home, ".local", "state"),
+    XDG_CACHE_HOME: join(home, ".cache"),
+    OPENCHAMBER_DATA_DIR: join(home, ".config", "openchamber"),
+    OPENCHAMBER_DESKTOP_USER_DATA_DIR: join(home, "userData"),
+    OPENCHAMBER_STARTUP_PERF: "1",
+  }
   // The login-shell probe runs $SHELL; pin it so the isolated .zshrc applies.
-  ...(process.platform === "win32" ? {} : { SHELL: "/bin/zsh" }),
-  APPDATA: join(home, "AppData", "Roaming"),
-  LOCALAPPDATA: join(home, "AppData", "Local"),
-  XDG_CONFIG_HOME: join(home, ".config"),
-  XDG_DATA_HOME: join(home, ".local", "share"),
-  XDG_STATE_HOME: join(home, ".local", "state"),
-  XDG_CACHE_HOME: join(home, ".cache"),
-  OPENCHAMBER_DATA_DIR: join(home, ".config", "openchamber"),
-  OPENCHAMBER_DESKTOP_USER_DATA_DIR: join(home, "userData"),
-  OPENCHAMBER_STARTUP_PERF: "1",
-  ...extra,
-})
+  if (process.platform !== "win32") env.SHELL = "/bin/zsh"
+  Object.assign(env, extra)
+  return env
+}
 
 const readJson = (file) => {
   try {
@@ -598,11 +601,13 @@ const launchOnce = async ({ build, run, layout, env, cdpPort, options, outputDir
     codeStart: codeStartedAt !== undefined ? Math.round(codeStartedAt - spawnAt) : undefined,
     ...Object.fromEntries(Object.entries(marks).map(([key, at]) => [key, at - spawnAt])),
     ...seen,
-    ...(recorder ? Object.fromEntries(RECORDER_MARKS.filter((key) => recorder.marks[key] != null).map((key) => [key, Math.round(recorder.marks[key] + recorderShift)])) : {}),
-    ...(recorder ? firstTraceMarks(recorder.trace, recorderShift) : {}),
     rendererIdle,
     screenPainted: screen?.painted,
     screenSettled: screen?.settled,
+  }
+  if (recorder) {
+    Object.assign(msSinceSpawn, Object.fromEntries(RECORDER_MARKS.filter((key) => recorder.marks[key] != null).map((key) => [key, Math.round(recorder.marks[key] + recorderShift)])))
+    Object.assign(msSinceSpawn, firstTraceMarks(recorder.trace, recorderShift))
   }
   return {
     build: build.label,
