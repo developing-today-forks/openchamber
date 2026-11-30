@@ -1,9 +1,11 @@
+import type { JsonValue } from './project-setup';
+
 const STORAGE_KEY = 'permissionAutoAccept';
 
 type PolicyContext = {
   globalState: {
-    get: (key: string) => unknown;
-    update: (key: string, value: unknown) => PromiseLike<void>;
+    get: (key: string) => JsonValue | undefined;
+    update: (key: string, value: JsonValue) => PromiseLike<void>;
   };
 };
 
@@ -12,7 +14,7 @@ export type PermissionAutoAcceptSnapshot = {
   revision: number;
 };
 
-const normalizeSnapshot = (value: unknown): PermissionAutoAcceptSnapshot => {
+const normalizeSnapshot = (value: JsonValue | undefined): PermissionAutoAcceptSnapshot => {
   const source = value && typeof value === 'object' && !Array.isArray(value)
     ? value as { sessions?: unknown }
     : {};
@@ -55,7 +57,7 @@ async function setPermissionAutoAcceptPolicy(
   context: PolicyContext,
   sessionId: string,
   enabled: boolean,
-  broadcast: (snapshot: PermissionAutoAcceptSnapshot) => PromiseLike<unknown>,
+  broadcast: (snapshot: PermissionAutoAcceptSnapshot) => PromiseLike<void>,
 ) {
   return serialize(context, async () => {
     const current = readPermissionAutoAcceptPolicy(context);
@@ -72,7 +74,7 @@ async function setPermissionAutoAcceptPolicy(
 export async function handlePermissionAutoAcceptBridgeMessage(
   message: { id: string; type: string; payload?: unknown },
   context?: PolicyContext,
-  dependencies?: { broadcast: (snapshot: PermissionAutoAcceptSnapshot) => PromiseLike<unknown> },
+  dependencies?: { broadcast: (snapshot: PermissionAutoAcceptSnapshot) => PromiseLike<void> },
 ) {
   if (message.type !== 'api:permission-auto-accept:get' && message.type !== 'api:permission-auto-accept:set') {
     return null;

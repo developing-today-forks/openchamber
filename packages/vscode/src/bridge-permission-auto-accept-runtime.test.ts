@@ -1,13 +1,14 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handlePermissionAutoAcceptBridgeMessage } from './bridge-permission-auto-accept-runtime';
+import type { JsonValue } from './project-setup';
 
 const createContext = () => {
-  const values = new Map<string, unknown>();
+  const values = new Map<string, JsonValue>();
   return {
     globalState: {
       get: (key: string) => values.get(key),
-      update: async (key: string, value: unknown) => { values.set(key, value); },
+      update: async (key: string, value: JsonValue) => { values.set(key, value); },
     },
   };
 };
