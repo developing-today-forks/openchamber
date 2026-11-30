@@ -1,3 +1,4 @@
+import type { JsonValue } from '@openchamber/sdk';
 import type { Session } from '@/lib/opencode/model';
 
 export interface SessionAssistPayload {
@@ -7,11 +8,11 @@ export interface SessionAssistPayload {
   generatedAt: number;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 function getSessionAssist(session: Session | null | undefined): SessionAssistPayload | null {
-  const metadata = (session as { metadata?: unknown } | null | undefined)?.metadata;
+  const metadata = session?.metadata;
   if (!isRecord(metadata)) return null;
   const namespace = metadata.openchamber;
   if (!isRecord(namespace)) return null;
