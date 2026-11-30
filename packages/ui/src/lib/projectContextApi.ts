@@ -1,6 +1,7 @@
 
 import { z } from 'zod';
 
+import type { JsonValue } from './opencode/model';
 import { createProjectIdFromPath } from './projectId';
 import { runtimeFetch } from './runtime-fetch';
 
@@ -126,7 +127,12 @@ export const PROJECT_NOTE_BODY_MAX_LENGTH = 3000;
 export const PROJECT_TODO_TEXT_MAX_LENGTH = 1000;
 export const PROJECT_PLAN_TITLE_MAX_LENGTH = 160;
 
-export const parsePlanMarkdown = (raw: string, fallback: string): { title: string; body: string } => {
+export interface ParsedPlanMarkdown {
+  title: string;
+  body: string;
+}
+
+export const parsePlanMarkdown = (raw: string, fallback: string): ParsedPlanMarkdown => {
   const normalized = (typeof raw === 'string' ? raw : '').replace(/\r\n?/g, '\n');
   const heading = normalized.match(/^\s*#\s+(.+?)\s*(?:\n+|$)/);
   if (heading) {
@@ -172,7 +178,7 @@ const readErrorMessage = async (response: Response, fallback: string): Promise<s
   return `${fallback} (${response.status})`;
 };
 
-const parseContext = (payload: unknown): ProjectContextData => {
+const parseContext = (payload: JsonValue | undefined): ProjectContextData => {
   const record = payload as Partial<ProjectContextData> | null;
   if (!record || typeof record !== 'object') {
     throw new Error('Malformed project context response');
@@ -265,7 +271,7 @@ export const createProjectNote = async (
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to create note'));
   }
-  const payload = await response.json() as { note?: ProjectNote; context?: unknown };
+  const payload = await response.json() as { note?: ProjectNote; context?: JsonValue };
   if (!payload?.note) {
     throw new Error('Malformed note create response');
   }
@@ -347,7 +353,7 @@ export const createProjectPlan = async (
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to create plan'));
   }
-  const payload = await response.json() as { plan?: ProjectPlanLink; context?: unknown };
+  const payload = await response.json() as { plan?: ProjectPlanLink; context?: JsonValue };
   if (!payload?.plan) {
     throw new Error('Malformed plan create response');
   }
@@ -434,7 +440,7 @@ const readPlanWithContext = async (
   response: Response,
   malformedMessage: string,
 ): Promise<{ plan: ProjectPlanLink; context: ProjectContextData }> => {
-  const payload = await response.json() as { plan?: ProjectPlanLink; context?: unknown };
+  const payload = await response.json() as { plan?: ProjectPlanLink; context?: JsonValue };
   if (!payload?.plan) {
     throw new Error(malformedMessage);
   }
