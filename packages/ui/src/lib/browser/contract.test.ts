@@ -5,11 +5,9 @@ import {
   isBrowserAnnotationPayload,
   isBrowserElementTarget,
   navStatusUrl,
-  type BrowserAnnotationPayload,
-  type BrowserElementTarget,
 } from './contract';
 
-const element: BrowserElementTarget = {
+const element = {
   tag: 'button',
   text: 'Save',
   selector: '#save',
@@ -21,7 +19,7 @@ const element: BrowserElementTarget = {
   ancestry: [{ tag: 'form', selectorPart: 'form' }],
 };
 
-const payload: BrowserAnnotationPayload = {
+const payload = {
   id: 'annotation-1',
   pageUrl: 'http://localhost:5173/settings',
   pageTitle: 'Settings',

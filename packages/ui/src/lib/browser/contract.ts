@@ -1,3 +1,5 @@
+import type { JsonValue } from '@openchamber/sdk';
+
 export type BrowserNavStatus =
   | { readonly kind: 'idle' }
   | { readonly kind: 'loading'; readonly url: string }
@@ -81,19 +83,19 @@ export const annotationTargetCount = (payload: BrowserAnnotationPayload): number
   payload.elements.length + payload.regions.length + payload.strokes.length
 );
 
-const isRecord = (value: unknown): value is Record<string, unknown> => (
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> => (
   typeof value === 'object' && value !== null
 );
 
-const isFiniteNumber = (value: unknown): value is number => (
+const isFiniteNumber = (value: JsonValue | undefined): value is number => (
   typeof value === 'number' && Number.isFinite(value)
 );
 
-const isStringRecord = (value: unknown): value is Record<string, string> => (
+const isStringRecord = (value: JsonValue | undefined): value is Record<string, string> => (
   isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string')
 );
 
-const isBrowserRect = (value: unknown): value is BrowserRect => (
+const isBrowserRect = (value: JsonValue | undefined): value is BrowserRect => (
   isRecord(value)
   && isFiniteNumber(value.x)
   && isFiniteNumber(value.y)
@@ -101,11 +103,11 @@ const isBrowserRect = (value: unknown): value is BrowserRect => (
   && isFiniteNumber(value.height)
 );
 
-const isBrowserPoint = (value: unknown): value is BrowserPoint => (
+const isBrowserPoint = (value: JsonValue | undefined): value is BrowserPoint => (
   isRecord(value) && isFiniteNumber(value.x) && isFiniteNumber(value.y)
 );
 
-const isAncestor = (value: unknown): value is BrowserElementAncestor => (
+const isAncestor = (value: JsonValue | undefined): value is BrowserElementAncestor => (
   isRecord(value)
   && typeof value.tag === 'string'
   && typeof value.selectorPart === 'string'
@@ -113,7 +115,7 @@ const isAncestor = (value: unknown): value is BrowserElementAncestor => (
   && (value.className === undefined || typeof value.className === 'string')
 );
 
-export const isBrowserElementTarget = (value: unknown): value is BrowserElementTarget => (
+export const isBrowserElementTarget = (value: JsonValue | undefined): value is BrowserElementTarget & JsonValue => (
   isRecord(value)
   && typeof value.tag === 'string'
   && typeof value.text === 'string'
@@ -127,15 +129,15 @@ export const isBrowserElementTarget = (value: unknown): value is BrowserElementT
   && value.ancestry.every(isAncestor)
 );
 
-const isAnnotationElement = (value: unknown): value is BrowserAnnotationElement => (
+const isAnnotationElement = (value: JsonValue | undefined): value is BrowserAnnotationElement & JsonValue => (
   isRecord(value) && typeof value.id === 'string' && isBrowserElementTarget(value.element)
 );
 
-const isAnnotationRegion = (value: unknown): value is BrowserAnnotationRegion => (
+const isAnnotationRegion = (value: JsonValue | undefined): value is BrowserAnnotationRegion => (
   isRecord(value) && typeof value.id === 'string' && isBrowserRect(value.rect)
 );
 
-const isAnnotationStroke = (value: unknown): value is BrowserAnnotationStroke => (
+const isAnnotationStroke = (value: JsonValue | undefined): value is BrowserAnnotationStroke & JsonValue => (
   isRecord(value)
   && typeof value.id === 'string'
   && isBrowserRect(value.bounds)
@@ -143,7 +145,7 @@ const isAnnotationStroke = (value: unknown): value is BrowserAnnotationStroke =>
   && value.points.every(isBrowserPoint)
 );
 
-export const isBrowserAnnotationPayload = (value: unknown): value is BrowserAnnotationPayload => (
+export const isBrowserAnnotationPayload = (value: JsonValue | undefined): value is BrowserAnnotationPayload & JsonValue => (
   isRecord(value)
   && typeof value.id === 'string'
   && typeof value.pageUrl === 'string'
