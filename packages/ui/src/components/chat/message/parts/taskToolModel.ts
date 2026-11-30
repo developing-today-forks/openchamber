@@ -1,19 +1,19 @@
-import type { Part, Session, ToolInput } from '@/lib/opencode/model';
+import type { JsonValue, Part, Session, ToolInput } from '@/lib/opencode/model';
 
 import { isSubagentTool, normalizeToolName } from '@/lib/opencode/tools';
 
 import { capToolOutputText } from '../toolRenderers';
 import { readTaskTagSessionIdFromOutput } from './taskSessionIdParser';
 
-const normalizeSessionIdCandidate = (value: unknown): string | undefined => {
+const normalizeSessionIdCandidate = (value: JsonValue | undefined): string | undefined => {
     if (typeof value !== 'string') return undefined;
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : undefined;
 };
 
-export const readTaskSessionIdFromRecord = (value: unknown): string | undefined => {
+export const readTaskSessionIdFromRecord = (value: JsonValue | undefined): string | undefined => {
     if (!value || typeof value !== 'object') return undefined;
-    const record = value as Record<string, unknown>;
+    const record = value as Record<string, JsonValue>;
     return normalizeSessionIdCandidate(record.sessionID) ?? normalizeSessionIdCandidate(record.sessionId);
 };
 
