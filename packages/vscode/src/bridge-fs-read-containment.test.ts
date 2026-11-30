@@ -34,7 +34,9 @@ const { handleFsBridgeMessage } = await import('./bridge-fs-runtime');
 const helpers = await import('./bridge-fs-helpers-runtime');
 const { tryHandleLocalFsProxy } = await import('./bridge-localfs-proxy-runtime');
 
-const deps = {
+// Test double for the handler's deps contract: the real bridge-fs helpers for
+// the routes under test, stubs for the routes these tests do not exercise.
+const deps: Parameters<typeof handleFsBridgeMessage>[1] = {
   resolveUserPath: helpers.resolveUserPath,
   listDirectoryEntries: helpers.listDirectoryEntries,
   normalizeFsPath: helpers.normalizeFsPath,
@@ -42,13 +44,15 @@ const deps = {
   searchDirectory: async () => [],
   resolveFileReadPath: helpers.resolveFileReadPath,
   resolveDirectoryListPath: helpers.resolveDirectoryListPath,
+  resolveDirectoryCreatePath: async () => ({ ok: false, status: 400, error: 'not used by fs:read/stat tests' }),
+  resolveRevealPath: async () => ({ ok: false, status: 400, error: 'not used by fs:read/stat tests' }),
   parseDroppedFileReference: () => {
     throw new Error('not used by fs:read/stat tests');
   },
   readUriAsAttachment: async () => {
     throw new Error('not used by fs:read/stat tests');
   },
-} as unknown as Parameters<typeof handleFsBridgeMessage>[1];
+};
 
 const createdBases: string[] = [];
 
@@ -78,7 +82,11 @@ afterEach(async () => {
   }
 });
 
-const read = async (payload: unknown) => {
+type FsPathPayload = {
+  path: string;
+};
+
+const read = async (payload: FsPathPayload) => {
   const result = await handleFsBridgeMessage({ id: 'read-1', type: 'api:fs:read', payload }, deps);
   if (!result) {
     throw new Error('fs:read returned no response');
@@ -86,7 +94,7 @@ const read = async (payload: unknown) => {
   return result;
 };
 
-const stat = async (payload: unknown) => {
+const stat = async (payload: FsPathPayload) => {
   const result = await handleFsBridgeMessage({ id: 'stat-1', type: 'api:fs:stat', payload }, deps);
   if (!result) {
     throw new Error('fs:stat returned no response');

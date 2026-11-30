@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from 'bun:test';
+import type { DesktopInvokeArgs } from '@/lib/desktop';
 import type { RelayTunnelStatus } from '@/lib/relay/tunnel-client';
 import type { DesktopHostRelay } from './desktopHosts';
 
@@ -20,7 +21,7 @@ mock.module('@/lib/relay/tunnel-client', () => ({
 
 const { desktopHostProbe, desktopHostsGet, desktopHostsSet, desktopHostUpdateServer, importDesktopHostPairing, probeRelayDesktopHost, redactSensitiveUrl, resolveDesktopHostUrl, waitForDesktopHostUpdated } = await import('./desktopHosts');
 
-const withDesktopBridge = async <T>(handler: (cmd: string, args: Record<string, unknown>) => unknown | Promise<unknown>, run: () => Promise<T>): Promise<T> => {
+const withDesktopBridge = async <T, R>(handler: (cmd: string, args: DesktopInvokeArgs) => R | Promise<R>, run: () => Promise<T>): Promise<T> => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
@@ -106,7 +107,7 @@ describe('desktop host runtime headers', () => {
   });
 
   test('passes request headers through host save and probe IPC calls', async () => {
-    const calls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+    const calls: Array<{ cmd: string; args: DesktopInvokeArgs }> = [];
     await withDesktopBridge(async (cmd, args) => {
       calls.push({ cmd, args });
       if (cmd === 'desktop_host_probe') return { status: 'ok', latencyMs: 7 };

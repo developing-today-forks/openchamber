@@ -48,29 +48,40 @@ const deferred = () => {
 
 const installMinimalDom = () => {
     const descriptors = new Map<string, PropertyDescriptor | undefined>();
-    const setGlobal = (name: string, value: unknown) => {
+    const setGlobal = <T>(name: string, value: T) => {
         descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
         Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
     };
     class ElementStub {}
-    const documentStub: Record<string, unknown> = {
-        nodeType: 9,
-        defaultView: globalThis,
-        activeElement: null,
-        addEventListener: () => undefined,
-        removeEventListener: () => undefined,
+    /** Minimal Document surface createRoot touches in these tests. */
+    type DocumentStub = {
+        nodeType: 9;
+        defaultView: typeof globalThis;
+        activeElement: null;
+        addEventListener: (type: string, listener: () => void) => void;
+        removeEventListener: (type: string, listener: () => void) => void;
+        documentElement: typeof container;
+        body: typeof container;
     };
     const container = {
         nodeType: 1,
         tagName: 'DIV',
         nodeName: 'DIV',
         namespaceURI: 'http://www.w3.org/1999/xhtml',
-        ownerDocument: documentStub,
+        ownerDocument: null as DocumentStub | null,
+        addEventListener: (_type: string, _listener: () => void) => undefined,
+        removeEventListener: (_type: string, _listener: () => void) => undefined,
+    };
+    const documentStub: DocumentStub = {
+        nodeType: 9,
+        defaultView: globalThis,
+        activeElement: null,
         addEventListener: () => undefined,
         removeEventListener: () => undefined,
+        documentElement: container,
+        body: container,
     };
-    documentStub.documentElement = container;
-    documentStub.body = container;
+    container.ownerDocument = documentStub;
     setGlobal('document', documentStub);
     setGlobal('window', globalThis);
     setGlobal('location', { search: '', protocol: 'http:', hostname: 'localhost' });
@@ -81,7 +92,10 @@ const installMinimalDom = () => {
     setGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0));
     setGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
     return {
-        container: container as unknown as Element,
+        // SAFETY: the container stub implements the Element surface createRoot
+        // touches (nodeType/tagName/listeners); the real Element type is not
+        // constructible without a DOM implementation.
+        container: container as Element,
         restore: () => {
             for (const [name, descriptor] of descriptors) {
                 if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -371,18 +385,28 @@ describe('useChatTimelineController identity lifecycle', () => {
             info: { id: 'msg_2', sessionID: sessionId, role: 'assistant', time: { created: 2 } } as Message,
             parts: [],
         };
-        const scrollMetrics = {
+        type ScrollMetrics = {
+            scrollTop: number;
+            scrollHeight: number;
+            clientHeight: number;
+            firstElementChild: Element | null;
+        };
+        const scrollMetrics: ScrollMetrics = {
             scrollTop: 100,
             scrollHeight: 1000,
             clientHeight: 500,
             firstElementChild: null,
         };
-        const scrollElement = scrollMetrics as unknown as HTMLDivElement;
+        // SAFETY: the metrics stub carries exactly the scroll geometry the
+        // controller reads and writes; it is not a real element.
+        const scrollElement = scrollMetrics as HTMLDivElement;
         const scrollRef = { current: scrollElement };
         const capturedAnchors: string[] = [];
         const restoredAnchors: string[] = [];
-        const messageListRef = {
+        const messageListRef: React.RefObject<MessageListHandle> = {
             current: {
+                resolveUiPageMessageId: (messageId) => messageId,
+                scrollToUiPageRow: () => false,
                 captureViewportAnchor: () => {
                     const messageId = `anchor-${directory}`;
                     capturedAnchors.push(messageId);
@@ -392,10 +416,14 @@ describe('useChatTimelineController identity lifecycle', () => {
                     restoredAnchors.push(anchor.messageId);
                     return true;
                 },
+                alignViewportAnchor: () => 'missing',
+                hasMessageRow: () => false,
                 isHistoryVirtualized: () => false,
                 scrollToTurnId: () => false,
                 scrollToMessageId: () => false,
-            } as unknown as MessageListHandle,
+                holdViewportAnchor: () => {},
+                scrollToBottom: () => {},
+            },
         };
         let controller!: UseChatTimelineControllerResult;
         let directory = 'A';
