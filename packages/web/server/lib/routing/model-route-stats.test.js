@@ -1,59 +1,158 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import {
+  createRouteAttemptClient,
   queryRouteStats,
   registerModelRouteStatsRoutes,
   resolveOpenCodeDbPath,
 } from './model-route-stats.js';
 
-const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'route-stats-'));
-
-const seedDb = (dir) => {
-  const dbPath = path.join(dir, 'opencode.db');
-  const db = new DatabaseSync(dbPath);
-  db.exec(`create table route_attempt (
-    id integer primary key autoincrement, time_started integer not null, time_ended integer not null,
-    session_id text, assistant_message_id text, route_id text not null,
-    provider_id text not null, model_id text not null, variant text,
-    outcome text not null, error_tag text, error_code text, error_status integer,
-    error_message text, error_body text, retryable integer, output_started integer not null,
-    failed_over_to text, hedged integer, first_token_ms real, response_ms real,
-    tokens_per_second real, tokens_input integer, tokens_estimated integer,
-    tokens_output integer, tokens_reasoning integer, tokens_cache_read integer,
-    tokens_cache_write integer, quota text
-  )`);
-  const insert = db.prepare(`insert into route_attempt
-    (time_started, time_ended, assistant_message_id, route_id, provider_id, model_id,
-     outcome, error_tag, error_status, error_message, output_started, hedged,
-     first_token_ms, tokens_per_second)
-    values (?, ?, ?, 'r', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const row = (time, message, provider, model, outcome, extra = {}) => [
-    time, time + 100, message, provider, model, outcome,
-    extra.tag ?? null, extra.status ?? null, extra.message ?? null,
-    1, extra.hedged == null ? null : extra.hedged ? 1 : 0, extra.firstTokenMs ?? null, extra.tokensPerSecond ?? null,
+// The ledger rows the old seeded-database tests inserted, in the read API's
+// row shape. The fake fetch below serves them through the stats and attempts
+// endpoints the way the OpenCode server does (its own aggregation lives in
+// opencode's model-route-log and is tested there); these tests pin the
+// client, the response mapping and the route behaviour on this side.
+const seedRows = (now = Date.now()) => {
+  const row = (time, message, provider, model, outcome, extra = {}) => ({
+    id: 0,
+    timeStarted: time,
+    timeEnded: time + 100,
+    sessionID: null,
+    assistantMessageID: message,
+    routeID: 'r',
+    providerID: provider,
+    modelID: model,
+    outcome,
+    errorTag: extra.tag ?? null,
+    errorCode: null,
+    errorStatus: extra.status ?? null,
+    errorMessage: extra.message ?? null,
+    hedged: extra.hedged ?? null,
+    firstTokenMs: extra.firstTokenMs ?? null,
+    tokensPerSecond: extra.tokensPerSecond ?? null,
+    tokensInput: null,
+    tokensOutput: null,
+    tokensReasoning: null,
+  });
+  return [
+    // openai/x: 3 attempts, 2 failures (one shared 503), slow first tokens.
+    row(now - 1000, 'm1', 'openai', 'x', 'success', { firstTokenMs: 120, tokensPerSecond: 40 }),
+    row(now - 2000, 'm2', 'openai', 'x', 'failure', { tag: 'ProviderInternal', status: 503, message: 'upstream exploded' }),
+    row(now - 3000, 'm3', 'openai', 'x', 'failure', { tag: 'ProviderInternal', status: 503, message: 'upstream exploded again' }),
+    // A hedged pair: anthropic/y answered, openai/x lost.
+    row(now - 4000, 'mh', 'anthropic', 'y', 'success', { hedged: true, firstTokenMs: 90, tokensPerSecond: 60 }),
+    row(now - 4000, 'mh', 'openai', 'x', 'hedged-out', { hedged: true }),
+    // Same pair shape but a single unhedged row must not count as a hedge.
+    row(now - 5000, 'solo', 'anthropic', 'y', 'success', { firstTokenMs: 80, tokensPerSecond: 55 }),
   ];
-  const now = Date.now();
-  // openai/x: 3 attempts, 2 failures (one shared 503), slow first tokens.
-  insert.run(...row(now - 1000, 'm1', 'openai', 'x', 'success', { firstTokenMs: 120, tokensPerSecond: 40 }));
-  insert.run(...row(now - 2000, 'm2', 'openai', 'x', 'failure', { tag: 'ProviderInternal', status: 503, message: 'upstream exploded' }));
-  insert.run(...row(now - 3000, 'm3', 'openai', 'x', 'failure', { tag: 'ProviderInternal', status: 503, message: 'upstream exploded again' }));
-  // A hedged pair: anthropic/y answered, openai/x lost.
-  insert.run(...row(now - 4000, 'mh', 'anthropic', 'y', 'success', { hedged: true, firstTokenMs: 90, tokensPerSecond: 60 }));
-  insert.run(...row(now - 4000, 'mh', 'openai', 'x', 'hedged-out', { hedged: true }));
-  // Same pair shape but a single unhedged row must not count as a hedge.
-  insert.run(...row(now - 5000, 'solo', 'anthropic', 'y', 'success', { firstTokenMs: 80, tokensPerSecond: 55 }));
-  db.close();
-  return dbPath;
 };
+
+const statsFor = (rows, since) => {
+  const inWindow = rows.filter((row) => row.timeStarted >= since);
+  const byTarget = new Map();
+  for (const row of inWindow) {
+    const key = `${row.providerID}/${row.modelID}`;
+    const target = byTarget.get(key) ?? {
+      providerID: row.providerID,
+      modelID: row.modelID,
+      attempts: 0,
+      successes: 0,
+      failures: 0,
+      timeouts: 0,
+      tokensInput: 0,
+      tokensOutput: 0,
+      tokensReasoning: 0,
+      firstTokenSum: 0,
+      firstTokenCount: 0,
+      tokensPerSecondSum: 0,
+      tokensPerSecondCount: 0,
+      first: null,
+      last: null,
+      lastSuccess: null,
+      lastFailure: null,
+    };
+    target.attempts += 1;
+    if (row.outcome === 'success') target.successes += 1;
+    if (row.outcome === 'failure' || row.outcome === 'timeout') target.failures += 1;
+    if (row.outcome === 'timeout') target.timeouts += 1;
+    target.tokensInput += row.tokensInput ?? 0;
+    target.tokensOutput += row.tokensOutput ?? 0;
+    target.tokensReasoning += row.tokensReasoning ?? 0;
+    if (row.firstTokenMs != null) { target.firstTokenSum += row.firstTokenMs; target.firstTokenCount += 1; }
+    if (row.tokensPerSecond != null) { target.tokensPerSecondSum += row.tokensPerSecond; target.tokensPerSecondCount += 1; }
+    target.first = target.first === null ? row.timeStarted : Math.min(target.first, row.timeStarted);
+    target.last = target.last === null ? row.timeEnded : Math.max(target.last, row.timeEnded);
+    if (row.outcome === 'success') target.lastSuccess = target.lastSuccess === null ? row.timeStarted : Math.max(target.lastSuccess, row.timeStarted);
+    if (row.outcome === 'failure' || row.outcome === 'timeout') target.lastFailure = target.lastFailure === null ? row.timeStarted : Math.max(target.lastFailure, row.timeStarted);
+    byTarget.set(key, target);
+  }
+  const targets = [...byTarget.values()]
+    .sort((a, b) => b.attempts - a.attempts)
+    .map(({ firstTokenSum, firstTokenCount, tokensPerSecondSum, tokensPerSecondCount, ...target }) => ({
+      ...target,
+      avgFirstTokenMs: firstTokenCount ? Math.round(firstTokenSum / firstTokenCount) : null,
+      avgTokensPerSecond: tokensPerSecondCount ? tokensPerSecondSum / tokensPerSecondCount : null,
+    }));
+  const errorGroups = new Map();
+  for (const row of inWindow) {
+    if (row.outcome === 'success') continue;
+    const key = `${row.providerID}/${row.modelID}/${row.errorTag}/${row.errorCode}/${row.errorStatus}`;
+    const group = errorGroups.get(key) ?? {
+      providerID: row.providerID, modelID: row.modelID, tag: row.errorTag, code: row.errorCode,
+      status: row.errorStatus, count: 0, lastTime: null, lastMessage: null,
+    };
+    group.count += 1;
+    if (group.lastTime === null || row.timeStarted >= group.lastTime) {
+      group.lastTime = row.timeStarted;
+      group.lastMessage = typeof row.errorMessage === 'string' ? row.errorMessage.slice(0, 300) : null;
+    }
+    errorGroups.set(key, group);
+  }
+  const errors = [...errorGroups.values()].sort((a, b) => b.count - a.count).slice(0, 50);
+  const hedgeGroups = new Map();
+  for (const row of inWindow) {
+    if (row.hedged !== true || row.assistantMessageID == null) continue;
+    const hasRival = inWindow.some((rival) => rival !== row
+      && rival.assistantMessageID === row.assistantMessageID
+      && rival.hedged === true
+      && (rival.providerID !== row.providerID || rival.modelID !== row.modelID));
+    if (!hasRival) continue;
+    const key = `${row.providerID}/${row.modelID}`;
+    const group = hedgeGroups.get(key) ?? { providerID: row.providerID, modelID: row.modelID, hedges: 0, wins: 0 };
+    group.hedges += 1;
+    if (row.outcome === 'success') group.wins += 1;
+    hedgeGroups.set(key, group);
+  }
+  return { targets, hedges: [...hedgeGroups.values()], errors, coverage: null };
+};
+
+/** A fetch that answers like the OpenCode server's route_attempt read API over `rows`. */
+const fakeRouteApiFetch = (rows) => async (url) => {
+  const parsed = new URL(url);
+  const since = Number(parsed.searchParams.get('since') ?? 0);
+  if (parsed.pathname.endsWith('/api/route/attempts/stats')) {
+    return { ok: true, status: 200, json: async () => ({ data: statsFor(rows, since) }) };
+  }
+  if (parsed.pathname.endsWith('/api/route/attempts')) {
+    const route = parsed.searchParams.get('route');
+    const data = rows
+      .filter((row) => row.timeStarted >= since && (route === null || row.routeID === route))
+      .sort((a, b) => b.timeStarted - a.timeStarted);
+    return { ok: true, status: 200, json: async () => ({ data, cursor: {} }) };
+  }
+  return { ok: false, status: 404, json: async () => ({}) };
+};
+
+const clientFor = (rows) => createRouteAttemptClient({
+  buildOpenCodeUrl: (pathname) => `http://localhost:4096${pathname}`,
+  getOpenCodeAuthHeaders: () => ({}),
+  fetchImpl: fakeRouteApiFetch(rows),
+});
 
 describe('queryRouteStats', () => {
   it('aggregates per-target counts, latencies, errors and hedge wins', async () => {
-    const stats = await queryRouteStats(seedDb(tempDir()), { hours: 1 });
+    const stats = await queryRouteStats(clientFor(seedRows()), { hours: 1 });
     expect(stats.available).toBe(true);
     expect(stats.targets).toHaveLength(2);
     const openai = stats.targets.find((row) => row.providerID === 'openai');
@@ -74,25 +173,31 @@ describe('queryRouteStats', () => {
     ]);
   });
 
-  it('reports no-database and no-tables instead of throwing', async () => {
-    await expect(queryRouteStats(path.join(tempDir(), 'missing.db'))).rejects.toThrow(/not found/);
-    const dir = tempDir();
-    const dbPath = path.join(dir, 'opencode.db');
-    new DatabaseSync(dbPath).exec('create table other (id integer)');
-    await expect(queryRouteStats(dbPath)).rejects.toThrow(/does not record/);
+  it('reports no-database for an unreachable server and no-tables for a stock one', async () => {
+    const unreachable = createRouteAttemptClient({
+      buildOpenCodeUrl: (pathname) => `http://localhost:4096${pathname}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: async () => { throw new Error('connect ECONNREFUSED'); },
+    });
+    await expect(queryRouteStats(unreachable)).rejects.toMatchObject({ code: 'no-database' });
+    const stock = createRouteAttemptClient({
+      buildOpenCodeUrl: (pathname) => `http://localhost:4096${pathname}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+    });
+    await expect(queryRouteStats(stock)).rejects.toMatchObject({ code: 'no-tables' });
   });
 });
 
 describe('GET /api/model-routes/stats', () => {
-  const createApp = (resolveDbPath) => {
+  const createApp = (routeAttemptClient) => {
     const app = express();
-    registerModelRouteStatsRoutes(app, { resolveDbPath });
+    registerModelRouteStatsRoutes(app, { routeAttemptClient });
     return app;
   };
 
-  it('returns aggregates for a seeded database', async () => {
-    const dbPath = seedDb(tempDir());
-    const response = await request(createApp(() => dbPath)).get('/api/model-routes/stats?hours=1');
+  it('returns aggregates for a seeded ledger', async () => {
+    const response = await request(createApp(clientFor(seedRows()))).get('/api/model-routes/stats?hours=1');
     expect(response.status).toBe(200);
     expect(response.body.available).toBe(true);
     expect(response.body.targets).toHaveLength(2);
@@ -100,18 +205,16 @@ describe('GET /api/model-routes/stats', () => {
 
   // Seed plus one attempt 100h ago: inside a reinterpreted 1e3-hour
   // (clamped 336h) window, outside the 24h default and a 2h window.
-  const seedDbWithOldAttempt = () => {
-    const dbPath = seedDb(tempDir());
-    const db = new DatabaseSync(dbPath);
+  const seedRowsWithOldAttempt = () => {
     const now = Date.now();
-    db.prepare(`insert into route_attempt
-      (time_started, time_ended, assistant_message_id, route_id, provider_id, model_id,
-       outcome, error_tag, error_status, error_message, output_started, hedged,
-       first_token_ms, tokens_per_second)
-      values (?, ?, 'm-old', 'r', 'openai', 'x', 'success', null, null, null, 1, null, 100, 50)`)
-      .run(now - 100 * 3_600_000, now - 100 * 3_600_000 + 100);
-    db.close();
-    return dbPath;
+    const rows = seedRows(now);
+    rows.push({
+      id: 0, timeStarted: now - 100 * 3_600_000, timeEnded: now - 100 * 3_600_000 + 100,
+      sessionID: null, assistantMessageID: 'm-old', routeID: 'r', providerID: 'openai', modelID: 'x',
+      outcome: 'success', errorTag: null, errorCode: null, errorStatus: null, errorMessage: null,
+      hedged: null, firstTokenMs: 100, tokensPerSecond: 50, tokensInput: null, tokensOutput: null, tokensReasoning: null,
+    });
+    return rows;
   };
 
   const openaiAttempts = (body) => body.targets.find((row) => row.providerID === 'openai')?.attempts;
@@ -119,8 +222,7 @@ describe('GET /api/model-routes/stats', () => {
   it.each(['1e3', '0x10', '2.0', '-5', '+2', ' 2 ', '01', '2.50'])(
     'falls back to the 24h default for the reinterpreted hours spelling %j',
     async (spelling) => {
-      const dbPath = seedDbWithOldAttempt();
-      const response = await request(createApp(() => dbPath)).get(
+      const response = await request(createApp(clientFor(seedRowsWithOldAttempt()))).get(
         `/api/model-routes/stats?hours=${encodeURIComponent(spelling)}`,
       );
       expect(response.status).toBe(200);
@@ -130,19 +232,21 @@ describe('GET /api/model-routes/stats', () => {
   );
 
   it('honours canonical hours spellings, including a fractional window', async () => {
-    const dbPath = seedDbWithOldAttempt();
-    const wide = await request(createApp(() => dbPath)).get('/api/model-routes/stats?hours=200');
+    const wide = await request(createApp(clientFor(seedRowsWithOldAttempt()))).get('/api/model-routes/stats?hours=200');
     expect(wide.body.windowHours).toBe(200);
     expect(openaiAttempts(wide.body)).toBe(5);
-    const fractional = await request(createApp(() => dbPath)).get('/api/model-routes/stats?hours=1.5');
+    const fractional = await request(createApp(clientFor(seedRowsWithOldAttempt()))).get('/api/model-routes/stats?hours=1.5');
     expect(fractional.body.windowHours).toBe(1.5);
     expect(openaiAttempts(fractional.body)).toBe(4);
   });
 
   it('returns available:false when telemetry is absent', async () => {
-    const response = await request(createApp(() => path.join(tempDir(), 'missing.db'))).get(
-      '/api/model-routes/stats',
-    );
+    const unreachable = createRouteAttemptClient({
+      buildOpenCodeUrl: (pathname) => `http://localhost:4096${pathname}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: async () => { throw new Error('connect ECONNREFUSED'); },
+    });
+    const response = await request(createApp(unreachable)).get('/api/model-routes/stats');
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ available: false, reason: 'no-database' });
   });
@@ -150,8 +254,8 @@ describe('GET /api/model-routes/stats', () => {
   it('reads no local database and answers remote-opencode when OpenCode is remote', async () => {
     const app = express();
     registerModelRouteStatsRoutes(app, {
-      resolveDbPath: () => {
-        throw new Error('must not resolve a local database path');
+      routeAttemptClient: {
+        stats: async () => { throw new Error('must not read telemetry for a remote OpenCode'); },
       },
       isOpenCodeLocal: () => false,
     });

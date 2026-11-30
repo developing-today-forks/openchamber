@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 
 import express from 'express';
@@ -11,38 +10,43 @@ import { computePoolHealth, isLocalOpenCode, registerPoolHealthRoutes } from './
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pool-health-'));
 
-const seedDb = (dir, rows) => {
-  const dbPath = path.join(dir, 'opencode.db');
-  const db = new DatabaseSync(dbPath);
-  db.exec(`create table route_attempt (
-    id integer primary key autoincrement, time_started integer not null, time_ended integer not null,
-    session_id text, assistant_message_id text, route_id text not null,
-    provider_id text not null, model_id text not null, variant text,
-    outcome text not null, error_tag text, error_code text, error_status integer,
-    error_message text, error_body text, retryable integer, output_started integer not null,
-    failed_over_to text, hedged integer, first_token_ms real, response_ms real,
-    tokens_per_second real, tokens_input integer, tokens_estimated integer,
-    tokens_output integer, tokens_reasoning integer, tokens_cache_read integer,
-    tokens_cache_write integer, quota text
-  )`);
-  const insert = db.prepare(`insert into route_attempt
-    (time_started, time_ended, session_id, route_id, provider_id, model_id, outcome, output_started, tokens_input, tokens_output, tokens_reasoning)
-    values (?, ?, ?, 'pool', ?, ?, 'success', 1, ?, ?, ?)`);
-  for (const row of rows) {
-    insert.run(row.time, row.time + 100, row.session, row.provider, row.model, row.tokensIn ?? null, row.tokensOut ?? null, row.tokensReasoning ?? null);
-  }
-  db.close();
-  return dbPath;
-};
+// A route-attempt client over fixture rows, answering the stats and attempts
+// reads the way the OpenCode server does (all seeded rows are successes on
+// route 'pool'). The server's own aggregation is tested in opencode; these
+// tests pin pool health's use of the two reads.
+const seedClient = (rows) => ({
+  stats: async (since) => {
+    const byTarget = new Map();
+    for (const row of rows) {
+      if (row.time < since) continue;
+      const key = `${row.provider}/${row.model}`;
+      const target = byTarget.get(key) ?? {
+        providerID: row.provider, modelID: row.model, attempts: 0, failures: 0, timeouts: 0,
+        tokensInput: 0, tokensOutput: 0, tokensReasoning: 0, lastSuccess: null, lastFailure: null,
+      };
+      target.attempts += 1;
+      target.tokensInput += row.tokensIn ?? 0;
+      target.tokensOutput += row.tokensOut ?? 0;
+      target.tokensReasoning += row.tokensReasoning ?? 0;
+      target.lastSuccess = target.lastSuccess === null ? row.time : Math.max(target.lastSuccess, row.time);
+      byTarget.set(key, target);
+    }
+    return { targets: [...byTarget.values()], hedges: [], errors: [] };
+  },
+  allAttempts: async ({ since }) => rows
+    .filter((row) => row.time >= since)
+    .map((row) => ({ timeStarted: row.time, sessionID: row.session, providerID: row.provider, modelID: row.model }))
+    .sort((a, b) => b.timeStarted - a.timeStarted),
+});
 
 const plan = (id, quotas) => ({
   id, providerID: 'openai', label: id, coverage: 'subscription', status: 'active', quotas,
   createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 });
 
-const baseDeps = (dbPath, { routes, plans = [], links = {} }) => ({
+const baseDeps = (routeAttemptClient, { routes, plans = [], links = {} }) => ({
   readConfigLayers: () => ({ mergedConfig: { experimental: { model_routes: routes } }, userConfig: { experimental: { model_routes: routes } }, paths: { userPath: '/u/opencode.json' } }),
-  resolveDbPath: () => dbPath,
+  routeAttemptClient,
   loadPlanStore: () => ({ version: 1, plans, models: {}, pools: {} }),
   loadPoolPlanLinks: () => ({ version: 1, links }),
   openchamberDataDir: '/unused',
@@ -52,14 +56,14 @@ describe('computePoolHealth', () => {
   it('counts active sessions per target and leaves unlinked targets with no plan info', async () => {
     const dir = tempDir();
     const now = Date.now();
-    const dbPath = seedDb(dir, [
+    const client = seedClient([
       { time: now - 1000, session: 's1', provider: 'openai', model: 'a' },
       { time: now - 2000, session: 's2', provider: 'openai', model: 'a' },
       { time: now - 3000, session: 's1', provider: 'openai', model: 'a' }, // same session again, counts once
       { time: now - 4000, session: 's3', provider: 'anthropic', model: 'b' },
     ]);
     const routes = { pool1: { targets: ['openai/a', 'anthropic/b'] } };
-    const health = await computePoolHealth({ ...baseDeps(dbPath, { routes }), now });
+    const health = await computePoolHealth({ ...baseDeps(client, { routes }), now });
     expect(health.available).toBe(true);
     expect(health.statsAvailable).toBe(true);
     const [openaiTarget, anthropicTarget] = health.pools.pool1.targets;
@@ -68,9 +72,9 @@ describe('computePoolHealth', () => {
   });
 
   it('lets a higher-priority flat pool replace a lower-priority nested pool of the same id', async () => {
-    const dbPath = seedDb(tempDir(), []);
+    const client = seedClient([]);
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: {} }),
+      ...baseDeps(client, { routes: {} }),
       readConfigLayers: () => ({
         userConfig: { experimental: { routes: { models: { pool1: { targets: ['anthropic/b'] } } } } },
         userOverrideConfig: {},
@@ -98,7 +102,7 @@ describe('computePoolHealth', () => {
     const rows = [];
     for (let i = 0; i < 24; i += 1) rows.push({ time: now - i * 3_600_000, session: `s${i}`, provider: 'openai', model: 'a' });
     for (let i = 0; i < 24; i += 1) rows.push({ time: now - i * 3_600_000, session: `t${i}`, provider: 'openai', model: 'a-secondary' });
-    const dbPath = seedDb(dir, rows);
+    const client = seedClient(rows);
     const routes = {
       pool1: {
         selection: 'weighted',
@@ -113,7 +117,7 @@ describe('computePoolHealth', () => {
       createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
     }];
     const links = { 'openai/a': 'openai-plus', 'openai/a-secondary': 'openai-plus' };
-    const health = await computePoolHealth({ ...baseDeps(dbPath, { routes, plans, links }), now, hours: 24 });
+    const health = await computePoolHealth({ ...baseDeps(client, { routes, plans, links }), now, hours: 24 });
     const [first, second] = health.pools.pool1.targets;
     expect(first.plan.id).toBe('openai-plus');
     expect(first.plan.siblingRefs).toEqual(['openai/a-secondary']);
@@ -129,10 +133,10 @@ describe('computePoolHealth', () => {
     for (let i = 0; i < 12; i += 1) {
       rows.push({ time: now - i * 3_600_000, session: `s${i}`, provider: 'openai', model: 'a', tokensIn: 100, tokensOut: 50, tokensReasoning: 50 });
     }
-    const dbPath = seedDb(tempDir(), rows);
+    const client = seedClient(rows);
     const plans = [plan('openai-tokens', [{ name: 'daily tokens', unit: 'tokens', limit: 2000, windowHours: 24 }])];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-tokens' } }),
+      ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-tokens' } }),
       now,
       hours: 24,
     });
@@ -141,10 +145,10 @@ describe('computePoolHealth', () => {
 
   it('labels a projection as a traffic estimate', async () => {
     const now = Date.now();
-    const dbPath = seedDb(tempDir(), [{ time: now - 1000, session: 's1', provider: 'openai', model: 'a' }]);
+    const client = seedClient([{ time: now - 1000, session: 's1', provider: 'openai', model: 'a' }]);
     const plans = [plan('openai-plus', [{ name: 'daily', unit: 'requests', limit: 10, windowHours: 24 }])];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-plus' } }),
+      ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-plus' } }),
       now,
       hours: 24,
     });
@@ -154,13 +158,13 @@ describe('computePoolHealth', () => {
 
   it('explains why usd and percent windows get no projection instead of silence', async () => {
     const now = Date.now();
-    const dbPath = seedDb(tempDir(), [{ time: now - 1000, session: 's1', provider: 'openai', model: 'a' }]);
+    const client = seedClient([{ time: now - 1000, session: 's1', provider: 'openai', model: 'a' }]);
     const plans = [plan('openai-metered', [
       { name: 'monthly cost', unit: 'usd', limit: 20, windowHours: 720 },
       { name: 'weekly share', unit: 'percent', limit: 80, windowHours: 168 },
     ])];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-metered' } }),
+      ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-metered' } }),
       now,
       hours: 24,
     });
@@ -174,13 +178,13 @@ describe('computePoolHealth', () => {
 
   it('still names an unprojected usd window beside a projected token window', async () => {
     const now = Date.now();
-    const dbPath = seedDb(tempDir(), [{ time: now - 1000, session: 's1', provider: 'openai', model: 'a', tokensIn: 10, tokensOut: 0, tokensReasoning: 0 }]);
+    const client = seedClient([{ time: now - 1000, session: 's1', provider: 'openai', model: 'a', tokensIn: 10, tokensOut: 0, tokensReasoning: 0 }]);
     const plans = [plan('openai-mixed', [
       { name: 'daily tokens', unit: 'tokens', limit: 2000, windowHours: 24 },
       { name: 'monthly cost', unit: 'usd', limit: 20, windowHours: 720 },
     ])];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-mixed' } }),
+      ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-mixed' } }),
       now,
       hours: 24,
     });
@@ -195,14 +199,14 @@ describe('computePoolHealth', () => {
     const now = Date.now();
     const rows = [];
     for (let i = 0; i < 6; i += 1) rows.push({ time: now - i * 3_600_000, session: `s${i}`, provider: 'openai', model: 'a' });
-    const dbPath = seedDb(tempDir(), rows);
+    const client = seedClient(rows);
     // 6 requests a day: 6 percent of the loose window, 75 percent of the tight one.
     const plans = [plan('openai-two-windows', [
       { name: 'loose', unit: 'requests', limit: 100, windowHours: 24 },
       { name: 'tight', unit: 'requests', limit: 8, windowHours: 24 },
     ])];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-two-windows' } }),
+      ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-two-windows' } }),
       now,
       hours: 24,
     });
@@ -211,10 +215,10 @@ describe('computePoolHealth', () => {
 
   it('falls back to a 24-hour window when hours is not a positive number', async () => {
     const now = Date.now();
-    const dbPath = seedDb(tempDir(), [{ time: now - 1000, session: 's1', provider: 'openai', model: 'a' }]);
+    const client = seedClient([{ time: now - 1000, session: 's1', provider: 'openai', model: 'a' }]);
     const plans = [plan('openai-plus', [{ name: 'daily', unit: 'requests', limit: 10, windowHours: 24 }])];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-plus' } }),
+      ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-plus' } }),
       now,
       hours: Number.NaN,
     });
@@ -223,7 +227,7 @@ describe('computePoolHealth', () => {
 
   it('counts a pattern target across the concrete models it matches, each session once', async () => {
     const now = Date.now();
-    const dbPath = seedDb(tempDir(), [
+    const client = seedClient([
       { time: now - 1000, session: 's1', provider: 'openai', model: 'gpt-x' },
       { time: now - 2000, session: 's1', provider: 'openai', model: 'gpt-y' },
       { time: now - 3000, session: 's2', provider: 'openai', model: 'gpt-y' },
@@ -231,7 +235,7 @@ describe('computePoolHealth', () => {
     ]);
     const plans = [plan('openai-plus', [{ name: 'daily', unit: 'requests', limit: 100, windowHours: 24 }])];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/*'] } }, plans, links: { 'openai/*': 'openai-plus' } }),
+      ...baseDeps(client, { routes: { pool1: { targets: ['openai/*'] } }, plans, links: { 'openai/*': 'openai-plus' } }),
       now,
       hours: 24,
     });
@@ -241,12 +245,12 @@ describe('computePoolHealth', () => {
 
   it('keeps the session counts when plans.json or the links file cannot be read', async () => {
     const now = Date.now();
-    const dbPath = seedDb(tempDir(), [
+    const client = seedClient([
       { time: now - 1000, session: 's1', provider: 'openai', model: 'a' },
       { time: now - 2000, session: 's2', provider: 'openai', model: 'a' },
     ]);
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } } }),
+      ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } } }),
       loadPlanStore: () => { throw new Error('plans.json is not valid JSON'); },
       loadPoolPlanLinks: () => { throw new Error('pool-plan-links.json is not valid JSON'); },
       now,
@@ -257,38 +261,38 @@ describe('computePoolHealth', () => {
   });
 
   it('reports a link to a plan that no longer exists', async () => {
-    const dbPath = seedDb(tempDir(), []);
+    const client = seedClient([]);
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } }, links: { 'openai/a': 'deleted-plan' } }),
+      ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } }, links: { 'openai/a': 'deleted-plan' } }),
     });
     expect(health.pools.pool1.targets[0]).toMatchObject({ plan: null, missingPlanID: 'deleted-plan' });
   });
 
   it('counts a session on the target of its latest attempt, not one it failed over from', async () => {
     const now = Date.now();
-    const dbPath = seedDb(tempDir(), [
+    const client = seedClient([
       { time: now - 5 * 60_000, session: 's1', provider: 'openai', model: 'a' },
       { time: now - 1 * 60_000, session: 's1', provider: 'anthropic', model: 'b' },
       { time: now - 2 * 60_000, session: 's2', provider: 'openai', model: 'a' },
     ]);
-    const health = await computePoolHealth({ ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a', 'anthropic/b'] } } }), now });
+    const health = await computePoolHealth({ ...baseDeps(client, { routes: { pool1: { targets: ['openai/a', 'anthropic/b'] } } }), now });
     expect(health.pools.pool1.targets.map(({ ref, activeSessions }) => [ref, activeSessions])).toEqual([['openai/a', 1], ['anthropic/b', 1]]);
   });
 
   it('gives no projection for a window of zero or negative hours', async () => {
     const now = Date.now();
-    const dbPath = seedDb(tempDir(), [{ time: now - 1000, session: 's1', provider: 'openai', model: 'a' }]);
+    const client = seedClient([{ time: now - 1000, session: 's1', provider: 'openai', model: 'a' }]);
     const plans = [plan('broken', [{ name: 'none', unit: 'requests', limit: 10, windowHours: 0 }, { name: 'negative', unit: 'requests', limit: 10, windowHours: -5 }])];
-    const health = await computePoolHealth({ ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'broken' } }), now });
+    const health = await computePoolHealth({ ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'broken' } }), now });
     expect(health.pools.pool1.targets[0].plan.projection).toBeNull();
   });
 
   it('projects from the hours the query actually sampled when asked for less than its minimum', async () => {
     const now = Date.now();
     // One attempt 4 minutes ago: inside the 6-minute (0.1 h) minimum sample, outside 3 minutes.
-    const dbPath = seedDb(tempDir(), [{ time: now - 4 * 60_000, session: 's1', provider: 'openai', model: 'a' }]);
+    const client = seedClient([{ time: now - 4 * 60_000, session: 's1', provider: 'openai', model: 'a' }]);
     const plans = [plan('openai-plus', [{ name: 'hourly', unit: 'requests', limit: 100, windowHours: 1 }])];
-    const health = await computePoolHealth({ ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-plus' } }), now, hours: 0.05 });
+    const health = await computePoolHealth({ ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-plus' } }), now, hours: 0.05 });
     expect(health.pools.pool1.targets[0].plan.projection.projected).toBe(10);
   });
 
@@ -296,10 +300,10 @@ describe('computePoolHealth', () => {
     const now = Date.now();
     const rows = [];
     for (let i = 0; i < 24; i += 1) rows.push({ time: now - i * 3_600_000, session: `s${i}`, provider: 'openai', model: 'a' });
-    const dbPath = seedDb(tempDir(), rows);
+    const client = seedClient(rows);
     const plans = [plan('openai-plus', [{ name: 'daily', unit: 'requests', limit: 10, windowHours: 24 }])];
     const at = (weight) => computePoolHealth({
-      ...baseDeps(dbPath, {
+      ...baseDeps(client, {
         routes: { pool1: { selection: 'round-robin', targets: ['openai/a', 'anthropic/b'], weights: { 'openai/a': weight } } },
         plans,
         links: { 'openai/a': 'openai-plus' },
@@ -314,10 +318,10 @@ describe('computePoolHealth', () => {
     const now = Date.now();
     const rows = [];
     for (let i = 0; i < 6; i += 1) rows.push({ time: now - i * 3_600_000, session: `s${i}`, provider: 'openai', model: 'gpt-x' });
-    const dbPath = seedDb(tempDir(), rows);
+    const client = seedClient(rows);
     const plans = [plan('openai-plus', [{ name: 'daily', unit: 'requests', limit: 100, windowHours: 24 }])];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/*', 'openai/gpt-x'] } }, plans, links: { 'openai/*': 'openai-plus', 'openai/gpt-x': 'openai-plus' } }),
+      ...baseDeps(client, { routes: { pool1: { targets: ['openai/*', 'openai/gpt-x'] } }, plans, links: { 'openai/*': 'openai-plus', 'openai/gpt-x': 'openai-plus' } }),
       now,
       hours: 24,
     });
@@ -326,15 +330,16 @@ describe('computePoolHealth', () => {
 
   it('keeps the session counts when only the usage query fails', async () => {
     const now = Date.now();
-    const dbPath = path.join(tempDir(), 'opencode.db');
-    const db = new DatabaseSync(dbPath);
-    // An older table without the token columns: the usage query fails, the session query works.
-    db.exec('create table route_attempt (time_started integer, session_id text, route_id text, provider_id text, model_id text, outcome text)');
-    db.prepare('insert into route_attempt values (?, ?, ?, ?, ?, ?)').run(now - 1000, 's1', 'pool', 'openai', 'a', 'success');
-    db.prepare('insert into route_attempt values (?, ?, ?, ?, ?, ?)').run(now - 2000, 's2', 'pool', 'openai', 'a', 'success');
-    db.close();
+    // The stats read fails (a server without the totals shape), the attempts read works.
+    const client = {
+      stats: async () => { throw Object.assign(new Error('route telemetry answered without a stats payload'), { code: 'route-api', status: 502 }); },
+      allAttempts: async () => [
+        { timeStarted: now - 1000, sessionID: 's1', providerID: 'openai', modelID: 'a' },
+        { timeStarted: now - 2000, sessionID: 's2', providerID: 'openai', modelID: 'a' },
+      ],
+    };
     const plans = [plan('openai-plus', [{ name: 'daily', unit: 'requests', limit: 10, windowHours: 24 }])];
-    const health = await computePoolHealth({ ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-plus' } }), now });
+    const health = await computePoolHealth({ ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } }, plans, links: { 'openai/a': 'openai-plus' } }), now });
     expect(health).toMatchObject({ statsAvailable: false, sessionsAvailable: true, usageAvailable: false });
     expect(health.pools.pool1.targets[0]).toMatchObject({ activeSessions: 2, blastRadius: true });
     expect(health.pools.pool1.targets[0].plan.projection).toBeNull();
@@ -342,8 +347,8 @@ describe('computePoolHealth', () => {
 
   it('reads no local telemetry for an OpenCode on another host', async () => {
     const now = Date.now();
-    const dbPath = seedDb(tempDir(), [{ time: now - 1000, session: 's1', provider: 'openai', model: 'a' }]);
-    const health = await computePoolHealth({ ...baseDeps(dbPath, { routes: { pool1: { targets: ['openai/a'] } } }), telemetryLocal: false, now });
+    const client = seedClient([{ time: now - 1000, session: 's1', provider: 'openai', model: 'a' }]);
+    const health = await computePoolHealth({ ...baseDeps(client, { routes: { pool1: { targets: ['openai/a'] } } }), telemetryLocal: false, now });
     expect(health).toMatchObject({ statsAvailable: false, statsReason: 'remote-opencode' });
     expect(health.pools.pool1.targets[0].activeSessions).toBeNull();
   });
@@ -360,10 +365,10 @@ describe('computePoolHealth', () => {
     const now = Date.now();
     const rows = [];
     for (let i = 0; i < 24; i += 1) rows.push({ time: now - i * 3_600_000, session: `s${i}`, provider: 'openai', model: 'a' });
-    const dbPath = seedDb(tempDir(), rows);
+    const client = seedClient(rows);
     const plans = [plan('openai-plus', [{ name: 'daily', unit: 'requests', limit: 10, windowHours: 24 }])];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, {
+      ...baseDeps(client, {
         routes: { pool1: { selection: 'weighted', targets: ['openai/a', 'openai/a2'] } },
         plans,
         links: { 'openai/a': 'openai-plus', 'openai/a2': 'openai-plus' },
@@ -377,10 +382,10 @@ describe('computePoolHealth', () => {
     const now = Date.now();
     const rows = [];
     for (let i = 0; i < 24; i += 1) rows.push({ time: now - i * 3_600_000, session: `s${i}`, provider: 'openai', model: 'a' });
-    const dbPath = seedDb(tempDir(), rows);
+    const client = seedClient(rows);
     const plans = [plan('openai-plus', [{ name: 'daily', unit: 'requests', limit: 10, windowHours: 24 }])];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, {
+      ...baseDeps(client, {
         routes: { pool1: { selection: 'weighted', targets: ['openai/*', 'anthropic/b'] } },
         plans,
         links: { 'openai/*': 'openai-plus' },
@@ -400,10 +405,10 @@ describe('computePoolHealth', () => {
     const rows = [];
     for (let i = 0; i < 4; i += 1) rows.push({ time: now - i * 3_600_000, session: `x${i}`, provider: 'openai', model: 'gpt-x' });
     for (let i = 0; i < 2; i += 1) rows.push({ time: now - i * 3_600_000, session: `y${i}`, provider: 'openai', model: 'gpt-y' });
-    const dbPath = seedDb(tempDir(), rows);
+    const client = seedClient(rows);
     const window = [{ name: 'daily', unit: 'requests', limit: 100, windowHours: 24 }];
     const health = await computePoolHealth({
-      ...baseDeps(dbPath, {
+      ...baseDeps(client, {
         routes: { pool1: { targets: ['openai/*', 'openai/gpt-x'] } },
         plans: [plan('wide', window), plan('exact', window)],
         links: { 'openai/*': 'wide', 'openai/gpt-x': 'exact' },
@@ -423,16 +428,16 @@ describe('computePoolHealth', () => {
     // both links would project 40 and flip the plan to over.
     const rows = [];
     for (let i = 0; i < 20; i += 1) rows.push({ time: now - i * 3_600_000, session: `s${i}`, provider: 'openai', model: 'gpt-x' });
-    const dbPath = seedDb(tempDir(), rows);
+    const client = seedClient(rows);
     const plans = [plan('openai-plus', [{ name: 'daily', unit: 'requests', limit: 24, windowHours: 24 }])];
     const routes = { pool1: { targets: ['openai/*', 'openai/gpt-x'] } };
     const both = await computePoolHealth({
-      ...baseDeps(dbPath, { routes, plans, links: { 'openai/*': 'openai-plus', 'openai/gpt-x': 'openai-plus' } }),
+      ...baseDeps(client, { routes, plans, links: { 'openai/*': 'openai-plus', 'openai/gpt-x': 'openai-plus' } }),
       now,
       hours: 24,
     });
     const patternOnly = await computePoolHealth({
-      ...baseDeps(dbPath, { routes, plans, links: { 'openai/*': 'openai-plus' } }),
+      ...baseDeps(client, { routes, plans, links: { 'openai/*': 'openai-plus' } }),
       now,
       hours: 24,
     });
@@ -444,14 +449,18 @@ describe('computePoolHealth', () => {
   });
 
   it('leaves nested pools out of the target list', async () => {
-    const dbPath = seedDb(tempDir(), []);
-    const health = await computePoolHealth({ ...baseDeps(dbPath, { routes: { outer: { targets: ['openai/a', 'opencode-route/inner'] } } }) });
+    const client = seedClient([]);
+    const health = await computePoolHealth({ ...baseDeps(client, { routes: { outer: { targets: ['openai/a', 'opencode-route/inner'] } } }) });
     expect(health.pools.outer.targets.map(({ ref }) => ref)).toEqual(['openai/a']);
   });
 
   it('degrades to statsAvailable: false instead of throwing when the database is missing', async () => {
     const routes = { pool1: { targets: ['openai/a'] } };
-    const health = await computePoolHealth({ ...baseDeps(path.join(tempDir(), 'missing.db'), { routes }) });
+    const missing = {
+      stats: async () => { throw Object.assign(new Error('OpenCode route telemetry is unreachable'), { code: 'no-database', status: 404 }); },
+      allAttempts: async () => { throw Object.assign(new Error('OpenCode route telemetry is unreachable'), { code: 'no-database', status: 404 }); },
+    };
+    const health = await computePoolHealth({ ...baseDeps(missing, { routes }) });
     expect(health.available).toBe(true);
     expect(health.statsAvailable).toBe(false);
     expect(health.statsReason).toBe('no-database');
@@ -469,7 +478,7 @@ describe('registerPoolHealthRoutes query parsing', () => {
     // s1 is inside every window; s2 is inside 30 minutes but outside the
     // 15-minute default; the old attempt is inside a reinterpreted 1e3-hour
     // (clamped 336h) window but outside the 24-hour default.
-    seedDb(opencodeDir, [
+    const routeAttemptClient = seedClient([
       { time: now - 10 * 60_000, session: 's1', provider: 'openai', model: 'a' },
       { time: now - 20 * 60_000, session: 's2', provider: 'openai', model: 'a' },
       { time: now - 100 * 3_600_000, session: 's-old', provider: 'openai', model: 'a' },
@@ -485,6 +494,7 @@ describe('registerPoolHealthRoutes query parsing', () => {
     registerPoolHealthRoutes(app, {
       readConfigLayers: () => ({ mergedConfig: { experimental: { model_routes: { pool1: { targets: ['openai/a'] } } } }, userConfig: { experimental: { model_routes: { pool1: { targets: ['openai/a'] } } } }, paths: { userPath: '/u/opencode.json' } }),
       openchamberDataDir,
+      routeAttemptClient,
       isOpenCodeLocal: () => true,
     });
     return app;

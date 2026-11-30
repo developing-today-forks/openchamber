@@ -763,17 +763,33 @@ accepted and refused shapes to OpenCode's examples.
 ## Model pool telemetry
 
 Separate from Jev/Auto above: read-only views over OpenCode's own
-`route_attempt`/`route_decision` tables (`experimental.model_routes` pools,
+`route_attempt`/`route_decision` ledger (`experimental.model_routes` pools,
 `model-routes.js`'s concern), not OpenChamber's classifier. Both report
-`{ available: false, reason }` instead of an empty result when the database,
-its routing tables, or a usable `node:sqlite`/`bun:sqlite` driver are absent.
-When OpenCode's base URL is not a loopback address, both routes read no local
-file and answer `{ available: false, reason: "remote-opencode" }`, the same
-check pool health applies.
+`{ available: false, reason }` instead of an empty result when the telemetry
+is absent (OpenCode unreachable, or a stock OpenCode without the routing
+tables). When OpenCode's base URL is not a loopback address, both routes
+read nothing and answer `{ available: false, reason: "remote-opencode" }`,
+the same check pool health applies.
+
+### Why the stats readers call OpenCode's read API and not its database
+
+`model-route-stats.js`'s aggregate/session readers used to open
+`opencode.db` directly and run SQL over `route_attempt`. Since opencode
+#2497/#2795 the server serves the same aggregates itself
+(`GET /api/route/attempts/stats`, `GET /api/route/attempts` with cursor
+pagination), so the readers call that API through
+`createRouteAttemptClient` — one owner for the ledger's semantics (its
+`failures` exclude content-policy rejections; a target's `lastAttempt` is
+its latest attempt's end time). The rejected alternative — keep the direct
+read as a fallback when the API fails — would silently serve a second,
+diverging semantics and a possibly stale file; an unreachable or stock
+server stays an explicit `{ available: false }` instead.
+`message-model-attribution.js` still reads the database directly: its
+per-message joins are the #2795 R2 remainder, which no API shape serves yet.
 
 - `model-route-stats.js` — `GET /api/model-routes/stats`: aggregate counts,
   latencies, grouped errors and hedge win rates per target over a trailing
-  window (`hours`, default 24).
+  window (`hours`, default 24), from the server's stats read.
 - `message-model-attribution.js` — `GET /api/model-routes/turns?sessionID=`:
   per-assistant-message attribution for one session, keyed by assistant
   message id (`routeID`, the `selection` decision nearest before the attempt
