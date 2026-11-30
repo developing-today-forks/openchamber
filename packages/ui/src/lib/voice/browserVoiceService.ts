@@ -15,6 +15,17 @@ type SpeechResultCallback = (text: string, isFinal: boolean) => void;
 type SpeechEndCallback = () => void;
 type ErrorCallback = (error: string) => void;
 
+type VoiceSupportDetails = {
+  recognition: boolean;
+  synthesis: boolean;
+  prefixed: boolean;
+  secureContext: boolean;
+};
+
+type VoiceErrorMessages = {
+  [errorCode: string]: string;
+};
+
 class BrowserVoiceService {
   private recognition: SpeechRecognition | null = null;
   private isListening = false;
@@ -33,12 +44,7 @@ class BrowserVoiceService {
     return hasRecognition && hasSynthesis;
   }
 
-  getSupportDetails(): {
-    recognition: boolean;
-    synthesis: boolean;
-    prefixed: boolean;
-    secureContext: boolean;
-  } {
+  getSupportDetails(): VoiceSupportDetails {
     return {
       recognition: 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
       synthesis: 'speechSynthesis' in window,
@@ -262,7 +268,10 @@ class BrowserVoiceService {
 
   async resumeAudioContext(): Promise<void> {
     if (!this.audioContext) {
-      this.audioContext = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+      // SAFETY: webkitAudioContext is the vendor-prefixed AudioContext constructor that the standard Window type does not declare; widening window to unknown first makes the single assertion below state the exact assumed shape.
+      const windowValue: unknown = window;
+      const webkitAudioContext = (windowValue as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.audioContext = new (window.AudioContext || webkitAudioContext)();
     }
     if (this.audioContext.state === 'suspended') {
       await this.audioContext.resume();
@@ -477,7 +486,7 @@ class BrowserVoiceService {
     const isMobileDevice = this.isMobileDevice();
     const isIOS = this.isIOSSafari();
     
-    const errorMessages: Record<string, string> = {
+    const errorMessages: VoiceErrorMessages = {
       'no-speech': 'No speech detected',
       'aborted': 'Speech recognition aborted',
       'audio-capture': 'No microphone found',
