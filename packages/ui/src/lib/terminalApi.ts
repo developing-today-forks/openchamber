@@ -438,7 +438,9 @@ export class TerminalTransport {
 
   private attach(sessionId: string): void {
     const message: Extract<ClientMessage, { t: 'attach' }> = { t: 'attach', v: 3, s: sessionId };
-    if (canGunzip && !this.gunzipFailed) message.z = 1;
+    if (canGunzip && !this.gunzipFailed) {
+      message.z = 1;
+    }
     this.send(message);
   }
 

@@ -26,7 +26,7 @@ import {
 } from '@/lib/browser/annotationSession';
 import { resolveAnnotationOverlayTheme } from '@/lib/browser/overlayTheme';
 import { capturePageWithRetry } from '@/lib/browser/captureRetry';
-import { openBrowserTabForSession, registerBrowserController } from '@/lib/browser/controlClient';
+import { openBrowserTabForSession, registerBrowserController, type BrowserController } from '@/lib/browser/controlClient';
 import { suggestFromHistory } from '@/lib/browser/history';
 import { selectBrowserHistory, useBrowserHistoryStore } from '@/stores/useBrowserHistoryStore';
 import {
@@ -78,6 +78,13 @@ export type BrowserPaneProps = {
   showHome?: boolean;
   registerBackHandler?: (handler: (() => boolean) | null) => void;
   visible: boolean;
+};
+
+type WebviewConsoleMessageEvent = Event & {
+  level?: number;
+  message?: string;
+  sourceId?: string;
+  line?: number;
 };
 
 const isChromiumHost = (): boolean => (
@@ -261,8 +268,8 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
       } catch {
         setInitialSrc(target);
       }
-    }).catch((error: unknown) => {
-      if (error instanceof DevTunnelUnavailableError) setTunnelFailedUrl(next);
+    }).catch((cause: unknown) => {
+      if (cause instanceof DevTunnelUnavailableError) setTunnelFailedUrl(next);
     });
   }, [directory]);
 
@@ -271,9 +278,9 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     let active = true;
     void resolveBrowsableUrl(startUrl, directory)
       .then((target) => { if (active) { setLinkTarget(target); setInitialSrc(target); } })
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         if (!active) return;
-        if (error instanceof DevTunnelUnavailableError) {
+        if (cause instanceof DevTunnelUnavailableError) {
           setTunnelFailedUrl(startUrl);
           restoredLoadRef.current = false;
           setInitialSrc(BLANK_URL);
@@ -520,9 +527,9 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
 
   const performControlAction = React.useCallback(async (
     action: string,
-    parameters: Record<string, unknown>,
+    parameters: JsonObject,
     holdPageFocus: HoldPageFocus,
-  ): Promise<unknown> => {
+  ): Promise<JsonValue> => {
     const webview = await waitForView();
     if (!webview) throw new Error('The browser panel is not ready');
 
@@ -721,10 +728,11 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
   }, [driveStep, ownerSessionId]);
 
   const actionQueueRef = React.useRef<Promise<unknown>>(Promise.resolve());
-  const runControlAction = React.useCallback((action: string, parameters: Record<string, unknown>) => {
+  const runControlAction: BrowserController['run'] = React.useCallback((action, parameters) => {
     setAgentDriven(true);
+    const parsedParameters = jsonObjectSchema.parse(parameters);
     const next = actionQueueRef.current.catch(() => undefined).then(() => guardAgentAction((holdPageFocus) => (
-      answeringOwnDialogs(action, parameters.dialog === 'accept', () => performControlAction(action, parameters, holdPageFocus))
+      answeringOwnDialogs(action, parameters.dialog === 'accept', () => performControlAction(action, parsedParameters, holdPageFocus))
     )));
     actionQueueRef.current = next;
     return next;
@@ -759,7 +767,8 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
   React.useEffect(() => {
     if (!webviewElement) return;
     const onConsoleMessage = (event: Event) => {
-      const detail = event as unknown as { level?: number; message?: string; sourceId?: string; line?: number };
+      // SAFETY: Electron webview console-message events carry these fields as own properties; every field is type-checked before it is used below.
+      const detail = event as WebviewConsoleMessageEvent;
       if (typeof detail.level !== 'number' || detail.level < 2) return;
       const source = detail.sourceId ? `${detail.sourceId}${detail.line ? `:${detail.line}` : ''}` : '';
       consoleProblemsRef.current.push({
@@ -920,9 +929,9 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
       return;
     }
     void invokeDesktopCommand('desktop_browser_set_color_scheme', { webContentsId, scheme })
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         setColorScheme('system');
-        toast.error(error instanceof Error ? error.message : t('contextPanel.browser.device.schemeFailed'));
+        toast.error(cause instanceof Error ? cause.message : t('contextPanel.browser.device.schemeFailed'));
       });
   }, [t]);
 

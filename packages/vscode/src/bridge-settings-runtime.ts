@@ -156,13 +156,12 @@ export const fetchOpenCodeSkillsFromApi = async (
   try {
     const url = new URL('/api/skill', apiUrl);
 
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (workingDirectory) headers['x-opencode-directory'] = encodeURIComponent(workingDirectory);
+    Object.assign(headers, ctx?.manager?.getOpenCodeAuthHeaders() || {});
     const response = await fetch(url.toString(), {
       method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        ...(workingDirectory ? { 'x-opencode-directory': encodeURIComponent(workingDirectory) } : {}),
-        ...(ctx?.manager?.getOpenCodeAuthHeaders() || {}),
-      },
+      headers,
       signal: AbortSignal.timeout(8_000),
     });
 

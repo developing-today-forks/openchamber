@@ -105,20 +105,23 @@ const providerResponse = (id: string, modelId = `${id}-model`, variantIds?: stri
 
 type TestProviderResponse = ReturnType<typeof providerResponse>;
 
-const testAgent = (name: string, options?: Partial<TestAgent>): Agent => ({
-  id: name,
-  name,
-  displayName: name,
-  mode: (options?.mode ?? 'primary') as Agent['mode'],
-  hidden: options?.hidden ?? false,
-  model: options?.model
-    ? { providerID: options.model.providerID ?? '', id: options.model.modelID ?? '', variant: options?.variant }
-    : undefined,
-  request: { settings: {}, headers: {}, body: {} },
-  permissions: [],
+const testAgent = (name: string, options?: Partial<TestAgent>): Agent => {
+  const agent: Agent = {
+    id: name,
+    name,
+    displayName: name,
+    mode: (options?.mode ?? 'primary') as Agent['mode'],
+    hidden: options?.hidden ?? false,
+    model: options?.model
+      ? { providerID: options.model.providerID ?? '', id: options.model.modelID ?? '', variant: options?.variant }
+      : undefined,
+    request: { settings: {}, headers: {}, body: {} },
+    permissions: [],
+  };
   // Older agent files carry `options.hidden`; isAgentHidden reads both spellings.
-  ...(options?.options ? { options: options.options } : {}),
-});
+  if (options?.options) Object.assign(agent, { options: options.options });
+  return agent;
+};
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;

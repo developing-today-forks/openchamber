@@ -386,7 +386,7 @@ const resetHeartbeatTimer = () => {
   }, HEARTBEAT_TIMEOUT_MS);
 };
 
-const parseEnvelope = (raw: string): { type: string; properties: unknown } | null => {
+const parseEnvelope = (raw: string): { type: string; properties: JsonValue } | null => {
   if (!raw || raw.trim().length === 0) {
     return null;
   }
@@ -394,7 +394,7 @@ const parseEnvelope = (raw: string): { type: string; properties: unknown } | nul
   try {
     const parsed = JSON.parse(raw);
     const type = typeof parsed?.type === 'string' ? parsed.type : '';
-    const properties = parsed?.properties;
+    const properties: JsonValue = parsed?.properties ?? null;
     if (!type) {
       return null;
     }
@@ -422,7 +422,7 @@ const signalEvents = new Map<string, OpenChamberEvent>([
   ['openchamber:guest-marks-changed', { type: 'guest-marks-changed' }],
 ]);
 
-const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) => {
+const dispatchFromEnvelope = (envelope: { type: string; properties: JsonValue }) => {
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
     for (const listener of listeners) listener({ type: 'terminal-sessions-changed' });
     return;

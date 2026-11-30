@@ -157,7 +157,9 @@ export function buildComposerContext(input: ComposerContextInput): QueuedContext
         switch (reference.kind) {
             case 'repository-issue': {
                 const { provider, number, title, url, contextText } = reference;
-                attach(createContextPart({ kind: 'repository-issue', ...(provider ? { provider } : {}), number, title, url }, contextText));
+                const issuePayload: Extract<ContextPartPayload, { kind: 'repository-issue' }> = { kind: 'repository-issue', number, title, url };
+                if (provider) issuePayload.provider = provider;
+                attach(createContextPart(issuePayload, contextText));
                 break;
             }
             case 'repository-discussion': {

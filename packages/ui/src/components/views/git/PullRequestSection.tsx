@@ -710,8 +710,10 @@ export const PullRequestSection: React.FC<{
       const payload: Parameters<typeof generatePullRequestDescription>[1] = {
         base: baseRef,
         head: branch,
-        ...(readContext?.provider ? { changeRequestProvider: descriptorOf(readContext.provider) } : {}),
       };
+      if (readContext?.provider) {
+        payload.changeRequestProvider = descriptorOf(readContext.provider);
+      }
       if (additionalContext) {
         payload.context = additionalContext;
       }
@@ -1069,12 +1071,15 @@ export const PullRequestSection: React.FC<{
                   size="sm"
                   className="pr-actions__walkthrough-button h-7 shrink-0 gap-1.5 px-2"
                   onClick={() => {
+                    const walkthroughSource: { kind: 'pr'; number: number; sourceRepo?: { owner: string; repo: string } } = {
+                      kind: 'pr',
+                      number: pr.number,
+                    };
+                    if (statusProject) {
+                      walkthroughSource.sourceRepo = { owner: statusProject.owner, repo: statusProject.name };
+                    }
                     requestWalkthroughTarget(directory, {
-                      source: {
-                        kind: 'pr',
-                        number: pr.number,
-                        ...(statusProject ? { sourceRepo: { owner: statusProject.owner, repo: statusProject.name } } : {}),
-                      },
+                      source: walkthroughSource,
                       context: readContext,
                     });
                     openContextPanelTab(directory, { mode: 'walkthrough', targetDirectory: null });

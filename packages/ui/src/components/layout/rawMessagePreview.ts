@@ -86,6 +86,6 @@ export const formatMessagePreviewTime = (
     day: 'numeric',
     hour: hour12 === false ? '2-digit' : 'numeric',
     minute: '2-digit',
-    ...(hour12 === undefined ? {} : { hour12 }),
+    hour12,
   });
 };

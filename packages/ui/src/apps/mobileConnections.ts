@@ -482,12 +482,13 @@ const probeRelaySession = async (
       return outcome === 'ok' && options?.keepTunnel ? { outcome, tunnel: { client: runtimeTunnel, owned: false } } : { outcome };
     }
   }
-  const tunnel = createRelayTunnelClient({
+  const tunnelConfig: Parameters<typeof createRelayTunnelClient>[0] = {
     relayUrl: relay.relayUrl,
     serverId: relay.serverId,
     hostEncPubJwk: relay.hostEncPubJwk,
-    ...(grant ? { grant } : {}),
-  });
+  };
+  if (grant) tunnelConfig.grant = grant;
+  const tunnel = createRelayTunnelClient(tunnelConfig);
   try {
     const { response: session, failure } = await fetchThroughRelayWithRetry(tunnel, '/auth/session', { headers }, timeoutMs);
     logConnect('relay:session', { shared: false, ok: session?.ok === true, status: session?.status ?? null, hasToken: Boolean(token), error: failure });
@@ -511,12 +512,12 @@ const switchToRelayRuntime = (
   liveTunnel?: ReturnType<typeof createRelayTunnelClient>,
 ): void => {
   const apiBaseUrl = typeof window !== 'undefined' ? window.location.origin : '';
-  const descriptor = {
+  const descriptor: Parameters<typeof adoptRelayTunnel>[0] = {
     relayUrl: relay.relayUrl,
     serverId: relay.serverId,
     hostEncPubJwk: relay.hostEncPubJwk,
-    ...(grant ? { grant } : {}),
   };
+  if (grant) descriptor.grant = grant;
   if (liveTunnel) {
     adoptRelayTunnel(descriptor, liveTunnel);
   }

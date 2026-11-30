@@ -848,9 +848,9 @@ export const toPublicIntegration = (integration: IntegrationContribution): Publi
   }
   if (integration.settings && integration.settings.length > 0) {
     next.settings = integration.settings.map((field) => {
-      const view: IntegrationSettingField = { id: field.id, label: field.label };
-      if (field.secret) view.secret = true;
-      return view;
+      const setting: IntegrationSettingField = { id: field.id, label: field.label };
+      if (field.secret) setting.secret = true;
+      return setting;
     });
   }
   return next;
