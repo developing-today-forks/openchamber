@@ -44,12 +44,12 @@ describe('findLatestUserModelChoice', () => {
       userMessage('u2'),
       assistantMessage('a2', 'model-b'),
     ]
-    const partsById: Record<string, Part[]> = {
-      a1: [textPart('p1', 'a1', 'first')],
-      a2: [textPart('p2', 'a2', 'second')],
-    }
+    const partsById = new Map<string, Part[]>([
+      ['a1', [textPart('p1', 'a1', 'first')]],
+      ['a2', [textPart('p2', 'a2', 'second')]],
+    ])
 
-    const choice = findLatestUserModelChoice(messages, (id) => partsById[id])
+    const choice = findLatestUserModelChoice(messages, (id) => partsById.get(id))
     expect(choice?.id).toBe('a2')
     expect(choice?.modelID).toBe('model-b')
     expect(choice?.providerID).toBe('provider')
@@ -58,12 +58,12 @@ describe('findLatestUserModelChoice', () => {
 
   test('skips messages whose parts have not loaded yet', () => {
     const messages = [assistantMessage('a1', 'model-a'), assistantMessage('a2', 'model-b')]
-    const partsById: Record<string, Part[]> = {
-      a1: [textPart('p1', 'a1', 'first')],
+    const partsById = new Map<string, Part[]>([
+      ['a1', [textPart('p1', 'a1', 'first')]],
       // a2 parts missing
-    }
+    ])
 
-    const choice = findLatestUserModelChoice(messages, (id) => partsById[id])
+    const choice = findLatestUserModelChoice(messages, (id) => partsById.get(id))
     expect(choice?.id).toBe('a1')
     expect(choice?.modelID).toBe('model-a')
   })
