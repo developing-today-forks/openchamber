@@ -143,9 +143,9 @@ describe('buildLiveStreamingEntry', () => {
         const entry = turnEntry(stale);
         const visible = textPart('part_visible', 'visible');
         // v2 has no synthetic parts; a malformed record is what normalization
-        // drops. SAFETY: the widened assertion is the point — this fixture
+        // drops. SAFETY: the assertion is the point — this fixture
         // stands for a part the server sent without a `type`.
-        const malformedRecord: unknown = { id: 'part_broken' };
+        const malformedRecord = { id: 'part_broken' };
         const malformed = malformedRecord as Part;
 
         const next = buildLiveStreamingEntry(entry, {

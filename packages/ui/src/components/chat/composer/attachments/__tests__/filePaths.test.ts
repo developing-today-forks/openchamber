@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 
 import {
     encodeFilePath,
@@ -104,7 +105,7 @@ describe('parseDroppedFileReferences', () => {
     });
 
     test('deeply buried paths beyond the depth bound are not searched forever', () => {
-        let nested: unknown = '/repo/deep.ts';
+        let nested: JsonValue = '/repo/deep.ts';
         for (let i = 0; i < 20; i += 1) nested = { nested };
         expect(parseDroppedFileReferences(JSON.stringify(nested))).toEqual([]);
     });
