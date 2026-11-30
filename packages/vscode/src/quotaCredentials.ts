@@ -6,9 +6,11 @@ import { fetchExeDevUsage } from './exeDevQuota';
 import { QUOTA_RESPONSE_MAX_BYTES, readBoundedResponseJson } from './bounded-response-body';
 import { renameSyncWithRetry } from './bridge-atomic-write';
 import { readCappedFileSync } from './opencodeConfig';
+import type { JsonObject, JsonValue } from './project-setup';
 
 export type ManagedProvider = 'exe-dev' | 'cursor' | 'zenmux' | 'opendesign';
 type ManagedCredential = Record<string, string>;
+type ConfiguredCredentialStatus = { configured: true; hasRefreshToken?: boolean };
 /** The managed-credential provider set: the one list every VS Code
  * credential surface (bridge allowlist, manifest conformance) derives from. */
 export const MANAGED_PROVIDERS: readonly ManagedProvider[] = ['exe-dev', 'cursor', 'zenmux', 'opendesign'];
@@ -24,10 +26,10 @@ const target = (provider: ManagedProvider) => {
   if (!providers.has(provider)) throw new Error('Unsupported credential provider');
   return path.join(directory(), `${provider}.json`);
 };
-const clean = (value: unknown) => typeof value === 'string' && !/[\r\n]/.test(value) ? value.trim() : '';
+const clean = (value: JsonValue | undefined) => typeof value === 'string' && !/[\r\n]/.test(value) ? value.trim() : '';
 
-export const normalizeCredential = (provider: ManagedProvider, value: unknown): ManagedCredential | null => {
-  const data = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+export const normalizeCredential = (provider: ManagedProvider, value: JsonValue | undefined): ManagedCredential | null => {
+  const data: JsonObject = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   if (provider === 'exe-dev') return clean(data.usageToken) ? { usageToken: clean(data.usageToken) } : null;
   if (provider === 'zenmux') return clean(data.platformApiKey) ? { platformApiKey: clean(data.platformApiKey) } : null;
   if (provider === 'opendesign') {
@@ -59,7 +61,7 @@ export const readCredential = (provider: ManagedProvider) => {
 export const credentialStatus = (provider: ManagedProvider) => {
   const value = readCredential(provider);
   if (!value) return { configured: false };
-  const status: { configured: true; hasRefreshToken?: boolean } = { configured: true };
+  const status: ConfiguredCredentialStatus = { configured: true };
   if (provider === 'cursor') {
     status.hasRefreshToken = Boolean(value.refreshToken);
   }
@@ -101,7 +103,7 @@ export const importCursorCredential = ({ timeoutMs = SQLITE_READ_TIMEOUT_MS }: {
   const db = path.join(os.homedir(), 'Library', 'Application Support', 'Cursor', 'User', 'globalStorage', 'state.vscdb');
   if (process.platform !== 'darwin' || !fs.existsSync(db)) throw new Error('Cursor credential import is unavailable');
   const rows = JSON.parse(execFileSync('sqlite3', ['-json', db, "SELECT key,value FROM ItemTable WHERE key IN ('cursorAuth/accessToken','cursorAuth/refreshToken');"], { encoding: 'utf8', timeout: timeoutMs, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }) || '[]') as Array<{ key: string; value: string }>;
-  const credential = normalizeCredential('cursor', { accessToken: rows.find((row) => row.key.endsWith('accessToken'))?.value, refreshToken: rows.find((row) => row.key.endsWith('refreshToken'))?.value });
+  const credential = normalizeCredential('cursor', { accessToken: rows.find((row) => row.key.endsWith('accessToken'))?.value ?? null, refreshToken: rows.find((row) => row.key.endsWith('refreshToken'))?.value ?? null });
   if (!credential) throw new Error('Cursor credentials are unavailable');
   return credential;
 };

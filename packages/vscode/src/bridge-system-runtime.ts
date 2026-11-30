@@ -640,7 +640,7 @@ export async function handleSystemBridgeMessage(
     }
 
     case 'api:quota:credentials': {
-      const { providerId, method, credential: input } = (payload || {}) as { providerId?: ManagedProvider; method?: string; credential?: unknown };
+      const { providerId, method, credential: input } = (payload || {}) as { providerId?: ManagedProvider; method?: string; credential?: JsonValue };
       try {
         if (!providerId || !(MANAGED_PROVIDERS as readonly string[]).includes(providerId)) return { id, type, success: false, error: 'Unsupported credential provider' };
         if (method === 'GET') return { id, type, success: true, data: credentialStatus(providerId) };
