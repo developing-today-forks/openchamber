@@ -103,6 +103,8 @@ export type ContextZoneReturnEntry = {
 
 export type ContextZoneReturnStacks = Record<string, Partial<Record<ContextZone, ContextZoneReturnEntry[]>>>;
 
+export type ContextPanelByDirectory = Record<string, ContextPanelDirectoryState>;
+
 type PendingFileNavigation = {
   path: string;
   line: number;
@@ -128,7 +130,7 @@ export interface UIStore {
   isSidebarOpen: boolean;
   sidebarFoldedForExpandedZone: boolean;
   sidebarWidth: number;
-  contextPanelByDirectory: Record<string, ContextPanelDirectoryState>;
+  contextPanelByDirectory: ContextPanelByDirectory;
   contextZoneReturnStack: ContextZoneReturnStacks;
   contextRailOrder: string[];
   contextRailHiddenSurfaces: string[];

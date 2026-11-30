@@ -61,7 +61,7 @@ export const sizesSchema = entriesSchema.transform((entries) => {
   return sizes;
 });
 
-export const contextPanelsSchema = z.unknown().transform((value) => sanitizeContextPanelByDirectory(value));
+export const contextPanelsSchema = z.json().transform((value) => sanitizeContextPanelByDirectory(value));
 
 const panelEntrySchema = z.object({
   byDirectory: contextPanelsSchema,

@@ -1,3 +1,4 @@
+import type { JsonValue } from '@openchamber/sdk';
 import { z } from 'zod';
 import { rebaseMovedPath } from '@/lib/filePathMoves';
 import {
@@ -17,6 +18,7 @@ import type { ContextPanelMode } from '@/lib/surfaces/modes';
 import type {
   ContextPanelTab,
   ContextPanelTabDescriptor,
+  ContextPanelByDirectory,
   ContextPanelDirectoryState,
   ContextZoneReturnEntry,
   ContextZoneReturnStacks,
@@ -251,15 +253,15 @@ export const withoutForeignComparisons = (
 };
 
 export const sanitizeContextPanelByDirectory = (
-  value: unknown,
+  value: JsonValue | undefined,
   legacySizes?: LegacyZoneSizes[],
-): Record<string, ContextPanelDirectoryState> => {
+): ContextPanelByDirectory => {
   if (!value || typeof value !== 'object') {
     return {};
   }
 
-  const source = value as Record<string, unknown>;
-  const next: Record<string, ContextPanelDirectoryState> = {};
+  const source = value as Record<string, JsonValue>;
+  const next: ContextPanelByDirectory = {};
 
   for (const [rawDirectory, rawState] of Object.entries(source)) {
     const directory = normalizeDirectoryPath(rawDirectory);
@@ -332,16 +334,16 @@ export const sanitizeContextPanelByDirectory = (
 };
 
 export const clampContextPanelRoots = (
-  byDirectory: Record<string, ContextPanelDirectoryState>,
+  byDirectory: ContextPanelByDirectory,
   maxRoots: number
-): Record<string, ContextPanelDirectoryState> => {
+): ContextPanelByDirectory => {
   const entries = Object.entries(byDirectory);
   if (entries.length <= maxRoots) {
     return byDirectory;
   }
 
   entries.sort((a, b) => (b[1]?.touchedAt ?? 0) - (a[1]?.touchedAt ?? 0));
-  const next: Record<string, ContextPanelDirectoryState> = {};
+  const next: ContextPanelByDirectory = {};
   for (const [directory, state] of entries.slice(0, maxRoots)) {
     next[directory] = state;
   }
