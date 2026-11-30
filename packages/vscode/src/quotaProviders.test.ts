@@ -1790,7 +1790,11 @@ describe('Codex quota provider (VS Code parity)', () => {
   for (const unit of ['usd', 'credits', undefined]) {
     test(`formats the individual allowance for unit ${unit}`, async () => {
       stubFetchReturning(() => Promise.resolve(mockResponse({
-        spend_control: { individual_limit: { unit, used: '8.104', limit: '150', used_percent: 5 } },
+        spend_control: {
+          individual_limit: unit === undefined
+            ? { used: '8.104', limit: '150', used_percent: 5 }
+            : { unit, used: '8.104', limit: '150', used_percent: 5 },
+        },
       })));
 
       const result = await fetchQuotaForProvider('codex');
@@ -1969,7 +1973,11 @@ describe('GitHub Copilot quota provider (VS Code parity)', () => {
     test(`handles unlimited credits_used ${String(creditsUsed)}`, async () => {
       for (const provider of ['github-copilot']) {
         stubFetchReturning(() => Promise.resolve(mockResponse({
-          quota_snapshots: { premium_interactions: { unlimited: true, credits_used: creditsUsed } },
+          quota_snapshots: {
+            premium_interactions: creditsUsed === undefined
+              ? { unlimited: true }
+              : { unlimited: true, credits_used: creditsUsed },
+          },
         })));
         const result = await fetchQuotaForProvider(provider);
         const window = result.usage!.windows.premium_interactions!;
@@ -4648,7 +4656,8 @@ describe('Meta quota provider', () => {
   });
 
   test('reports an empty reading when subs_usage is empty or its windows are null', async () => {
-    for (const subsUsage of [{}, { window: null, weekly: null }]) {
+    const subsUsageCases: JsonValue[] = [{}, { window: null, weekly: null }];
+    for (const subsUsage of subsUsageCases) {
       const result = await fetchMetaQuota({
         readAuth: () => ({ meta: { type: 'key', key: 'LLM|test-minted-key' } }),
         readAccountToken: () => 'dca:test-account-token',
