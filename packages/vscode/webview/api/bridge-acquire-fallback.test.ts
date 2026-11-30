@@ -32,7 +32,7 @@ describe('VS Code webview bridge acquireVsCodeApi fallback', () => {
 
       const result = await sendBridgeMessageWithOptions('api:proxy', { path: '/health' }, { timeoutMs: 20 }).then(
         () => 'resolved' as const,
-        (error: unknown) => error,
+        (cause: unknown) => cause,
       );
 
       assert.ok(result instanceof Error, `expected Error, got ${String(result)}`);

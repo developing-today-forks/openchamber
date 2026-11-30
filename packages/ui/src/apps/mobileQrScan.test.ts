@@ -83,7 +83,7 @@ describe('scanConnectionQr on Android', () => {
     const remove = () => { removeCalls += 1; };
     const stopScan = async () => { stopCalls += 1; };
     const scan = async () => { scanCalls += 1; return { barcodes: [] }; };
-    const startScan = async (options?: unknown) => {
+    const startScan = async (options?: { formats?: string[] }) => {
       startOptions = options;
       listeners.get('barcodesScanned')?.({ barcodes: [{ rawValue: 'https://oc.example' }] });
     };
