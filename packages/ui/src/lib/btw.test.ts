@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { Message, Part, Session } from '@/lib/opencode/model';
 import type { MessagePage } from '@/lib/opencode/client';
+import type { SessionMetadataRecord } from '@/lib/sessionReviewMetadata';
+import type { AttachedFile } from '@/stores/types/sessionTypes';
+import type { SendMessageOptions } from '@/sync/session-ui-store';
 import type { StartBtwInput } from './btw';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -10,19 +13,32 @@ type ForkOptions = { before?: string; directory?: string | null };
 const forkBeforeNotFound = new Error('session.fork failed (404): message not found');
 let forkSessionImpl: (sessionId: string, options?: ForkOptions) => Promise<Session>;
 let getSessionMessagesImpl: (id: string, options?: { limit?: number }, directory?: string | null) => Promise<MessagePage>;
-let sendMessageImpl: (...args: unknown[]) => Promise<unknown>;
+/** The session UI store's `sendMessage` argument list, in the owner's order (see `session-ui-store`). */
+type SendMessageArgs = [
+  content: string,
+  providerID: string,
+  modelID: string,
+  agent?: string,
+  attachments?: AttachedFile[],
+  agentMentionName?: string,
+  additionalParts?: StartBtwInput['additionalParts'],
+  variant?: string | null,
+  inputMode?: 'normal' | 'shell',
+  options?: SendMessageOptions,
+];
+let sendMessageImpl: (...args: SendMessageArgs) => Promise<void>;
 let deleteSessionImpl: (sessionId: string) => Promise<boolean>;
 let updateSessionTitleImpl: (sessionId: string, title: string) => Promise<void>;
 let patchSessionMetadataImpl: (
   sessionId: string,
   directory: string | null | undefined,
-  updater: (metadata: Record<string, unknown>) => Record<string, unknown>,
+  updater: (metadata: SessionMetadataRecord) => SessionMetadataRecord,
 ) => Promise<Session>;
 const registeredDirectories: string[] = [];
-const upsertedSessions: unknown[] = [];
+const upsertedSessions: Session[] = [];
 const childStoreSessions: Session[] = [];
 const currentSessionSwitches: string[] = [];
-const metadataPatches: Array<{ sessionId: string; result: Record<string, unknown> }> = [];
+const metadataPatches: Array<{ sessionId: string; result: SessionMetadataRecord }> = [];
 const sessionMessageReads: string[] = [];
 
 mock.module('@/lib/opencode/client', () => ({
@@ -42,19 +58,19 @@ mock.module('@/sync/session-actions', () => ({
   patchSessionMetadata: (
     sessionId: string,
     directory: string | null | undefined,
-    updater: (metadata: Record<string, unknown>) => Record<string, unknown>,
+    updater: (metadata: SessionMetadataRecord) => SessionMetadataRecord,
   ) => patchSessionMetadataImpl(sessionId, directory, updater),
 }));
 mock.module('@/sync/session-ui-store', () => ({
   useSessionUIStore: {
     getState: () => ({
-      sendMessage: (...args: unknown[]) => sendMessageImpl(...args),
+      sendMessage: (...args: SendMessageArgs) => sendMessageImpl(...args),
       setCurrentSession: (sessionId: string) => { currentSessionSwitches.push(sessionId); },
     }),
   },
 }));
 mock.module('@/stores/useGlobalSessionsStore', () => ({
-  useGlobalSessionsStore: { getState: () => ({ upsertSession: (session: unknown) => { upsertedSessions.push(session); } }) },
+  useGlobalSessionsStore: { getState: () => ({ upsertSession: (session: Session) => { upsertedSessions.push(session); } }) },
 }));
 mock.module('@/sync/sync-refs', () => ({
   registerSessionDirectory: (sessionId: string, directory: string) => { registeredDirectories.push(`${sessionId}:${directory}`); },
@@ -78,16 +94,20 @@ const writtenModes: Array<[string, string]> = [];
 
 const makeSession = (id: string, directory?: string): Session => ({
   id,
-  directory,
+  projectID: 'project',
+  directory: directory ?? '',
   title: 'btw: q',
+  cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   time: { created: Date.now(), updated: Date.now() },
   parentID: undefined,
-  version: 1,
-}) as unknown as Session;
+});
 
-const page = (items: Array<{ info: Message; parts: Part[] }>): MessagePage => ({ items, cursor: {} });
+type MessageRecord = { info: Message; parts: Part[] };
 
-const record = (id: string, created = 1): { info: Message; parts: Part[] } => ({
+const page = (items: MessageRecord[]): MessagePage => ({ items, cursor: {} });
+
+const record = (id: string, created = 1): MessageRecord => ({
   info: { id, sessionID: 'fork-1', role: 'user', time: { created } },
   parts: [],
 });
@@ -213,12 +233,12 @@ describe('startBtwSession', () => {
       expect(options?.before).toBe(undefined);
       return Promise.resolve(makeSession('fork-1', options?.directory ?? '/project'));
     };
-    let sentText: unknown = null;
-    let sentOptions: unknown = null;
-    sendMessageImpl = (...args) => {
-        sentText = args[0];
-        sentOptions = args[9];
-        expect(args[7]).toBe(undefined);
+    let sentText: string | null = null;
+    let sentOptions: SendMessageOptions | null = null;
+    sendMessageImpl = (text, _providerID, _modelID, _agent, _attachments, _agentMentionName, _additionalParts, variant, _inputMode, options) => {
+        sentText = text;
+        sentOptions = options ?? null;
+        expect(variant).toBe(undefined);
         return Promise.resolve();
     };
 
@@ -292,8 +312,8 @@ describe('startBtwSession', () => {
     forkSessionImpl = () => Promise.resolve(makeSession('fork-1', '/project'));
     let sentParts: StartBtwInput['additionalParts'] = [];
     sendMessageImpl = (...args) => {
-      // SAFETY: `startBtwSession` passes its additional parts as the seventh `sendMessage` argument.
-      sentParts = args[6] as StartBtwInput['additionalParts'];
+      // `startBtwSession` passes its additional parts as the seventh `sendMessage` argument.
+      sentParts = args[6];
       return Promise.resolve();
     };
 
@@ -450,7 +470,7 @@ describe('promoteBtwSession', () => {
       return Promise.resolve();
     };
     patchSessionMetadataImpl = (sessionId, _directory, updater) => {
-      const base = sessionId === 'fork-1'
+      const base: SessionMetadataRecord = sessionId === 'fork-1'
         ? { openchamber: { kind: 'btw', originalSessionID: 'parent-1', btwBoundaryMessageID: 'msg-1' } }
         : { openchamber: { btwSessionID: 'fork-1' } };
       const result = updater(base);
