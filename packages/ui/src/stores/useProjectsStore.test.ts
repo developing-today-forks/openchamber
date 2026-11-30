@@ -232,9 +232,7 @@ describe("useProjectsStore.addProjects", () => {
   test("skips invalid paths and returns an empty array when nothing is addable", async () => {
     resetProjects()
 
-    // SAFETY: the number is deliberate — this test feeds a non-string path to prove it is skipped.
-    const notAString = 42 as unknown
-    const added = await useProjectsStore.getState().addProjects(["", "   ", notAString as string])
+    const added = await useProjectsStore.getState().addProjects(["", "   ", JSON.parse("42")])
 
     expect(added).toEqual([])
     expect(useProjectsStore.getState().projects).toEqual([])
