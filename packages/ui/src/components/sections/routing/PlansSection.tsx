@@ -34,7 +34,7 @@ import {
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
-const errorText = (failure: unknown) => (failure instanceof Error ? failure.message : String(failure));
+const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 const blankToNull = (value: string) => (value.trim() === '' ? null : value.trim());
 

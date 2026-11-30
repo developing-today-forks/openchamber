@@ -154,7 +154,7 @@ describe('requestGoalSpec', () => {
 
   test('sends a writer picked in a goal window and the length limit choice', async () => {
     const originalFetch = globalThis.fetch;
-    let body: unknown = null;
+    let body = null;
     globalThis.fetch = async (input, init) => {
       body = await new Request(input, init).json();
       return Response.json({ spec: 'spec', providerID: 'g', modelID: 'gem', variant: 'low' });
