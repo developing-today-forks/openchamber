@@ -83,7 +83,7 @@ export const buildChangesTree = <F extends TreeFile>(entries: F[]): ChangesTreeD
 
 export const compactDirectory = <F extends TreeFile>(
   directory: ChangesTreeDirectoryNode<F>,
-): { node: ChangesTreeDirectoryNode<F>; label: string } => {
+) => {
   let node = directory;
   let label = directory.name;
   while (node.directFiles.length === 0 && node.children.size === 1) {

@@ -67,7 +67,7 @@ export const deriveBaseBranch = (options: {
     return normalized;
   };
 
-  const candidate = (value: unknown): string => {
+  const candidate = (value: string | null | undefined): string => {
     const normalized = normalizeBaseCandidate(typeof value === 'string' ? value : '');
     return normalized && normalized !== head ? normalized : '';
   };
