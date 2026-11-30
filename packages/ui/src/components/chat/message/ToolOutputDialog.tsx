@@ -1,4 +1,5 @@
 import { isShellTool, isSubagentTool, isWriteTool } from '@/lib/opencode/tools';
+import type { ToolInput } from '@/lib/opencode/model';
 import React from 'react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
@@ -1100,7 +1101,7 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                             popup.metadata?.tool !== 'patch' ? (() => {
                                 const meta = popup.metadata!;
                                 const metaTool = typeof meta.tool === 'string' ? meta.tool : undefined;
-                                const input = meta.input as Record<string, unknown>;
+                                const input = meta.input as ToolInput;
 
                                 const getInputValue = (key: string): string | null => {
                                   const val = input[key];
