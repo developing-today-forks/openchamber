@@ -5,6 +5,7 @@ import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 const environment = directoryEnvironment({ home: '/workspace', fakeTimers: false });
 
 import type { PluginEntry, PluginFile, RegistryResult } from './usePluginsStore';
+import type { JsonValue } from '@openchamber/sdk';
 
 
 const entry: PluginEntry = {
@@ -45,7 +46,7 @@ const registryOk: RegistryResult = {
   hasUpdate: false,
 };
 
-const jsonResponse = (body: unknown, init?: ResponseInit): Response =>
+const jsonResponse = (body: Parameters<typeof JSON.stringify>[0], init?: ResponseInit): Response =>
   new Response(JSON.stringify(body), {
     status: init?.status ?? 200,
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
@@ -97,7 +98,7 @@ const resetStore = () => {
 
 const registryCalls = (): FetchCall[] => fetchCalls.filter((call) => String(call.input).includes('/api/config/plugins/registry'));
 
-const requestBody = (callIndex: number): unknown => {
+const requestBody = (callIndex: number): JsonValue | undefined => {
   const init = fetchCalls[callIndex]?.init;
   return init?.body ? JSON.parse(String(init.body)) : undefined;
 };
