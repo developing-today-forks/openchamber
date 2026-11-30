@@ -23,21 +23,21 @@ type SendFailureContext = Pick<ReturnType<typeof useComposerDraftText>, 'current
     restoreComposerText: (target?: ChatDraftIdentity | null) => void;
 };
 
-export function handleComposerSendFailure(error: unknown, {
+export function handleComposerSendFailure(cause: unknown, {
     currentChatDraftIdentityRef, handoffDraft, chatDraftIdentity, composerText, restoreDraft, t,
     sessionFolder, isBtwActive, allAttachments, submitRuntimeKey, restoreConsumedDrafts, restoreComposerText,
 }: SendFailureContext) {
         const rawMessage =
-            error instanceof Error
-                ? error.message
-                : typeof error === 'string'
-                    ? error
-                    : String(error ?? '');
+            cause instanceof Error
+                ? cause.message
+                : typeof cause === 'string'
+                    ? cause
+                    : String(cause ?? '');
         const normalized = rawMessage.toLowerCase();
 
-        console.error('Message send failed:', rawMessage || error);
+        console.error('Message send failed:', rawMessage || cause);
         restoreConsumedDrafts();
-        const failedDraftSend = error instanceof DraftSendError ? error : null;
+        const failedDraftSend = cause instanceof DraftSendError ? cause : null;
         const failedSessionIdentity = failedDraftSend
             ? createChatDraftIdentity(submitRuntimeKey, failedDraftSend.directory, failedDraftSend.sessionId)
             : null;
@@ -101,23 +101,23 @@ export function handleComposerSendFailure(error: unknown, {
             return;
         }
 
-        const unavailableAgent = error instanceof AgentUnavailableError ? error
-            : error instanceof Error && error.cause instanceof AgentUnavailableError ? error.cause
+        const unavailableAgent = cause instanceof AgentUnavailableError ? cause
+            : cause instanceof Error && cause.cause instanceof AgentUnavailableError ? cause.cause
                 : null;
         if (unavailableAgent) {
             toast.error(t('chat.chatInput.toast.agentUnavailable', { agent: unavailableAgent.agent }));
             return;
         }
 
-        const unsavedAttachments = error instanceof AttachmentPathSaveError ? error
-            : error instanceof Error && error.cause instanceof AttachmentPathSaveError ? error.cause
+        const unsavedAttachments = cause instanceof AttachmentPathSaveError ? cause
+            : cause instanceof Error && cause.cause instanceof AttachmentPathSaveError ? cause.cause
                 : null;
         if (unsavedAttachments) {
             toast.error(t('chat.chatInput.toast.textModelImageSaveFailed', { files: unsavedAttachments.filenames.join(', ') }));
             return;
         }
 
-        if (sessionFolder.tracked && !isBtwActive && error instanceof Error && isLocationNotFoundError(error)) {
+        if (sessionFolder.tracked && !isBtwActive && cause instanceof Error && isLocationNotFoundError(cause)) {
             sessionFolder.markMissing();
             return;
         }
