@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
+import type { ContextFillMessage } from '@/stores/utils/tokenUtils';
 import { computeContextUsage, computeLastReplyCacheHit, computeSessionTokenTotals, DEFAULT_CONTEXT_LIMIT } from './contextUsage';
 
-const assistant = (tokens: Record<string, unknown>, id = 'msg') => ({ id, role: 'assistant', tokens });
+type TokenFixture = NonNullable<ContextFillMessage['tokens']>;
+
+const assistant = (tokens: TokenFixture, id = 'msg') => ({ id, role: 'assistant', tokens });
 
 // v2 records a compaction as its own message with an explicit lifecycle.
-const compaction = (tokens: Record<string, unknown>, id = 'summary') => ({ id, role: 'compaction', status: 'completed', tokens });
+const compaction = (tokens: TokenFixture, id = 'summary') => ({ id, role: 'compaction', status: 'completed', tokens });
 
 const measured = (usage: ReturnType<typeof computeContextUsage>) => {
   if (usage?.state !== 'measured') throw new Error(`expected a measured reading, got ${usage?.state ?? 'null'}`);

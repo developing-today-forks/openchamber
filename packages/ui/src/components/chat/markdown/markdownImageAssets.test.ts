@@ -1,4 +1,5 @@
 import { describe, expect, mock, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 
 let requestCount = 0;
 let requestPaths: string[] = [];
@@ -8,7 +9,7 @@ const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==',
   'base64',
 );
-const runtimeFetch = mock(async (path: string, init?: RequestInit & { query?: Record<string, unknown> }) => {
+const runtimeFetch = mock(async (path: string, init?: RequestInit & { query?: Record<string, JsonValue> }) => {
   requestPaths.push(path);
   if (path === '/api/fs/stat') {
     return new Response(JSON.stringify({ isFile: true, size: PNG.byteLength }), {
@@ -54,7 +55,11 @@ class TestFileReader {
   }
 }
 
-globalThis.FileReader = TestFileReader as unknown as typeof FileReader;
+const fileReaderConstructor: unknown = TestFileReader;
+// SAFETY: TestFileReader implements the FileReader surface this suite exercises
+// (result, error, onload, onerror, readAsDataURL); it stands in for the global
+// constructor while the module under test reads local image files.
+globalThis.FileReader = fileReaderConstructor as typeof FileReader;
 
 const {
   getPreparedMarkdownImageUrl,
