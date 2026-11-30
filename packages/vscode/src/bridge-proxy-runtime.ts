@@ -434,7 +434,7 @@ export async function handleProxyBridgeMessage(
         return { id, type, success: true, data };
       }
       const targetUrl = target.toString();
-      const requestHeaders: Record<string, string> = {
+      const requestHeaders = {
         ...deps.sanitizeForwardHeaders(headers),
         ...ctx?.manager?.getOpenCodeAuthHeaders(),
       };
@@ -529,7 +529,7 @@ export async function handleProxyBridgeMessage(
 
       const base = `${apiUrl.replace(/\/+$/, '')}/`;
       const targetUrl = new URL(normalizedPath.replace(/^\/+/, ''), base).toString();
-      const requestHeaders: Record<string, string> = {
+      const requestHeaders = {
         ...deps.sanitizeForwardHeaders(headers),
         ...ctx?.manager?.getOpenCodeAuthHeaders(),
       };

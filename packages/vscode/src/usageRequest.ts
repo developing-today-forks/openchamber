@@ -3,7 +3,7 @@ const USAGE_REQUEST_TIMEOUT_MS = 15_000;
 
 export type UsageResponse = Pick<Response, 'ok' | 'status' | 'headers' | 'json' | 'body'>;
 
-export const isUsageTimeout = (error: unknown): error is DOMException => error instanceof DOMException && error.name === 'TimeoutError';
+export const isUsageTimeout = (cause: unknown): cause is DOMException => cause instanceof DOMException && cause.name === 'TimeoutError';
 
 const rethrowWithDeadline = (signal: AbortSignal) => (error: Error): never => {
   throw signal.aborted ? signal.reason : error;
@@ -23,8 +23,14 @@ export const requestUsageWithDeadline = async (url: string, init: RequestInit): 
   };
 };
 
+type CodexUsageHeaders = {
+  Authorization: string;
+  'Content-Type': string;
+  'ChatGPT-Account-Id'?: string;
+};
+
 export const requestCodexUsage = (accessToken: string, accountId: string | null | undefined): Promise<UsageResponse> => {
-  const headers: Record<string, string> = {
+  const headers: CodexUsageHeaders = {
     Authorization: `Bearer ${accessToken}`,
     'Content-Type': 'application/json',
   };

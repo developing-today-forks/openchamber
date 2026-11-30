@@ -59,7 +59,7 @@ const createSseUrl = (baseUrl: string, searchParams: URLSearchParams): URL => {
   return url;
 };
 
-const createSseHeaders = (manager: OpenCodeManager, headers?: Record<string, string>): Record<string, string> => ({
+const createSseHeaders = (manager: OpenCodeManager, headers?: Record<string, string>) => ({
   Accept: 'text/event-stream',
   'Cache-Control': 'no-cache',
   Connection: 'keep-alive',
@@ -67,7 +67,7 @@ const createSseHeaders = (manager: OpenCodeManager, headers?: Record<string, str
   ...manager.getOpenCodeAuthHeaders(),
 });
 
-const createSseResponseHeaders = (response: Response): Record<string, string> => ({
+const createSseResponseHeaders = (response: Response) => ({
   'content-type': response.headers.get('content-type') || SSE_RESPONSE_HEADERS['content-type'],
   'cache-control': response.headers.get('cache-control') || SSE_RESPONSE_HEADERS['cache-control'],
 });

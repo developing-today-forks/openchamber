@@ -75,7 +75,12 @@ export const extractBodyText = async (input: RequestInfo | URL, init: RequestIni
   return readBodyText(body);
 };
 
-export const extractJsonBody = async (input: RequestInfo | URL, init: RequestInit | undefined, method: string): Promise<Record<string, unknown>> => {
+export type JsonRequestBodyValue = string | number | boolean | null | JsonRequestBodyValue[] | { [key: string]: JsonRequestBodyValue };
+
+export type JsonRequestBody = { [key: string]: JsonRequestBodyValue };
+
+export const extractJsonBody = async (input: RequestInfo | URL, init: RequestInit | undefined, method: string): Promise<JsonRequestBody> => {
   const bodyText = await extractBodyText(input, init, method);
-  return bodyText ? JSON.parse(bodyText) as Record<string, unknown> : {};
+  // SAFETY: JSON.parse output is by construction a JSON value; the bridge routes consuming this body read named fields from it as a JSON object.
+  return bodyText ? JSON.parse(bodyText) as JsonRequestBody : {};
 };
