@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import type { DesktopSettings } from '@/lib/desktop';
 import { updateDesktopSettings } from '@/lib/persistence';
 
-type DesktopRestartPatch = Partial<Pick<DesktopSettings,
+export type DesktopRestartPatch = Partial<Pick<DesktopSettings,
   'desktopLanAccessEnabled' | 'desktopUiPassword' | 'desktopMacMenuBarEnabled' | 'desktopLinuxNativeFrame'
 >>;
 

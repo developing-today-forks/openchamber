@@ -95,7 +95,7 @@ type PwaInstallNameWindow = Window & {
     __OPENCHAMBER_UPDATE_PWA_MANIFEST__?: () => void;
 };
 
-const normalizePwaOrientation = (value: unknown): 'system' | 'portrait' | 'landscape' => {
+const normalizePwaOrientation = (value: string | null | undefined): 'system' | 'portrait' | 'landscape' => {
     return value === 'portrait' || value === 'landscape' ? value : 'system';
 };
 
