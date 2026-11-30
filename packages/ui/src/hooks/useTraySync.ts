@@ -100,6 +100,13 @@ type TrayAction =
   | { type: 'menu-opened' }
   | { type: 'respond-permission'; sessionId: string; id: string; response: 'once' | 'always' | 'reject' };
 
+type DesktopBridgeGlobal = {
+  listen?: (
+    event: string,
+    handler: (evt: { payload?: unknown }) => void
+  ) => Promise<() => void>;
+};
+
 const isTrayPlatform = (): boolean => {
   if (typeof window === 'undefined') return false;
   const platform = window.__OPENCHAMBER_PLATFORM__;
@@ -549,7 +556,7 @@ export const useTraySync = (): void => {
 
   React.useEffect(() => {
     if (!isTrayPlatform() || !canUseElectronDesktopIPC()) return;
-    const bridge = window.__OPENCHAMBER_DESKTOP__;
+    const bridge = window.__OPENCHAMBER_DESKTOP__ as DesktopBridgeGlobal | undefined;
     const listen = bridge?.listen;
     if (typeof listen !== 'function') return;
 
