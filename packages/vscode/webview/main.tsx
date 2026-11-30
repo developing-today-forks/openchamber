@@ -437,7 +437,7 @@ const isLocalRuntimePath = (pathname: string) => isApiPath(pathname) || pathname
 
 // The MCP secret prompt's routes, answered by the extension host with the status
 // and body the web server would send (`bridge-mcpx-runtime.ts`).
-type McpxSecretOutcome = { status: number; body: unknown };
+type McpxSecretOutcome = { status: number; body: JsonValue };
 const mcpxSecretResponse = ({ status, body }: McpxSecretOutcome): Response => jsonResponse(body, status);
 
 const handleLocalApiRequest = async (input: RequestInfo | URL, url: URL, init: RequestInit | undefined, method: string) => {
