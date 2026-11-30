@@ -187,18 +187,39 @@ function getPartEndTime(part: Part): number | undefined {
   return typeof timeEnd === "number" ? timeEnd : undefined
 }
 
+type StreamingFieldView = {
+  text?: unknown
+  output?: unknown
+}
+
 function getStringField(part: Part, field: "text" | "output"): string | undefined {
-  // SAFETY: field is restricted to the two literal names in the signature, and the value read is typeof-checked before it is returned.
-  const value = (part as Record<string, unknown>)[field]
+  // SAFETY: the view names only the two fields this reader accesses, and the value read is typeof-checked before it is returned.
+  const value = (part as StreamingFieldView)[field]
   return typeof value === "string" ? value : undefined
 }
 
+type PartStateAttachmentsView = {
+  state?: {
+    attachments?: unknown
+  }
+}
+
 function getPartStateAttachments(part: Part): Array<unknown> | undefined {
-  // SAFETY: state is checked for presence on the next line before use, and attachments is only returned after the Array.isArray check below.
-  const state = (part as Record<string, unknown>).state as Record<string, unknown> | undefined
-  if (!state) return undefined
-  const attachments = state.attachments
+  // SAFETY: attachments is only returned after the Array.isArray check below confirms it is an array.
+  const attachments = (part as PartStateAttachmentsView).state?.attachments
   return Array.isArray(attachments) ? attachments : undefined
+}
+
+type PartStateFields = {
+  attachments?: Array<unknown>
+  time?: { start?: number; end?: number }
+}
+
+function withPartStateFields(part: Part, fields: PartStateFields): Part {
+  // SAFETY: the state value is only spread into a fresh object, so no property of the unchecked shape is read directly.
+  const state = (part as { state?: object }).state
+  // SAFETY: the result keeps every field of the caller's part and replaces only the state fields named by PartStateFields.
+  return { ...part, state: { ...(state ?? {}), ...fields } } as Part
 }
 
 function hasLiveStreamingField(part: Part): boolean {
@@ -273,11 +294,7 @@ function mergeMaterializedPart(existing: Part | undefined, next: Part): Part {
   if (getPartEndTime(next) !== undefined) {
     const existingAttachments = getPartStateAttachments(existing)
     if (existingAttachments?.length && getPartStateAttachments(next) === undefined) {
-      const nextRecord = { ...next }
-      // SAFETY: next is only read here; the spread tolerates a missing state via the ?? {} fallback and produces a fresh object, so no unchecked property is trusted.
-      const nextState = { ...((next as Record<string, unknown>).state as Record<string, unknown> ?? {}), attachments: existingAttachments }
-      ;(/* SAFETY: nextRecord is the fresh shallow copy created above, so writing its state field cannot mutate the caller's part. */ nextRecord as Record<string, unknown>).state = nextState
-      return nextRecord
+      return withPartStateFields(next, { attachments: existingAttachments })
     }
     return next
   }
@@ -292,20 +309,13 @@ function mergeMaterializedPart(existing: Part | undefined, next: Part): Part {
     if (typeof nextValue === "string" && nextValue.length > 0 && !existingValue.startsWith(nextValue)) continue
 
     if (merged === next) merged = { ...next }
-    // SAFETY: merged is a fresh copy of next at this point (copied on the line above when still identical), and field iterates the fixed STREAMING_PART_FIELDS list, so the write lands on the copy under a known key.
-    const mergedRecord = merged as Record<string, unknown>
-    mergedRecord[field] = existingValue
+    // SAFETY: the spread keeps every field of the copied part and restores only the one streaming field, and field iterates the fixed STREAMING_PART_FIELDS list.
+    merged = (field === "text" ? { ...merged, text: existingValue } : { ...merged, output: existingValue }) as Part
   }
 
   const existingAttachments = getPartStateAttachments(existing)
   if (existingAttachments?.length && getPartStateAttachments(next) === undefined) {
-    if (merged === next) merged = { ...next }
-    // SAFETY: merged is a fresh copy of next at this point (copied on the line above when still identical), so assigning its state field below cannot mutate the caller's part.
-    const mergedRecord = merged as Record<string, unknown>
-    // SAFETY: the state read is only spread into a fresh object with a ?? {} fallback; no property of the unchecked shape is read directly.
-    const nextState = (next as Record<string, unknown>).state as Record<string, unknown> | undefined
-    const newState = { ...(nextState ?? {}), attachments: existingAttachments }
-    mergedRecord.state = newState
+    merged = withPartStateFields(merged, { attachments: existingAttachments })
   }
 
   const existingTime = getPartStateTime(existing)
@@ -314,13 +324,7 @@ function mergeMaterializedPart(existing: Part | undefined, next: Part): Part {
     const preservedStart = nextTime?.start ?? existingTime.start
     const preservedEnd = nextTime?.end ?? existingTime.end
     if (preservedStart !== nextTime?.start || preservedEnd !== nextTime?.end) {
-      if (merged === next) merged = { ...next }
-      // SAFETY: merged is a fresh copy of next at this point (copied on the line above when still identical), so assigning its state field below cannot mutate the caller's part.
-      const mergedRecord = merged as Record<string, unknown>
-      // SAFETY: both state reads are only spread into a fresh object with ?? {} fallbacks; no property of the unchecked shapes is read directly.
-      const currentState = (mergedRecord.state as Record<string, unknown> | undefined) ?? (next as Record<string, unknown>).state as Record<string, unknown> | undefined
-      const newState = { ...(currentState ?? {}), time: { start: preservedStart, end: preservedEnd } }
-      mergedRecord.state = newState
+      merged = withPartStateFields(merged, { time: { start: preservedStart, end: preservedEnd } })
     }
   }
 
