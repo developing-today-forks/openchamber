@@ -1,4 +1,6 @@
 
+import type { JsonObject, JsonValue } from './project-setup';
+
 export const BRIDGE_ZEN_DEFAULT_MODEL = 'gpt-5-nano';
 
 export type BridgeGitGenerationPayloadModel = {
@@ -9,12 +11,19 @@ export type BridgeGitGenerationPayloadModel = {
 
 export type BridgeGitGenerationModelChoice = { providerID: string; modelID: string; variant?: string };
 
-const readStringField = (settings: Record<string, unknown>, key: string): string => {
+export type BridgeGitGenerationSettings = JsonObject & {
+  smallModelUseDefault?: JsonValue;
+  smallModelOverride?: JsonValue;
+  smallModelVariant?: JsonValue;
+  zenModel?: JsonValue;
+};
+
+const readStringField = (settings: BridgeGitGenerationSettings, key: string): string => {
   const candidate = settings[key];
   return typeof candidate === 'string' ? candidate.trim() : '';
 };
 
-const readSmallModelOverride = (settings: Record<string, unknown>): BridgeGitGenerationModelChoice | null => {
+const readSmallModelOverride = (settings: BridgeGitGenerationSettings): BridgeGitGenerationModelChoice | null => {
   if (settings.smallModelUseDefault !== false) return null;
   const override = readStringField(settings, 'smallModelOverride');
   const separator = override.indexOf('/');
@@ -39,7 +48,7 @@ const withKnownVariant = (
 
 export const chooseBridgeGitGenerationModel = (
   payloadModel: BridgeGitGenerationPayloadModel,
-  settings: Record<string, unknown>,
+  settings: BridgeGitGenerationSettings,
   hasModel: (providerID: string, modelID: string) => boolean,
   configuredModel?: BridgeGitGenerationModelChoice | null,
   hasVariant?: (providerID: string, modelID: string, variant: string) => boolean,
