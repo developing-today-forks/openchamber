@@ -159,7 +159,7 @@ type StubResponse = { ok?: boolean; status?: number; json: StubJson };
 type StubResolver = (url: string, init?: RequestInit) => Promise<Response | StubResponse>;
 
 const stubFetchReturning = (resolver: StubResolver): void => {
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
     resolver(String(input), init)) as typeof fetch;
 };
 
@@ -671,17 +671,17 @@ describe('OpenCode Zen quota provider (VS Code parity)', () => {
   });
   const zenModel = (model: string, requests: number | string) => modelRow(model, 'opencode', requests);
   const goModel = (model: string, requests: number | string) => modelRow(model, 'opencode-go', requests);
-  const modelsPage = (items: unknown[], page = 1, pageCount = 1) => ({
+  const modelsPage = (items: JsonValue[], page = 1, pageCount = 1) => ({
     items,
     pageInfo: { page, pageSize: 50, total: items.length, pageCount },
   });
   const modelsUrl = (range: string, page = 1) => `${CONSOLE_API_BASE}/usage/models?range=${range}&page=${page}&pageSize=50`;
 
   const stubConsole = (options: {
-    daily?: unknown[];
-    weekly?: unknown[];
-    monthly?: unknown[];
-    budget?: unknown[];
+    daily?: JsonValue[];
+    weekly?: JsonValue[];
+    monthly?: JsonValue[];
+    budget?: JsonValue;
   } = {}) => {
     const requests: string[] = [];
     stubFetchReturning(async (url) => {
@@ -3286,7 +3286,9 @@ describe('Cursor quota provider (VS Code parity)', () => {
     fs.rmSync(cursorCredentialPath, { force: true });
   });
 
-  const routeCursorApi = (routes: Record<string, { status?: number; body?: JsonValue }>, capture?: (url: string, body: string) => void): void => {
+  type CursorRoutes = Record<string, { status?: number; body?: JsonValue }>;
+
+  const routeCursorApi = (routes: CursorRoutes, capture?: (url: string, body: string) => void): void => {
     globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
       const target = String(url);
       const match = Object.entries(routes).find(([fragment]) => target.includes(fragment));
@@ -3299,7 +3301,7 @@ describe('Cursor quota provider (VS Code parity)', () => {
 
   const sparseEnterpriseUsage = { billingCycleStart: '1787932328088', billingCycleEnd: '1787932328088', displayThreshold: 100 };
 
-  const enterpriseRoutes: Record<string, { status?: number; body?: JsonValue }> = {
+  const enterpriseRoutes: CursorRoutes = {
     GetCurrentPeriodUsage: { body: sparseEnterpriseUsage },
     GetPlanInfo: { body: { planInfo: { planName: 'Enterprise', price: 'Custom', billingCycleEnd: '1788220800000' } } },
     GetCreditGrantsBalance: { body: {} },
