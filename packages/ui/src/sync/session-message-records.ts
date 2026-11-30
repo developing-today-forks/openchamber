@@ -202,11 +202,13 @@ const getReusableSessionMessageRecordsSnapshot = (
   return undefined
 }
 
-function getVisibleMessagesForSession(state: State, sessionID: string, previous?: SessionMessageRecordsSnapshot): {
+type SessionVisibleMessages = {
   sourceMessages: Message[]
   visibleMessages: Message[]
   revertMessageID?: string
-} {
+}
+
+function getVisibleMessagesForSession(state: State, sessionID: string, previous?: SessionMessageRecordsSnapshot): SessionVisibleMessages {
   const sourceMessages = state.message[sessionID] ?? EMPTY_MESSAGES
   const revertMessageID = getSessionRevertMessageID(state.session, sessionID)
 
