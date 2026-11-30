@@ -8,13 +8,13 @@ import {
 } from './useSwitcherItems';
 
 const session = (id: string, options: { parentID?: string; archived?: boolean; projectId?: string } = {}): Session => {
-  const sessionDouble: unknown = {
+  const sessionDouble = {
     id,
     parentID: options.parentID,
     time: options.archived ? { archived: Date.now() } : undefined,
     projectId: options.projectId ?? 'project-a',
   };
-  // SAFETY: the double models only the Session fields the switcher helpers read (id, parentID, time.archived, projectId); sessionDouble is the literal widened to unknown, so this single assertion states the assumed Session shape.
+  // SAFETY: the double models only the Session fields the switcher helpers read (id, parentID, time.archived, projectId); this single assertion states the assumed Session shape.
   return sessionDouble as Session;
 };
 
