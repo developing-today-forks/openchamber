@@ -7,7 +7,7 @@ import { directoryEnvironment } from './test-support/directoryEnvironment';
 type Deferred<T> = {
   promise: Promise<T>;
   resolve: (value: T) => void;
-  reject: (error: unknown) => void;
+  reject: (cause: unknown) => void;
 };
 
 const searchRequests: Array<Deferred<Array<{ path: string }>>> = [];
@@ -16,7 +16,7 @@ const runtimeSearchCalls: Array<{ signal?: AbortSignal }> = [];
 
 const createDeferred = <T>(): Deferred<T> => {
   let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
+  let reject!: (cause: unknown) => void;
   const promise = new Promise<T>((res, rej) => {
     resolve = res;
     reject = rej;
