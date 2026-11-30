@@ -148,7 +148,7 @@ describe('runtime endpoint switching', () => {
         value: runtimeWindow,
       });
 
-      let thrown: unknown = null;
+      let thrown = null;
       try {
         switchRuntimeEndpoint({
           apiBaseUrl: 'https://remote.example',

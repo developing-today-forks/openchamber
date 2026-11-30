@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { JsonValue } from '@openchamber/sdk';
 
 import type {
   CreateChangeRequestInput,
@@ -1037,7 +1038,7 @@ describe('createWebSourceControlAPI', () => {
   });
 
   it('carries annotationsTruncated from the server payload to the CI run', async () => {
-    const ciWith = (annotationsTruncated: unknown) => ({
+    const ciWith = (annotationsTruncated: JsonValue) => ({
       identity: githubIdentity, project: null, changeRequest: null, issueComments: [], reviewComments: [], files: [],
       ci: {
         summary: { state: 'failure', total: 1, success: 0, failure: 1, pending: 0, inProgress: 0 },
