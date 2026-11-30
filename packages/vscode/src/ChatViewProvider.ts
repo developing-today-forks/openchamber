@@ -2,6 +2,9 @@ import * as vscode from 'vscode';
 import { scheduleCachedStateRetries } from './webviewCachedStateRetry';
 import { clearSettingsShortcutFocus, handleSettingsShortcutFocus } from './settingsShortcutFocus';
 import { handleBridgeMessage, type BridgeRequest, type BridgeResponse } from './bridge';
+import type { SettingsDocument } from './bridge-settings-runtime';
+import type { PermissionAutoAcceptSnapshot } from './bridge-permission-auto-accept-runtime';
+import type { JsonValue } from './project-setup';
 import { getThemeKindName } from './theme';
 import type { OpenCodeManager, ConnectionStatus } from './opencode';
 import { getWebviewShikiThemes } from './shikiThemes';
@@ -333,13 +336,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   /** @public Called by sessionActivityWatcher through the provider it is handed; knip does not follow it there. */
-  public postMessage(message: unknown): void {
+  public postMessage(message: JsonValue): void {
     if (this._view) {
       this._view.webview.postMessage(message);
     }
   }
 
-  public notifySettingsSynced(settings: unknown): void {
+  public notifySettingsSynced(settings: SettingsDocument): void {
     if (!this._view) {
       return;
     }
@@ -351,7 +354,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  public notifyPermissionAutoAcceptSynced(snapshot: unknown): void {
+  public notifyPermissionAutoAcceptSynced(snapshot: PermissionAutoAcceptSnapshot): void {
     this._view?.webview.postMessage({
       type: 'command',
       command: 'permissionAutoAcceptSynced',
@@ -550,7 +553,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  private _buildSseHeaders(extra?: Record<string, string>): Record<string, string> {
+  private _buildSseHeaders(extra?: Record<string, string>) {
     return {
       Accept: 'text/event-stream',
       'Cache-Control': 'no-cache',
