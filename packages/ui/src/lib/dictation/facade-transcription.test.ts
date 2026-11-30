@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 
 import {
     FACADE_TRANSCRIPTION_DEADLINE_MS,
@@ -181,7 +182,7 @@ describe('buildTranscriptionFormData (§2.2)', () => {
 
 describe('transcribeViaFacade', () => {
     const okFetch =
-        (payload: unknown): TranscriptionFetch =>
+        (payload: JsonValue): TranscriptionFetch =>
         async () => ({ ok: true, status: 200, json: async () => payload });
 
     test('posts once to the façade URL and returns the parsed envelope', async () => {
