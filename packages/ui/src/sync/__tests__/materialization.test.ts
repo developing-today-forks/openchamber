@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { Message, Part, PartType, ToolPart } from "@/lib/opencode/model"
+import type { FilePart, Message, Part, PartType, ToolPart, ToolState } from "@/lib/opencode/model"
 import {
   getSessionMaterializationRequestKey,
   getSessionMaterializationStatus,
@@ -38,6 +38,19 @@ function part(id: string, messageID: string, type: PartType = "text", text = id)
     return { id, messageID, sessionID: "ses_1", type, callID: `call-${id}`, tool: text, state: { status: "pending", input: {}, raw: "" } }
   }
   return { id, messageID, sessionID: "ses_1", type: "text", text }
+}
+
+// The streaming wire payload can carry attachments on a running tool state
+// (the materializer preserves them across snapshot merges), but ToolState's
+// running member does not declare them — only the completed member does.
+// Fixtures for that payload shape use this intersection so the running-state
+// literals stay fully typed without asserting through the model types.
+type RunningToolStateWithAttachments = Extract<ToolState, { status: "running" }> & {
+  attachments: FilePart[]
+}
+
+function runningStateWithAttachments(attachments: FilePart[]): RunningToolStateWithAttachments {
+  return { status: "running", input: {}, time: { start: 100 }, attachments }
 }
 
 describe("getSessionMaterializationRequestKey", () => {
@@ -524,12 +537,7 @@ describe("materializeSessionSnapshots", () => {
       type: "tool",
       tool: "bash",
       callID: "call-prt_1",
-      state: {
-        status: "running",
-        input: {},
-        time: { start: 100 },
-        attachments: [{ id: "att-1", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }],
-      },
+      state: runningStateWithAttachments([{ id: "att-1", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }]),
     } satisfies ToolPart
     const snapshotPart = {
       id: "prt_1",
@@ -566,12 +574,7 @@ describe("materializeSessionSnapshots", () => {
       type: "tool",
       tool: "bash",
       callID: "call-prt_1",
-      state: {
-        status: "running",
-        input: {},
-        time: { start: 100 },
-        attachments: [{ id: "att-1", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }],
-      },
+      state: runningStateWithAttachments([{ id: "att-1", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }]),
     } satisfies ToolPart
     // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
     const snapshotPart = {
@@ -704,12 +707,7 @@ describe("materializeSessionSnapshots", () => {
       type: "tool",
       tool: "bash",
       callID: "call-prt_1",
-      state: {
-        status: "running",
-        input: {},
-        time: { start: 100 },
-        attachments: [{ id: "att-old", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }],
-      },
+      state: runningStateWithAttachments([{ id: "att-old", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }]),
     } satisfies ToolPart
     const snapshotPart = {
       id: "prt_1",
@@ -718,7 +716,7 @@ describe("materializeSessionSnapshots", () => {
       type: "tool",
       tool: "bash",
       callID: "call-prt_1",
-      state: { status: "running", input: {}, time: { start: 100 }, attachments: [] },
+      state: runningStateWithAttachments([]),
     } satisfies ToolPart
     const state = {
       message: { ses_1: [message("msg_1")] },
