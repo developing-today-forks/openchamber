@@ -269,10 +269,9 @@ export const useMcpConfigStore = create<McpConfigStore>()(
             const queryParams = configDirectory ? `?directory=${encodeURIComponent(configDirectory)}` : '';
             const response = await runtimeFetch(`/api/config/mcp/${encodeURIComponent(config.name)}${queryParams}`, {
               method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(configDirectory ? { 'x-opencode-directory': configDirectory } : {}),
-              },
+              headers: configDirectory
+                ? { 'Content-Type': 'application/json', 'x-opencode-directory': configDirectory }
+                : { 'Content-Type': 'application/json' },
               body: JSON.stringify(body),
             });
 
@@ -330,10 +329,9 @@ export const useMcpConfigStore = create<McpConfigStore>()(
             const queryParams = configDirectory ? `?directory=${encodeURIComponent(configDirectory)}` : '';
             const response = await runtimeFetch(`/api/config/mcp/${encodeURIComponent(name)}${queryParams}`, {
               method: 'PATCH',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(configDirectory ? { 'x-opencode-directory': configDirectory } : {}),
-              },
+              headers: configDirectory
+                ? { 'Content-Type': 'application/json', 'x-opencode-directory': configDirectory }
+                : { 'Content-Type': 'application/json' },
               body: JSON.stringify(body),
             });
 

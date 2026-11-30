@@ -1,5 +1,6 @@
 import { getPrimaryToolPath } from '../toolDiffUtils';
 import { isFileChangeTool } from '@/lib/opencode/tools';
+import type { JsonValue, Metadata, ToolInput } from '@/lib/opencode/model';
 import { normalizeDisplayPath, getRelativePath } from './toolPaths';
 
 type ToolDiagnostic = {
@@ -16,11 +17,11 @@ type ToolDiagnosticSection = {
 
 const TOOL_DIAGNOSTICS_MAX_PER_FILE = 5;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => {
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> => {
     return typeof value === 'object' && value !== null;
 };
 
-const normalizeToolDiagnostic = (value: unknown): ToolDiagnostic | null => {
+const normalizeToolDiagnostic = (value: JsonValue): ToolDiagnostic | null => {
     if (!isRecord(value)) {
         return null;
     }
@@ -51,8 +52,8 @@ const normalizeToolDiagnostic = (value: unknown): ToolDiagnostic | null => {
 
 export const getToolDiagnosticSection = (
     toolName: string,
-    input: Record<string, unknown> | undefined,
-    metadata: Record<string, unknown> | undefined,
+    input: ToolInput | undefined,
+    metadata: Metadata | undefined,
     currentDirectory: string,
 ): ToolDiagnosticSection | null => {
     if (!isFileChangeTool(toolName)) {
@@ -60,7 +61,8 @@ export const getToolDiagnosticSection = (
     }
 
     const primaryPath = getPrimaryToolPath(toolName, input, metadata);
-    if (!primaryPath || !metadata || !isRecord(metadata.diagnostics)) {
+    const diagnosticsByPath = metadata?.diagnostics;
+    if (!primaryPath || !isRecord(diagnosticsByPath)) {
         return null;
     }
 
@@ -69,8 +71,8 @@ export const getToolDiagnosticSection = (
         ? normalizedPath
         : `${normalizeDisplayPath(currentDirectory)}/${normalizedPath}`.replace(/\/+/g, '/');
 
-    const rawDiagnostics = (metadata.diagnostics as Record<string, unknown>)[normalizedPath]
-        ?? (metadata.diagnostics as Record<string, unknown>)[absolutePath];
+    const rawDiagnostics = diagnosticsByPath[normalizedPath]
+        ?? diagnosticsByPath[absolutePath];
     if (!Array.isArray(rawDiagnostics)) {
         return null;
     }

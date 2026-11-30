@@ -820,15 +820,20 @@ const applyLiveSummary = (
     autoMergeRequest: summary.autoMergeRequest ?? null,
   };
   const ci: CI | null = summary.checks ? { ...status.ci, summary: summary.checks } : null;
-  return {
+  const mergedStatus: SourceControlStatus = {
     ...status,
     fetchedAt,
-    ...(status.changeRequest ? { changeRequest: { ...status.changeRequest, ...live } } : {}),
-    ...(status.pr ? { pr: { ...status.pr, ...live } } : {}),
     ci,
     checks: summary.checks,
     canMerge: isOpen ? status.canMerge : false,
   };
+  if (status.changeRequest) {
+    mergedStatus.changeRequest = { ...status.changeRequest, ...live };
+  }
+  if (status.pr) {
+    mergedStatus.pr = { ...status.pr, ...live };
+  }
+  return mergedStatus;
 };
 
 const boundEntries = (entries: Record<string, PrStatusEntry>, retainedKey: string): Record<string, PrStatusEntry> => {

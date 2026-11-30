@@ -8,11 +8,11 @@ export const supportsMobileKeyboardResizeContent = (): boolean => {
   return true;
 };
 
-export function normalizeMobileKeyboardMode(value: unknown): MobileKeyboardMode;
-export function normalizeMobileKeyboardMode(value: unknown, fallback: MobileKeyboardMode): MobileKeyboardMode;
-export function normalizeMobileKeyboardMode(value: unknown, fallback: undefined): MobileKeyboardMode | undefined;
+export function normalizeMobileKeyboardMode(value: string | null | undefined): MobileKeyboardMode;
+export function normalizeMobileKeyboardMode(value: string | null | undefined, fallback: MobileKeyboardMode): MobileKeyboardMode;
+export function normalizeMobileKeyboardMode(value: string | null | undefined, fallback: undefined): MobileKeyboardMode | undefined;
 export function normalizeMobileKeyboardMode(
-  value: unknown,
+  value: string | null | undefined,
   fallback: MobileKeyboardMode | undefined = 'resize-content',
 ): MobileKeyboardMode | undefined {
   if (value === 'native' || value === 'resize-content') {
@@ -21,7 +21,7 @@ export function normalizeMobileKeyboardMode(
   return fallback;
 }
 
-const getViewportContentForMobileKeyboardMode = (value: unknown): string => {
+const getViewportContentForMobileKeyboardMode = (value: MobileKeyboardMode): string => {
   const mode = normalizeMobileKeyboardMode(value);
   return mode === 'resize-content'
     ? `${VIEWPORT_CONTENT_BASE}, interactive-widget=resizes-content`
@@ -40,7 +40,7 @@ export const getStoredMobileKeyboardMode = (): MobileKeyboardMode => {
   }
 };
 
-export const setStoredMobileKeyboardMode = (value: unknown): MobileKeyboardMode => {
+export const setStoredMobileKeyboardMode = (value: string | null | undefined): MobileKeyboardMode => {
   const mode = normalizeMobileKeyboardMode(value);
 
   if (typeof window !== 'undefined') {
@@ -58,7 +58,7 @@ export const setStoredMobileKeyboardMode = (value: unknown): MobileKeyboardMode 
   return mode;
 };
 
-export const applyMobileKeyboardMode = (value: unknown): MobileKeyboardMode => {
+export const applyMobileKeyboardMode = (value: string | null | undefined): MobileKeyboardMode => {
   const mode = setStoredMobileKeyboardMode(value);
 
   if (typeof document === 'undefined') {

@@ -28,21 +28,22 @@ export const parseFormNumber = (value: string): number | undefined => {
 };
 
 /** Sets or removes one key; an undefined value removes it so OpenCode's default applies again. */
-export const withOptional = <T extends object>(record: T | undefined, key: string, value: unknown): Record<string, unknown> => {
-  const next: Record<string, unknown> = { ...(record ?? {}) };
-  if (value === undefined) delete next[key];
-  else next[key] = value;
+export const withOptional = <T extends object, V>(record: T | undefined, key: string, value: V | undefined): T => {
+  // SAFETY: the spread copies the record's own fields, so the copy is the same record type; the lines below only set or remove the one named key.
+  const next = { ...record } as T;
+  if (value === undefined) Reflect.deleteProperty(next, key);
+  else Object.assign(next, { [key]: value });
   return next;
 };
 
 /** An object with no keys left is removed entirely rather than saved as `{}`. */
 export const pruneEmpty = <T extends object>(record: T): T | undefined => (Object.keys(record).length === 0 ? undefined : record);
 
-export const setRouteField = (route: ModelRoute, key: keyof ModelRoute, value: unknown): ModelRoute => {
-  const next: Record<string, unknown> = { ...route };
-  if (value === undefined) delete next[key];
-  else next[key] = value;
-  return next as ModelRoute;
+export const setRouteField = (route: ModelRoute, key: keyof ModelRoute, value: ModelRoute[keyof ModelRoute] | undefined): ModelRoute => {
+  const next = { ...route };
+  if (value === undefined) Reflect.deleteProperty(next, key);
+  else Object.assign(next, { [key]: value });
+  return next;
 };
 
 /** Writes one field of a per-target map (budgets or weights), dropping the map when it empties. */
@@ -51,9 +52,9 @@ export const setTargetEntry = <T extends object>(
   reference: string,
   entry: T | undefined,
 ): Record<string, T> | undefined => {
-  const next: Record<string, T> = { ...(map ?? {}) };
-  if (entry === undefined || Object.keys(entry).length === 0) delete next[reference];
-  else next[reference] = entry;
+  const next = { ...(map ?? {}) };
+  if (entry === undefined || Object.keys(entry).length === 0) Reflect.deleteProperty(next, reference);
+  else Object.assign(next, { [reference]: entry });
   return pruneEmpty(next);
 };
 

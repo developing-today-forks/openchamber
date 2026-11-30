@@ -56,7 +56,7 @@ export const visibleFields = (
   return shown;
 };
 
-export const defaultFieldValues = (fields: readonly FormField[]): Record<string, FormValue> => {
+export const defaultFieldValues = (fields: readonly FormField[]) => {
   const values: Record<string, FormValue> = {};
   for (const field of fields) {
     switch (field.type) {
@@ -98,7 +98,7 @@ export const firstUnansweredField = (
 export const collectFieldAnswer = (
   fields: readonly FormField[],
   values: Record<string, FormValue>,
-): Record<string, FormValue> => {
+) => {
   const answer: Record<string, FormValue> = {};
   for (const field of visibleFields(fields, values)) {
     if (!isAnswerableField(field)) continue;
@@ -109,19 +109,28 @@ export const collectFieldAnswer = (
   return answer;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+interface OAuthErrorView {
+  name?: unknown;
+  message?: unknown;
+  data?: unknown;
+}
 
-const asText = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.length > 0 ? value : undefined;
+const parseOAuthErrorView = (cause: unknown): OAuthErrorView => {
+  if (typeof cause !== 'object' || cause === null || Array.isArray(cause)) return {};
+  // SAFETY: the view names only the error fields describeOAuthError reads, and each field is validated before use.
+  return cause as OAuthErrorView;
+};
+
+const viewMessage = (view: OAuthErrorView): string | undefined =>
+  typeof view.message === 'string' && view.message.length > 0 ? view.message : undefined;
 
 export const describeOAuthError = (
-  error: unknown,
+  cause: unknown,
   t: ProviderOAuthTranslator,
   fallbackKey: I18nKey,
 ): string => {
-  const record: Record<string, unknown> = isRecord(error) ? error : {};
-  const data: Record<string, unknown> = isRecord(record.data) ? record.data : {};
+  const record = parseOAuthErrorView(cause);
+  const data = parseOAuthErrorView(record.data);
 
   switch (record.name) {
     case 'IntegrationOauthAttemptMissing':
@@ -131,8 +140,8 @@ export const describeOAuthError = (
     case 'IntegrationOauthFailed':
       return t('settings.providers.page.auth.oauth.error.declined');
     case 'IntegrationValidationFailed':
-      return asText(data.message) ?? t('settings.providers.page.auth.oauth.error.invalidInput');
+      return viewMessage(data) ?? t('settings.providers.page.auth.oauth.error.invalidInput');
     default:
-      return asText(record.message) ?? t(fallbackKey);
+      return viewMessage(record) ?? t(fallbackKey);
   }
 };
