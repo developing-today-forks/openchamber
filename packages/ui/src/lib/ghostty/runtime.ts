@@ -16,6 +16,10 @@ interface TypeLayout {
 
 type TypeLayouts = Readonly<Record<string, TypeLayout>>;
 
+interface InstanceHolder {
+  current: WebAssembly.Instance | null;
+}
+
 const textDecoder = new TextDecoder();
 
 const ghosttyWasmUrl = new URL('./vendor/ghostty-vt.wasm', import.meta.url);
@@ -58,7 +62,7 @@ export class GhosttyRuntime {
 
   static async load(bytes?: ArrayBuffer): Promise<GhosttyRuntime> {
     const wasmBytes = bytes ?? (await fetchGhosttyWasm());
-    const instanceHolder: { current: WebAssembly.Instance | null } = { current: null };
+    const instanceHolder: InstanceHolder = { current: null };
     const imports = {
       env: {
         log: (pointer: number, length: number) => {

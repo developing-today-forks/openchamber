@@ -2,6 +2,7 @@ import { isElectronShell } from '@/lib/desktop';
 import { desktopHostProbe, desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl } from '@/lib/desktopHosts';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import type { JsonValue } from '@/lib/opencode/model';
 
 const CANDIDATE_REFRESH_DELAY_MS = 5_000;
 
@@ -42,7 +43,7 @@ const refreshDesktopHostCandidates = async (hostId: string): Promise<void> => {
     const lanUrls: string[] = [];
     for (const entry of reported) {
       if (!entry || typeof entry !== 'object') continue;
-      const record = entry as Record<string, unknown>;
+      const record = entry as Record<string, JsonValue>;
       if (record.type !== 'lan' || typeof record.url !== 'string') continue;
       const url = normalizeHostUrl(record.url);
       if (url && !lanUrls.includes(url)) lanUrls.push(url);
