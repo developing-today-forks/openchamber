@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 import type { AssistantMessage, Metadata, Part, StructuredError, SyntheticMessage, ToolInput, ToolState, UserMessage } from '@/lib/opencode/model';
 
 import { createParsedStatus, getActiveAssistantContext, limitResetsAt } from './useAssistantStatus';
@@ -328,7 +329,7 @@ describe('createParsedStatus', () => {
 
 describe('limitResetsAt', () => {
     const error = (body: string): StructuredError => ({ type: 'provider.rate-limit', message: 'limit', status: 429, response: { body } });
-    const rateLimit = (body: unknown) => error(JSON.stringify(body));
+    const rateLimit = (body: JsonValue) => error(JSON.stringify(body));
 
     test('reads resets_at under error, as the Claude Code plugin sends it', () => {
         const claude = rateLimit({ error: { type: 'rate_limit_error', resets_at: '2026-10-19T12:20:00.000Z', retry_after: 16775 } });
