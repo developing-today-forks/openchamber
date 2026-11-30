@@ -81,7 +81,7 @@ describe('safeStorage', () => {
         });
 
         try {
-            JSON.stringify = ((value: unknown, replacer?: Parameters<typeof JSON.stringify>[1], space?: Parameters<typeof JSON.stringify>[2]) => {
+            JSON.stringify = ((value: Parameters<typeof JSON.stringify>[0], replacer?: Parameters<typeof JSON.stringify>[1], space?: Parameters<typeof JSON.stringify>[2]) => {
                 stringifyCalls.push(value);
                 return previousStringify(value, replacer, space);
             }) as typeof JSON.stringify;
