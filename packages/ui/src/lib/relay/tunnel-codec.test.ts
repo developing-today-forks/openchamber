@@ -69,8 +69,9 @@ describe('tunnel codec', () => {
     const isHttpRequest = (parsed: JsonValue): parsed is TunnelHttpRequestPayload & JsonValue =>
       typeof parsed === 'object' &&
       parsed !== null &&
-      typeof (parsed as TunnelHttpRequestPayload).method === 'string' &&
-      typeof (parsed as TunnelHttpRequestPayload).path === 'string';
+      !Array.isArray(parsed) &&
+      typeof parsed.method === 'string' &&
+      typeof parsed.path === 'string';
     const payload = encodeJsonPayload({ method: 'GET', path: '/health', query: '', headers: {} });
     const decoded = decodeJsonPayload(payload, isHttpRequest);
     expect(decoded.method).toBe('GET');
