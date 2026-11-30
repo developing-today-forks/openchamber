@@ -77,7 +77,7 @@ class DiffPreviewErrorBoundary extends React.Component<{
 }, { hasError: boolean }> {
     state = { hasError: false };
 
-    static getDerivedStateFromError(): { hasError: boolean } {
+    static getDerivedStateFromError() {
         return { hasError: true };
     }
 

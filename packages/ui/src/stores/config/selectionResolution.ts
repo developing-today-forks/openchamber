@@ -1,4 +1,5 @@
 import { parseModelIdentifier, parseModelSelection } from '@/lib/modelIdentifier';
+import type { JsonValue } from '@openchamber/sdk';
 import { type Model, findCatalogModel, type Agent } from '@/lib/opencode/model';
 import { type ConfigStore, type CurrentVariantSelection, type DirectoryScopedConfig, type ProviderWithModelList, type ProviderModelSelection, type DefaultAgentModelSelection, type GitModelSelection } from './types';
 import { listModelVariantIds, modelVariantNames } from '@/lib/modelVariants';
@@ -51,7 +52,7 @@ export const parseModelString = (modelString: string): { providerId: string; mod
     return parseModelIdentifier(modelString);
 };
 
-export const normalizeOptionalString = (value: unknown): string | undefined => {
+export const normalizeOptionalString = (value: JsonValue | undefined): string | undefined => {
     if (typeof value !== "string") {
         return undefined;
     }

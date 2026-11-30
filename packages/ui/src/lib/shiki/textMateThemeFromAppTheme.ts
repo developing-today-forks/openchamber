@@ -308,7 +308,7 @@ export const buildSyntaxTokenRules = (syntax: Theme['colors']['syntax']): VSCode
   ];
 };
 
-const buildColors = (theme: Theme): Record<string, string> => {
+const buildColors = (theme: Theme) => {
   const s = theme.colors.surface;
   const i = theme.colors.interactive;
   const st = theme.colors.status;

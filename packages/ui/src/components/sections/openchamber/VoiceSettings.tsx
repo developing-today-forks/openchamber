@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useDeviceInfo } from '@/lib/device';
+import type { JsonValue } from '@openchamber/sdk';
 
 import {
     Select,
@@ -841,7 +842,7 @@ export const VoiceSettings: React.FC = () => {
 
     const playAudioPreview = useCallback(async (
         path: string,
-        body: Record<string, unknown>,
+        body: Record<string, JsonValue | undefined>,
         setPlaying: (playing: boolean) => void,
     ) => {
         let audio: HTMLAudioElement | null = null;
