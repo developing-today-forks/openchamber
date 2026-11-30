@@ -1,7 +1,11 @@
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 
 type DesktopBridgeGlobal = {
-  openExternal?: (url: string) => Promise<unknown>;
+  openExternal?: (url: string) => Promise<void>;
+};
+
+type DesktopWindowView = Window & {
+  __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal;
 };
 
 const parseUrlSafely = (value: string): URL | null => {
@@ -131,7 +135,8 @@ const openValidatedExternalUrl = async (url: string): Promise<boolean> => {
     }
   }
 
-  const desktop = (window as unknown as { __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal }).__OPENCHAMBER_DESKTOP__;
+  // SAFETY: the desktop shell stamps this global on its own window before the UI loads, and the openExternal member is presence-checked before it is called.
+  const desktop = (window as DesktopWindowView).__OPENCHAMBER_DESKTOP__;
   if (desktop?.openExternal) {
     try {
       await desktop.openExternal(normalizedTarget);
