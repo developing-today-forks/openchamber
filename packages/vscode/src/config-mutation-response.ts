@@ -1,7 +1,7 @@
 export function buildAppliedResponse(message: string, details?: Record<string, unknown> | null) {
-  return {
+  const base = {
     success: true,
     message,
-    ...(details && typeof details === 'object' ? details : {}),
   };
+  return details && typeof details === 'object' ? { ...base, ...details } : base;
 }

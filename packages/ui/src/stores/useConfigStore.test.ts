@@ -119,7 +119,7 @@ const testAgent = (name: string, options?: Partial<TestAgent>): Agent => {
     permissions: [],
   };
   // Older agent files carry `options.hidden`; isAgentHidden reads both spellings.
-  if (options?.options) agent.options = options.options;
+  if (options?.options) Object.assign(agent, { options: options.options });
   return agent;
 };
 

@@ -847,11 +847,11 @@ export const toPublicIntegration = (integration: IntegrationContribution): Publi
     }
   }
   if (integration.settings && integration.settings.length > 0) {
-    next.settings = integration.settings.map((field) => ({
-      id: field.id,
-      label: field.label,
-      ...(field.secret ? { secret: true as const } : {}),
-    }));
+    next.settings = integration.settings.map((field) => {
+      const setting: IntegrationSettingField = { id: field.id, label: field.label };
+      if (field.secret) setting.secret = true;
+      return setting;
+    });
   }
   return next;
 };

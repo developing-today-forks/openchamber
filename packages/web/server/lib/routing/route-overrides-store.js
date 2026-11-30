@@ -150,23 +150,26 @@ const parseOverride = (item) => {
   const models = strings(item.models);
   if (providers.length === 0 && models.length === 0) return null;
   const factor = typeof item.factor === 'number' && Number.isFinite(item.factor) && item.factor > 0 ? item.factor : undefined;
-  return {
+  const override = {
     id: item.id,
     action: item.action,
     providers,
     models,
     routes: strings(item.routes),
     fixed: item.fixed !== false,
-    ...(factor !== undefined ? { factor } : {}),
-    until: item.until,
-    text: typeof item.text === 'string' ? item.text : '',
-    summary: typeof item.summary === 'string' ? item.summary : '',
-    source: item.source === 'interpreter' ? 'interpreter' : 'user',
-    createdAt: typeof item.createdAt === 'number' ? item.createdAt : 0,
-    ...(item.origin && typeof item.origin.key === 'string' && typeof item.origin.option === 'string'
-      ? { origin: { key: item.origin.key, option: item.origin.option } }
-      : {}),
   };
+  if (factor !== undefined) {
+    override.factor = factor;
+  }
+  override.until = item.until;
+  override.text = typeof item.text === 'string' ? item.text : '';
+  override.summary = typeof item.summary === 'string' ? item.summary : '';
+  override.source = item.source === 'interpreter' ? 'interpreter' : 'user';
+  override.createdAt = typeof item.createdAt === 'number' ? item.createdAt : 0;
+  if (item.origin && typeof item.origin.key === 'string' && typeof item.origin.option === 'string') {
+    override.origin = { key: item.origin.key, option: item.origin.option };
+  }
+  return override;
 };
 
 export const createOverrideStore = ({ dataDir = resolveOpenCodeDataDir(), now = () => Date.now() } = {}) => {

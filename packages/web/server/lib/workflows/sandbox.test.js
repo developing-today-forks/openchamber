@@ -6,18 +6,19 @@ const run = (body, { args, timeoutMs, onAgent = async ({ prompt }) => `answer to
   const phases = [];
   const logs = [];
   const calls = [];
-  const sandbox = runWorkflowSandbox({
+  const sandboxOptions = {
     body,
     args,
     filename: 'test.workflow.js',
-    ...(timeoutMs === undefined ? {} : { timeoutMs }),
-    onAgent: (call) => {
-      calls.push(call);
-      return onAgent(call);
-    },
-    onPhase: (title) => phases.push(title),
-    onLog: (message) => logs.push(message),
-  });
+  };
+  if (timeoutMs !== undefined) sandboxOptions.timeoutMs = timeoutMs;
+  sandboxOptions.onAgent = (call) => {
+    calls.push(call);
+    return onAgent(call);
+  };
+  sandboxOptions.onPhase = (title) => phases.push(title);
+  sandboxOptions.onLog = (message) => logs.push(message);
+  const sandbox = runWorkflowSandbox(sandboxOptions);
   return { sandbox, phases, logs, calls };
 };
 

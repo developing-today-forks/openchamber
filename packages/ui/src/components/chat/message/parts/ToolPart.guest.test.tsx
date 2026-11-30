@@ -257,7 +257,8 @@ test('a Code Mode script that made one call shows as the row of that tool\'s rul
   }
 });
 
-const issuesGuest = (toolLinkSettings?: Record<string, string>): InstalledGuest => ({
+const issuesGuest = (toolLinkSettings?: Record<string, string>): InstalledGuest => {
+  const guest: InstalledGuest = {
   id: 'issues-demo',
   name: 'Issues Demo',
   icon: 'bug',
@@ -275,8 +276,10 @@ const issuesGuest = (toolLinkSettings?: Record<string, string>): InstalledGuest 
       link: { label: 'Open in tracker', url: 'https://{settings.site}/browse/{output.key}' },
     },
   }],
-  ...(toolLinkSettings ? { toolLinkSettings } : {}),
-});
+  };
+  if (toolLinkSettings) guest.toolLinkSettings = toolLinkSettings;
+  return guest;
+};
 
 const issuePart = (tool: string, output: string): ToolPartData => ({
   id: 'prt_issue', sessionID: 'ses_tasks', messageID: 'msg_tasks',

@@ -18,6 +18,7 @@ import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { guestActionsWhere } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
+import type { GuestDiffItem } from '@openchamber/sdk';
 
 export interface InlineCommentInputProps {
   initialText?: string;
@@ -279,15 +280,18 @@ export function InlineCommentInput({
             {isMobile ? null : commentContext}
             <div className={isMobile ? 'flex flex-1 flex-wrap items-center justify-end gap-1.5' : 'contents'}>
             {fileLabel && lineRange ? lineActions.map((entry) => {
-              const runLineAction = () => void runGuestAction(entry, {
-                kind: 'diff',
-                action: entry.action.id,
-                directory: resolveEffectiveDirectory() || null,
-                path: fileLabel,
-                startLine: lineRange.start,
-                endLine: lineRange.end,
-                ...(lineRange.side ? { side: lineRange.side } : {}),
-              }, t);
+              const runLineAction = () => {
+                const item: GuestDiffItem = {
+                  kind: 'diff',
+                  action: entry.action.id,
+                  directory: resolveEffectiveDirectory() || null,
+                  path: fileLabel,
+                  startLine: lineRange.start,
+                  endLine: lineRange.end,
+                };
+                if (lineRange.side) item.side = lineRange.side;
+                void runGuestAction(entry, item, t);
+              };
               return isMobile ? (
                 <Button key={`${entry.guest.id}:${entry.action.id}`} type="button" variant="ghost" size="sm" className="min-w-0 shrink gap-1.5 px-1.5 text-muted-foreground" onClick={runLineAction}>
                   <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} className="size-4 shrink-0" />
