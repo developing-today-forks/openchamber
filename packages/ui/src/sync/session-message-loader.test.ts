@@ -10,6 +10,16 @@ import {
   startSessionLoadPerformanceEvent,
 } from "./session-load-performance"
 
+// The diagnostics tests install a partial window double: it carries only the
+// members the diagnostics path touches, plus the tracker's event buffer slot
+// (typed through the real Window augmentation). Object.defineProperty accepts
+// the double directly, so no assertion is needed at the install site.
+type DiagnosticWindow = {
+  location?: { search: string }
+  localStorage: { getItem: (key: string) => string | null }
+  __openchamberSessionLoadPerformance?: Window["__openchamberSessionLoadPerformance"]
+}
+
 // SAFETY: the fixture carries the fields the loader reads on a message record: id, sessionID, role, and time.created on info, and id, messageID, sessionID, type, and text on the text part.
 const createRecord = (sessionID: string, id = "msg_1", created = 1, role: Message["role"] = "user") => ({
   info: { id, sessionID, role, time: { created } } as Message,
@@ -749,12 +759,12 @@ describe("SessionMessageLoader", () => {
   test("reports retries and every downloaded initial expansion record", async () => {
     const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
     // SAFETY: the stub carries the window members the diagnostics path touches: location.search and localStorage.getItem for the flag check. The tracker attaches its event buffer to this same object, and the test reads it back below.
-    const diagnosticWindow = {
+    const diagnosticWindow: DiagnosticWindow = {
       location: { search: "" },
       localStorage: {
         getItem: (key: string) => key === "openchamber_session_load_perf" ? "1" : null,
       },
-    } as unknown as Window
+    }
     Object.defineProperty(globalThis, "window", { configurable: true, value: diagnosticWindow })
 
     const target = { directory: "/repo", sessionID: "session-a" }
@@ -1164,11 +1174,11 @@ describe("session load performance diagnostics", () => {
   test("rejects unknown raw labels and preserves approved input counts", () => {
     const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
     // SAFETY: the stub carries localStorage.getItem, the window member the diagnostics flag check touches. The tracker attaches its event buffer to this same object, and the test reads it back below.
-    const diagnosticWindow = {
+    const diagnosticWindow: DiagnosticWindow = {
       localStorage: {
         getItem: (key: string) => key === "openchamber_session_load_perf" ? "1" : null,
       },
-    } as unknown as Window
+    }
     Object.defineProperty(globalThis, "window", { configurable: true, value: diagnosticWindow })
 
     try {
