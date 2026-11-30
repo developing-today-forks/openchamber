@@ -112,7 +112,7 @@ describe('captureSelectionMarkdownForChat', () => {
       selectionStart: 6,
       selectionEnd: 10,
       closest: () => null,
-    } as unknown as HTMLTextAreaElement;
+    } as HTMLTextAreaElement; // SAFETY: partial DOM double — only the members the capture path reads (tagName/value/selection bounds/closest) are fabricated
 
     installSelectionEnvironment({ activeElement: textarea });
     expect(captureSelectionMarkdownForChat()).toBe('```md\nbeta\n```');
@@ -127,7 +127,7 @@ describe('captureSelectionMarkdownForChat', () => {
       selectionStart: 0,
       selectionEnd: 5,
       closest: (selector: string) => (selector === '[data-chat-input="true"]' ? textarea : null),
-    } as unknown as HTMLTextAreaElement;
+    } as HTMLTextAreaElement; // SAFETY: partial DOM double — only the members the capture path reads (tagName/value/selection bounds/closest) are fabricated
 
     installSelectionEnvironment({ activeElement: textarea });
     expect(captureSelectionMarkdownForChat()).toBeNull();
@@ -136,7 +136,7 @@ describe('captureSelectionMarkdownForChat', () => {
   test('captures a focused CodeMirror selection outside the composer and collapses it', () => {
     const focusedEditor = {
       closest: () => null,
-    } as unknown as HTMLElement;
+    } as HTMLElement; // SAFETY: partial DOM double — only the closest() surface the capture path reads is fabricated
 
     codeMirrorView = {
       state: {
@@ -164,7 +164,7 @@ describe('captureSelectionMarkdownForChat', () => {
   test('ignores a focused CodeMirror editor inside the chat composer', () => {
     const focusedEditor = {
       closest: (selector: string) => (selector === '[data-chat-input="true"]' ? focusedEditor : null),
-    } as unknown as HTMLElement;
+    } as HTMLElement; // SAFETY: partial DOM double — only the closest() surface the capture path reads is fabricated
 
     codeMirrorView = {
       state: {
@@ -228,7 +228,7 @@ describe('addSelectionToChat', () => {
       selectionStart: 0,
       selectionEnd: 8,
       closest: () => null,
-    } as unknown as HTMLTextAreaElement;
+    } as HTMLTextAreaElement; // SAFETY: partial DOM double — only the members the capture path reads (tagName/value/selection bounds/closest) are fabricated
     installSelectionEnvironment({ activeElement: textarea });
 
     expect(addSelectionToChat()).toBe(true);
@@ -246,7 +246,7 @@ describe('addSelectionToChat', () => {
       selectionStart: 0,
       selectionEnd: 8,
       closest: () => null,
-    } as unknown as HTMLTextAreaElement;
+    } as HTMLTextAreaElement; // SAFETY: partial DOM double — only the members the capture path reads (tagName/value/selection bounds/closest) are fabricated
     installSelectionEnvironment({ activeElement: textarea });
 
     expect(addSelectionToChat()).toBe(true);

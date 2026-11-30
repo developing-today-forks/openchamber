@@ -37,18 +37,21 @@ import {
 
 describe('queued auto-send retry scheduler', () => {
   test('wakes the queue when backoff expires', () => {
-    const callbacks = new Map<number, () => void>();
-    let nextTimer = 0;
+    const callbacks = new Map<ReturnType<typeof setTimeout>, () => void>();
     let wakeups = 0;
     const scheduler = createQueuedAutoSendRetryScheduler(
       () => { wakeups += 1; },
       () => 1_000,
       (callback, delay) => {
-        callbacks.set(++nextTimer, callback);
         expect(delay).toBe(500);
-        return nextTimer as unknown as ReturnType<typeof setTimeout>;
+        // A real (unref'd, long-delay) handle satisfies the scheduler's
+        // timer contract without fabricating a numeric handle.
+        const handle = setTimeout(() => undefined, 60_000);
+        handle.unref();
+        callbacks.set(handle, callback);
+        return handle;
       },
-      (timer) => { callbacks.delete(timer as unknown as number); },
+      (timer) => { clearTimeout(timer); callbacks.delete(timer); },
     );
 
     scheduler.schedule(1_500);
@@ -58,18 +61,19 @@ describe('queued auto-send retry scheduler', () => {
   });
 
   test('keeps the earliest retry and cancels it on dispose', () => {
-    const callbacks = new Map<number, () => void>();
-    let nextTimer = 0;
+    const callbacks = new Map<ReturnType<typeof setTimeout>, () => void>();
     const delays: number[] = [];
     const scheduler = createQueuedAutoSendRetryScheduler(
       () => undefined,
       () => 1_000,
       (callback, delay) => {
-        callbacks.set(++nextTimer, callback);
         delays.push(delay);
-        return nextTimer as unknown as ReturnType<typeof setTimeout>;
+        const handle = setTimeout(() => undefined, 60_000);
+        handle.unref();
+        callbacks.set(handle, callback);
+        return handle;
       },
-      (timer) => { callbacks.delete(timer as unknown as number); },
+      (timer) => { clearTimeout(timer); callbacks.delete(timer); },
     );
 
     scheduler.schedule(3_000);
