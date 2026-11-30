@@ -76,7 +76,7 @@ export function shouldWrapSelectionAsLink(url: string, selected: string): boolea
         && !selected.includes('](');
 }
 
-const MARKDOWN_WRAP_PAIRS: Record<string, [string, string]> = {
+const MARKDOWN_WRAP_PAIRS = {
     '`': ['`', '`'],
     '*': ['*', '*'],
     '_': ['_', '_'],
@@ -86,7 +86,7 @@ const MARKDOWN_WRAP_PAIRS: Record<string, [string, string]> = {
     '{': ['{', '}'],
     '"': ['"', '"'],
     "'": ["'", "'"],
-};
+} satisfies Record<string, [string, string]>;
 
 export function getMarkdownAutoPairEdit(
     value: string,
