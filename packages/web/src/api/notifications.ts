@@ -250,7 +250,7 @@ const notifyWithDesktop = async (payload?: NotificationPayload): Promise<boolean
     return false;
   }
 
-  const desktop = (window as unknown as { __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal }).__OPENCHAMBER_DESKTOP__;
+  const desktop = (window as DesktopWindowView).__OPENCHAMBER_DESKTOP__;
   if (!desktop?.invoke) {
     return false;
   }
@@ -282,7 +282,7 @@ export const createWebNotificationsAPI = (): NotificationsAPI => ({
   },
   canNotify: () => {
     if (typeof window !== 'undefined') {
-      const desktop = (window as unknown as { __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal }).__OPENCHAMBER_DESKTOP__;
+      const desktop = (window as DesktopWindowView).__OPENCHAMBER_DESKTOP__;
       if (desktop?.invoke) {
         return true;
       }
@@ -290,6 +290,19 @@ export const createWebNotificationsAPI = (): NotificationsAPI => ({
     return typeof Notification !== 'undefined' ? Notification.permission === 'granted' : false;
   },
 });
+type DesktopInvokeArgValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | DesktopInvokeArgValue[]
+  | { [key: string]: DesktopInvokeArgValue };
+
 type DesktopBridgeGlobal = {
-  invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+  invoke?: <T>(cmd: string, args?: Record<string, DesktopInvokeArgValue>) => Promise<T>;
+};
+
+type DesktopWindowView = Window & {
+  __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal;
 };
