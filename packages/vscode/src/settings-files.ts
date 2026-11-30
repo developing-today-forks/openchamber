@@ -1,5 +1,6 @@
 import * as path from 'path';
 import { SETTINGS_REGISTRY_FIELDS } from './settings-registry-gate';
+import type { JsonObject, JsonValue } from './project-setup';
 
 const PREFERENCES_FILE_NAME = 'preferences.json';
 const PREFERENCES_DOCUMENT_VERSION = 1;
@@ -11,8 +12,10 @@ const isSettingsSurface = (value: string): value is SettingsSurface => (SETTINGS
 
 export const VSCODE_SETTINGS_SURFACE: SettingsSurface = 'vscode';
 
-type SurfaceValue = { value: unknown; updatedAt: number };
-type PreferenceField = { value?: unknown; updatedAt: number; surfaces?: Partial<Record<SettingsSurface, SurfaceValue>> };
+export type SettingsDocument = { [key: string]: JsonValue | undefined };
+
+type SurfaceValue = { value: JsonValue; updatedAt: number };
+type PreferenceField = { value?: JsonValue; updatedAt: number; surfaces?: Partial<Record<SettingsSurface, SurfaceValue>> };
 export type PreferenceFields = Record<string, PreferenceField>;
 
 type ParsedPreferencesDocument =
@@ -30,19 +33,19 @@ export const isPerSurfaceSettingsKey = (key: string): boolean =>
 export const preferencesFilePathFor = (settingsFilePath: string): string =>
   path.join(path.dirname(settingsFilePath), PREFERENCES_FILE_NAME);
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+const isPlainObject = (value: JsonValue | undefined): value is JsonObject =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-const parseStamp = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+const parseStamp = (value: JsonValue | undefined): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 
-const sameValue = (left: unknown, right: unknown): boolean => {
+const sameValue = (left: JsonValue | undefined, right: JsonValue | undefined): boolean => {
   if (left === right) return true;
   if (left === undefined || right === undefined) return false;
   return JSON.stringify(left) === JSON.stringify(right);
 };
 
 export const parsePreferencesDocument = (raw: string): ParsedPreferencesDocument => {
-  let parsed: unknown;
+  let parsed: JsonValue;
   try {
     parsed = JSON.parse(raw);
   } catch (error) {
@@ -76,8 +79,8 @@ export const parsePreferencesDocument = (raw: string): ParsedPreferencesDocument
 export const serializePreferencesDocument = (fields: PreferenceFields): string =>
   JSON.stringify({ version: PREFERENCES_DOCUMENT_VERSION, fields }, null, 2);
 
-export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null): Record<string, unknown> => {
-  const values: Record<string, unknown> = {};
+export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null) => {
+  const values: SettingsDocument = {};
   for (const [key, entry] of Object.entries(fields)) {
     const own = surface ? entry.surfaces?.[surface] : undefined;
     if (own) {
@@ -91,10 +94,10 @@ export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSu
 
 export const buildPreferencesFields = (
   previousFields: PreferenceFields,
-  document: Record<string, unknown>,
+  document: SettingsDocument,
   now: number,
   options: { surface?: SettingsSurface | null; changedKeys?: Iterable<string> | null } = {},
-): PreferenceFields => {
+) => {
   const surface = options.surface ?? null;
   const changed = options.changedKeys ? new Set(options.changedKeys) : null;
   const fields: PreferenceFields = {};
@@ -128,8 +131,8 @@ export const buildPreferencesFields = (
   return fields;
 };
 
-export const instancePartOf = (document: Record<string, unknown>): Record<string, unknown> => {
-  const instance: Record<string, unknown> = {};
+export const instancePartOf = (document: SettingsDocument) => {
+  const instance: JsonObject = {};
   for (const [key, value] of Object.entries(document)) {
     if (value === undefined || isProfileSettingsKey(key)) continue;
     instance[key] = value;
@@ -137,21 +140,18 @@ export const instancePartOf = (document: Record<string, unknown>): Record<string
   return instance;
 };
 
-export const profilePartOf = (document: Record<string, unknown>): Record<string, unknown> => {
-  const profile: Record<string, unknown> = {};
+export const profilePartOf = (document: SettingsDocument) => {
+  const profile: JsonObject = {};
   for (const [key, value] of Object.entries(document)) {
     if (value !== undefined && isProfileSettingsKey(key)) profile[key] = value;
   }
   return profile;
 };
 
-export const legacySettingsDocumentOf = (
-  document: Record<string, unknown>,
-  preferenceFields: PreferenceFields,
-): Record<string, unknown> => ({
+export const legacySettingsDocumentOf = (document: SettingsDocument, preferenceFields: PreferenceFields) => ({
   ...instancePartOf(document),
   ...flattenPreferences(preferenceFields),
 });
 
-export const seedPreferencesFrom = (document: Record<string, unknown>, now: number): PreferenceFields =>
+export const seedPreferencesFrom = (document: SettingsDocument, now: number): PreferenceFields =>
   buildPreferencesFields({}, document, now);
