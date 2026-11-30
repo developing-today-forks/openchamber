@@ -5,7 +5,7 @@ import type {
     TurnPartRecord,
 } from './types';
 
-const getPartEndTime = (part: unknown): number | undefined => {
+const getPartEndTime = (part: ChatMessageEntry['parts'][number]): number | undefined => {
     const stateEnd = (part as { state?: { time?: { end?: unknown } } }).state?.time?.end;
     if (typeof stateEnd === 'number') {
         return stateEnd;
@@ -14,7 +14,7 @@ const getPartEndTime = (part: unknown): number | undefined => {
     return typeof timeEnd === 'number' ? timeEnd : undefined;
 };
 
-const getPartText = (part: unknown): string | undefined => {
+const getPartText = (part: ChatMessageEntry['parts'][number]): string | undefined => {
     const text = (part as { text?: unknown }).text;
     if (typeof text === 'string' && !isInvisibleText(text)) {
         return text;

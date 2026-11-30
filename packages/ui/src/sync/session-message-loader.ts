@@ -191,8 +191,8 @@ const withoutEchoedOptimisticRecords = (
   return kept.length === messages.length ? state : { ...state, message: { ...state.message, [sessionID]: kept } }
 }
 
-const toLoadError = (error: unknown): Error =>
-  error instanceof Error ? error : new Error("Session messages could not be loaded")
+const toLoadError = (cause: unknown): Error =>
+  cause instanceof Error ? cause : new Error("Session messages could not be loaded")
 
 const filterIdentifiedParts = (parts: Part[]): Part[] => parts
   .filter((part) => Boolean(part?.id))
@@ -836,7 +836,7 @@ export class SessionMessageLoader {
     }
     const promise = loadPromise
       .then(() => finishPerformanceEvent(isCurrent() ? "complete" : "stale", performance))
-      .catch((error: unknown) => {
+      .catch((cause: unknown) => {
         if (!isCurrent()) {
           finishPerformanceEvent("stale", performance)
           return
@@ -845,7 +845,7 @@ export class SessionMessageLoader {
         this.patchEntry(entry, {
           status: "error",
           loadingKind: null,
-          error: toLoadError(error),
+          error: toLoadError(cause),
         })
       })
       .finally(() => {
