@@ -107,7 +107,7 @@ const getHookRecord = (): HookRecord => {
   return currentRecord;
 };
 
-const renderComponent = <P>(component: (props: P) => RenderedNode, props: P): RenderedNode => {
+const renderComponent = <P,>(component: (props: P) => RenderedNode, props: P): RenderedNode => {
   const previousRecord = currentRecord;
   const previousHookIndex = hookIndex;
   currentRecord = getRecord(component);
