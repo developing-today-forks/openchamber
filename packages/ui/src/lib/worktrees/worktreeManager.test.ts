@@ -908,14 +908,17 @@ describe('replaceRepositoryWorktrees', () => {
 });
 
 describe('preserveClientTrackedWorktreeStatus', () => {
-  const metadata = (path: string, status: WorktreeMetadata['worktreeStatus'], source?: WorktreeMetadata['worktreeSource']): WorktreeMetadata => ({
-    path,
-    projectDirectory: '/repo',
-    branch: 'feature',
-    label: 'feature',
-    worktreeStatus: status,
-    ...(source ? { worktreeSource: source } : {}),
-  });
+  const metadata = (path: string, status: WorktreeMetadata['worktreeStatus'], source?: WorktreeMetadata['worktreeSource']): WorktreeMetadata => {
+    const result: WorktreeMetadata = {
+      path,
+      projectDirectory: '/repo',
+      branch: 'feature',
+      label: 'feature',
+      worktreeStatus: status,
+    };
+    if (source) result.worktreeSource = source;
+    return result;
+  };
 
   test('keeps pending and invalid statuses this client tracks over a ready listing', () => {
     const published = new Map<string, WorktreeMetadata[]>([

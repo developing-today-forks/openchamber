@@ -12,13 +12,14 @@ const answer = (id: string, finish: AssistantFinish): ChatMessageEntry => entry(
 });
 
 function message({ id, role, parentID }: { id: string; role: 'user' | 'assistant' | 'system'; parentID?: string }): ChatMessageEntry {
+    const info = {
+        id,
+        role,
+        time: { created: 1 },
+    };
+    if (parentID) Object.assign(info, { parentID });
     return {
-        info: {
-            id,
-            role,
-            ...(parentID ? { parentID } : {}),
-            time: { created: 1 },
-        } as Message,
+        info: info as Message,
         parts: [] as Part[],
     };
 }
