@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 import type { Session } from '@/lib/opencode/model';
 import {
   getBtwBoundaryMessageID,
@@ -12,7 +13,12 @@ import {
   withoutBtwSessionMarker,
 } from './sessionBtwMetadata';
 
-const sessionWith = (metadata: unknown): Session => ({ id: 's', metadata }) as unknown as Session;
+const sessionWith = (metadata: Record<string, JsonValue> | undefined): Session => {
+  const standIn: Pick<Session, 'id' | 'metadata'> = { id: 's', metadata };
+  // SAFETY: minimal Session stand-in carrying only the metadata under test;
+  // the metadata readers under test only read the metadata field.
+  return standIn as Session;
+};
 
 describe('parent link', () => {
   test('withBtwSessionLink preserves unrelated openchamber metadata', () => {

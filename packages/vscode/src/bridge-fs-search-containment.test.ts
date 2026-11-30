@@ -74,7 +74,9 @@ mock.module('./bridge-git-process-runtime', () => ({
 const { handleFsBridgeMessage } = await import('./bridge-fs-runtime');
 const helpers = await import('./bridge-fs-helpers-runtime');
 
-const deps = {
+// Test double for the handler's deps contract: the real bridge-fs helpers for
+// the routes under test, stubs for the routes these tests do not exercise.
+const deps: Parameters<typeof handleFsBridgeMessage>[1] = {
   resolveUserPath: helpers.resolveUserPath,
   listDirectoryEntries: helpers.listDirectoryEntries,
   normalizeFsPath: helpers.normalizeFsPath,
@@ -82,13 +84,15 @@ const deps = {
   searchDirectory: helpers.searchDirectory,
   resolveFileReadPath: helpers.resolveFileReadPath,
   resolveDirectoryListPath: helpers.resolveDirectoryListPath,
+  resolveDirectoryCreatePath: async () => ({ ok: false, status: 400, error: 'not used by fs:search tests' }),
+  resolveRevealPath: async () => ({ ok: false, status: 400, error: 'not used by fs:search tests' }),
   parseDroppedFileReference: () => {
     throw new Error('not used by fs:search tests');
   },
   readUriAsAttachment: async () => {
     throw new Error('not used by fs:search tests');
   },
-} as unknown as Parameters<typeof handleFsBridgeMessage>[1];
+};
 
 const createdBases: string[] = [];
 
@@ -118,7 +122,13 @@ afterEach(async () => {
   }
 });
 
-const search = async (payload: unknown) => {
+type FsSearchPayload = {
+  directory: string;
+  query: string;
+  includeHidden?: boolean;
+};
+
+const search = async (payload: FsSearchPayload) => {
   const result = await handleFsBridgeMessage({ id: 'search-1', type: 'api:fs:search', payload }, deps);
   if (!result) {
     throw new Error('fs:search returned no response');

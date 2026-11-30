@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 import type { Part } from '@/lib/opencode/model';
 
 import {
@@ -9,7 +10,12 @@ import {
   truncateMessageId,
 } from '../rawMessagePreview';
 
-const part = (data: Record<string, unknown>): Part => data as unknown as Part;
+const part = (data: Record<string, JsonValue>): Part => {
+  const value: unknown = data;
+  // SAFETY: the fixture record is a JSON-shaped stand-in for an opencode Part;
+  // the helpers under test only read the fields each fixture sets.
+  return value as Part;
+};
 
 describe('truncateMessageId', () => {
   test('returns trailing 8 chars (suffix, not prefix)', () => {

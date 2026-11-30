@@ -33,6 +33,13 @@ const createMockAudio = (src: string): MockAudio => {
     return audio;
 };
 
+const asAudioElement = (audio: MockAudio): HTMLAudioElement => {
+    const value: unknown = audio;
+    // SAFETY: MockAudio implements the subset of HTMLAudioElement that
+    // disposePreviewAudio reads and mutates.
+    return value as HTMLAudioElement;
+};
+
 const withRevokedUrls = (run: (revokedUrls: string[]) => void) => {
     const originalRevokeObjectURL = URL.revokeObjectURL;
     const revokedUrls: string[] = [];
@@ -52,7 +59,7 @@ describe('disposePreviewAudio', () => {
         withRevokedUrls((revokedUrls) => {
             const audio = createMockAudio('blob:https://example.test/preview');
 
-            disposePreviewAudio(audio as unknown as HTMLAudioElement);
+            disposePreviewAudio(asAudioElement(audio));
 
             expect(audio.paused).toBe(true);
             expect(audio.onended).toBeNull();
@@ -68,7 +75,7 @@ describe('disposePreviewAudio', () => {
         withRevokedUrls((revokedUrls) => {
             const audio = createMockAudio('https://example.test/preview.mp3');
 
-            disposePreviewAudio(audio as unknown as HTMLAudioElement);
+            disposePreviewAudio(asAudioElement(audio));
 
             expect(audio.paused).toBe(true);
             expect(revokedUrls).toEqual([]);
