@@ -3,6 +3,7 @@ import {
   startRegistration,
   WebAuthnAbortService,
   WebAuthnError,
+  type PublicKeyCredentialJSON,
 } from '@simplewebauthn/browser';
 import { runtimeFetch } from './runtime-fetch';
 
@@ -38,6 +39,22 @@ type PasskeyAuthenticationOptions = {
   dedupeKey?: string;
 };
 
+type PasskeyRegisterOptionsRequest = {
+  label: string;
+};
+
+type PasskeyVerifyRequest = {
+  requestId: string;
+  response: PublicKeyCredentialJSON;
+  trustDevice?: boolean;
+  issueClientToken?: boolean;
+  clientLabel?: string;
+  clientKind?: string;
+  dedupeKey?: string;
+};
+
+type PasskeyPostBody = PasskeyRegisterOptionsRequest | PasskeyVerifyRequest;
+
 export const defaultPasskeyStatus: PasskeyStatus = {
   enabled: false,
   hasPasskeys: false,
@@ -45,7 +62,7 @@ export const defaultPasskeyStatus: PasskeyStatus = {
   rpID: null,
 };
 
-const postJson = async (url: string, body?: unknown): Promise<Response> => runtimeFetch(url, {
+const postJson = async (url: string, body?: PasskeyPostBody): Promise<Response> => runtimeFetch(url, {
   method: 'POST',
   credentials: 'include',
   headers: {
@@ -68,8 +85,8 @@ const getPasskeyErrorMessage = async (response: Response, fallback: string): Pro
   return fallback;
 };
 
-export const isPasskeyCeremonyAbort = (error: unknown): boolean => (
-  error instanceof WebAuthnError && error.code === 'ERROR_CEREMONY_ABORTED'
+export const isPasskeyCeremonyAbort = (cause: unknown): boolean => (
+  cause instanceof WebAuthnError && cause.code === 'ERROR_CEREMONY_ABORTED'
 );
 
 export const cancelPasskeyCeremony = () => {
