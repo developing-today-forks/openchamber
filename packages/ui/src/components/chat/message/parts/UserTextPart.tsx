@@ -64,7 +64,9 @@ const EMPTY_ATTACHMENT_LINKS: AttachmentCitationLink[] = [];
 const EMPTY_ATTACHMENT_FILES: readonly FilePart[] = [];
 
 
-const normalizeUserMessageRenderingMode = (mode: unknown): 'markdown' | 'plain' => {
+type UserMessageRenderingMode = 'markdown' | 'plain';
+
+const normalizeUserMessageRenderingMode = (mode: UserMessageRenderingMode): UserMessageRenderingMode => {
     return mode === 'markdown' ? 'markdown' : 'plain';
 };
 

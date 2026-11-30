@@ -17,7 +17,7 @@ type MutationSnapshot = {
 type GitIndexMutationQueueOptions = {
   runMutation: (mutation: MutationSnapshot) => Promise<void>;
   onMutationComplete: (mutation: MutationSnapshot) => void;
-  onMutationError: (mutation: MutationSnapshot, error: unknown) => void;
+  onMutationError: (mutation: MutationSnapshot, cause: unknown) => void;
   onPathsComplete: (paths: string[]) => void;
   scheduleFlush: () => void;
 };

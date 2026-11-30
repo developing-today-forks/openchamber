@@ -1,7 +1,7 @@
 type AncestorMessageSource<T> = {
   readMessage: (sessionID: string) => Promise<T>
   readParentID: (sessionID: string) => Promise<string | undefined>
-  isNotFound: (error: unknown) => boolean
+  isNotFound: (cause: unknown) => boolean
   isCurrent: () => boolean
 }
 

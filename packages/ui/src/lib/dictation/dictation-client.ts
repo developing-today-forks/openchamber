@@ -231,11 +231,11 @@ export class DictationClient {
                     this.rejectAllPending(new Error(CONNECTION_LOST));
                     this.notifyConnection(false);
                 };
-            }, (error: unknown) => {
+            }, (cause: unknown) => {
                 if (settled) return;
                 settled = true;
                 clearTimeout(timeout);
-                reject(error instanceof Error ? error : new Error(String(error)));
+                reject(cause instanceof Error ? cause : new Error(String(cause)));
             });
         });
 
