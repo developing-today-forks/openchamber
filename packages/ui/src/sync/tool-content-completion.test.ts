@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test"
 import type { ChildStoreManager as ChildStores } from "./child-store"
+import type { JsonValue } from "@/lib/opencode/model"
 import { toolContentShellChars } from "@/lib/opencode/toolContentShells"
 
 const paths: string[] = []
 const responses: Array<() => Response> = []
 let runtimeKey = "test-runtime"
-const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
+const json = (data: JsonValue, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json" },
 })
 const runtime = await import("@/lib/runtime-switch")
@@ -120,13 +121,13 @@ test("a removed message is not resurrected by the ancestor result", async () => 
 
 test("a runtime switch leaves the child's shell untouched", async () => {
   parentResult(() => { runtimeKey = "other-runtime" })
-  expect(await completeToolContent(target, messageID).catch((error: unknown) => error)).toMatchObject({ status: 404 })
+  expect(await completeToolContent(target, messageID).catch((cause: unknown) => cause)).toMatchObject({ status: 404 })
   expect(stores.getChild(directory)!.getState().part[messageID].some((part) => toolContentShellChars(part) !== null)).toBe(true)
 })
 
 test("strict pin reads neither walk ancestors nor import their text", async () => {
   parentResult()
-  expect(await opencodeClient.getSessionMessage(sessionID, messageID, directory).catch((error: unknown) => error))
+  expect(await opencodeClient.getSessionMessage(sessionID, messageID, directory).catch((cause: unknown) => cause))
     .toMatchObject({ status: 404 })
   expect(paths).toEqual([`/api/session/${sessionID}/message/${messageID}`])
   expect(JSON.stringify(stores.getChild(directory)!.getState().part[messageID])).not.toContain("parent-owned output")

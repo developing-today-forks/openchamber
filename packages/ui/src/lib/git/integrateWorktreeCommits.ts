@@ -1,3 +1,4 @@
+import type { JsonValue } from '@/lib/opencode/model';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 export type IntegratePlan = {
@@ -30,7 +31,7 @@ export type IntegrateResult =
   | { kind: 'success'; moved: number }
   | { kind: 'conflict'; state: IntegrateInProgress; details: IntegrateConflictDetails };
 
-const postIntegrate = async <T>(action: string, body: unknown): Promise<T> => {
+const postIntegrate = async <T>(action: string, body: JsonValue): Promise<T> => {
   const response = await runtimeFetch(`/api/git/integrate/${action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
