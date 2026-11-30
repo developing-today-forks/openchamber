@@ -4,7 +4,17 @@ import type { TimeFormatPreference } from '@/stores/useUIStore';
 
 const PREVIEW_ID_LENGTH = 8;
 
-const partRecord = (part: Part): Record<string, unknown> => part as unknown as Record<string, unknown>;
+interface PartPreviewFields {
+  type?: unknown;
+  tool?: unknown;
+  text?: unknown;
+}
+
+const partRecord = (part: Part): PartPreviewFields =>
+  // SAFETY: parts read back from storage can carry missing or mistyped
+  // fields; the accessors below read type/tool/text only through typeof
+  // guards, so this loose structural view cannot leak a bad value.
+  part as PartPreviewFields;
 
 const partTypeOf = (part: Part): string => {
   const value = partRecord(part).type;
