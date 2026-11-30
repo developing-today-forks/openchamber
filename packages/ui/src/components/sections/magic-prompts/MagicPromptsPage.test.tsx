@@ -56,7 +56,10 @@ const json = (body: JsonValue, status = 200): Response => (
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 );
 
-const server: { global: Stored; projects: Map<string, { path: string; stored: Stored }> } = { global: { kind: 'missing' }, projects: new Map() };
+type PromptProject = { path: string; stored: Stored };
+type PromptServer = { global: Stored; projects: Map<string, PromptProject> };
+
+const server: PromptServer = { global: { kind: 'missing' }, projects: new Map() };
 let calls: Call[];
 let request: Spy<typeof fetch>;
 // Holds back the answer to the next matching request until `release` runs.
