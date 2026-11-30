@@ -1,8 +1,9 @@
 import { isInvisibleText } from '@/lib/invisibleText';
 import { summarizeLiveActivity } from './liveActivitySummary';
+import type { Part } from '@/lib/opencode/model';
 import type { ChatMessageEntry, TurnChangedFile, TurnSummaryRecord } from './types';
 
-const getTextFromPart = (part: unknown): string | undefined => {
+const getTextFromPart = (part: Part): string | undefined => {
     const text = (part as { text?: unknown }).text;
     if (typeof text === 'string' && !isInvisibleText(text)) {
         return text;

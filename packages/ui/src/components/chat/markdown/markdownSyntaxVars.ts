@@ -1,7 +1,7 @@
 import type { Theme } from '@/types/theme';
 import { resolveSyntaxTokens } from '@/lib/theme/syntax';
 
-export const getMarkdownSyntaxVars = (theme: Theme): Record<string, string> => {
+export const getMarkdownSyntaxVars = (theme: Theme) => {
   const base = theme.colors.syntax.base;
   const tokens = resolveSyntaxTokens(theme.colors.syntax);
   const status = theme.colors.status;
