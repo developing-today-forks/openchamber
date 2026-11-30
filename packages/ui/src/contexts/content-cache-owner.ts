@@ -5,7 +5,12 @@ const MAX_ENTRIES = 40;
 const MAX_BYTES = 20 * 1024 * 1024;
 type Entry = { content: string; path: string; sourcePath: string; size: number; mtimeMs: number; bytes: number };
 
-export function createContentCachedFiles(files: FilesAPI): { files: FilesAPI; dispose: () => void } {
+export interface ContentCachedFilesOwner {
+  files: FilesAPI;
+  dispose: () => void;
+}
+
+export function createContentCachedFiles(files: FilesAPI): ContentCachedFilesOwner {
   const cache = new Map<string, Entry>();
   let totalBytes = 0;
   let generation = 0;
