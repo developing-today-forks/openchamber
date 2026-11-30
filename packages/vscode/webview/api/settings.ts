@@ -1,7 +1,8 @@
+import type { JsonValue } from '@openchamber/sdk';
 import type { SettingsAPI, SettingsLoadResult, SettingsPayload } from '@openchamber/ui/lib/api/types';
 import { sendBridgeMessage } from './bridge';
 
-const sanitizePayload = (data: unknown): SettingsPayload => {
+const sanitizePayload = (data: JsonValue): SettingsPayload => {
   if (!data || typeof data !== 'object') {
     return {};
   }
@@ -10,7 +11,7 @@ const sanitizePayload = (data: unknown): SettingsPayload => {
 
 export const createVSCodeSettingsAPI = (): SettingsAPI => ({
   async load(): Promise<SettingsLoadResult> {
-    const payload = sanitizePayload(await sendBridgeMessage('api:config/settings:get'));
+    const payload = sanitizePayload(await sendBridgeMessage<JsonValue>('api:config/settings:get'));
     return {
       settings: {
         ...payload,
@@ -21,7 +22,7 @@ export const createVSCodeSettingsAPI = (): SettingsAPI => ({
   },
 
   async save(changes: Partial<SettingsPayload>): Promise<SettingsPayload> {
-    return sanitizePayload(await sendBridgeMessage('api:config/settings:save', changes));
+    return sanitizePayload(await sendBridgeMessage<JsonValue>('api:config/settings:save', changes));
   },
 
   async restartOpenCode(): Promise<{ restarted: boolean }> {

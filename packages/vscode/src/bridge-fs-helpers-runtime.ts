@@ -624,24 +624,25 @@ const getFsAccessRoot = (requestedRoot?: string): string => {
     || os.homedir();
 };
 
+const FS_MIME_TYPES = new Map<string, string>([
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.gif', 'image/gif'],
+  ['.webp', 'image/webp'],
+  ['.svg', 'image/svg+xml'],
+  ['.txt', 'text/plain; charset=utf-8'],
+  ['.md', 'text/markdown; charset=utf-8'],
+  ['.markdown', 'text/markdown; charset=utf-8'],
+  ['.mmd', 'text/plain; charset=utf-8'],
+  ['.mermaid', 'text/plain; charset=utf-8'],
+  ['.json', 'application/json; charset=utf-8'],
+  ['.pdf', 'application/pdf'],
+]);
+
 export const getFsMimeType = (filePath: string): string => {
   const ext = path.extname(filePath).toLowerCase();
-  const mimeMap: Record<string, string> = {
-    '.png': 'image/png',
-    '.jpg': 'image/jpeg',
-    '.jpeg': 'image/jpeg',
-    '.gif': 'image/gif',
-    '.webp': 'image/webp',
-    '.svg': 'image/svg+xml',
-    '.txt': 'text/plain; charset=utf-8',
-    '.md': 'text/markdown; charset=utf-8',
-    '.markdown': 'text/markdown; charset=utf-8',
-    '.mmd': 'text/plain; charset=utf-8',
-    '.mermaid': 'text/plain; charset=utf-8',
-    '.json': 'application/json; charset=utf-8',
-    '.pdf': 'application/pdf',
-  };
-  return mimeMap[ext] || 'application/octet-stream';
+  return FS_MIME_TYPES.get(ext) || 'application/octet-stream';
 };
 
 export type FsReadPathResolution =
