@@ -25,7 +25,7 @@ type BrowserTabOwnership = {
   readonly ownerSessionId: string | null;
 };
 
-type BrowserController = BrowserTabOwnership & {
+export type BrowserController = BrowserTabOwnership & {
   readonly tabId: string;
   readonly describe: () => { title: string; url: string };
   readonly run: (action: string, parameters: Record<string, unknown>) => Promise<unknown>;
