@@ -6,7 +6,6 @@ import { findCatalogModel } from '@/lib/opencode/model';
 import { fetchBypassingRuntimeBridge, runtimeFetch } from '@/lib/runtime-fetch';
 import { markStartupTrace, measureStartupTrace } from '@/lib/startupTrace';
 import { captureConfigRuntimeContext, isConfigRuntimeContextCurrent } from './runtime';
-import { isRecord } from '@/lib/utils';
 import { readBoundedResponseText } from '@/lib/boundedResponse';
 
 /** A JSON value as the models.dev catalog answers it. */
@@ -61,14 +60,20 @@ type ModelsDevProviderEntry = {
     models?: Record<string, ModelsDevModelEntry | undefined>;
 }
 
+// Module-local twin of the shared isRecord guard with an identical runtime
+// body: ConfigFieldValue includes undefined, which the JsonValue-restated
+// shared guard cannot accept, so this module narrows its own domain type.
+const isConfigRecord = (value: ConfigFieldValue): value is Record<string, ConfigFieldValue> =>
+    typeof value === "object" && value !== null;
+
 const isStringArray = (value: ConfigFieldValue): value is string[] =>
     Array.isArray(value) && value.every((item) => typeof item === "string");
 const isModelsDevModelEntry = (value: ConfigFieldValue): value is ModelsDevModelEntry => {
-    if (!isRecord(value)) {
+    if (!isConfigRecord(value)) {
         return false;
     }
     const modalities = value.modalities;
-    if (isRecord(modalities)) {
+    if (isConfigRecord(modalities)) {
         const { input, output } = modalities;
         if (input && !isStringArray(input)) {
             return false;
@@ -80,10 +85,10 @@ const isModelsDevModelEntry = (value: ConfigFieldValue): value is ModelsDevModel
     return true;
 };
 const isModelsDevProviderEntry = (value: ConfigFieldValue): value is ModelsDevProviderEntry => {
-    if (!isRecord(value)) {
+    if (!isConfigRecord(value)) {
         return false;
     }
-    return value.models === undefined || isRecord(value.models);
+    return value.models === undefined || isConfigRecord(value.models);
 };
 
 const buildModelMetadataKey = (providerId: string, modelId: string) => {
@@ -203,7 +208,7 @@ export const resolveModelMetadata = (
 const transformModelsDevResponse = (payload: ConfigFieldValue): Map<string, ModelMetadata> => {
     const metadataMap = new Map<string, ModelMetadata>();
 
-    if (!isRecord(payload)) {
+    if (!isConfigRecord(payload)) {
         return metadataMap;
     }
 
@@ -213,8 +218,8 @@ const transformModelsDevResponse = (payload: ConfigFieldValue): Map<string, Mode
         }
 
         const providerId = typeof providerValue.id === 'string' && providerValue.id.length > 0 ? providerValue.id : providerKey;
-        const models = isRecord(providerValue) ? providerValue.models : undefined;
-        if (!models || !isRecord(models)) {
+        const models = isConfigRecord(providerValue) ? providerValue.models : undefined;
+        if (!models || !isConfigRecord(models)) {
             continue;
         }
 
