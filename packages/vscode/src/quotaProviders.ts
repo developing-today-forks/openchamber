@@ -580,9 +580,9 @@ const toUsageWindow = (data: { usedPercent: number | null; windowSeconds: number
     resetAt: data.resetAt,
     resetAtFormatted: resetFormatted,
     resetAfterFormatted: resetFormatted,
-    ...(data.valueLabel ? { valueLabel: data.valueLabel } : {}),
-    ...(data.creditsUsed !== undefined ? { creditsUsed: data.creditsUsed } : {}),
   };
+  if (data.valueLabel) window.valueLabel = data.valueLabel;
+  if (data.creditsUsed !== undefined) window.creditsUsed = data.creditsUsed;
   if (data.value) window.value = data.value;
   return window;
 };
@@ -597,15 +597,16 @@ const buildResult = (data: {
   planLabel?: string | null;
   accountLabel?: string | null;
 }): ProviderResult => {
-  const result: ProviderResult = {
+  const base = {
     providerId: data.providerId,
     providerName: data.providerName,
     ok: data.ok,
     configured: data.configured,
     usage: data.usage ?? null,
-    ...(data.error ? { error: data.error } : {}),
-    fetchedAt: Date.now(),
   };
+  const result: ProviderResult = data.error
+    ? { ...base, error: data.error, fetchedAt: Date.now() }
+    : { ...base, fetchedAt: Date.now() };
   if (data.planLabel) result.planLabel = data.planLabel;
   if (data.accountLabel) result.accountLabel = data.accountLabel;
   return result;
@@ -619,13 +620,11 @@ const resolveXaiAuth = (auth: AuthFile): XaiAuthEntry | null => {
   const refresh = asNonEmptyString(entry.refresh);
   if (!access && !refresh) return null;
 
-  return {
-    ...entry,
-    type: 'oauth',
-    ...(access ? { access } : {}),
-    ...(refresh ? { refresh } : {}),
-    ...(entry.expires !== undefined ? { expires: entry.expires } : {}),
-  };
+  const resolved: XaiAuthEntry = { ...entry, type: 'oauth' };
+  if (access) resolved.access = access;
+  if (refresh) resolved.refresh = refresh;
+  if (entry.expires !== undefined) resolved.expires = entry.expires;
+  return resolved;
 };
 
 const jwtExpiryMilliseconds = (accessToken: string): number | null => {
