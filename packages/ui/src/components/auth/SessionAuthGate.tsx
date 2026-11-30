@@ -13,6 +13,7 @@ import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import type { JsonValue } from '@/lib/opencode/model';
 import { installAuthSessionFocusWatch, useAuthSessionStore } from '@/lib/runtime-auth-expiry';
 import { AuthExpiredBanner } from './AuthExpiredBanner';
 import { getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
@@ -78,7 +79,7 @@ const isLocalDesktopRuntime = (): boolean => {
   }
 };
 
-const desktopClientAuthMetadata = (): { clientKind?: string; dedupeKey?: string } => {
+const desktopClientAuthMetadata = () => {
   if (!isLocalDesktopRuntime()) return {};
   return {
     clientKind: LOCAL_DESKTOP_CLIENT_KIND,
@@ -104,11 +105,11 @@ const fetchSessionStatus = async (): Promise<Response> => {
  * is returned; every other shape (including malformed JSON) falls back
  * to an empty object.
  */
-const parseJsonObjectBody = (text: string): Record<string, unknown> => {
+const parseJsonObjectBody = (text: string): Record<string, JsonValue> => {
   try {
     const parsed: unknown = JSON.parse(text);
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
+      return parsed as Record<string, JsonValue>;
     }
   } catch {
     // Malformed JSON falls through to the empty object.
