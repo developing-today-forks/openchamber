@@ -19,12 +19,19 @@ const TTS_SUMMARIZE_MIN_CHARS = 600;
 
 const SUMMARIZE_SYSTEM_PROMPT = 'Summarize the assistant reply for text-to-speech listening. Reply with 2-4 sentences of plain spoken prose in the same language as the reply. No markdown, no lists, no code — mention code changes briefly in words instead.';
 
+type SummarizeRequestBody = {
+    prompt: string;
+    system: string;
+    preferredProviderID?: string;
+    preferredModelID?: string;
+};
+
 async function summarizeForSpeech(
     text: string,
     preferred: { providerID?: string; modelID?: string },
 ): Promise<string | null> {
     try {
-        const requestBody: { prompt: string; system: string; preferredProviderID?: string; preferredModelID?: string } = {
+        const requestBody: SummarizeRequestBody = {
             prompt: text,
             system: SUMMARIZE_SYSTEM_PROMPT,
         };
