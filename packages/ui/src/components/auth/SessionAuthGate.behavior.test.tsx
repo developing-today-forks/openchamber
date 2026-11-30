@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import type { AuthSessionState } from '@/lib/runtime-auth-expiry';
 
 /** The rendered-tree shape this harness produces and walks: a component's
@@ -388,6 +388,10 @@ mock.module('@/lib/runtime-auth-expiry', () => ({
 
 const { SessionAuthGate } = await import('./SessionAuthGate');
 
+/** The gate's own props, so renderComponent infers its props type from the
+ *  component itself rather than from a loose literal at each call site. */
+const gateProps: ComponentProps<typeof SessionAuthGate> = { children: 'child' };
+
 const flushEffects = async () => {
   while (pendingEffects.length > 0) {
     const effects = pendingEffects;
@@ -403,9 +407,9 @@ const flushEffects = async () => {
 };
 
 const renderGate = async () => {
-  const firstPass = renderComponent(SessionAuthGate, { children: 'child' });
+  const firstPass = renderComponent(SessionAuthGate, gateProps);
   await flushEffects();
-  const secondPass = renderComponent(SessionAuthGate, { children: 'child' });
+  const secondPass = renderComponent(SessionAuthGate, gateProps);
   await flushEffects();
   return secondPass ?? firstPass;
 };
@@ -511,7 +515,7 @@ describe('SessionAuthGate status-check failure behavior', () => {
     await renderGate();
     // The harness fires timers at once, so the wait has already run out.
     await flushEffects();
-    expect(collectText(renderComponent(SessionAuthGate, { children: 'child' }))).toContain('child');
+    expect(collectText(renderComponent(SessionAuthGate, gateProps))).toContain('child');
     expect(ensureHomeCalls).toBe(1);
   });
 
