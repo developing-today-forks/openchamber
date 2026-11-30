@@ -20,16 +20,15 @@ export const mergeModelMetadataWithLiveModel = (
 
   if (contextLimit === undefined && outputLimit === undefined) return metadata;
 
+  const limit: NonNullable<ModelMetadata['limit']> = { ...metadata?.limit };
+  if (contextLimit !== undefined) limit.context = contextLimit;
+  if (outputLimit !== undefined) limit.output = outputLimit;
   return {
     ...(metadata ?? {
       id: typeof model.id === 'string' ? model.id : '',
       providerId,
       name: typeof model.name === 'string' ? model.name : undefined,
     }),
-    limit: {
-      ...metadata?.limit,
-      ...(contextLimit !== undefined ? { context: contextLimit } : {}),
-      ...(outputLimit !== undefined ? { output: outputLimit } : {}),
-    },
+    limit,
   };
 };
