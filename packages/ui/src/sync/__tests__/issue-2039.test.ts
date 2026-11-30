@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { cyclePermissionMode } from "../../components/chat/permissionAutoAccept"
+import type { Metadata } from "../../lib/opencode/model"
 
 const storage = new Map<string, string>()
-const createSessionCalls: Array<{ title?: string; directory: string | null; metadata?: unknown }> = []
+const createSessionCalls: Array<{ title?: string; directory: string | null; metadata?: Metadata }> = []
 const permissionAutoAcceptCalls: Array<[string, string]> = []
 const savedVariantCalls: Array<string | undefined> = []
 const savedAgentModelCalls: Array<[string, string, string, string]> = []
@@ -43,20 +44,36 @@ const projectsState = {
   } | null,
 }
 
-const getMockCalls = (fn: unknown): unknown[][] => ((fn as { mock?: { calls: unknown[][] } }).mock?.calls ?? [])
+type MockCallScalar = string | number | boolean | null | undefined
+type MockCallValue = MockCallScalar | MockCallScalar[] | Record<string, MockCallScalar>
+type MockCallArguments = Array<MockCallValue>
+type MockCalls = MockCallArguments[]
+type MockCallCarrier = ((...args: never[]) => void) & { mock?: { calls: MockCallArguments[] } }
+
+const getMockCalls = (fn: MockCallCarrier): MockCalls => fn.mock?.calls ?? []
+
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
+type MockStoreState = Record<string, JsonValue | undefined>
+type MockStorePatch = Partial<MockStoreState> | ((current: MockStoreState) => Partial<MockStoreState>)
+type MockStoreApi = {
+  setState: (patch: MockStorePatch) => void
+  getState: () => MockStoreState
+  getInitialState: () => MockStoreState
+  subscribe: () => () => void
+}
 
 mock.module("zustand", () => {
   // Both forms: `create(initializer)` and the curried `create<State>()(initializer)`.
   const build = (initializer: (
-    set: (patch: unknown | ((state: unknown) => unknown)) => void,
-    get: () => unknown,
-    api?: unknown,
-  ) => Record<string, unknown>) => {
-    let state: Record<string, unknown>
+    set: (patch: MockStorePatch) => void,
+    get: () => MockStoreState,
+    api?: MockStoreApi,
+  ) => MockStoreState) => {
+    let state: MockStoreState
     const get = () => state
-    const set = (patch: unknown | ((current: Record<string, unknown>) => unknown)) => {
+    const set = (patch: MockStorePatch) => {
       const next = typeof patch === "function" ? patch(state) : patch
-      state = next && typeof next === "object" ? { ...state, ...(next as Record<string, unknown>) } : state
+      state = next && typeof next === "object" ? { ...state, ...next } : state
     }
 
     state = initializer(set, get, {
@@ -64,19 +81,18 @@ mock.module("zustand", () => {
       getState: get,
       getInitialState: get,
       subscribe: () => () => undefined,
-    } as never)
+    })
 
-    const store = ((selector?: (current: Record<string, unknown>) => unknown) => (
-      typeof selector === "function" ? selector(state) : state
-    )) as unknown as {
-      getState: () => Record<string, unknown>
-      setState: (patch: unknown | ((current: Record<string, unknown>) => unknown)) => void
-      subscribe: () => () => void
-    }
-
-    store.getState = () => state
-    store.setState = (patch) => set(patch)
-    store.subscribe = () => () => undefined
+    const store = Object.assign(
+      (selector?: (current: MockStoreState) => MockStoreState) => (
+        typeof selector === "function" ? selector(state) : state
+      ),
+      {
+        getState: () => state,
+        setState: (patch: MockStorePatch) => set(patch),
+        subscribe: () => () => undefined,
+      },
+    )
 
     return store
   }
@@ -333,7 +349,7 @@ mock.module("../session-actions", () => ({
   createSession: mock(async (
     title: string | undefined,
     directory: string | null,
-    metadata?: unknown,
+    metadata?: Metadata,
     selectionTransition?: "submitted-draft",
   ) => {
     createSessionCalls.push({ title, directory, metadata })
