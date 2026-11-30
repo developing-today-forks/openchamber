@@ -389,7 +389,7 @@ type GitStatusOptions = {
   mode?: 'light';
 };
 
-type GitStatusLetterMap = Record<number, string>;
+type GitStatusLetterMap = Record<Status, string>;
 
 function mapStatus(status: Status): string {
   const statusMap: GitStatusLetterMap = {
