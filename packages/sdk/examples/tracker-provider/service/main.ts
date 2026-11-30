@@ -168,11 +168,10 @@ const handlers: Handlers = {
   },
 
   'items.list': async (call, input) => {
-    const query: Record<string, string> = {
-      state: STATE_FILTER.get(input.state) ?? input.state,
-      people: PEOPLE_FILTER[input.people],
-      priority: input.priority === 'all' ? 'all' : String(PRIORITY.indexOf(input.priority)),
-    };
+    const query: Record<string, string> = {};
+    query.state = STATE_FILTER.get(input.state) ?? input.state;
+    query.people = PEOPLE_FILTER[input.people];
+    query.priority = input.priority === 'all' ? 'all' : String(PRIORITY.indexOf(input.priority));
     if (input.query) query.query = input.query;
     if (input.cursor) query.cursor = input.cursor;
     if (input.containerId) query.project = input.containerId;
