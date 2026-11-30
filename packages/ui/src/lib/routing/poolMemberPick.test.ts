@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { ModelSelection } from '@/lib/opencode/model';
-import { applyPoolPick, isPinnedMember, pinActionFor, POOL_PICK_TIMINGS, poolPickMenuFor, returnActionFor, type PoolPickTiming } from './poolMemberPick';
+import { applyPoolPick, isPinnedMember, pinActionFor, POOL_PICK_TIMINGS, poolPickMenuFor, retryPinFor, returnActionFor, type PoolPickTiming } from './poolMemberPick';
 
 const gemini: ModelSelection = { providerID: 'github-copilot', id: 'gemini-4-carbon', variant: 'high' };
 const opus: ModelSelection = { providerID: 'github-copilot', id: 'claude-opus-5.5', variant: 'max' };
@@ -186,5 +186,25 @@ describe('poolPickMenuFor', () => {
             { id: 'github-copilot', models: [{ id: 'gemini-4-carbon', enabled: false }, { id: 'claude-opus-5.5' }] },
             route,
         ], 'opencode-route', 'strong-pool')).toEqual({ kind: 'members', poolID: 'strong-pool', members: [opus] });
+    });
+});
+
+describe('retryPinFor (#2498 item 1)', () => {
+    const onPool: ModelSelection = { providerID: 'opencode-route', id: 'strong-pool' };
+
+    test('a retry on a pool member pins that member in the pool', () => {
+        expect(retryPinFor(providers, onPool, opus)).toEqual({ poolID: 'strong-pool', member: opus });
+        expect(retryPinFor(providers, onPool, gemini)).toEqual({ poolID: 'strong-pool', member: gemini });
+    });
+
+    test('a retry on the pool itself, or on a model outside the pool, sets no pin', () => {
+        expect(retryPinFor(providers, onPool, onPool)).toBeNull();
+        expect(retryPinFor(providers, onPool, { providerID: 'openai', id: 'gpt-6-luna' })).toBeNull();
+    });
+
+    test('a session that is not on a pool sets no pin', () => {
+        expect(retryPinFor(providers, gemini, opus)).toBeNull();
+        expect(retryPinFor(providers, null, opus)).toBeNull();
+        expect(retryPinFor(providers, undefined, opus)).toBeNull();
     });
 });

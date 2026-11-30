@@ -10,7 +10,9 @@ import type { WorktreeMetadata } from "@/types/worktree"
 import { opencodeClient, type SkillMentions } from "@/lib/opencode/client"
 import { buildSkillMentionInstruction } from "@/lib/skillMentionInstruction"
 import { runtimeFetch } from "@/lib/runtime-fetch"
-import { useConfigStore } from "@/stores/useConfigStore"
+import { selectProvidersForDirectory, useConfigStore } from "@/stores/useConfigStore"
+import { MODEL_ROUTE_PROVIDER_ID } from "@/lib/sessionErrorRecovery"
+import { retryPinFor } from "@/lib/routing/poolMemberPick"
 import { runAfterOpenCodeStartup } from "./opencode-startup-gate"
 import { useProjectsStore } from "@/stores/useProjectsStore"
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore"
@@ -2340,17 +2342,42 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     const session = getSyncSessions(directory).find((candidate) => candidate.id === sessionId)
     const agent = useSelectionStore.getState().getSessionAgentSelection(sessionId) ?? session?.agent
 
+    // #2498 item 1: a retry aimed at one member of the pool this session is
+    // on pins that member and resends on the pool, so the session keeps the
+    // pool's failover instead of being switched onto the member for good.
+    // A refused pin (an OpenCode without the route-target route) falls back
+    // to the direct member resend rather than failing the retry.
+    let sendModel = model
+    const savedSelection = useSelectionStore.getState().getSessionModelSelection(sessionId)
+    const currentModel: ModelSelection | null = savedSelection
+      ? { providerID: savedSelection.providerId, id: savedSelection.modelId }
+      : session?.model ?? null
+    if (currentModel) {
+      const providers = directory === undefined
+        ? useConfigStore.getState().providers
+        : selectProvidersForDirectory(useConfigStore.getState(), directory)
+      const pin = retryPinFor(providers, currentModel, model)
+      if (pin) {
+        try {
+          await opencodeClient.setSessionRouteTarget(sessionId, pin.poolID, pin.member, directory)
+          sendModel = { providerID: MODEL_ROUTE_PROVIDER_ID, id: pin.poolID, variant: currentModel.variant }
+        } catch (error) {
+          console.warn("[session-ui-store] pinning the retry member failed; resending on the member directly", error)
+        }
+      }
+    }
+
     await revertToMessageAction(sessionId, target.id, { restorePromptToComposer: false })
     try {
       await get().sendMessage(
         content,
-        model.providerID,
-        model.id,
+        sendModel.providerID,
+        sendModel.id,
         agent,
         attachments,
         undefined,
         syntheticParts.length > 0 ? syntheticParts : undefined,
-        model.variant,
+        sendModel.variant,
         "normal",
         { sessionId, directory, userInitiated: true },
       )

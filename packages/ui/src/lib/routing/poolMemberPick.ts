@@ -127,6 +127,27 @@ export const poolPickMenuFor = (
   return pools.length > 0 ? { kind: 'return', pools } : { kind: 'none' };
 };
 
+/**
+ * The pin a retry should set, if any. A retry aimed at one member of the
+ * pool the session is on (the recovery actions' "next pool model") pins
+ * that member and resends on the pool (#2498 item 1): the retried turn
+ * prefers the member, and the session keeps the pool's failover for
+ * everything after. Any other retry — a model outside the pool, the pool
+ * itself, a session that is not on a pool — returns null and the caller
+ * keeps the plain resend on the requested model.
+ */
+export const retryPinFor = (
+  providers: readonly CatalogProvider[],
+  current: ModelSelection | null | undefined,
+  requested: ModelSelection,
+): { poolID: string; member: ModelSelection } | null => {
+  if (!current || current.providerID !== MODEL_ROUTE_PROVIDER_ID) return null;
+  if (requested.providerID === MODEL_ROUTE_PROVIDER_ID && requested.id === current.id) return null;
+  const isMember = getModelPoolTargets(providers, current.providerID, current.id)
+    .some((target) => target.providerID === requested.providerID && target.id === requested.id);
+  return isMember ? { poolID: current.id, member: requested } : null;
+};
+
 /** Whether `pinned` names `member`: same provider and model, and the same variant when either has one. */
 export const isPinnedMember = (pinned: ModelSelection | undefined, member: ModelSelection): boolean =>
   pinned !== undefined
