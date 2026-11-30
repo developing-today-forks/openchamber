@@ -11,7 +11,7 @@ import { useI18n } from '@/lib/i18n';
 import type { ModelRoute } from '@/lib/routing/modelRoutesApi';
 import {
   isConcreteTarget,
-  pickedValue,
+  pickedSelection,
   pruneEmpty,
   routeReferenceID,
   setRouteField,
@@ -71,7 +71,7 @@ export const PoolAdvancedFields: React.FC<{ route: ModelRoute; onChange: (route:
       <SettingsFieldRow label={t('settings.pools.advanced.selection')} description={t('settings.pools.advanced.selectionInfo')}>
         <Select
           value={route.selection ?? '__unset__'}
-          onValueChange={(next) => onChange(setRouteField(route, 'selection', pickedValue(next)))}
+          onValueChange={(next) => onChange(setRouteField(route, 'selection', pickedSelection(next)))}
         >
           <SelectTrigger className={cn(SETTINGS_SELECT_ROW_TRIGGER_CLASS, 'w-56')} aria-label={t('settings.pools.advanced.selection')}>
             {/* The select shows its raw value unless given the label; `__unset__` is internal. */}
@@ -191,7 +191,7 @@ export const PoolAdvancedFields: React.FC<{ route: ModelRoute; onChange: (route:
       <RouteScheduleFields
         scope="pool"
         schedules={route.schedules}
-        onChange={(next) => onChange(setRouteField(route, 'schedules', next.length > 0 ? next : undefined))}
+        onChange={(next) => onChange(setRouteField(route, 'schedules', next.length > 0 ? JSON.parse(JSON.stringify(next)) : undefined))}
       />
     </div>
   );

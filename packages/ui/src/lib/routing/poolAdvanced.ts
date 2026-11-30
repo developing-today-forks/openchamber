@@ -23,6 +23,11 @@ export const pickedValue = (picked: string): string | undefined => (picked === '
 /** The autonomy select's default entry clears the level; each listed level stands for itself. */
 export const pickedAutonomy = (picked: string): AutonomyLevel | undefined => AUTONOMY_LEVELS.find((level) => level === picked);
 
+const SELECTIONS: ReadonlyArray<NonNullable<ModelRoute['selection']>> = ['ordered', 'round-robin', 'weighted'];
+
+/** The selection select's default entry clears the mode; each listed mode stands for itself. */
+export const pickedSelection = (picked: string): ModelRoute['selection'] => SELECTIONS.find((selection) => selection === picked);
+
 export const parseFormNumber = (value: string): number | undefined => {
   if (value.trim() === '') return undefined;
   const parsed = Number(value);
@@ -30,10 +35,10 @@ export const parseFormNumber = (value: string): number | undefined => {
 };
 
 /** Sets or removes one key; an undefined value removes it so OpenCode's default applies again. */
-export const withOptional = <T extends Record<string, JsonValue>>(record: T | undefined, key: string, value: JsonValue | undefined): T => {
-  const next: T = { ...record };
-  if (value === undefined) delete next[key];
-  else next[key] = value;
+export const withOptional = <T extends object>(record: T | undefined, key: string, value: JsonValue | undefined): T => {
+  const next: T = Object.assign({}, record);
+  if (value === undefined) Reflect.deleteProperty(next, key);
+  else Object.assign(next, { [key]: value });
   return next;
 };
 
