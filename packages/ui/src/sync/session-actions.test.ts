@@ -2044,8 +2044,10 @@ describe("optimisticSend target directory", () => {
     })
 
     expect(optimisticAdd).not.toBeNull()
-    // The expectation above has established the add was recorded; narrow it instead of casting.
-    const add = optimisticAdd
+    // The expectation above has established the add was recorded; read it
+    // through its declared type (the recording assignment happens in a
+    // callback, which control-flow analysis cannot see) and narrow.
+    const add: OptimisticAddCall | null = optimisticAdd
     if (!add) throw new Error("expected the optimistic add to be recorded")
     expect(add.directory).toBe("/target/project")
     expect(add.sessionID).toBe("session-new")
@@ -2122,13 +2124,15 @@ describe("optimisticSend target directory", () => {
     })
 
     expect(targetStore.getState().session[0].revert).toBe(undefined)
+    // Read through the declared type: the recording assignment happens in a callback.
+    const recordedMessage: Message | null = optimisticMessage
     expect(targetStore.getState().message["session-reverted"].map((message) => message.id)).toEqual([
       retainedMessage.id,
-      optimisticMessage?.id,
+      recordedMessage?.id,
     ])
     expect(targetStore.getState().part[revertedMessage.id]).toBe(undefined)
     expect(optimisticShadow.has(revertedMessage.id)).toBe(false)
-    expect(optimisticShadow.has(optimisticMessage?.id ?? "")).toBe(true)
+    expect(optimisticShadow.has(recordedMessage?.id ?? "")).toBe(true)
   })
 
   // A failed send puts the revert back only while the server still has it staged.
@@ -2471,8 +2475,11 @@ describe("optimisticSend target directory", () => {
     expect(optimisticAdd).not.toBeNull()
     expect(finalSendCalled).toBe(false)
     expect(optimisticRemove).not.toBeNull()
-    // The expectations above have established the remove was recorded; the optional chain covers the not-called case.
-    expect(optimisticRemove?.sessionID).toBe("session-race")
+    // The expectations above have established the remove was recorded; read
+    // it through its declared type (the recording assignment happens in a
+    // callback) and let the optional chain cover the not-called case.
+    const recordedRemove: OptimisticRemoveCall | null = optimisticRemove
+    expect(recordedRemove?.sessionID).toBe("session-race")
     expect(targetStore.getState().session_status["session-race"]?.type).toBe("idle")
   })
 
