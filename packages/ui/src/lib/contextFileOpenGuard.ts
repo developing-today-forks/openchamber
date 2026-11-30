@@ -26,8 +26,8 @@ type ContextFileOpenOptions = {
   directory?: string;
 };
 
-const classifyReadError = (error: unknown): ContextFileOpenFailure => {
-  const message = error instanceof Error ? error.message : String(error ?? '');
+const classifyReadError = (error: Error): ContextFileOpenFailure => {
+  const message = error.message;
   const normalized = message.toLowerCase();
 
   if (
@@ -112,7 +112,7 @@ export const readContextFileExistence = async (
     });
     return 'present';
   } catch (error) {
-    return classifyReadError(error).reason === 'missing' ? 'missing' : 'unknown';
+    return classifyReadError(error instanceof Error ? error : new Error(String(error ?? ''))).reason === 'missing' ? 'missing' : 'unknown';
   }
 };
 
@@ -142,7 +142,7 @@ export const validateContextFileOpen = async (
 
     return { ok: true };
   } catch (error) {
-    return { ok: false, ...classifyReadError(error) };
+    return { ok: false, ...classifyReadError(error instanceof Error ? error : new Error(String(error ?? ''))) };
   }
 };
 

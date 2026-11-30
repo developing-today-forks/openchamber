@@ -1,9 +1,10 @@
+import type { JsonValue } from '@/lib/opencode/model';
 import { loadDesktopSettings } from './persistence';
 
 export const RESPONSE_STYLE_PRESETS = ['concise', 'detailed', 'mentor', 'pushback', 'noFiller', 'matchEnergy', 'warmPeer'] as const;
 export type ResponseStylePreset = typeof RESPONSE_STYLE_PRESETS[number];
 
-export const isResponseStylePreset = (value: unknown): value is ResponseStylePreset => (
+export const isResponseStylePreset = (value: JsonValue | undefined): value is ResponseStylePreset => (
   typeof value === 'string' && RESPONSE_STYLE_PRESETS.includes(value as ResponseStylePreset)
 );
 
@@ -32,8 +33,8 @@ const buildResponseStyleInstruction = ({
   customInstructions,
 }: {
   enabled?: boolean;
-  preset?: unknown;
-  customInstructions?: unknown;
+  preset?: JsonValue;
+  customInstructions?: JsonValue;
 }): string | null => {
   if (!enabled) return null;
   if (preset === 'custom') {
