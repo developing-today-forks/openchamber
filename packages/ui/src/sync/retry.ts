@@ -13,9 +13,11 @@ export interface RetryFailure {
 }
 
 const readStatus = (cause: unknown): number | null => {
-  // SAFETY: the status is read only here; Number.isFinite rejects every
-  // non-numeric value before the status is trusted as a number.
+  // SAFETY: the status field is read as unknown here and is only trusted
+  // after the Number.isFinite check below.
   const status = (cause as { status?: unknown } | null)?.status
+  // SAFETY: Number.isFinite has just rejected every non-numeric value, so
+  // the status is a finite number here.
   return Number.isFinite(status) ? (status as number) : null
 }
 
