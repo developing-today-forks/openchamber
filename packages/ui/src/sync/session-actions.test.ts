@@ -2010,7 +2010,7 @@ describe("optimisticSend target directory", () => {
 
     expect(optimisticAdd).not.toBeNull()
     // SAFETY: the mocked optimistic refs recorded the exact call the action made; the cast names the recorded call shape defined at the top of this file.
-    const add = optimisticAdd as OptimisticAddCall
+    const add: OptimisticAddCall = optimisticAdd!
     expect(add.directory).toBe("/target/project")
     expect(add.sessionID).toBe("session-new")
     expect(add.message.id).toBe(sentMessageID)
@@ -2089,12 +2089,12 @@ describe("optimisticSend target directory", () => {
     expect(targetStore.getState().message["session-reverted"].map((message) => message.id)).toEqual([
       retainedMessage.id,
       // SAFETY: the mocked optimistic ref stored the exact message the action built for this send; the cast reads back its id.
-      (optimisticMessage as Message).id,
+      optimisticMessage!.id,
     ])
     expect(targetStore.getState().part[revertedMessage.id]).toBe(undefined)
     expect(optimisticShadow.has(revertedMessage.id)).toBe(false)
     // SAFETY: the mocked optimistic ref stored the exact message the action built for this send; the cast reads back its id.
-    expect(optimisticShadow.has((optimisticMessage as Message).id)).toBe(true)
+    expect(optimisticShadow.has(optimisticMessage!.id)).toBe(true)
   })
 
   // A failed send puts the revert back only while the server still has it staged.
@@ -2438,7 +2438,7 @@ describe("optimisticSend target directory", () => {
     expect(finalSendCalled).toBe(false)
     expect(optimisticRemove).not.toBeNull()
     // SAFETY: the mocked remove ref recorded the exact call the action made, and the expectation above has established it is not null; the cast names the recorded call shape defined at the top of this file.
-    expect((optimisticRemove as OptimisticRemoveCall).sessionID).toBe("session-race")
+    expect(optimisticRemove!.sessionID).toBe("session-race")
     expect(targetStore.getState().session_status["session-race"]?.type).toBe("idle")
   })
 
