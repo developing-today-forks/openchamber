@@ -1,12 +1,34 @@
-declare const acquireVsCodeApi: () => {
-  postMessage: (message: unknown) => void;
-  getState: () => unknown;
-  setState: (state: unknown) => void;
-};
+interface BridgeRequest {
+  id: string;
+  type: string;
+  payload?: unknown;
+}
+
+interface BridgeNotificationMessage {
+  type: string;
+  payload: object;
+}
+
+interface WebviewReadyMessage {
+  type: 'webview:ready';
+}
+
+interface BridgeAckMessage {
+  type: 'bridge:ack';
+  _msgId: string;
+}
+
+type BridgeOutboundMessage =
+  | BridgeRequest
+  | BridgeNotificationMessage
+  | WebviewReadyMessage
+  | BridgeAckMessage;
 
 interface VSCodeAPI {
-  postMessage: (message: unknown) => void;
+  postMessage: (message: BridgeOutboundMessage) => void;
 }
+
+declare const acquireVsCodeApi: () => VSCodeAPI;
 
 let vscodeApi: VSCodeAPI | null = null;
 let noopWarned = false;
@@ -29,12 +51,6 @@ function getVSCodeAPI(): VSCodeAPI {
   return vscodeApi;
 }
 
-interface BridgeRequest {
-  id: string;
-  type: string;
-  payload?: unknown;
-}
-
 interface BridgeResponse {
   id: string;
   type: string;
@@ -54,12 +70,14 @@ export class BridgeRequestError extends Error {
   }
 }
 
-const pendingRequests = new Map<string, {
-  resolve: (value: unknown) => void;
+interface PendingBridgeRequest {
+  resolve: (value: BridgeResponse['data']) => void;
   reject: (reason: Error) => void;
   timeout?: ReturnType<typeof setTimeout>;
   onAbort?: () => void;
-}>();
+}
+
+const pendingRequests = new Map<string, PendingBridgeRequest>();
 
 let requestIdCounter = 0;
 
@@ -89,7 +107,7 @@ window.addEventListener('message', (event: MessageEvent<BridgeResponse>) => {
   }
 });
 
-export function sendBridgeMessage<T = unknown>(type: string, payload?: unknown): Promise<T> {
+export function sendBridgeMessage<T = unknown>(type: string, payload?: BridgeRequest['payload']): Promise<T> {
   return sendBridgeMessageWithOptions<T>(type, payload);
 }
 
@@ -99,20 +117,15 @@ export function postBridgeNotification<Payload extends object>(type: string, pay
 
 export function sendBridgeMessageWithOptions<T = unknown>(
   type: string,
-  payload?: unknown,
+  payload?: BridgeRequest['payload'],
   options?: { timeoutMs?: number; signal?: AbortSignal; onAbort?: (id: string) => void }
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const id = `req_${++requestIdCounter}_${Date.now()}`;
     const request: BridgeRequest = { id, type, payload };
 
-    const pending: {
-      resolve: (value: unknown) => void;
-      reject: (reason: Error) => void;
-      timeout?: ReturnType<typeof setTimeout>;
-      onAbort?: () => void;
-    } = {
-      resolve: resolve as (value: unknown) => void,
+    const pending: PendingBridgeRequest = {
+      resolve: resolve as (value: BridgeResponse['data']) => void,
       reject,
     };
 
@@ -226,7 +239,13 @@ export async function openVSCodeExternalUrl(url: string): Promise<void> {
   await sendBridgeMessage('vscode:openExternalUrl', { url });
 }
 
-type CommandHandler = (payload: unknown) => void;
+interface BridgeCommandMessage {
+  type: 'command';
+  command: string;
+  payload?: unknown;
+}
+
+type CommandHandler = (payload: BridgeCommandMessage['payload']) => void;
 const commandHandlers = new Map<string, CommandHandler>();
 
 export function onCommand(command: string, handler: CommandHandler): () => void {
@@ -244,12 +263,15 @@ window.addEventListener('message', (event: MessageEvent) => {
   }
 });
 
+type JsonObject = { [key: string]: JsonValue };
+type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
+
 type ThemeChangePayload =
   | 'light'
   | 'dark'
   | {
       kind?: 'light' | 'dark' | 'high-contrast';
-      shikiThemes?: { light?: Record<string, unknown>; dark?: Record<string, unknown> } | null;
+      shikiThemes?: { light?: Record<string, JsonValue>; dark?: Record<string, JsonValue> } | null;
     };
 type ThemeChangeHandler = (theme: ThemeChangePayload) => void;
 let themeChangeHandler: ThemeChangeHandler | null = null;
