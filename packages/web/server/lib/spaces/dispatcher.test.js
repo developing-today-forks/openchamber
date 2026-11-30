@@ -611,7 +611,9 @@ describe('space dispatcher', () => {
   it('lets no redirect and no origin-acting header out of a space', async () => {
     await start();
     for (const method of ['GET', 'POST', 'DELETE']) {
-      const redirected = await fetch(host.url(`/api/spaces/${ID}/redirect`), { method, redirect: 'manual', ...(method === 'POST' ? { body: 'x' } : {}) });
+      const fetchOptions = { method, redirect: 'manual' };
+      if (method === 'POST') fetchOptions.body = 'x';
+      const redirected = await fetch(host.url(`/api/spaces/${ID}/redirect`), fetchOptions);
       expect(redirected.status, method).toBe(502);
       expect(redirected.headers.get('location')).toBeNull();
       expect(redirected.headers.get('clear-site-data')).toBeNull();

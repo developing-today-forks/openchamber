@@ -1249,12 +1249,12 @@ describe("confirmed session removal", () => {
 /** A minimal active-session record: enough for the actions' store mirroring. */
 // SAFETY: the record carries id, directory, and time.created, plus the metadata a scenario passes; the batch archive path reads id and directory and mirrors the rest into the store untouched.
 const liveSession = (id: string, metadata?: Record<string, unknown>): Session => {
-  const record = {
+  const record: Record<string, unknown> = {
     id,
     directory: "/test/project",
     time: { created: 1 },
   }
-  if (metadata) Object.assign(record, { metadata })
+  if (metadata) record.metadata = metadata
   return record as unknown as Session
 }
 

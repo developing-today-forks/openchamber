@@ -16,8 +16,10 @@ afterEach(async () => {
 
 const writePackage = async (packageRoot, { id, plugin = true } = {}) => {
   await fs.mkdir(packageRoot, { recursive: true });
+  const contributes = { panel: { id, name: id, icon: 'cup' } };
+  if (plugin) contributes.opencodePlugin = 'plugin';
   await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ name: id, version: '1.0.0', openchamber: {
-    apiVersion: 1, contributes: { panel: { id, name: id, icon: 'cup' }, ...(plugin ? { opencodePlugin: 'plugin' } : {}) },
+    apiVersion: 1, contributes,
   } }));
   if (plugin) {
     await fs.mkdir(path.join(packageRoot, 'plugin'), { recursive: true });
