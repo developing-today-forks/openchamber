@@ -1,10 +1,12 @@
 
+import type { JsonValue } from '@/lib/opencode/model';
+
 type JsonTreeNodeType = 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null';
 
 export interface JsonTreeNode {
   id: string;
   key: string;
-  value: unknown;
+  value: JsonValue;
   type: JsonTreeNodeType;
   depth: number;
   children?: JsonTreeNode[];
@@ -29,7 +31,7 @@ const DEFAULT_OPTIONS: Required<JsonTreeOptions> = {
   initiallyExpandedDepth: 2,
 };
 
-function getType(value: unknown): JsonTreeNodeType {
+function getType(value: JsonValue): JsonTreeNodeType {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
   if (typeof value === 'object') return 'object';
@@ -54,8 +56,12 @@ function getNodePath(pathSegments: string[]): string {
 
 let nodeCount = 0;
 
+const isJsonRecord = (value: JsonValue): value is Record<string, JsonValue> => (
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+);
+
 function buildTreeNode(
-  value: unknown,
+  value: JsonValue,
   key: string,
   path: string[],
   depth: number,
@@ -79,9 +85,11 @@ function buildTreeNode(
   };
 
   if (isExpandable && depth < options.maxDepth) {
-    const entries = type === 'array'
-      ? (value as unknown[]).map((v, i) => [String(i), v] as const)
-      : Object.entries(value as Record<string, unknown>);
+    const entries: ReadonlyArray<readonly [string, JsonValue]> = Array.isArray(value)
+      ? value.map((v, i) => [String(i), v] as const)
+      : isJsonRecord(value)
+        ? Object.entries(value)
+        : [];
 
     node.childCount = entries.length;
     node.children = [];
@@ -91,9 +99,11 @@ function buildTreeNode(
       if (child) node.children.push(child);
     }
   } else if (isExpandable) {
-    node.childCount = type === 'array'
-      ? (value as unknown[]).length
-      : Object.keys(value as Record<string, unknown>).length;
+    node.childCount = Array.isArray(value)
+      ? value.length
+      : isJsonRecord(value)
+        ? Object.keys(value).length
+        : 0;
   }
 
   return node;
