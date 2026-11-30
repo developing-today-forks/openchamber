@@ -1,3 +1,5 @@
+import type { JsonValue } from '@/lib/opencode/model';
+
 export type StreamPhase = 'streaming' | 'cooldown' | 'completed';
 
 export type DiffViewMode = 'side-by-side' | 'unified';
@@ -13,8 +15,8 @@ export interface ToolPopupContent {
     content: string;
     language?: string;
     isDiff?: boolean;
-    diffHunks?: Array<Record<string, unknown>>;
-    metadata?: Record<string, unknown>;
+    diffHunks?: Array<Record<string, JsonValue>>;
+    metadata?: Record<string, JsonValue>;
     image?: {
         url: string;
         mimeType?: string;
