@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { Message, Part } from "@/lib/opencode/model"
+import type { Message, Part, TextPart, UserMessage } from "@/lib/opencode/model"
 import {
   buildSessionContextUsage,
   computeCacheHitRate,
@@ -11,10 +11,35 @@ import {
   type ContextFillMessage,
 } from "./tokenUtils"
 
-const assistantMessage = (tokens: unknown): { info: Message; parts: Part[] } => ({
-  info: { tokens } as unknown as Message,
-  parts: [],
-})
+// The reader under test probes info.tokens structurally as
+// number | TokenBreakdown (see extractTokensFromMessage), so the fixture
+// contract names exactly that shape instead of a full Message.
+type TokenBreakdownFixture = {
+  total?: number
+  input?: number
+  output?: number
+  reasoning?: number
+  cache?: { read?: number; write?: number }
+}
+
+type TokenMessageFixture = { info: Message; parts: Part[] }
+
+// A full Message member carrying the tokens payload additively: the
+// reader probes only .tokens, and no Message member types that field with
+// the reader's loose breakdown shape, so the payload rides on the member
+// whose own fields the fixture can state in full.
+type TokenCarryingInfo = UserMessage & { tokens: number | TokenBreakdownFixture }
+
+const assistantMessage = (tokens: number | TokenBreakdownFixture): TokenMessageFixture => {
+  const info: TokenCarryingInfo = {
+    id: "message-1",
+    sessionID: "session-1",
+    role: "user",
+    time: { created: 0 },
+    tokens,
+  }
+  return { info, parts: [] }
+}
 
 describe("computeCacheHitRate", () => {
   test("returns zero and hasInput=false for null input", () => {
@@ -163,9 +188,25 @@ describe("extractTokensFromMessage", () => {
   })
 
   test("prefers the reported total when tokens live on a part", () => {
-    const message: { info: Message; parts: Part[] } = {
-      info: {} as Message,
-      parts: [{ tokens: { total: 500, input: 2_000 } } as unknown as Part],
+    const tokenPart: TextPart & { tokens: TokenBreakdownFixture } = {
+      id: "part-1",
+      sessionID: "session-1",
+      messageID: "message-1",
+      type: "text",
+      text: "",
+      tokens: { total: 500, input: 2_000 },
+    }
+    const message: TokenMessageFixture = {
+      info: {
+        id: "message-1",
+        sessionID: "session-1",
+        role: "assistant",
+        time: { created: 0 },
+        agent: "test",
+        providerID: "test",
+        modelID: "test",
+      },
+      parts: [tokenPart],
     }
     expect(extractTokensFromMessage(message)).toBe(500)
   })

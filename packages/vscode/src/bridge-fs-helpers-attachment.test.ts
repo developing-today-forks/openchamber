@@ -5,7 +5,8 @@ import { describe, expect, mock, test } from 'bun:test';
 // stubbed so stat and read can disagree, modelling a file that grows
 // between the two calls.
 const MAX = 20 * 1024 * 1024;
-let statResult: { type: number; size: number } = { type: 1, size: 0 };
+type StatResult = { type: number; size: number };
+let statResult: StatResult = { type: 1, size: 0 };
 let readResult: Uint8Array = new Uint8Array(0);
 
 mock.module('vscode', () => ({
