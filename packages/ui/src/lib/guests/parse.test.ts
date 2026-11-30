@@ -282,7 +282,7 @@ describe('parseGuestCatalogJson', () => {
       { match: 'mcp.tasks.*', name: 'Tasks', icon: 'checkbox-circle', title: '{input.id}', output: 'table', columns: ['id', 'title'] },
       { match: 'jira_search', output: 'code', language: 'json' },
     ];
-    const guest = (extra: { [key: string]: JsonValue }) => ({
+    const guest = (extra: { [key: string]: JsonValue | undefined }) => ({
       id: 'hello',
       name: 'Hello',
       icon: 'window',
