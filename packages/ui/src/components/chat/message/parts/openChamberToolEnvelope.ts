@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { ToolInput } from '@/lib/opencode/model';
+import type { JsonValue, ToolInput } from '@/lib/opencode/model';
 import { openRouterSpendSelection } from '@/lib/quota/windowKeys';
 import { workflowRunSchema, workflowRunStateSchema } from '@/lib/workflows/model';
 import { waitArgsSchema } from '@/sync/extension-waits';
@@ -9,7 +9,7 @@ import { waitArgsSchema } from '@/sync/extension-waits';
 const envelopeSchema = z.object({
   ok: z.boolean(),
   action: z.string().min(1),
-  data: z.unknown().optional(),
+  data: z.json().optional(),
   error: z.object({ message: z.string().optional() }).passthrough().optional().catch(undefined),
 });
 
@@ -20,6 +20,8 @@ export type OpenChamberEnvelope = {
   errorMessage: string | undefined;
 };
 
+export type ParsedOpenChamberEnvelope = Omit<OpenChamberEnvelope, 'data'> & { data: JsonValue | undefined };
+
 const jsonText = z.string().transform((text, context) => {
   try {
     return z.json().parse(JSON.parse(text));
@@ -29,7 +31,7 @@ const jsonText = z.string().transform((text, context) => {
   }
 });
 
-export const parseOpenChamberEnvelope = (output: string | undefined): OpenChamberEnvelope | null => {
+export const parseOpenChamberEnvelope = (output: string | undefined): ParsedOpenChamberEnvelope | null => {
   const outer = jsonText.safeParse(output?.trim() ?? '');
   if (!outer.success) return null;
   const inner = jsonText.safeParse(outer.data);
@@ -551,7 +553,7 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
 
 const VERB_KEYS = new Map(Object.entries(OPENCHAMBER_ACTION_VERB_KEYS));
 
-export const openChamberVerbKey = (envelope: { action: string; data?: unknown } | null | undefined, input: ToolInput | undefined) => {
+export const openChamberVerbKey = (envelope: { action: string; data?: JsonValue } | null | undefined, input: ToolInput | undefined) => {
   if (envelope?.action === 'lead.brief') return leadBriefVerbKey(envelope.data, input);
   return envelope ? VERB_KEYS.get(envelope.action) : undefined;
 };
@@ -568,7 +570,7 @@ export const readLeadBriefCall = (input: ToolInput | undefined) => {
   return { brief: parsed.parameters?.brief ?? parsed.brief, edits: parsed.parameters?.edits ?? parsed.edits ?? [] };
 };
 
-const leadBriefVerbKey = (data: unknown, input: ToolInput | undefined) => {
+const leadBriefVerbKey = (data: JsonValue | undefined, input: ToolInput | undefined) => {
   if (leadBriefSavedSchema.safeParse(data).success) return 'chat.toolPart.openchamber.action.leadBriefSave';
   if (leadBriefReadSchema.safeParse(data).success) return 'chat.toolPart.openchamber.action.leadBriefRead';
   const call = readLeadBriefCall(input);
