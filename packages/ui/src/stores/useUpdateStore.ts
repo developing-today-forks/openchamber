@@ -281,16 +281,18 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
           previousVersion !== null &&
           offeredVersion !== null &&
           previousVersion !== offeredVersion;
-        set({
+        const checkResult: Partial<UpdateState> = {
           checking: false,
           available: desktopInfo.available,
           info: desktopInfo,
           lastChecked: Date.now(),
           nextCheckInSec: suggestedSec,
-          ...(!desktopInfo.available || versionChanged
-            ? { downloaded: false, progress: null }
-            : {}),
-        });
+        };
+        if (!desktopInfo.available || versionChanged) {
+          checkResult.downloaded = false;
+          checkResult.progress = null;
+        }
+        set(checkResult);
 
         return suggestedSec;
       } else if (runtime === 'web') {
@@ -363,7 +365,11 @@ export const useUpdateStore = create<UpdateStore>()((set, get) => ({
         throw new Error('Desktop update only works on Local instance');
       }
       const stillOffered = get().available && get().info?.version === desktopInfo.version;
-      set({ downloading: false, downloaded: stillOffered, ...(stillOffered ? {} : { progress: null }) });
+      const downloadResult: Partial<UpdateState> = { downloading: false, downloaded: stillOffered };
+      if (!stillOffered) {
+        downloadResult.progress = null;
+      }
+      set(downloadResult);
     } catch (error) {
       set({
         downloading: false,

@@ -1016,10 +1016,14 @@ export const useTerminalStore = create<TerminalStore>()(
               return state;
             }
             const chunkId = state.nextChunkId;
+            const retainedChunk: TerminalChunk = { id: chunkId, data: retained.text, byteLength: retained.byteLength };
+            if (size) {
+              retainedChunk.size = size;
+            }
             const buffers = new Map(state.buffers);
             buffers.set(entryKey, {
               chunks: retained.text
-                ? [{ id: chunkId, data: retained.text, byteLength: retained.byteLength, ...(size ? { size } : {}) }]
+                ? [retainedChunk]
                 : [],
               byteLength: retained.byteLength,
               lastSequence: sequence,
@@ -1051,9 +1055,11 @@ export const useTerminalStore = create<TerminalStore>()(
             const chunkEntry: TerminalChunk = {
               id: chunkId,
               data: retainedChunk.text,
-              ...(retainedReplayData !== undefined ? { replayData: retainedReplayData } : {}),
               byteLength: retainedChunk.byteLength,
             };
+            if (retainedReplayData !== undefined) {
+              chunkEntry.replayData = retainedReplayData;
+            }
 
             const chunks = [...buffer.chunks, chunkEntry];
             let bufferLength = buffer.byteLength + chunkEntry.byteLength;
