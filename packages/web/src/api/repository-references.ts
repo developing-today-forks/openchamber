@@ -11,10 +11,15 @@ import type {
 import type { ChangeRequestReviewStateResult } from '@openchamber/ui/lib/source-control/types';
 import type { RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 import { z } from 'zod';
+import type { JsonValue } from '../../server/lib/shared/json-values.js';
 import { providerPath } from './source-control-providers';
 import { parseSourceReferenceLinks } from './source-reference-link';
 
 type ReferencesFetch = (input: string, init?: RuntimeFetchOptions) => Promise<Response>;
+
+const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
+  z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)]),
+);
 
 const checksSummarySchema = z.object({
   state: z.enum(['success', 'failure', 'pending', 'unknown']),
@@ -140,7 +145,7 @@ const referenceDetailResultSchema = z.discriminatedUnion('connected', [
       labels: z.array(z.object({ name: z.string(), color: z.string().optional() })).optional(),
       // How many labels the item has in total; `labels` holds at most six (#1427).
       labelTotal: z.number().optional(),
-      references: z.array(z.unknown()).optional().transform((value) => (value === undefined ? undefined : parseSourceReferenceLinks(value))).catch(undefined),
+      references: z.array(jsonValueSchema).optional().transform((value) => (value === undefined ? undefined : parseSourceReferenceLinks(value))).catch(undefined),
       pull: z.object({
       reviewDecision: z.enum(['approved', 'changes_requested', 'review_required']).nullable(),
       // How many review requests the PR has in total; `reviewers` holds at most 30 (#1427).

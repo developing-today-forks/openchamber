@@ -45,7 +45,7 @@ type RuntimeBootstrapConfig = {
 };
 
 export const readRuntimeBootstrapConfig = (): RuntimeBootstrapConfig => {
-  const readString = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
+  const readString = (value: string | undefined): string => typeof value === 'string' ? value.trim() : '';
 
   return {
     apiBaseUrl: readString(window.__OPENCHAMBER_API_BASE_URL__),
