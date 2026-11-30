@@ -385,7 +385,9 @@ const authSessionStore = {
 mock.module('@/lib/runtime-auth-expiry', () => ({
   installAuthSessionFocusWatch: mock(() => undefined),
   useAuthSessionStore: Object.assign(
-    <T>(selector: (store: typeof authSessionStore) => T): T => selector(authSessionStore),
+    function selectFromAuthSessionStore<T>(selector: (store: typeof authSessionStore) => T): T {
+      return selector(authSessionStore);
+    },
     { getState: () => authSessionStore },
   ),
 }));

@@ -1,7 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
-import type { JsonValue } from '@openchamber/sdk';
-
 import { createProjectIdFromPath } from './projectId';
 
 const project = { id: 'openchamber', path: '/workspace/openchamber' };
@@ -30,34 +28,29 @@ const emptyShared = {
 
 // A minimal stand-in for the server: one personal document per project, the
 // PUT merges the patch and echoes the merged view back like the real route.
-let stored: Record<string, JsonValue> = { ...emptyPersonal };
-let sharedOverride: Record<string, JsonValue> | null = null;
-let viewOverride: Record<string, JsonValue> | null = null;
+let stored: Record<string, unknown> = { ...emptyPersonal };
+let sharedOverride: Record<string, unknown> | null = null;
+let viewOverride: Record<string, unknown> | null = null;
 
-const viewOf = (): Record<string, JsonValue> => {
+const viewOf = (): Record<string, unknown> => {
   if (viewOverride) return viewOverride;
   const personal = { ...emptyPersonal, ...stored };
   const shared = { ...emptyShared, ...(sharedOverride ?? {}) };
-  // SAFETY: the stand-in stores only JSON documents it built itself above, so
-  // the stored projectActions field is an array of JSON objects.
-  const actions = personal.projectActions as Array<Record<string, JsonValue>>;
+  const actions = personal.projectActions as Array<Record<string, unknown>>;
   // The real server sanitizes starters before merging; the stand-in does the same.
-  // SAFETY: same stored-document invariant as projectActions above.
-  const starters = (personal.draftStarters as Array<Record<string, JsonValue>>)
+  const starters = (personal.draftStarters as Array<Record<string, unknown>>)
     .filter((starter) => starter.type === 'command' || starter.type === 'skill');
   return {
     trust: { hash: null, trusted: true },
     setupWorktree: [...(shared.setupWorktree as string[]), ...(personal.setupWorktree as string[])],
     setupWorktreeWait: personal.setupWorktreeWait ?? shared.setupWorktreeWait ?? false,
     projectActions: [
-      // SAFETY: same stored-document invariant as projectActions above.
-      ...(shared.projectActions as Array<Record<string, JsonValue>>).map((action) => ({ ...action, source: 'shared' })),
+      ...(shared.projectActions as Array<Record<string, unknown>>).map((action) => ({ ...action, source: 'shared' })),
       ...actions.map((action) => ({ ...action, source: 'personal' })),
     ],
     projectActionsPrimaryId: personal.projectActionsPrimaryId,
     draftStarters: [
-      // SAFETY: same stored-document invariant as projectActions above.
-      ...(shared.draftStarters as Array<Record<string, JsonValue>>).map((starter) => ({ ...starter, source: 'shared' })),
+      ...(shared.draftStarters as Array<Record<string, unknown>>).map((starter) => ({ ...starter, source: 'shared' })),
       ...starters.map((starter) => ({ ...starter, source: 'personal' })),
     ],
     shared,
@@ -76,9 +69,9 @@ mock.module('@/lib/runtime-fetch', () => ({
       return new Response(JSON.stringify({ error: 'nope' }), { status: failWith });
     }
     if (method === 'PUT' && url.endsWith('/shared')) {
-      sharedOverride = { ...(sharedOverride ?? {}), status: 'ok', ...(body as Record<string, JsonValue>) };
+      sharedOverride = { ...(sharedOverride ?? {}), status: 'ok', ...(body as Record<string, unknown>) };
     } else if (method === 'PUT') {
-      const patch = { ...(body as Record<string, JsonValue>) };
+      const patch = { ...(body as Record<string, unknown>) };
       delete patch.projectPath;
       stored = { ...stored, ...patch };
     }
