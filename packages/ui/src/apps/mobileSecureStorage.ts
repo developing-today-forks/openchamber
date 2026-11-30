@@ -1,4 +1,5 @@
 import { SecureStorage } from '@aparajita/capacitor-secure-storage';
+import type { JsonValue } from '@openchamber/sdk';
 
 import { isCapacitorApp } from '@/lib/platform';
 
@@ -7,7 +8,9 @@ import { recordMobileConnectDebug } from './mobileConnectionDebug';
 export const MOBILE_SECURE_STORAGE_PREFIX = 'openchamber.mobile.';
 const MOBILE_SECURE_TIMEOUT_MS = 3000;
 
-export const logDetail = (detail: Record<string, unknown>): string => {
+type MobileStorageLogDetail = Record<string, JsonValue>;
+
+export const logDetail = (detail: MobileStorageLogDetail): string => {
   try {
     return JSON.stringify(detail);
   } catch {
@@ -15,7 +18,7 @@ export const logDetail = (detail: Record<string, unknown>): string => {
   }
 };
 
-export const logStorage = (step: string, detail: Record<string, unknown> = {}): void => {
+export const logStorage = (step: string, detail: MobileStorageLogDetail = {}): void => {
   const serialized = logDetail(detail);
   console.info('[mobile-storage]', step, serialized);
   recordMobileConnectDebug(step, serialized);
@@ -27,7 +30,11 @@ type NativeSecureStorage = {
   internalRemoveItem: (options: { prefixedKey: string; sync: boolean }) => Promise<{ success: boolean }>;
 };
 
-export const nativeSecure = SecureStorage as unknown as NativeSecureStorage;
+// SAFETY: the plugin's internal* methods are not part of its public type and the
+// native bridge is untyped, so the plugin object is held as unknown and narrowed
+// once here to the internal contract it implements at runtime.
+const secureStoragePlugin: unknown = SecureStorage;
+export const nativeSecure = secureStoragePlugin as NativeSecureStorage;
 export const KEYCHAIN_ACCESS_WHEN_UNLOCKED = 0;
 
 const prefixedTokenKey = (key: string): string =>
