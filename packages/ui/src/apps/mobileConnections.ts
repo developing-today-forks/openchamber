@@ -299,7 +299,7 @@ const buildCandidatesFromInput = (input: MobileConnectInput): MobileTransportCan
   return list;
 };
 
-const parseRelayConfig = (value: JsonValue): MobileRelayConfig | null => {
+const parseRelayConfig = (value: JsonValue | RelayConfigView | undefined): MobileRelayConfig | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   // SAFETY: the view names only the fields this parser reads, and each is typeof-checked before use.
   const record = value as RelayConfigView;
