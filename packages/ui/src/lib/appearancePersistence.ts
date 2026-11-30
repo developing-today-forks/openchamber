@@ -1,4 +1,5 @@
 import { useUIStore } from '@/stores/useUIStore';
+import type { JsonValue } from '@/lib/opencode/model';
 
 interface AppearancePreferences {
   showReasoningTraces?: boolean;
@@ -28,15 +29,14 @@ const sanitizePreferences = (payload?: RawAppearancePayload | null): AppearanceP
   return Object.keys(result).length > 0 ? result : null;
 };
 
-const extractRawAppearance = (data: unknown): RawAppearancePayload | null => {
-  if (!data || typeof data !== 'object') {
+const extractRawAppearance = (data: JsonValue): RawAppearancePayload | null => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return null;
   }
 
-  const candidate = data as Record<string, unknown>;
   const payload: RawAppearancePayload = {
-    showReasoningTraces: candidate.showReasoningTraces,
-    collapsibleThinkingBlocks: candidate.collapsibleThinkingBlocks,
+    showReasoningTraces: data.showReasoningTraces,
+    collapsibleThinkingBlocks: data.collapsibleThinkingBlocks,
   };
 
   return payload;
@@ -65,7 +65,7 @@ export const loadAppearancePreferences = async (): Promise<AppearancePreferences
   }
 
   try {
-    const data = JSON.parse(stored) as unknown;
+    const data: JsonValue = JSON.parse(stored);
     const payload = extractRawAppearance(data);
     return sanitizePreferences(payload);
   } catch (error) {
