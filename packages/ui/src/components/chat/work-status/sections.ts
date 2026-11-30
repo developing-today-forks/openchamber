@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { JsonValue } from '@openchamber/sdk';
+
 import type { I18nKey } from '@/lib/i18n/messages/en';
 
 export const WORK_STATUS_SECTION_IDS = [
@@ -45,7 +47,7 @@ const storedSectionIdSchema = z.union([
   z.templateLiteral(['ext:', z.string().regex(/^[a-z][a-z0-9-]*$/)]),
 ]);
 
-const readStoredSectionId = (value: unknown): WorkStatusPanelSectionId | null => {
+const readStoredSectionId = (value: JsonValue): WorkStatusPanelSectionId | null => {
   const parsed = storedSectionIdSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 };
@@ -118,22 +120,24 @@ export const areAllWorkStatusSectionsHidden = (
   && WORK_STATUS_SECTION_IDS.every((id) => unavailable.includes(id) || hidden.includes(id))
   && extensionIds.every((id) => hidden.includes(id));
 
+export interface WorkStatusPanelPresentationInput {
+  visible: boolean;
+  contentMounted: boolean;
+  renderedSections: number;
+  allSectionsHidden: boolean;
+}
+
 export const getWorkStatusPanelPresentation = ({
   visible,
   contentMounted,
   renderedSections,
   allSectionsHidden,
-}: {
-  visible: boolean;
-  contentMounted: boolean;
-  renderedSections: number;
-  allSectionsHidden: boolean;
-}): { interactive: boolean; showEmptyState: boolean } => ({
+}: WorkStatusPanelPresentationInput) => ({
   interactive: visible && (renderedSections > 0 || allSectionsHidden),
   showEmptyState: contentMounted && allSectionsHidden,
 });
 
-export const sanitizeWorkStatusHiddenSections = (value: unknown, explicit = true): WorkStatusPanelSectionId[] => {
+export const sanitizeWorkStatusHiddenSections = (value: JsonValue, explicit = true): WorkStatusPanelSectionId[] => {
   if (!Array.isArray(value)) return [];
   const seen = new Set<WorkStatusPanelSectionId>();
   for (const entry of value) {
