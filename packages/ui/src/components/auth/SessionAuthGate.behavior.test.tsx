@@ -92,7 +92,7 @@ const shallowEqualDeps = (left?: unknown[], right?: unknown[]): boolean => {
   return left.every((value, index) => Object.is(value, right[index]));
 };
 
-const getRecord = (component: (props: never) => RenderedNode): HookRecord => {
+const getRecord = (component: (props: never) => RenderedNode | Promise<RenderedNode>): HookRecord => {
   const existing = hookRecords.get(component);
   if (existing) return existing;
   const record: HookRecord = { values: [], deps: [] };
@@ -115,6 +115,29 @@ const renderComponent = <P,>(component: (props: P) => RenderedNode, props: P): R
 
   try {
     return component(props);
+  } finally {
+    currentRecord = previousRecord;
+    hookIndex = previousHookIndex;
+  }
+};
+
+/** Root entry for a component typed as React.FC: that type also admits
+ *  async components (its return is ReactNode | Promise<ReactNode>), which
+ *  the synchronous jsx runtime above cannot walk, so a root render awaits
+ *  the return before the tree is read. The hook record stays current
+ *  across the await, exactly as the synchronous core holds it across the
+ *  call. Children still render through the synchronous core. */
+const renderRootComponent = async <P,>(
+  component: (props: P) => RenderedNode | Promise<RenderedNode>,
+  props: P,
+): Promise<RenderedNode> => {
+  const previousRecord = currentRecord;
+  const previousHookIndex = hookIndex;
+  currentRecord = getRecord(component);
+  hookIndex = 0;
+
+  try {
+    return await component(props);
   } finally {
     currentRecord = previousRecord;
     hookIndex = previousHookIndex;
@@ -407,9 +430,9 @@ const flushEffects = async () => {
 };
 
 const renderGate = async () => {
-  const firstPass = renderComponent(SessionAuthGate, gateProps);
+  const firstPass = await renderRootComponent(SessionAuthGate, gateProps);
   await flushEffects();
-  const secondPass = renderComponent(SessionAuthGate, gateProps);
+  const secondPass = await renderRootComponent(SessionAuthGate, gateProps);
   await flushEffects();
   return secondPass ?? firstPass;
 };
@@ -515,7 +538,7 @@ describe('SessionAuthGate status-check failure behavior', () => {
     await renderGate();
     // The harness fires timers at once, so the wait has already run out.
     await flushEffects();
-    expect(collectText(renderComponent(SessionAuthGate, gateProps))).toContain('child');
+    expect(collectText(await renderRootComponent(SessionAuthGate, gateProps))).toContain('child');
     expect(ensureHomeCalls).toBe(1);
   });
 
