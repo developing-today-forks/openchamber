@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
+import type { JsonValue } from '@openchamber/sdk';
+
 import {
   MAX_TUNNEL_PAYLOAD_BYTES,
   TunnelFrameType,
@@ -64,7 +66,7 @@ describe('tunnel codec', () => {
   });
 
   test('json payload helpers validate shape', () => {
-    const isHttpRequest = (parsed: unknown): parsed is TunnelHttpRequestPayload =>
+    const isHttpRequest = (parsed: JsonValue): parsed is TunnelHttpRequestPayload & JsonValue =>
       typeof parsed === 'object' &&
       parsed !== null &&
       typeof (parsed as TunnelHttpRequestPayload).method === 'string' &&
