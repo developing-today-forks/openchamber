@@ -12,7 +12,10 @@ import { InlineCommentThreads, SIDEBAR_SURFACE_ID } from './InlineCommentThreads
 import { registerAddLineCommentCommand } from './lineCommentCommand';
 import { applyConnectAttemptTimeout } from './networkDefaults';
 import { disposeOutputChannel, getOutputChannel } from './outputChannel';
+import { type PermissionAutoAcceptSnapshot } from './bridge-permission-auto-accept-runtime';
 import { stopGitProcesses } from './bridge-git-process-runtime';
+import { type SettingsDocument } from './bridge-settings-runtime';
+import { type JsonValue } from './project-setup';
 import { registerGenerateCommitMessageCommand } from './scmCommitMessage';
 import { createSessionNotifier } from './sessionNotifications';
 import { fetchOpenCodeDiagnosticsProbe } from './opencode-diagnostics-runtime';
@@ -21,7 +24,7 @@ import { vscodeSettingsNavigationSchema, type VSCodeSettingsNavigation } from '.
 
 let chatViewProvider: ChatViewProvider | undefined;
 
-function readDraftSnapshot(snapshot: unknown): Array<{ id: string; text: string }> | null {
+function readDraftSnapshot(snapshot: JsonValue): Array<{ id: string; text: string }> | null {
   if (typeof snapshot !== 'object' || snapshot === null || !('drafts' in snapshot) || !Array.isArray(snapshot.drafts)) return null;
   const drafts: Array<{ id: string; text: string }> = [];
   for (const entry of snapshot.drafts) {
@@ -259,14 +262,14 @@ export async function activate(context: vscode.ExtensionContext) {
   sessionEditorProvider = new SessionEditorPanelProvider(context, context.extensionUri, openCodeManager);
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('openchamber.internal.settingsSynced', (settings: unknown) => {
+    vscode.commands.registerCommand('openchamber.internal.settingsSynced', (settings: SettingsDocument) => {
       chatViewProvider?.notifySettingsSynced(settings);
       sessionEditorProvider?.notifySettingsSynced(settings);
     })
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('openchamber.internal.permissionAutoAcceptSynced', (snapshot: unknown) => {
+    vscode.commands.registerCommand('openchamber.internal.permissionAutoAcceptSynced', (snapshot: PermissionAutoAcceptSnapshot) => {
       chatViewProvider?.notifyPermissionAutoAcceptSynced(snapshot);
       sessionEditorProvider?.notifyPermissionAutoAcceptSynced(snapshot);
     })
@@ -306,7 +309,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('openchamber.setActiveSession', (sessionId: unknown, title?: unknown) => {
+    vscode.commands.registerCommand('openchamber.setActiveSession', (sessionId: string, title?: string) => {
       if (typeof sessionId === 'string' && sessionId.trim().length > 0) {
         activeSessionId = sessionId.trim();
         activeSessionTitle = typeof title === 'string' && title.trim().length > 0 ? title.trim() : null;
@@ -605,7 +608,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('openchamber.internal.inlineCommentsSync', (message: { snapshot: unknown; surfaceId: string }) => {
+    vscode.commands.registerCommand('openchamber.internal.inlineCommentsSync', (message: { snapshot: JsonValue; surfaceId: string }) => {
       const drafts = readDraftSnapshot(message.snapshot);
       if (!drafts || !message.surfaceId) return;
       inlineCommentThreads.reconcile(message.surfaceId, drafts);
@@ -613,7 +616,7 @@ export async function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(
-    vscode.commands.registerCommand('openchamber.newSession', async (directory?: unknown) => {
+    vscode.commands.registerCommand('openchamber.newSession', async (directory?: string) => {
       const workspace = await selectNewSessionWorkspace(typeof directory === 'string' ? directory : undefined);
       if (!workspace) {
         return;
@@ -702,7 +705,7 @@ export async function activate(context: vscode.ExtensionContext) {
           )
         : [];
 
-      const storedSettings = context.globalState.get<Record<string, unknown>>(SETTINGS_KEY) || {};
+      const storedSettings = context.globalState.get<SettingsDocument>(SETTINGS_KEY) || {};
       const settingsKeys = Object.keys(storedSettings).filter((key) => key !== 'lastDirectory');
 
       const lines = [
