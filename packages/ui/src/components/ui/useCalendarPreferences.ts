@@ -4,11 +4,13 @@ import { useUIStore } from '@/stores/useUIStore';
 
 const WEEKDAY_INDEXES = [0, 1, 2, 3, 4, 5, 6] as const;
 
+type IntlLocaleConstructor = new (tag: string) => { weekInfo?: { firstDay?: number } };
+
 const getWeekStartsOn = (locale: string): number => {
   try {
-    const localeApi = (Intl as unknown as {
-      Locale?: new (tag: string) => { weekInfo?: { firstDay?: number } };
-    }).Locale;
+    const intlValue: unknown = Intl;
+    // SAFETY: the Intl.Locale constructor shape carrying weekInfo is not declared by this project's standard Intl type; intlValue is Intl widened to unknown, so this single assertion states the exact assumed shape.
+    const localeApi = (intlValue as { Locale?: IntlLocaleConstructor }).Locale;
     if (typeof localeApi !== 'function') {
       return 1;
     }
