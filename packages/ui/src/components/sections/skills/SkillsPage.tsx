@@ -85,7 +85,7 @@ const buildSkillMarkdown = (description: string, instructions: string): string =
   return `---\n${frontmatter}\n---${body ? `\n\n${body}` : '\n'}`;
 };
 
-const isRecord = (value: unknown): value is Record<string, JsonValue> => (
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> => (
   typeof value === 'object' && value !== null && !Array.isArray(value)
 );
 
@@ -97,7 +97,7 @@ const parseSkillMarkdown = (value: string): SkillDocumentParseResult => {
 
   let description: string | null = null;
   try {
-    const frontmatter: unknown = parseYaml(match[1]);
+    const frontmatter: JsonValue = parseYaml(match[1]);
     if (isRecord(frontmatter)) {
       const candidate = frontmatter.description;
       if (typeof candidate === 'string') {
