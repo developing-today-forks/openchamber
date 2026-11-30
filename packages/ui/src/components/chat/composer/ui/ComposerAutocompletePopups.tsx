@@ -9,6 +9,7 @@ import type { GuestMention } from '@/lib/guests/mentions';
 import { SkillAutocomplete, type SkillAutocompleteHandle } from '../../SkillAutocomplete';
 import { SnippetAutocomplete, type SnippetAutocompleteHandle } from '../../SnippetAutocomplete';
 import type { Session } from '@/lib/opencode/model';
+import type { Snippet } from '@/types/snippet';
 import type { AutocompleteKind } from '../language/triggers';
 import { GlassPopupMotion } from './GlassPopupMotion';
 
@@ -46,7 +47,7 @@ interface ComposerAutocompletePopupsProps {
     emojiRef: React.RefObject<EmojiAutocompleteHandle | null>;
     onCommandSelect: (command: CommandInfo) => void;
     onSkillSelect: (skillName: string) => void;
-    onSnippetSelect: (snippet: unknown, trigger: string) => void;
+    onSnippetSelect: (snippet: Snippet, trigger: string) => void;
     snippetDraftText?: string;
     onSnippetDraftSaved?: (name: string) => void;
     onFileSelect: (file: { name: string; path: string; relativePath?: string }) => void;
