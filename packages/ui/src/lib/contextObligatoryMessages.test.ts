@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Session } from '@/lib/opencode/model';
+import type { JsonValue, Session } from '@/lib/opencode/model';
 
 import { getContextObligatoryMessages, withContextObligatoryMessage, type ContextObligatoryMessage } from './contextObligatoryMessages';
 
@@ -14,7 +14,7 @@ const sessionWith = (id: string, created: number | undefined, pins: ContextOblig
   parentID,
   time: { created, updated: created },
   metadata: { openchamber: { context_obligatory_messages: pins } },
-}) as unknown as Session;
+}) as Session;
 
 describe('context obligatory message metadata', () => {
   test('preserves sibling metadata while pinning and unpinning without duplicates', () => {
@@ -25,7 +25,7 @@ describe('context obligatory message metadata', () => {
     const session = { ...sessionWith('ses_top', 1, []), metadata: repinned } as never;
 
     expect(getContextObligatoryMessages(session)).toEqual([{ ...message, sessionID: 'ses_top' }]);
-    expect((repinned.openchamber as Record<string, unknown>).goal).toEqual({ id: 'goal_1' });
+    expect((repinned.openchamber as Record<string, JsonValue>).goal).toEqual({ id: 'goal_1' });
     expect(withContextObligatoryMessage(repinned, message, false, 'ses_top')).toEqual({
       external: true,
       openchamber: { goal: { id: 'goal_1' }, context_obligatory_messages: [] },
