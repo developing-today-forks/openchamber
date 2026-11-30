@@ -6,26 +6,22 @@ export interface RetryOptions {
   retryIf?: (error: RetryFailure) => boolean
 }
 
-/** A caught failure parsed once at the catch boundary into the fields the
- * retry decision reads: the lower-cased message text, the HTTP status when
- * the failure carries a numeric one, and whether the failure's cause is an
- * abort (a deliberate cancellation is never transient). */
 export interface RetryFailure {
   message: string
   status: number | null
   aborted: boolean
 }
 
-const isStatusFailure = (cause: unknown): cause is { status: number } => {
-  // SAFETY: the status is read only through this guard; the typeof check
-  // rejects any non-numeric value before the status is trusted as a number.
+const readStatus = (cause: unknown): number | null => {
+  // SAFETY: the status is read only here; Number.isFinite rejects every
+  // non-numeric value before the status is trusted as a number.
   const status = (cause as { status?: unknown } | null)?.status
-  return typeof status === "number"
+  return Number.isFinite(status) ? (status as number) : null
 }
 
 export const parseRetryFailure = (cause: unknown): RetryFailure => ({
   message: String(cause instanceof Error ? cause.message : cause).toLowerCase(),
-  status: isStatusFailure(cause) ? cause.status : null,
+  status: readStatus(cause),
   aborted: cause instanceof Error && cause.cause instanceof DOMException && cause.cause.name === "AbortError",
 })
 
