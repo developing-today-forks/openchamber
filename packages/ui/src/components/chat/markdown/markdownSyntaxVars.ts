@@ -6,7 +6,7 @@ export const getMarkdownSyntaxVars = (theme: Theme) => {
   const tokens = resolveSyntaxTokens(theme.colors.syntax);
   const status = theme.colors.status;
 
-  return {
+  const vars: Record<string, string> = {
     '--md-syntax-foreground': base.foreground,
     '--md-syntax-comment': base.comment,
     '--md-syntax-string': base.string,
@@ -19,6 +19,9 @@ export const getMarkdownSyntaxVars = (theme: Theme) => {
     '--md-syntax-property': tokens.variableProperty ?? base.variable,
     '--md-syntax-inserted': theme.colors.syntax.highlights?.diffAdded ?? status.success,
     '--md-syntax-deleted': theme.colors.syntax.highlights?.diffRemoved ?? status.error,
-    ...Object.fromEntries(Object.entries(tokens).map(([key, value]) => [`--md-token-${key}`, value])),
   };
+  for (const [key, value] of Object.entries(tokens)) {
+    vars[`--md-token-${key}`] = value;
+  }
+  return vars;
 };
