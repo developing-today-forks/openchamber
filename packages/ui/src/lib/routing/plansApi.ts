@@ -102,7 +102,52 @@ export type PlanState = z.infer<typeof planStateSchema>;
 
 const errorSchema = z.object({ error: z.string().min(1) });
 
-const send = async (path: string, method: 'GET' | 'PUT' | 'POST', body?: unknown): Promise<unknown> => {
+export type PlanRecordInput = {
+  id?: string;
+  providerID: string;
+  label: string;
+  plan?: string | null;
+  coverage?: PlanCoverage | null;
+  fee?: PlanFee | null;
+  quotas?: QuotaWindow[] | null;
+  expiresOn?: string | null;
+  status?: PlanStatus | null;
+  verifiedAt?: string | null;
+  verifiedFrom?: string | null;
+  howToCheck?: string | null;
+  notes?: string | null;
+};
+
+export type ModelTierInput = {
+  model: string;
+  tier?: PlanTier;
+  coveredBy?: string[] | null;
+  note?: string | null;
+};
+
+export type PoolPurposeInput = {
+  id: string;
+  tier?: PlanTier | null;
+  purpose?: string | null;
+};
+
+export type PlanNoteInput = {
+  text: string;
+  kind: NoteKind;
+  providerID?: string;
+  planID?: string;
+  modelID?: string;
+  poolID?: string;
+};
+
+type PlanRequestBody = PlanRecordInput | ModelTierInput | PoolPurposeInput | PlanNoteInput;
+
+const send = async <T>(
+  path: string,
+  method: 'GET' | 'PUT' | 'POST',
+  schema: z.ZodType<T>,
+  body?: PlanRequestBody,
+): Promise<T> => {
   const response = await runtimeFetch(path, {
     method,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -113,33 +158,20 @@ const send = async (path: string, method: 'GET' | 'PUT' | 'POST', body?: unknown
     const failure = errorSchema.safeParse(payload);
     throw new Error(failure.success ? failure.data.error : `Could not save plan information (${response.status})`);
   }
-  return payload;
+  return schema.parse(payload);
 };
 
-export const fetchPlanState = async (): Promise<PlanState> => planStateSchema.parse(await send('/api/routing/plans', 'GET'));
+export const fetchPlanState = async (): Promise<PlanState> => send('/api/routing/plans', 'GET', planStateSchema);
 
 /** Creates or updates a plan. A field set to null is cleared on the server; a field left out is kept. */
-export const savePlanRecord = async (plan: Record<string, unknown>): Promise<PlanRecord> =>
-  planSchema.parse(await send('/api/routing/plans/record', 'PUT', plan));
+export const savePlanRecord = async (plan: PlanRecordInput): Promise<PlanRecord> =>
+  send('/api/routing/plans/record', 'PUT', planSchema, plan);
 
-export const saveModelTier = async (input: {
-  model: string;
-  tier?: PlanTier;
-  coveredBy?: string[] | null;
-  note?: string | null;
-}): Promise<ModelTier> => modelTierSchema.parse(await send('/api/routing/plans/model', 'PUT', input));
+export const saveModelTier = async (input: ModelTierInput): Promise<ModelTier> =>
+  send('/api/routing/plans/model', 'PUT', modelTierSchema, input);
 
-export const savePoolPurpose = async (input: {
-  id: string;
-  tier?: PlanTier | null;
-  purpose?: string | null;
-}): Promise<PoolPurpose> => poolPurposeSchema.parse(await send('/api/routing/plans/pool', 'PUT', input));
+export const savePoolPurpose = async (input: PoolPurposeInput): Promise<PoolPurpose> =>
+  send('/api/routing/plans/pool', 'PUT', poolPurposeSchema, input);
 
-export const addPlanNote = async (input: {
-  text: string;
-  kind: NoteKind;
-  providerID?: string;
-  planID?: string;
-  modelID?: string;
-  poolID?: string;
-}): Promise<PlanNote> => planNoteSchema.parse(await send('/api/routing/plans/notes', 'POST', input));
+export const addPlanNote = async (input: PlanNoteInput): Promise<PlanNote> =>
+  send('/api/routing/plans/notes', 'POST', planNoteSchema, input);
