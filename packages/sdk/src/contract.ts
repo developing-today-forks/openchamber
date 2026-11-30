@@ -438,7 +438,7 @@ export const resolveHostRequestErrorCode = (value: string | undefined): HostRequ
   value && isHostRequestErrorCode(value) ? value : 'HOST_REJECTED'
 );
 
-export const isJsonValue = (value: JsonValue | undefined): value is JsonValue => {
+export const isJsonValue = (value: unknown): value is JsonValue => {
   if (value === undefined) return false;
   if (value === null || value === true || value === false) return true;
   if (String(value) === value) return true;
