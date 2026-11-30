@@ -599,9 +599,15 @@ export const RemoteInstancesPage: React.FC = () => {
       label: directLabel.trim() || redactSensitiveUrl(url),
       url,
       apiUrl: url,
-      ...(directToken.trim() ? { clientToken: directToken.trim() } : {}),
-      ...(buildRequestHeaders(directHeaders) ? { requestHeaders: buildRequestHeaders(directHeaders) } : {}),
     };
+    const clientToken = directToken.trim();
+    if (clientToken) {
+      host.clientToken = clientToken;
+    }
+    const requestHeaders = buildRequestHeaders(directHeaders);
+    if (requestHeaders) {
+      host.requestHeaders = requestHeaders;
+    }
     if (!await persistDirectHosts([host, ...directHosts], directDefaultHostId)) return;
     setDirectLabel('');
     setDirectUrl('');
@@ -621,15 +627,26 @@ export const RemoteInstancesPage: React.FC = () => {
       return;
     }
     const installId = await desktopInstallIdGet().catch(() => '');
-    const redeemBody = JSON.stringify({
+    const redeemPayload: {
+      pairingId: string;
+      secret: string;
+      clientLabel: string;
+      clientKind: string;
+      deviceName: string;
+      devicePlatform: string | undefined;
+      dedupeKey?: string;
+    } = {
       pairingId: payload.pairingId,
       secret: payload.secret,
       clientLabel: payload.label || 'OpenChamber Desktop',
       clientKind: 'desktop',
       deviceName: 'OpenChamber Desktop',
       devicePlatform: desktopPlatformName(),
-      ...(installId ? { dedupeKey: `desktop:${installId}` } : {}),
-    });
+    };
+    if (installId) {
+      redeemPayload.dedupeKey = `desktop:${installId}`;
+    }
+    const redeemBody = JSON.stringify(redeemPayload);
     const redeemInit: RequestInit = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -665,12 +682,15 @@ export const RemoteInstancesPage: React.FC = () => {
 
     for (const candidate of ordered) {
       if (candidate.type === 'relay') {
-        const tunnel = createRelayTunnelClient({
+        const tunnelOptions: Parameters<typeof createRelayTunnelClient>[0] = {
           relayUrl: candidate.relayUrl,
           serverId: candidate.serverId,
           hostEncPubJwk: candidate.hostEncPubJwk,
-          ...(candidate.grant ? { grant: candidate.grant } : {}),
-        });
+        };
+        if (candidate.grant) {
+          tunnelOptions.grant = candidate.grant;
+        }
+        const tunnel = createRelayTunnelClient(tunnelOptions);
         try {
           const response = await tunnel.fetch('/api/client-auth/pairing/redeem', { ...redeemInit, signal: AbortSignal.timeout(15_000) });
           const token = await tokenFromResponse(response);
@@ -732,12 +752,14 @@ export const RemoteInstancesPage: React.FC = () => {
       setDirectError(t('settings.remoteInstances.direct.error.invalidConnectLink'));
       return;
     }
-    const transportFields = {
+    const transportFields: Pick<DesktopHost, 'url' | 'apiUrl' | 'clientToken' | 'relay'> = {
       url,
       apiUrl: directUrl || undefined,
       clientToken: token,
-      ...(relay ? { relay } : {}),
     };
+    if (relay) {
+      transportFields.relay = relay;
+    }
     const existing = directHosts.find((host) => (
       relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
     ));
