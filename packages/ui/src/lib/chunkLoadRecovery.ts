@@ -15,38 +15,38 @@ const DYNAMIC_IMPORT_ERROR_PATTERNS = [
   /ChunkLoadError/i,
 ];
 
-function readErrorText(error: unknown): string {
-  if (error instanceof Error) {
-    return `${error.name}\n${error.message}\n${error.stack ?? ''}`;
+function readErrorText(cause: unknown): string {
+  if (cause instanceof Error) {
+    return `${cause.name}\n${cause.message}\n${cause.stack ?? ''}`;
   }
 
-  if (typeof error === 'string') {
-    return error;
+  if (typeof cause === 'string') {
+    return cause;
   }
 
   try {
-    return JSON.stringify(error);
+    return JSON.stringify(cause);
   } catch {
-    return String(error);
+    return String(cause);
   }
 }
 
-function isDynamicImportError(error: unknown): boolean {
-  const text = readErrorText(error);
+function isDynamicImportError(cause: unknown): boolean {
+  const text = readErrorText(cause);
   return DYNAMIC_IMPORT_ERROR_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-function reloadMarkerSignature(error: unknown): string {
+function reloadMarkerSignature(cause: unknown): string {
   const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'unknown';
-  return `${appVersion || 'unknown'}:${readErrorText(error).slice(0, 500)}`;
+  return `${appVersion || 'unknown'}:${readErrorText(cause).slice(0, 500)}`;
 }
 
-function scheduleReloadOnce(error: unknown): void {
+function scheduleReloadOnce(cause: unknown): void {
   if (typeof window === 'undefined') return;
   if (isVSCodeRuntime()) return;
 
   const now = Date.now();
-  const signature = reloadMarkerSignature(error);
+  const signature = reloadMarkerSignature(cause);
 
   let marker: { signature?: unknown; timestamp?: unknown } | null = null;
   try {
