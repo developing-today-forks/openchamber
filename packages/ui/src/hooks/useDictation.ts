@@ -49,19 +49,21 @@ export const getDictationStartOptions = (): DictationStartOptions => {
         };
         const prompt = readTranscriptionPrompt().trim();
         if (prompt) openaiCompatible.prompt = prompt;
-        return {
+        const openaiOptions: DictationStartOptions = {
             provider: 'openai-compatible',
-            ...(language ? { language } : {}),
             ...correct,
             openaiCompatible,
         };
+        if (language) openaiOptions.language = language;
+        return openaiOptions;
     }
-    return {
+    const localOptions: DictationStartOptions = {
         provider: 'local',
-        ...(language ? { language } : {}),
         ...correct,
         localModel: state.sttLocalModel,
     };
+    if (language) localOptions.language = language;
+    return localOptions;
 };
 
 export function useDictation(options: UseDictationOptions = {}, client: DictationClient = dictationClient): UseDictationResult {
