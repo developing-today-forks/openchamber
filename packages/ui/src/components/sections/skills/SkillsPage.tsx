@@ -1,5 +1,6 @@
 import React from 'react';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import type { JsonValue } from '@openchamber/sdk';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -84,7 +85,7 @@ const buildSkillMarkdown = (description: string, instructions: string): string =
   return `---\n${frontmatter}\n---${body ? `\n\n${body}` : '\n'}`;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => (
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> => (
   typeof value === 'object' && value !== null && !Array.isArray(value)
 );
 
@@ -96,7 +97,7 @@ const parseSkillMarkdown = (value: string): SkillDocumentParseResult => {
 
   let description: string | null = null;
   try {
-    const frontmatter: unknown = parseYaml(match[1]);
+    const frontmatter: JsonValue = parseYaml(match[1]);
     if (isRecord(frontmatter)) {
       const candidate = frontmatter.description;
       if (typeof candidate === 'string') {

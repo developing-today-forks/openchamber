@@ -97,8 +97,8 @@ const savedPath = async (
     directory,
     [{ filename: attachmentBasename(file.filename), bytes }],
     { isCurrentRuntime },
-  ).catch((error: unknown) => {
-    if (!isCurrentRuntime()) throw error
+  ).catch((cause: unknown) => {
+    if (!isCurrentRuntime()) throw cause
     return []
   })
   const [result] = results

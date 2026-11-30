@@ -66,8 +66,8 @@ function Select<Value extends string = string>({
     setCollisionBoundary,
   }), [collisionBoundary, isOpen, portalContainer]);
 
-  const handleValueChange = React.useCallback(
-    (value: unknown, eventDetails: SelectRootChangeEventDetails) => {
+  const handleValueChange: NonNullable<React.ComponentProps<typeof BaseSelect.Root>['onValueChange']> = React.useCallback(
+    (value, eventDetails) => {
       if (typeof value === "string") {
         onValueChange?.(value as Value, eventDetails);
       }
@@ -113,7 +113,7 @@ type SelectValueProps = Omit<React.ComponentProps<typeof BaseSelect.Value>, "chi
 function SelectValue({ placeholder, children, ...props }: SelectValueProps) {
   return (
     <BaseSelect.Value data-slot="select-value" {...props}>
-      {(value: unknown) => {
+      {(value: string | null) => {
         const resolvedValue =
           typeof value === "string" || value === undefined
             ? value

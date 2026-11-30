@@ -35,7 +35,11 @@ import { useConfigStore } from '@/stores/useConfigStore';
 import { useModelPickerSectionsStore } from '@/stores/useModelPickerSectionsStore';
 import type { ModelMetadata } from '@/types';
 
-type ProviderModel = Record<string, unknown> & { id?: string; name?: string };
+type ProviderModel = {
+  id?: string;
+  name?: string;
+  limit?: unknown;
+};
 
 export type ModelPickerProvider = {
   id: string;
@@ -67,7 +71,7 @@ const formatUsdCurrency = (value: number) => new Intl.NumberFormat(getCurrentInt
   minimumFractionDigits: 2,
 }).format(value);
 
-const getModelDisplayName = (model: Record<string, unknown>) => {
+const getModelDisplayName = (model: ProviderModel) => {
   return getSharedModelDisplayName(model, undefined, { maxLength: 40 });
 };
 

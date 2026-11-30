@@ -18,7 +18,7 @@ type PersistedTopologyEnvelope = {
 
 const emptyEnvelope = (): PersistedTopologyEnvelope => ({ version: 2, legacyClaimed: false, runtimes: {} })
 
-const parseEntries = (value: unknown): Array<[string, WorktreeMetadata[]]> => {
+const parseEntries = (value: PersistedTopology['entries'] | undefined): Array<[string, WorktreeMetadata[]]> => {
   if (!Array.isArray(value)) return []
   return value.filter((entry): entry is [string, WorktreeMetadata[]] => (
     Array.isArray(entry)

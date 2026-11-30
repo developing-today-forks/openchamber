@@ -2,6 +2,7 @@ import React from 'react';
 import QRCode from 'qrcode';
 import { toast } from '@/components/ui';
 import { runtimeFetch, type RuntimeFetchOptions } from '@/lib/runtime-fetch';
+import type { JsonValue } from '@/lib/opencode/model';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
@@ -150,7 +151,8 @@ interface TunnelStatusResponse {
   hasBootstrapToken?: boolean;
   bootstrapExpiresAt?: number | null;
   managedRemoteTunnelTokenPresetIds?: string[];
-  managedRemoteTunnelPresets?: ManagedRemoteTunnelPreset[];
+  // Unvalidated wire JSON; sanitizePresets parses it into ManagedRemoteTunnelPreset[].
+  managedRemoteTunnelPresets?: JsonValue;
   activeTunnelMode?: ApiTunnelMode | null;
   providerMetadata?: {
     configPath?: string | null;
@@ -371,7 +373,7 @@ const normalizePresetHostname = (value: string): string => {
   }
 };
 
-const sanitizePresets = (value: unknown): ManagedRemoteTunnelPreset[] => {
+const sanitizePresets = (value: JsonValue | undefined): ManagedRemoteTunnelPreset[] => {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -381,10 +383,10 @@ const sanitizePresets = (value: unknown): ManagedRemoteTunnelPreset[] => {
   const result: ManagedRemoteTunnelPreset[] = [];
 
   for (const entry of value) {
-    if (!entry || typeof entry !== 'object') {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
       continue;
     }
-    const candidate = entry as Record<string, unknown>;
+    const candidate: Record<string, JsonValue> = entry;
     const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
     const name = typeof candidate.name === 'string' ? candidate.name.trim() : '';
     const hostname = normalizePresetHostname(typeof candidate.hostname === 'string' ? candidate.hostname : '');

@@ -14,6 +14,15 @@ export interface LocalTTSSpeakOptions {
     onError?: (error: string) => void;
 }
 
+interface TtsSpeakRequestBody {
+    text: string;
+    model?: string;
+    speakerId?: number;
+    speed?: number;
+    language?: 'auto';
+    languageSample?: string;
+}
+
 export interface UseLocalTTSReturn {
     isPlaying: boolean;
     error: string | null;
@@ -84,7 +93,10 @@ let sharedAudioContext: AudioContext | null = null;
 
 function getAudioContext(): AudioContext {
     if (!sharedAudioContext) {
-        sharedAudioContext = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+        const windowValue: unknown = window;
+        // SAFETY: webkitAudioContext is the vendor-prefixed AudioContext constructor that the standard Window type does not declare; windowValue is window widened to unknown, so this single assertion states the exact assumed shape.
+        const webkitAudioContext = (windowValue as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        sharedAudioContext = new (window.AudioContext || webkitAudioContext)();
     }
     return sharedAudioContext;
 }
@@ -153,7 +165,7 @@ export function useLocalTTS(): UseLocalTTSReturn {
         const languageSample = options?.language === 'auto' ? text.slice(0, LANGUAGE_SAMPLE_CHARS) : undefined;
 
         const fetchChunk = async (chunk: string): Promise<ArrayBuffer> => {
-            const speakBody: { text: string; model?: string; speakerId?: number; speed?: number; language?: 'auto'; languageSample?: string } = {
+            const speakBody: TtsSpeakRequestBody = {
                 text: chunk,
                 model: options?.model,
             };

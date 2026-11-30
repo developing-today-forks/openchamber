@@ -2,6 +2,7 @@ import { createConfiguredWebAPIs, getDesktopRelayRestoreReady } from './runtimeC
 import { registerSW } from 'virtual:pwa-register';
 
 import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
+import type { JsonValue } from '../server/lib/shared/json-values.js';
 import { resolveHostedSurface, watchHostedSurfaceViewport, type HostedSurface } from '@openchamber/ui/lib/runtimeSurface';
 import { importWithChunkRecovery } from '@openchamber/ui/lib/chunkLoadRecovery';
 import '@openchamber/ui/index.css';
@@ -64,8 +65,8 @@ const registerPwaServiceWorker = (): void => {
   runWhenDocumentCanRegisterServiceWorker(() => {
     try {
       registerSW({
-        onRegisterError(error: unknown) {
-          console.warn('[PWA] service worker registration skipped:', error);
+        onRegisterError(cause: unknown) {
+          console.warn('[PWA] service worker registration skipped:', cause);
         },
       });
     } catch (error) {
@@ -106,7 +107,7 @@ const start = async (): Promise<void> => {
 void start();
 
 if (import.meta.hot) {
-  import.meta.hot.on('openchamber:theme-updated', (theme: unknown) => {
+  import.meta.hot.on('openchamber:theme-updated', (theme: JsonValue) => {
     window.dispatchEvent(new CustomEvent('openchamber:theme-hmr', { detail: theme }));
   });
 }

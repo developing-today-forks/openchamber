@@ -92,33 +92,33 @@ interface GitHeaderProps {
   repositoryRoot?: string;
 }
 
-const IDENTITY_ICON_MAP: Record<string, IconName> = {
-  branch: 'git-branch',
-  briefcase: 'briefcase',
-  house: 'home',
-  graduation: 'graduation-cap',
-  code: 'code',
-  heart: 'heart',
-  user: 'user-3',
-  fingerprint: 'fingerprint',
-};
+const IDENTITY_ICON_MAP = new Map<string, IconName>([
+  ['branch', 'git-branch'],
+  ['briefcase', 'briefcase'],
+  ['house', 'home'],
+  ['graduation', 'graduation-cap'],
+  ['code', 'code'],
+  ['heart', 'heart'],
+  ['user', 'user-3'],
+  ['fingerprint', 'fingerprint'],
+]);
 
-const IDENTITY_COLOR_MAP: Record<string, string> = {
-  keyword: 'var(--syntax-keyword)',
-  error: 'var(--status-error)',
-  string: 'var(--syntax-string)',
-  function: 'var(--syntax-function)',
-  type: 'var(--syntax-type)',
-  success: 'var(--status-success)',
-  info: 'var(--status-info)',
-  warning: 'var(--status-warning)',
-};
+const IDENTITY_COLOR_MAP = new Map<string, string>([
+  ['keyword', 'var(--syntax-keyword)'],
+  ['error', 'var(--status-error)'],
+  ['string', 'var(--syntax-string)'],
+  ['function', 'var(--syntax-function)'],
+  ['type', 'var(--syntax-type)'],
+  ['success', 'var(--status-success)'],
+  ['info', 'var(--status-info)'],
+  ['warning', 'var(--status-warning)'],
+]);
 
 function getIdentityColor(token?: string | null) {
   if (!token) {
     return 'var(--primary)';
   }
-  return IDENTITY_COLOR_MAP[token] || 'var(--primary)';
+  return IDENTITY_COLOR_MAP.get(token) || 'var(--primary)';
 }
 
 interface IdentityIconProps {
@@ -130,7 +130,7 @@ interface IdentityIconProps {
 
 const IdentityIcon: React.FC<IdentityIconProps> = ({ icon, className, colorToken, quiet = false }) => {
   const providers = useSourceControlProviderRegistry((state) => state.byId);
-  const iconName = IDENTITY_ICON_MAP[icon ?? 'branch'];
+  const iconName = IDENTITY_ICON_MAP.get(icon ?? 'branch');
   const provider = !iconName && icon ? providers.get(icon) : undefined;
   const style = quiet ? undefined : { color: getIdentityColor(colorToken) };
   if (provider) {

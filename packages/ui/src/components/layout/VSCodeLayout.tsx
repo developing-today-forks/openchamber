@@ -56,18 +56,12 @@ export const VSCodeLayout: React.FC = () => {
   useUpdatePolling();
 
   const viewMode = React.useMemo<'sidebar' | 'editor'>(() => {
-    const configured =
-      typeof window !== 'undefined'
-        ? (window as unknown as { __VSCODE_CONFIG__?: { viewMode?: unknown } }).__VSCODE_CONFIG__?.viewMode
-        : null;
+    const configured = getVSCodeBootstrapConfig()?.viewMode;
     return configured === 'editor' ? 'editor' : 'sidebar';
   }, []);
 
   const initialSessionId = React.useMemo<string | null>(() => {
-    const configured =
-      typeof window !== 'undefined'
-        ? (window as unknown as { __VSCODE_CONFIG__?: { initialSessionId?: unknown } }).__VSCODE_CONFIG__?.initialSessionId
-        : null;
+    const configured = getVSCodeBootstrapConfig()?.initialSessionId;
     if (typeof configured === 'string' && configured.trim().length > 0) {
       return configured.trim();
     }

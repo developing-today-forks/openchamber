@@ -79,7 +79,14 @@ const getCalendarCells = (monthDate: Date, weekStartsOn: number): Array<{ date: 
   return cells;
 };
 
-const parse24hTime = (value: string): { hour24: string; hour12: string; minute: string; meridiem: 'AM' | 'PM' } => {
+interface Parsed24hTime {
+  hour24: string;
+  hour12: string;
+  minute: string;
+  meridiem: 'AM' | 'PM';
+}
+
+const parse24hTime = (value: string): Parsed24hTime => {
   const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
   if (!match) {
     return { hour24: '00', hour12: '12', minute: '00', meridiem: 'AM' };
