@@ -30,11 +30,12 @@ export const markStartupTrace = (name: string, data?: Record<string, unknown>) =
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   window.__OPENCHAMBER_STARTUP_TRACE_START__ ??= now;
   window.__OPENCHAMBER_STARTUP_TRACE__ ??= [];
-  window.__OPENCHAMBER_STARTUP_TRACE__.push({
+  const event: StartupTraceEvent = {
     t: Math.round(now - window.__OPENCHAMBER_STARTUP_TRACE_START__),
     name,
-    ...(data ? { data } : {}),
-  });
+  };
+  if (data) event.data = data;
+  window.__OPENCHAMBER_STARTUP_TRACE__.push(event);
   if (window.__OPENCHAMBER_STARTUP_TRACE__.length > MAX_STARTUP_TRACE_EVENTS) {
     window.__OPENCHAMBER_STARTUP_TRACE__.splice(
       0,
