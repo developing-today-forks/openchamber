@@ -1,6 +1,10 @@
 import { execFile } from 'node:child_process';
 import http from 'node:http';
 
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+type JsonResponseBody = { [key: string]: JsonValue | undefined };
+
 const port = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 const token = process.env.OPENCHAMBER_SERVICE_TOKEN ?? '';
 if (!port || !token) {
@@ -8,7 +12,7 @@ if (!port || !token) {
   process.exit(1);
 }
 
-const json = (res: http.ServerResponse, status: number, body: unknown): void => {
+const json = (res: http.ServerResponse, status: number, body: JsonResponseBody): void => {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
 };

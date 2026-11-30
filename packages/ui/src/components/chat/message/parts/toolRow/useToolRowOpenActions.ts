@@ -30,7 +30,7 @@ export const useToolRowOpenActions = ({
     const runtime = React.useContext(RuntimeAPIContext);
     const mobileActions = useMobileAppActions();
 
-    const openApplyPatchFile = (file: Record<string, unknown>, event: React.MouseEvent<HTMLButtonElement>) => {
+    const openApplyPatchFile = (file: Metadata, event: React.MouseEvent<HTMLButtonElement>) => {
         if (!runtime?.editor) {
             return;
         }

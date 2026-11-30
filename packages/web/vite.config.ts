@@ -28,9 +28,17 @@ const aliases = [
   { find: '@', replacement: path.resolve(__dirname, '../ui/src') },
 ];
 
+type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+type ThemeJsonHotPayload = {
+  type: 'custom';
+  event: string;
+  data: JsonValue;
+};
+
 const themeJsonHmrPlugin = () => ({
   name: 'openchamber-theme-json-hmr',
-  handleHotUpdate({ file, server }: { file: string; server: { ws: { send: (payload: unknown) => void } } }) {
+  handleHotUpdate({ file, server }: { file: string; server: { ws: { send: (payload: ThemeJsonHotPayload) => void } } }) {
     if (!file.startsWith(`${themeDirectory}${path.sep}`) || path.extname(file) !== '.json') {
       return;
     }
