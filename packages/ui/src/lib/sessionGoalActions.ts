@@ -1,5 +1,6 @@
 import { abortCurrentOperation, patchSessionMetadata } from '@/sync/session-actions';
 import { opencodeClient } from '@/lib/opencode/client';
+import type { JsonValue } from '@openchamber/sdk';
 import type { Metadata } from '@/lib/opencode/model';
 import { distillGoalObjective } from '@/lib/smallModel';
 import { buildGoalIntroReminder, requestGoalSpec, type GoalWriterChoice } from '@/lib/goalWriter';
@@ -14,7 +15,7 @@ import {
 } from '@/lib/sessionGoalMetadata';
 import { useUIStore } from '@/stores/useUIStore';
 
-const isRecord = (value: unknown): value is Metadata =>
+const isRecord = (value: JsonValue): value is Metadata =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 const createGoalId = (): string =>

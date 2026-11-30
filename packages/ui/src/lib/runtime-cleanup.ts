@@ -5,7 +5,7 @@ import { getRuntimeApiBaseUrl, getRuntimeKey, subscribeRuntimeEndpointChanged } 
 import { getRuntimeUrlResolver } from './runtime-url';
 
 type CleanupTransport = { fetch: typeof globalThis.fetch; baseUrl: string };
-type Cleanup = (transport: CleanupTransport) => Promise<unknown>;
+type Cleanup = (transport: CleanupTransport) => Promise<void>;
 export type RuntimeCleanup = (cleanup: Cleanup) => Promise<void>;
 const pending = new Map<string, Set<() => Promise<void>>>();
 let unsubscribe: (() => void) | undefined;
