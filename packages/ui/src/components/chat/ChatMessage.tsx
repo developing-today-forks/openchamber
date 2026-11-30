@@ -94,11 +94,13 @@ const copyAssistantText = async (text: string) => {
     return copyMarkdownToClipboard(text, root.innerHTML, { plainText });
 };
 
-const getMessageInfoProp = (info: unknown, key: string): unknown => {
-    if (typeof info === 'object' && info !== null) {
-        return (info as Record<string, unknown>)[key];
-    }
-    return undefined;
+type MessageInfoWithAnimationState = Message & {
+    animationSettled?: boolean;
+};
+
+const getMessageAnimationSettled = (info: Message): boolean => {
+    // SAFETY: message info payloads can carry the UI-local animationSettled decoration, which the model type does not declare; the assertion only widens the view of the same object and the read is a plain property access, so the runtime value is unchanged.
+    return Boolean((info as MessageInfoWithAnimationState).animationSettled);
 };
 
 interface ChatMessageProps {
@@ -593,7 +595,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         setImagePreviewOpen(open);
     }, [setImagePreviewOpen]);
 
-    const isAnimationSettled = Boolean(getMessageInfoProp(message.info, 'animationSettled'));
+    const isAnimationSettled = getMessageAnimationSettled(message.info);
     const isStreamingPhase = streamPhase === 'streaming' || streamPhase === 'cooldown';
 
     if (isStreamingPhase) {
