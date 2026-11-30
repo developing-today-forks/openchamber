@@ -185,12 +185,12 @@ describe('pickedAutonomy', () => {
 
 describe('pool order and integer-like ids', () => {
   test('the saved order is the listed order for ordinary ids', () => {
-    const routes: Record<string, ModelRoute> = { zebra: { targets: [] }, apple: { targets: [] } };
+    const routes = { zebra: { targets: [] }, apple: { targets: [] } };
     expect(Object.keys(withPoolOrder(routes, ['apple', 'zebra']))).toEqual(['apple', 'zebra']);
   });
 
   test('an integer-like id lists first whatever order was saved', () => {
-    const routes: Record<string, ModelRoute> = { zebra: { targets: [] }, apple: { targets: [] }, '42': { targets: [] } };
+    const routes = { zebra: { targets: [] }, apple: { targets: [] }, '42': { targets: [] } };
     expect(Object.keys(withPoolOrder(routes, ['zebra', 'apple', '42']))).toEqual(['42', 'zebra', 'apple']);
   });
 
