@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
+import type { JsonValue } from '@openchamber/sdk';
+
 import {
   buildPairingConnectionPayload,
   encodePairingConnectionPayload,
@@ -53,7 +55,7 @@ describe('connection payload helpers', () => {
   });
 
   test('relay candidate keeps its path and rejects non-ws relay URLs / bad JWKs', () => {
-    const withBadRelay = (candidate: Record<string, unknown>) =>
+    const withBadRelay = (candidate: Record<string, JsonValue>) =>
       Buffer.from(JSON.stringify({ v: 2, pairingId: 'pair_1', secret: 's', candidates: [candidate] })).toString('base64url');
 
     // https relay URL is not a WebSocket endpoint → candidate dropped → no candidates → null.

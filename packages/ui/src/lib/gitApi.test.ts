@@ -248,7 +248,7 @@ describe("operations a registered runtime omits", () => {
   test("reject as unsupported instead of falling back to HTTP", async () => {
     const { getGitLog } = await import("./gitApi")
     await withRuntimeGit({}, async () => {
-      const error = await getGitLog("/repo").catch((caught: unknown) => caught)
+      const error = await getGitLog("/repo").catch((cause: unknown) => cause)
       expect(error).toBeInstanceOf(GitNetworkOperationRequestError)
       expect(error).toMatchObject({ code: "RUNTIME_UNSUPPORTED", status: 501 })
     })
