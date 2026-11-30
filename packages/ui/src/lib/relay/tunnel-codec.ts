@@ -10,6 +10,7 @@ import {
   isTunnelFrameType,
   type TunnelFrameTypeValue,
 } from './protocol';
+import type { JsonValue } from '@openchamber/sdk';
 
 const MAX_STREAM_ID = 0xffffffff;
 
@@ -80,8 +81,8 @@ const textDecoder = new TextDecoder();
 
 export const encodeJsonPayload = (value: unknown): Uint8Array => textEncoder.encode(JSON.stringify(value));
 
-export const decodeJsonPayload = <T>(payload: Uint8Array, validate: (parsed: unknown) => parsed is T): T => {
-  let parsed: unknown;
+export const decodeJsonPayload = <T>(payload: Uint8Array, validate: (parsed: JsonValue) => parsed is T): T => {
+  let parsed: JsonValue;
   try {
     parsed = JSON.parse(textDecoder.decode(payload));
   } catch {

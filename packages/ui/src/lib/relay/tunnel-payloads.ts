@@ -1,22 +1,23 @@
+import type { JsonValue } from '@openchamber/sdk';
 import type {
   TunnelHttpResponsePayload,
   TunnelStreamAbortPayload,
   TunnelWsClosePayload,
 } from './protocol';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const isStringRecord = (value: unknown): value is Record<string, string> =>
+const isStringRecord = (value: JsonValue | undefined): value is Record<string, string> =>
   isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
 
-export const isHttpResponsePayload = (value: unknown): value is TunnelHttpResponsePayload =>
+export const isHttpResponsePayload = (value: JsonValue | undefined): value is TunnelHttpResponsePayload =>
   isRecord(value) && typeof value.status === 'number' && isStringRecord(value.headers);
 
-export const isStreamAbortPayload = (value: unknown): value is TunnelStreamAbortPayload =>
+export const isStreamAbortPayload = (value: JsonValue | undefined): value is TunnelStreamAbortPayload =>
   isRecord(value) && typeof value.reason === 'string';
 
-export const isWsClosePayload = (value: unknown): value is TunnelWsClosePayload =>
+export const isWsClosePayload = (value: JsonValue | undefined): value is TunnelWsClosePayload =>
   isRecord(value) && typeof value.code === 'number' && typeof value.reason === 'string';
 
 const ABSOLUTE_URL_PATTERN = /^[a-z][a-z\d+.-]*:\/\//i;
