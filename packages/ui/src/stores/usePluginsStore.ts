@@ -566,11 +566,13 @@ function buildDirectoryHeaders(directory: string | null): HeadersInit | undefine
 }
 
 function buildJsonHeaders(directory: string | null): HeadersInit {
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(directory ? { 'x-opencode-directory': directory } : {}),
-  };
-  return headers;
+  if (directory) {
+    return {
+      'Content-Type': 'application/json',
+      'x-opencode-directory': directory,
+    };
+  }
+  return { 'Content-Type': 'application/json' };
 }
 
 type PluginEntryBody = { spec?: string; options?: PluginOptions; scope?: PluginScope };
