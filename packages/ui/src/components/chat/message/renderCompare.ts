@@ -1,4 +1,4 @@
-import type { Message, Part } from '@/lib/opencode/model';
+import type { Message, Metadata, Part, ToolState } from '@/lib/opencode/model';
 import type { TurnActivityRecord, TurnChangedFile, TurnGroupingContext } from '../lib/turns/types';
 
 type MessageRecord = {
@@ -17,12 +17,12 @@ const readToolStatus = (part: Part | undefined): string | null => {
   return typeof status === 'string' ? status : null;
 };
 
-const readToolStateRef = (part: Part | undefined): unknown => {
-  return (part as { state?: unknown } | undefined)?.state;
+const readToolStateRef = (part: Part | undefined): ToolState | undefined => {
+  return part?.type === 'tool' ? part.state : undefined;
 };
 
-const readPartMetadataRef = (part: Part | undefined): unknown => {
-  return (part as { metadata?: unknown } | undefined)?.metadata;
+const readPartMetadataRef = (part: Part | undefined): Metadata | undefined => {
+  return (part as { metadata?: Metadata } | undefined)?.metadata;
 };
 
 const readPartTime = (part: Part | undefined) => {
