@@ -1,11 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-type MockNotificationConstructor = {
-  new (title: string, options?: NotificationOptions): Notification;
-  permission: NotificationPermission;
-  requestPermission: () => Promise<NotificationPermission>;
-};
-
 const originalNotification = globalThis.Notification;
 const originalNavigator = globalThis.navigator;
 const originalDocument = globalThis.document;
@@ -21,7 +15,7 @@ const installNotificationMock = (
   onCreate: (title: string, options?: NotificationOptions) => void,
   captured?: CapturedNotification[],
 ) => {
-  const MockNotification: MockNotificationConstructor = Object.assign(
+  const MockNotification = Object.assign(
     function Notification(
       this: Notification & { close: () => void },
       title: string,
