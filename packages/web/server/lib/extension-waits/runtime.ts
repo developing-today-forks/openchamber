@@ -338,10 +338,17 @@ export function createExtensionWaitsRuntime({
       try {
         await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       } catch (error) {
+        // SAFETY: error is the rejection of the writeFile above, a Node
+        // system error whose `code` is a string; the assertion only reads
+        // `code`, and anything that is not EEXIST is rethrown below.
         if ((error as { code?: unknown })?.code === 'EEXIST') {
           lastError = error;
           continue;
         }
+        // The 'wx' write may have created the temp before failing (e.g.
+        // ENOSPC mid-write); remove that self-created temp before
+        // rethrowing, as the rename-failure path below does.
+        await fs.promises.unlink(tmpPath).catch(() => {});
         throw error;
       }
       try {
