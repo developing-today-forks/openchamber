@@ -27,7 +27,7 @@ let mockIdCounter = 0;
 mock.module('@/lib/opencode/client', () => ({
   isOpencodeNotFound: () => false,
   OpencodeApiError: Error,
-  normalizeOpencodeError: (operation: string, error: unknown) => new Error(`${operation}: ${String(error)}`),
+  normalizeOpencodeError: (operation: string, cause: unknown) => new Error(`${operation}: ${String(cause)}`),
   ascendingId: (prefix: string) => `${prefix}_${(mockIdCounter += 1).toString(16).padStart(12, '0')}`,
   opencodeClient: {
     getDirectory: () => '/repo',
@@ -70,29 +70,40 @@ const DIRECTORY = '/repo';
 
 const installMinimalDom = () => {
   const descriptors = new Map<string, PropertyDescriptor | undefined>();
-  const setGlobal = (name: string, value: unknown) => {
+  const setGlobal = <T,>(name: string, value: T) => {
     descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   };
   class ElementStub {}
-  const documentStub: Record<string, unknown> = {
-    nodeType: 9,
-    defaultView: globalThis,
-    activeElement: null,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
+  /** Minimal Document surface createRoot touches in these tests. */
+  type DocumentStub = {
+    nodeType: 9;
+    defaultView: typeof globalThis;
+    activeElement: null;
+    addEventListener: (type: string, listener: () => void) => void;
+    removeEventListener: (type: string, listener: () => void) => void;
+    documentElement: typeof container;
+    body: typeof container;
   };
   const container = {
     nodeType: 1,
     tagName: 'DIV',
     nodeName: 'DIV',
     namespaceURI: 'http://www.w3.org/1999/xhtml',
-    ownerDocument: documentStub,
+    ownerDocument: null as DocumentStub | null,
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
   };
-  documentStub.documentElement = container;
-  documentStub.body = container;
+  const documentStub: DocumentStub = {
+    nodeType: 9,
+    defaultView: globalThis,
+    activeElement: null,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    documentElement: container,
+    body: container,
+  };
+  container.ownerDocument = documentStub;
   setGlobal('document', documentStub);
   setGlobal('window', globalThis);
   setGlobal('location', { search: '', protocol: 'http:', hostname: 'localhost' });
@@ -103,7 +114,10 @@ const installMinimalDom = () => {
   setGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(Date.now()), 0));
   setGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
   return {
-    container: container as unknown as Element,
+    // SAFETY: the container stub implements the Element surface createRoot
+    // touches (nodeType/tagName/listeners); the real Element type is not
+    // constructible without a DOM implementation.
+    container: container as Element & typeof container,
     restore: () => {
       for (const [name, descriptor] of descriptors) {
         if (descriptor) Object.defineProperty(globalThis, name, descriptor);

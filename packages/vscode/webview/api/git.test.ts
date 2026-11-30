@@ -93,8 +93,8 @@ describe('createVSCodeGitAPI network operations', () => {
       },
     ];
     for (const request of requests) {
-      await assert.rejects(git.planNetworkOperation(request), (error: unknown) => (
-        error instanceof GitNetworkOperationRequestError && error.code === 'RUNTIME_UNSUPPORTED' && error.status === 501
+      await assert.rejects(git.planNetworkOperation(request), (cause: unknown) => (
+        cause instanceof GitNetworkOperationRequestError && cause.code === 'RUNTIME_UNSUPPORTED' && cause.status === 501
       ));
     }
     assert.equal(messages.length, 0);
@@ -171,21 +171,21 @@ describe('createVSCodeGitAPI network operations', () => {
     assert.deepEqual(await git.executeNetworkOperation(plan.operationId), cancelled);
     assert.equal(messages.length, 0);
 
-    await assert.rejects(git.getNetworkOperation('missing'), (error: unknown) => (
-      error instanceof GitNetworkOperationRequestError && error.code === 'NOT_FOUND' && error.status === 404
+    await assert.rejects(git.getNetworkOperation('missing'), (cause: unknown) => (
+      cause instanceof GitNetworkOperationRequestError && cause.code === 'NOT_FOUND' && cause.status === 404
     ));
     await assert.rejects(git.planNetworkOperation({
       ...authority, operation: 'delete-remote-branch', remote: { name: 'origin', endpoint },
       destinationRef: 'refs/heads/stale', transportMode: 'managed',
-    }), (error: unknown) => error instanceof GitNetworkOperationRequestError && error.code === 'INVALID_REQUEST');
+    }), (cause: unknown) => cause instanceof GitNetworkOperationRequestError && cause.code === 'INVALID_REQUEST');
     await assert.rejects(git.planNetworkOperation({
       operation: 'clone', remoteUrl: 'https://example.com/repo.git', destinationPath: '/tmp/repo',
       transportMode: 'system', unverifiedConfirmed: true,
-    }), (error: unknown) => error instanceof GitNetworkOperationRequestError && error.code === 'RUNTIME_UNSUPPORTED' && error.status === 501);
+    }), (cause: unknown) => cause instanceof GitNetworkOperationRequestError && cause.code === 'RUNTIME_UNSUPPORTED' && cause.status === 501);
     assert.deepEqual(await git.listContributorDestinations('/workspace/repo'), { kind: 'ordinary' });
     assert.ok(git.validateGitWorktree);
     await assert.rejects(git.validateGitWorktree('/workspace/repo', { mode: 'new', branchName: 'x', ensureRemoteUrl: 'https://example.com/fork.git' }),
-      (error: unknown) => error instanceof GitNetworkOperationRequestError && error.code === 'RUNTIME_UNSUPPORTED');
+      (cause: unknown) => cause instanceof GitNetworkOperationRequestError && cause.code === 'RUNTIME_UNSUPPORTED');
   });
 });
 

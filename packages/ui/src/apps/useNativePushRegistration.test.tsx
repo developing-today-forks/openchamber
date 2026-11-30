@@ -5,6 +5,7 @@ import { Window } from 'happy-dom';
 import { create } from 'zustand';
 import * as capacitorModule from '@capacitor/core';
 import * as platformModule from '@/lib/platform';
+import type { ApnsTokenPayload } from '@/lib/api/push';
 
 // Deterministic coverage for the registration/disable race in
 // useNativePushRegistration (#2159): a registration callback parked on the
@@ -17,12 +18,20 @@ const VALID_PUSH_KEY = `${'A'.repeat(43)}=`;
 interface Deferred<T> {
   promise: Promise<T>;
   resolve: (value: T) => void;
-  reject: (error?: unknown) => void;
+  reject: (cause?: unknown) => void;
+}
+
+interface CapacitorGlobalStub {
+  getPlatform: () => string;
+}
+
+interface WindowWithCapacitor {
+  Capacitor: CapacitorGlobalStub;
 }
 
 const deferred = <T,>(): Deferred<T> => {
   let resolve!: (value: T) => void;
-  let reject!: (error?: unknown) => void;
+  let reject!: (cause?: unknown) => void;
   const promise = new Promise<T>((res, rej) => {
     resolve = res;
     reject = rej;
@@ -34,8 +43,8 @@ const deferred = <T,>(): Deferred<T> => {
 let pushKeyRequest: Deferred<{ key: string }>;
 let registrationRequest: Deferred<unknown> | null;
 let callOrder: string[] = [];
-let registerPayloads: unknown[] = [];
-let unregisterPayloads: unknown[] = [];
+let registerPayloads: ApnsTokenPayload[] = [];
+let unregisterPayloads: ApnsTokenPayload[] = [];
 const listeners = new Map<string, (arg: never) => void>();
 
 const pushKeyStub = {
@@ -53,13 +62,13 @@ const pushNotificationsStub = {
   register: async () => undefined,
 };
 
-const registerApnsToken = (payload: unknown) => {
+const registerApnsToken = (payload: ApnsTokenPayload) => {
   callOrder.push('register');
   registerPayloads.push(payload);
   return registrationRequest ? registrationRequest.promise : Promise.resolve();
 };
 
-const unregisterApnsToken = (payload: unknown) => {
+const unregisterApnsToken = (payload: ApnsTokenPayload) => {
   callOrder.push('unregister');
   unregisterPayloads.push(payload);
   return Promise.resolve();
@@ -128,7 +137,9 @@ describe('useNativePushRegistration disable race (#2159)', () => {
     useUIStoreStub.setState({ nativeNotificationsEnabled: true });
 
     const window = new Window({ url: 'http://localhost/' });
-    (window as unknown as { Capacitor: unknown }).Capacitor = { getPlatform: () => 'android' };
+    // SAFETY: happy-dom's Window type has no Capacitor global; the native
+    // bridge installs exactly this one-method surface before the hook runs.
+    (window as Window & WindowWithCapacitor).Capacitor = { getPlatform: () => 'android' };
     for (const [key, value] of Object.entries({
       window,
       document: window.document,
