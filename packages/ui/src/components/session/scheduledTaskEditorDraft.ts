@@ -189,40 +189,57 @@ const dedupeSortTimes = (times: string[]) => {
 };
 
 export const buildScheduledTaskPayload = (draft: ScheduledTaskDraft): Partial<ScheduledTask> => {
-  const payload: Partial<ScheduledTask> = {
-    ...(draft.id ? { id: draft.id } : {}),
-    name: draft.name.trim(),
-    targetSessionId: draft.sessionMode === 'existing' ? draft.targetSessionId : '',
-    enabled: draft.enabled,
-    schedule: {
-      kind: draft.schedule.kind,
-      timezone: draft.schedule.timezone.trim(),
-      ...(draft.schedule.kind === 'cron'
-        ? { cron: draft.schedule.cronExpression.trim() }
-        : draft.schedule.kind === 'once'
-          ? {
-              date: draft.schedule.onceDate,
-              time: draft.schedule.onceTime,
-          }
-          : {
-              times: dedupeSortTimes(draft.schedule.times),
-              ...(draft.schedule.kind === 'weekly' ? { weekdays: draft.schedule.weekdays } : {}),
-            }),
-    },
-    execution: {
-      prompt: draft.execution.prompt,
-      ...(draft.execution.useDefaults ? { useDefaults: true } : {}),
-      providerID: draft.execution.providerID,
-      modelID: draft.execution.modelID,
-      ...(draft.execution.variant.trim() ? { variant: draft.execution.variant.trim() } : {}),
-      ...(draft.execution.agent.trim() ? { agent: draft.execution.agent.trim() } : {}),
-      ...(draft.execution.permissionAutoAccept ? { permissionAutoAccept: true } : {}),
-      ...(draft.execution.goalEnabled ? { goalEnabled: true } : {}),
-      ...(draft.execution.goalEnabled && draft.execution.goalTokenBudget
-        ? { goalTokenBudget: draft.execution.goalTokenBudget }
-        : {}),
-    },
+  const schedule: ScheduledTask['schedule'] = {
+    kind: draft.schedule.kind,
+    timezone: draft.schedule.timezone.trim(),
   };
+  if (draft.schedule.kind === 'cron') {
+    schedule.cron = draft.schedule.cronExpression.trim();
+  } else if (draft.schedule.kind === 'once') {
+    schedule.date = draft.schedule.onceDate;
+    schedule.time = draft.schedule.onceTime;
+  } else {
+    schedule.times = dedupeSortTimes(draft.schedule.times);
+    if (draft.schedule.kind === 'weekly') {
+      schedule.weekdays = draft.schedule.weekdays;
+    }
+  }
+
+  const execution: ScheduledTask['execution'] = {
+    prompt: draft.execution.prompt,
+  };
+  if (draft.execution.useDefaults) {
+    execution.useDefaults = true;
+  }
+  execution.providerID = draft.execution.providerID;
+  execution.modelID = draft.execution.modelID;
+  const variant = draft.execution.variant.trim();
+  if (variant) {
+    execution.variant = variant;
+  }
+  const agent = draft.execution.agent.trim();
+  if (agent) {
+    execution.agent = agent;
+  }
+  if (draft.execution.permissionAutoAccept) {
+    execution.permissionAutoAccept = true;
+  }
+  if (draft.execution.goalEnabled) {
+    execution.goalEnabled = true;
+  }
+  if (draft.execution.goalEnabled && draft.execution.goalTokenBudget) {
+    execution.goalTokenBudget = draft.execution.goalTokenBudget;
+  }
+
+  const payload: Partial<ScheduledTask> = {};
+  if (draft.id) {
+    payload.id = draft.id;
+  }
+  payload.name = draft.name.trim();
+  payload.targetSessionId = draft.sessionMode === 'existing' ? draft.targetSessionId : '';
+  payload.enabled = draft.enabled;
+  payload.schedule = schedule;
+  payload.execution = execution;
   if (draft.sessionMode === 'new') {
     payload.runInWorktree = draft.runInWorktree;
     payload.baseBranch = draft.baseBranch.trim();
