@@ -63,7 +63,7 @@ const syncContext = await import('@/sync/sync-context');
 mock.module('@/sync/sync-context', () => ({
   ...syncContext,
   useSessions: () => [],
-  useDirectorySync: (selector: (state: { session: unknown[]; session_status: object }) => unknown) => selector({ session: [], session_status: {} }),
+  useDirectorySync: <T,>(selector: (state: { session: unknown[]; session_status: object }) => T): T => selector({ session: [], session_status: {} }),
   useSessionMessages: () => [], useSessionMessagesResolved: () => true,
 }));
 mock.module('@/hooks/useRuntimeAPIs', () => ({ useRuntimeAPIs: () => runtime }));
