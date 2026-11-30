@@ -1,6 +1,7 @@
 import { OpenCode, type OpenCodeClient, type OpenCodeEvent } from '@opencode/client';
 import type { OpenCodeManager } from './opencode';
 import { openCodeTrust } from './opencodeTrust';
+import type { JsonValue } from './project-setup';
 
 type ActivityPhase = 'idle' | 'busy' | 'cooldown';
 
@@ -113,7 +114,7 @@ const SESSION_COOLDOWN_DURATION_MS = 2000;
 
 let globalEventWatcherAbortController: AbortController | null = null;
 let sessionActivityWatcherReady = false;
-let chatViewProvider: { postMessage: (message: unknown) => void } | null = null;
+let chatViewProvider: { postMessage: (message: JsonValue) => void } | null = null;
 let globalEventWatcherRetryTimer: NodeJS.Timeout | null = null;
 let sessionActivityPruneTimer: NodeJS.Timeout | null = null;
 let globalEventWatcherStartToken = 0;
@@ -295,7 +296,7 @@ const waitForOpenCodePort = async (manager: OpenCodeManager, timeoutMs = 30000):
 
 export const startGlobalEventWatcher = async (
   manager: OpenCodeManager,
-  provider: { postMessage: (message: unknown) => void }
+  provider: { postMessage: (message: JsonValue) => void }
 ): Promise<void> => {
   if (globalEventWatcherAbortController) {
     return;
@@ -414,6 +415,6 @@ export const stopGlobalEventWatcher = (): void => {
   sessionActivityPhases.clear();
 };
 
-export const setChatViewProvider = (provider: { postMessage: (message: unknown) => void } | null): void => {
+export const setChatViewProvider = (provider: { postMessage: (message: JsonValue) => void } | null): void => {
   chatViewProvider = provider;
 };
