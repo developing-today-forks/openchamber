@@ -1,12 +1,12 @@
-import type { ToolPart as ToolPartType } from '@/lib/opencode/model';
+import type { ToolPart as ToolPartType, Metadata, ToolInput } from '@/lib/opencode/model';
 import { formatEditOutput, detectLanguageFromOutput, capToolOutputText } from '../../toolRenderers';
 import { isShellTool } from '@/lib/opencode/tools';
 
 export const getToolOutputLanguage = (
     output: string,
     part: ToolPartType,
-    metadata: Record<string, unknown> | undefined,
-    input: Record<string, unknown> | undefined,
+    metadata: Metadata | undefined,
+    input: ToolInput | undefined,
 ): string => {
     if (isShellTool(part.tool)) {
         return 'bash';
@@ -18,7 +18,7 @@ export const getToolOutputLanguage = (
 export const getToolOutputText = (
     output: string,
     part: ToolPartType,
-    metadata: Record<string, unknown> | undefined,
+    metadata: Metadata | undefined,
 ): string => {
     // external: #2265 Cap tool payloads before JSON parsing, highlighting and DOM allocation.
     const capped = capToolOutputText(output);

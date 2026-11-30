@@ -24,6 +24,7 @@ import {
     tryParseJsonOutput,
 } from './toolRenderers';
 import type { ToolPopupContent, DiffViewMode } from './types';
+import type { ToolInput } from '@/lib/opencode/model';
 import { DiffViewToggle } from './DiffViewToggle';
 import { ToolbarTooltipButton } from '@/components/ui/action-toolbar';
 import { useDefaultDiffViewMode } from './useDefaultDiffViewMode';
@@ -1100,7 +1101,7 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                             popup.metadata?.tool !== 'patch' ? (() => {
                                 const meta = popup.metadata!;
                                 const metaTool = typeof meta.tool === 'string' ? meta.tool : undefined;
-                                const input = meta.input as Record<string, unknown>;
+                                const input = meta.input as ToolInput;
 
                                 const getInputValue = (key: string): string | null => {
                                   const val = input[key];

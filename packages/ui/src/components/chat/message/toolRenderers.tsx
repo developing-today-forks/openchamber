@@ -1,5 +1,5 @@
 import { carriesFileDiffs, isFileChangeTool } from '@/lib/opencode/tools';
-import type { JsonValue } from '@/lib/opencode/model';
+import type { JsonValue, Metadata, ToolInput } from '@/lib/opencode/model';
 import { z } from 'zod';
 
 import { cn } from '@/lib/utils';
@@ -15,7 +15,15 @@ const cleanOutput = (output: string) => {
     return cleaned.trim();
 };
 
-export const coerceToText = (value: unknown, fallback = ''): string => {
+/**
+ * Any value a tool part can hand to the text renderer: JSON payloads,
+ * primitives (including bigint), and arbitrary objects. Objects render
+ * through JSON.stringify, with the fallback when serialization fails
+ * (for example on circular structures).
+ */
+type ToolTextValue = string | number | boolean | bigint | object | null | undefined;
+
+export const coerceToText = (value: ToolTextValue, fallback = ''): string => {
     if (typeof value === 'string') return value;
     if (value === null || value === undefined) return fallback;
     if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
@@ -59,46 +67,42 @@ const stripLspDiagnostics = (output: string): string => {
         .trim();
 };
 
-const formatInputForDisplay = (input: Record<string, unknown>, toolName?: string) => {
+const formatInputForDisplay = (input: ToolInput, toolName?: string) => {
     if (!input || typeof input !== 'object') {
         return String(input);
     }
     return formatToolInput(input, toolName || '');
 };
 
-const getPatchText = (value: unknown): string | undefined => {
-    if (typeof value === 'string') {
-        const trimmed = value.trim();
-        return trimmed.length > 0 ? trimmed : undefined;
+const patchCarrierField = (carrier: JsonValue, field: 'patch' | 'diff'): JsonValue => {
+    if (carrier === null || typeof carrier !== 'object' || Array.isArray(carrier)) {
+        return null;
     }
-
-    if (value && typeof value === 'object') {
-        const patch = (value as { patch?: unknown }).patch;
-        if (typeof patch === 'string') {
-            const trimmed = patch.trim();
-            return trimmed.length > 0 ? trimmed : undefined;
-        }
-    }
-
-    return undefined;
+    return carrier[field] ?? null;
 };
 
-const getToolMetadataPatch = (metadata?: Record<string, unknown>): string | undefined => {
-    if (!metadata || typeof metadata !== 'object') {
+const getPatchText = (value: JsonValue): string | undefined => {
+    const candidate = typeof value === 'string' ? value : patchCarrierField(value, 'patch');
+    if (typeof candidate !== 'string') {
+        return undefined;
+    }
+    const trimmed = candidate.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const getToolMetadataPatch = (metadata?: Metadata): string | undefined => {
+    if (!metadata) {
         return undefined;
     }
 
-    const topLevelPatch = getPatchText((metadata as { patch?: unknown }).patch) ?? getPatchText(metadata.diff);
+    const topLevelPatch = getPatchText(metadata.patch) ?? getPatchText(metadata.diff);
     if (topLevelPatch) {
         return topLevelPatch;
     }
 
-    const files = Array.isArray((metadata as { files?: unknown }).files) ? (metadata as { files: unknown[] }).files : [];
+    const files = Array.isArray(metadata.files) ? metadata.files : [];
     for (const file of files) {
-        if (!file || typeof file !== 'object') {
-            continue;
-        }
-        const patch = getPatchText((file as { patch?: unknown }).patch) ?? getPatchText((file as { diff?: unknown }).diff);
+        const patch = getPatchText(patchCarrierField(file, 'patch')) ?? getPatchText(patchCarrierField(file, 'diff'));
         if (patch) {
             return patch;
         }
@@ -107,7 +111,12 @@ const getToolMetadataPatch = (metadata?: Record<string, unknown>): string | unde
     return undefined;
 };
 
-export const tryParseJsonOutput = (output: string): { data: JsonValue; isJson: boolean } => {
+export interface ParsedJsonOutput {
+    data: JsonValue;
+    isJson: boolean;
+}
+
+export const tryParseJsonOutput = (output: string): ParsedJsonOutput => {
     if (!output || typeof output !== 'string') {
         return { data: null, isJson: false };
     }
@@ -195,7 +204,7 @@ export const unwrapTextBlocks = (data: JsonValue): string | null => {
     return text;
 };
 
-export const formatEditOutput = (output: string, toolName: string, metadata?: Record<string, unknown>): string => {
+export const formatEditOutput = (output: string, toolName: string, metadata?: Metadata): string => {
     let cleaned = cleanOutput(output);
 
     if (isFileChangeTool(toolName) && hasLspDiagnostics(cleaned)) {
@@ -512,7 +521,7 @@ export const parseDiffToUnified = (diffText: string): UnifiedDiffHunk[] => {
     return hunks;
 };
 
-export const detectLanguageFromOutput = (output: string, toolName: string, input?: Record<string, unknown>) => {
+export const detectLanguageFromOutput = (output: string, toolName: string, input?: ToolInput) => {
     return detectToolOutputLanguage(toolName, output, input);
 };
 
