@@ -1,16 +1,20 @@
 /**
- * Per-assistant-message model attribution, read from OpenCode's own
- * `route_attempt` and `route_decision` tables: which pool (if any) answered a
+ * Per-assistant-message model attribution: which pool (if any) answered a
  * message, which selection picked that target, and whether it got there only
  * after an earlier attempt in the same message failed over.
  *
- * Every request OpenCode runs writes a `route_attempt` row, routed or not
+ * The primary read rides OpenCode's own attribution endpoint
+ * (`GET /api/experimental/route/attribution`, opencode#2961), which computes
+ * exactly this from the server's `route_attempt` and `route_decision`
+ * ledger. The direct-database read below it (the original implementation)
+ * remains for callers that have no OpenCode client configured. Every
+ * request OpenCode runs writes a `route_attempt` row, routed or not
  * (`route_id` is `""` for a direct model), so this works for pool and
- * non-pool models alike. Nothing here invents data: a message with no attempt
- * rows (an OpenCode build without the routing tables, or history older than
- * the table) simply has no entry in `messages`.
+ * non-pool models alike. Nothing here invents data: a message with no
+ * attempt rows (an OpenCode build without the routing tables, or history
+ * older than the table) simply has no entry in `messages`.
  */
-import { openRouteDb, resolveOpenCodeDbPath } from './model-route-stats.js';
+import { createRouteAttemptClient, openRouteDb, resolveOpenCodeDbPath } from './model-route-stats.js';
 
 const FAILOVER_OUTCOMES = new Set(['failure', 'timeout']);
 
@@ -116,8 +120,46 @@ export const queryMessageModelAttribution = async (dbPath, { sessionID } = {}) =
   }
 };
 
+/**
+ * The same attribution, served by OpenCode's attribution endpoint through
+ * a route-attempt client (openchamber#3057). The endpoint's rows are
+ * already in this module's answer shape — the server computes them from
+ * the same ledger with the same semantics, nulls included — so this only
+ * re-keys the rows by message id. Throws the client's typed errors: an
+ * unreachable server is `no-database`, a build without the endpoint is
+ * `no-attribution-endpoint`.
+ */
+export const queryMessageModelAttributionFromApi = async (client, { sessionID } = {}) => {
+  if (!sessionID) throw Object.assign(new Error('sessionID is required'), { code: 'invalid-session', status: 400 });
+  const rows = await client.attribution(sessionID);
+  const messages = {};
+  for (const row of rows) {
+    if (!row?.messageID) continue;
+    messages[row.messageID] = {
+      providerID: row.providerID,
+      modelID: row.modelID,
+      variant: row.variant ?? null,
+      routeID: row.routeID ?? null,
+      selection: row.selection ?? null,
+      failover: row.failover ?? null,
+    };
+  }
+  return { available: true, messages };
+};
+
 export const registerMessageModelAttributionRoutes = (app, dependencies = {}) => {
   const { resolveDbPath = resolveOpenCodeDbPath, isOpenCodeLocal = () => true } = dependencies;
+  // When the caller wires an OpenCode client (the production wiring does),
+  // attribution answers from the server endpoint and the web server never
+  // opens `opencode.db` for it. Without one, the direct read above remains.
+  const client = dependencies.routeAttributionClient
+    ?? (dependencies.buildOpenCodeUrl && dependencies.getOpenCodeAuthHeaders
+      ? createRouteAttemptClient({
+          buildOpenCodeUrl: dependencies.buildOpenCodeUrl,
+          getOpenCodeAuthHeaders: dependencies.getOpenCodeAuthHeaders,
+          fetchImpl: dependencies.fetchImpl,
+        })
+      : null);
 
   app.get('/api/model-routes/turns', async (req, res) => {
     const sessionID = req.query?.sessionID;
@@ -126,9 +168,18 @@ export const registerMessageModelAttributionRoutes = (app, dependencies = {}) =>
     // here could be a stale one from another install, so read nothing.
     if (!isOpenCodeLocal()) return res.json({ available: false, reason: 'remote-opencode' });
     try {
-      res.json(await queryMessageModelAttribution(resolveDbPath(), { sessionID }));
+      res.json(
+        client
+          ? await queryMessageModelAttributionFromApi(client, { sessionID })
+          : await queryMessageModelAttribution(resolveDbPath(), { sessionID }),
+      );
     } catch (error) {
-      if (error?.code === 'no-database' || error?.code === 'no-tables' || error?.code === 'no-sqlite') {
+      if (
+        error?.code === 'no-database'
+        || error?.code === 'no-tables'
+        || error?.code === 'no-sqlite'
+        || error?.code === 'no-attribution-endpoint'
+      ) {
         return res.json({ available: false, reason: error.code });
       }
       res.status(500).json({ error: error?.message ?? 'Failed to read routing telemetry' });
