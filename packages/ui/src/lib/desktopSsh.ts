@@ -1,6 +1,8 @@
+import type { JsonValue } from '@openchamber/sdk';
+
 import { hasDesktopInvoke, invokeDesktop } from '@/lib/desktop';
 
-type DesktopInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+type DesktopInvoke = (cmd: string, args?: Record<string, JsonValue>) => Promise<JsonValue>;
 
 type DesktopSshStatusArgs = {
   id?: string;
@@ -14,8 +16,12 @@ type DesktopSshLogsArgs = {
 type DesktopBridgeGlobal = {
   listen?: (
     event: string,
-    handler: (evt: { payload?: unknown }) => void,
+    handler: (evt: { payload?: JsonValue }) => void,
   ) => Promise<() => void>;
+};
+
+type DesktopWindowView = Window & {
+  __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal;
 };
 
 type DesktopSshRemoteMode = 'managed' | 'external';
@@ -107,36 +113,36 @@ export type DesktopSshImportCandidate = {
   sshCommand: string;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => {
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> => {
   return typeof value === 'object' && value !== null;
 };
 
-const readString = (obj: Record<string, unknown>, key: string): string | null => {
+const readString = (obj: Record<string, JsonValue>, key: string): string | null => {
   const value = obj[key];
   return typeof value === 'string' ? value : null;
 };
 
-const readNumber = (obj: Record<string, unknown>, key: string): number | null => {
+const readNumber = (obj: Record<string, JsonValue>, key: string): number | null => {
   const value = obj[key];
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 };
 
-const readBoolean = (obj: Record<string, unknown>, key: string): boolean | null => {
+const readBoolean = (obj: Record<string, JsonValue>, key: string): boolean | null => {
   const value = obj[key];
   return typeof value === 'boolean' ? value : null;
 };
 
-const asStringArray = (value: unknown): string[] => {
+const asStringArray = (value: JsonValue | undefined): string[] => {
   if (!Array.isArray(value)) return [];
   return value.filter((item): item is string => typeof item === 'string');
 };
 
 const getInvoke = (): DesktopInvoke | null => {
   if (!hasDesktopInvoke()) return null;
-  return (command, args) => invokeDesktop(command, args) as Promise<unknown>;
+  return (command, args) => invokeDesktop<JsonValue>(command, args);
 };
 
-const parseStoredSecret = (value: unknown): DesktopSshStoredSecret | undefined => {
+const parseStoredSecret = (value: JsonValue | undefined): DesktopSshStoredSecret | undefined => {
   if (!isRecord(value)) return undefined;
   const enabled = readBoolean(value, 'enabled') ?? false;
   const rawStore = readString(value, 'store')?.toLowerCase();
@@ -152,11 +158,11 @@ const parseStoredSecret = (value: unknown): DesktopSshStoredSecret | undefined =
   return secret;
 };
 
-const parseForwardType = (value: unknown): DesktopSshPortForwardType => {
+const parseForwardType = (value: string | null): DesktopSshPortForwardType => {
   return value === 'remote' || value === 'dynamic' ? value : 'local';
 };
 
-const parseForward = (value: unknown): DesktopSshPortForward | null => {
+const parseForward = (value: JsonValue): DesktopSshPortForward | null => {
   if (!isRecord(value)) return null;
   const id = readString(value, 'id');
   if (!id) return null;
@@ -186,7 +192,7 @@ const parseForward = (value: unknown): DesktopSshPortForward | null => {
   return forward;
 };
 
-const parseInstance = (value: unknown): DesktopSshInstance | null => {
+const parseInstance = (value: JsonValue): DesktopSshInstance | null => {
   if (!isRecord(value)) return null;
   const id = readString(value, 'id');
   const sshCommand = readString(value, 'sshCommand') || readString(value, 'ssh_command');
@@ -294,7 +300,7 @@ const parseInstance = (value: unknown): DesktopSshInstance | null => {
   return instance;
 };
 
-const parsePhase = (value: unknown): DesktopSshPhase => {
+const parsePhase = (value: string | null): DesktopSshPhase => {
   switch (value) {
     case 'config_resolved':
     case 'auth_check':
@@ -314,7 +320,7 @@ const parsePhase = (value: unknown): DesktopSshPhase => {
   }
 };
 
-const parseStatus = (value: unknown): DesktopSshInstanceStatus | null => {
+const parseStatus = (value: JsonValue | undefined): DesktopSshInstanceStatus | null => {
   if (!isRecord(value)) return null;
   const id = readString(value, 'id');
   if (!id) return null;
@@ -346,7 +352,7 @@ const parseStatus = (value: unknown): DesktopSshInstanceStatus | null => {
   return status;
 };
 
-const parseImportCandidate = (value: unknown): DesktopSshImportCandidate | null => {
+const parseImportCandidate = (value: JsonValue): DesktopSshImportCandidate | null => {
   if (!isRecord(value)) return null;
   const host = readString(value, 'host');
   const source = readString(value, 'source');
@@ -475,7 +481,8 @@ export const listenDesktopSshStatus = async (
     return async () => {};
   }
 
-  const desktop = (window as unknown as { __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal }).__OPENCHAMBER_DESKTOP__;
+  // SAFETY: the desktop shell stamps this global on its own window before the UI loads, and the listen member is typeof-checked before it is called.
+  const desktop = (window as DesktopWindowView).__OPENCHAMBER_DESKTOP__;
   const listen = desktop?.listen;
   if (typeof listen !== 'function') {
     return async () => {};
