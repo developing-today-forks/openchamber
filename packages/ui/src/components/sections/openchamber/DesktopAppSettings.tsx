@@ -27,6 +27,7 @@ import { useUIStore } from '@/stores/useUIStore';
 
 import { DesktopQuakeModeSettings } from './DesktopQuakeModeSettings';
 import { saveDesktopRestartDrafts, useDesktopRestartDrafts } from './desktopRestartDrafts';
+import type { DesktopRestartPatch } from './desktopRestartDrafts';
 import { ShortcutRecordingDialog } from './ShortcutRecordingDialog';
 import { useDesktopQuakeMode } from './useDesktopQuakeMode';
 
@@ -174,7 +175,7 @@ export const DesktopAppSettings: React.FC = () => {
   const restartBlocked = useDesktopRestartDrafts((state) => Boolean(state.blocked.network));
 
   React.useEffect(() => {
-    const appPatch: { desktopMacMenuBarEnabled?: boolean; desktopLinuxNativeFrame?: boolean } = {};
+    const appPatch: DesktopRestartPatch = {};
     if (draftMacMenuBarEnabled !== savedMacMenuBarEnabled) appPatch.desktopMacMenuBarEnabled = draftMacMenuBarEnabled;
     if (draftLinuxNativeFrame !== savedLinuxNativeFrame) appPatch.desktopLinuxNativeFrame = draftLinuxNativeFrame;
     setRestartDraft('app', restartDraftsDirty ? appPatch : null, false);

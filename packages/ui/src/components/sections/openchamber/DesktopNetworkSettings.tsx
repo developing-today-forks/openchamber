@@ -19,6 +19,7 @@ import {
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 
 import { saveDesktopRestartDrafts, useDesktopRestartDrafts } from './desktopRestartDrafts';
+import type { DesktopRestartPatch } from './desktopRestartDrafts';
 
 export const DesktopNetworkSettings: React.FC = () => {
   const { t } = useI18n();
@@ -126,7 +127,7 @@ export const DesktopNetworkSettings: React.FC = () => {
   const saveDisabled = isLoading || isSaving || !hasPendingRestart || lanRequiresPassword;
 
   React.useEffect(() => {
-    const networkPatch: { desktopLanAccessEnabled?: boolean; desktopUiPassword?: string } = {};
+    const networkPatch: DesktopRestartPatch = {};
     if (draftValue !== savedValue) networkPatch.desktopLanAccessEnabled = draftValue;
     if (nextPassword) networkPatch.desktopUiPassword = nextPassword;
     else if (removePassword) networkPatch.desktopUiPassword = '';
