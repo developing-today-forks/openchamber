@@ -1,3 +1,4 @@
+import type { JsonValue } from '@openchamber/sdk';
 import type { PersistStorage, StateStorage, StorageValue } from 'zustand/middleware';
 
 let safeStorageInstance: Storage | null = null;
@@ -10,8 +11,8 @@ const keyListings = new WeakMap<Storage, () => string[]>();
 let deferredFlushListenersRegistered = false;
 
 type JsonStorageOptions<S = unknown> = {
-    reviver?: (key: string, value: unknown) => unknown;
-    replacer?: (key: string, value: unknown) => unknown;
+    reviver?: (key: string, value: JsonValue) => JsonValue;
+    replacer?: (key: string, value: JsonValue) => JsonValue;
     mergeWithStored?: (pending: StorageValue<S>, stored: string | null) => StorageValue<S>;
 };
 
