@@ -12,7 +12,13 @@ import { assistantTextSegments, flattenAssistantTextParts, flattenUserTextParts 
 // `copyMarkdownToClipboard`, which writes it to `text/plain`, `text/markdown`
 // and its markdown-rendered HTML into `text/html`.
 
-const basePart = (overrides: Record<string, unknown>): Part =>
+type PartOverrides = {
+  id?: string;
+  text?: string;
+  shellAction?: { output?: unknown; command?: unknown };
+};
+
+const basePart = (overrides: PartOverrides): Part =>
   ({
     id: 'p1',
     sessionID: 's',

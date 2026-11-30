@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import type { JsonValue } from '@openchamber/sdk';
 import { parseBrowserControlEvent } from './controlEvents';
 
-const requestEnvelope = (properties: Record<string, unknown>) => ({ type: 'openchamber:browser-control-request', properties });
+const requestEnvelope = (properties: Record<string, JsonValue>) => ({ type: 'openchamber:browser-control-request', properties });
 
 describe('reading browser control events off the stream', () => {
   test('a request from a server that predates the preferred window names no window', () => {

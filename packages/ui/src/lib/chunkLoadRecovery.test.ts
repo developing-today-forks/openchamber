@@ -39,7 +39,7 @@ describe('importWithChunkRecovery', () => {
   });
 
   test('schedules recovery reload when stored reload marker is corrupt', async () => {
-    const globalWithWindow = globalThis as unknown as { window?: unknown };
+    const globalWithWindow = globalThis as { window?: unknown };
     const previousWindow = globalWithWindow.window;
     let storedMarker: string | null = null;
     let reloadCount = 0;
