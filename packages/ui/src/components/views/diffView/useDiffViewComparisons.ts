@@ -293,7 +293,7 @@ export function useDiffViewComparisons({
                 ? isWorkingStatusFile
                 : () => true;
 
-        const statsForFile = (filePath: string): { insertions: number; deletions: number } => {
+        const statsForFile = (filePath: string) => {
             const staged = diffStats?.staged?.[filePath];
             const working = diffStats?.working?.[filePath];
             if (activeDiffScope === 'staged') {
