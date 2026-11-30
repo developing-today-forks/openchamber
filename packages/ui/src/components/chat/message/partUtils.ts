@@ -1,7 +1,7 @@
 import { isInvisibleText } from '@/lib/invisibleText';
 import { readBrowserAnnotationPrompt } from '@/lib/browser/annotationPrompt';
 import { readContextPart } from '@/lib/messages/contextParts';
-import type { Part } from '@/lib/opencode/model';
+import type { JsonValue, Part } from '@/lib/opencode/model';
 
 const COLLAPSED_LINES = 2;
 
@@ -24,7 +24,7 @@ export const contextPartsPastCollapse = (parts: Part[], textLines: number): Read
     return hidden;
 };
 
-const isValidPart = (part: unknown): part is Part => {
+const isValidPart = (part: JsonValue): part is Part => {
     return Boolean(part && typeof part === 'object' && typeof (part as { type?: unknown }).type === 'string');
 };
 

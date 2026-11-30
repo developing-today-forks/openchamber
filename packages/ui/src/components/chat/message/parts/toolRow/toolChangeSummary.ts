@@ -1,4 +1,4 @@
-import type { Metadata } from '@/lib/opencode/model';
+import type { Metadata, ToolInput } from '@/lib/opencode/model';
 import { getPatchText } from '../toolDiffUtils';
 import { toolFileDiffs } from '@/lib/opencode/tools';
 
@@ -38,7 +38,7 @@ export const parseDiffStats = (metadata?: Metadata): { added: number; removed: n
     return { added, removed };
 };
 
-export const parseWriteLineCount = (input?: Record<string, unknown>): number | null => {
+export const parseWriteLineCount = (input?: ToolInput): number | null => {
     if (!input?.content || typeof input.content !== 'string') return null;
     let lines = 1;
     for (let index = 0; index < input.content.length; index += 1) {

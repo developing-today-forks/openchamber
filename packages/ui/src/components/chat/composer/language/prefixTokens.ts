@@ -21,11 +21,11 @@ const escapeSigil = (sigil: string) => sigil.replace(/[.*+?^${}()|[\]\\]/g, '\\$
 const scanner = (spellings: readonly string[]) =>
     new RegExp(`(^|\\s)(${spellings.map(escapeSigil).join('|')})(${TOKEN_NAME})`, 'g');
 
-const SCANNERS: Record<TokenPrefix, RegExp> = {
+const SCANNERS = {
     '/': scanner(SIGIL_SPELLINGS['/']),
     '$': scanner(SIGIL_SPELLINGS['$']),
     '#': scanner(SIGIL_SPELLINGS['#']),
-};
+} satisfies Record<TokenPrefix, RegExp>;
 
 export function scanPrefixTokens(text: string, prefix: TokenPrefix): PrefixToken[] {
     if (!text || !SIGIL_SPELLINGS[prefix].some((sigil) => text.includes(sigil))) return [];
