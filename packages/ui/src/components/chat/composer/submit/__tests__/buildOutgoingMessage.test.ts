@@ -15,7 +15,12 @@ import {
     type OutgoingMessageInput,
 } from '../buildOutgoingMessage';
 
-const attachment = (id: string) => ({ id, filename: `${id}.txt` } as unknown as AttachedFile);
+const attachment = (id: string): AttachedFile => {
+    // SAFETY: the fixture carries only the members the builders read;
+    // widened to unknown, asserted once onto AttachedFile.
+    const standIn: unknown = { id, filename: `${id}.txt` };
+    return standIn as AttachedFile;
+};
 
 /**
  * Resolvers with just enough behavior to observe ordering: `@agent:name`

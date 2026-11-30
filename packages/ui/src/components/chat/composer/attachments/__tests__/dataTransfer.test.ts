@@ -16,7 +16,9 @@ function fakeTransfer(options: {
     throwOnGetData?: boolean;
 }): DataTransfer {
     const data = options.data ?? {};
-    return {
+    // SAFETY: the stand-in models only the members the helpers read, so it
+    // is widened to unknown and asserted once onto DataTransfer.
+    const standIn: unknown = {
         types: options.types ?? Object.keys(data),
         files: options.files ?? [],
         items: (options.items ?? []).map((item) => ({
@@ -27,7 +29,8 @@ function fakeTransfer(options: {
             if (options.throwOnGetData) throw new Error('unavailable during dragover');
             return data[type] ?? '';
         },
-    } as unknown as DataTransfer;
+    };
+    return standIn as DataTransfer;
 }
 
 const file = (name: string) => new File(['x'], name, { type: 'text/plain' });
