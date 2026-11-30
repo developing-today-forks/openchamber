@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 
+import type { JsonValue } from '@openchamber/sdk';
+
+import type { OpenChamberProjectAction, ProjectSetupPatch, SharedProjectSetupPatch } from './openchamberConfig';
 import { createProjectIdFromPath } from './projectId';
 
 const project = { id: 'openchamber', path: '/workspace/openchamber' };
@@ -26,31 +29,58 @@ const emptyShared = {
   plansDir: null,
 };
 
+/**
+ * The personal document as the stand-in server stores it: the fields of the
+ * production personal schema, with the starter list kept as raw JSON records
+ * (tests deliberately store starters the client parser must reject).
+ */
+interface PersonalConfigDoc {
+  setupWorktree: string[];
+  setupWorktreeWait: boolean | null;
+  setupWorktreeMode: string;
+  projectActions: OpenChamberProjectAction[];
+  projectActionsPrimaryId: string | null;
+  draftStarters: Array<Record<string, JsonValue>>;
+  hiddenSharedActionIds: string[];
+  sharedTrust: JsonValue;
+}
+
+/** The shared document, mirroring the production shared schema. */
+interface SharedConfigDoc {
+  status: string;
+  path: string;
+  setupWorktree: string[];
+  setupWorktreeWait: boolean | null;
+  projectActions: OpenChamberProjectAction[];
+  draftStarters: Array<Record<string, JsonValue>>;
+  plansDir: string | null;
+}
+
 // A minimal stand-in for the server: one personal document per project, the
 // PUT merges the patch and echoes the merged view back like the real route.
-let stored: Record<string, unknown> = { ...emptyPersonal };
-let sharedOverride: Record<string, unknown> | null = null;
-let viewOverride: Record<string, unknown> | null = null;
+let stored: PersonalConfigDoc = { ...emptyPersonal };
+let sharedOverride: Partial<SharedConfigDoc> | null = null;
+let viewOverride: Record<string, JsonValue> | null = null;
 
-const viewOf = (): Record<string, unknown> => {
+const viewOf = () => {
   if (viewOverride) return viewOverride;
-  const personal = { ...emptyPersonal, ...stored };
-  const shared = { ...emptyShared, ...(sharedOverride ?? {}) };
-  const actions = personal.projectActions as Array<Record<string, unknown>>;
+  const personal: PersonalConfigDoc = { ...emptyPersonal, ...stored };
+  const shared: SharedConfigDoc = { ...emptyShared, ...(sharedOverride ?? {}) };
+  const actions = personal.projectActions;
   // The real server sanitizes starters before merging; the stand-in does the same.
-  const starters = (personal.draftStarters as Array<Record<string, unknown>>)
+  const starters = personal.draftStarters
     .filter((starter) => starter.type === 'command' || starter.type === 'skill');
   return {
     trust: { hash: null, trusted: true },
-    setupWorktree: [...(shared.setupWorktree as string[]), ...(personal.setupWorktree as string[])],
+    setupWorktree: [...shared.setupWorktree, ...personal.setupWorktree],
     setupWorktreeWait: personal.setupWorktreeWait ?? shared.setupWorktreeWait ?? false,
     projectActions: [
-      ...(shared.projectActions as Array<Record<string, unknown>>).map((action) => ({ ...action, source: 'shared' })),
+      ...shared.projectActions.map((action) => ({ ...action, source: 'shared' })),
       ...actions.map((action) => ({ ...action, source: 'personal' })),
     ],
     projectActionsPrimaryId: personal.projectActionsPrimaryId,
     draftStarters: [
-      ...(shared.draftStarters as Array<Record<string, unknown>>).map((starter) => ({ ...starter, source: 'shared' })),
+      ...shared.draftStarters.map((starter) => ({ ...starter, source: 'shared' })),
       ...starters.map((starter) => ({ ...starter, source: 'personal' })),
     ],
     shared,
@@ -69,9 +99,9 @@ mock.module('@/lib/runtime-fetch', () => ({
       return new Response(JSON.stringify({ error: 'nope' }), { status: failWith });
     }
     if (method === 'PUT' && url.endsWith('/shared')) {
-      sharedOverride = { ...(sharedOverride ?? {}), status: 'ok', ...(body as Record<string, unknown>) };
+      sharedOverride = { ...(sharedOverride ?? {}), status: 'ok', ...(body as SharedProjectSetupPatch) };
     } else if (method === 'PUT') {
-      const patch = { ...(body as Record<string, unknown>) };
+      const patch = { ...(body as ProjectSetupPatch & { projectPath?: string }) };
       delete patch.projectPath;
       stored = { ...stored, ...patch };
     }
