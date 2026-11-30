@@ -31,9 +31,14 @@ function evictStaleProviders(): void {
   }
 }
 
+type IntervalHandle = { unref?: () => void }
+
 if (typeof setInterval !== 'undefined') {
   const interval = setInterval(evictStaleProviders, PROVIDER_EVICTION_INTERVAL_MS)
-  ;(interval as unknown as { unref?: () => void }).unref?.()
+  if (typeof interval === 'object' && interval !== null) {
+    const handle: IntervalHandle = interval
+    handle.unref?.()
+  }
 }
 
 function getOrCreateProvider(providerID: string): ProviderState {

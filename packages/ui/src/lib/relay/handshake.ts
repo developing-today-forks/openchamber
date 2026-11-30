@@ -18,6 +18,7 @@ import {
   type E2eeHelloMessage,
   type E2eeReadyMessage,
 } from './protocol';
+import type { JsonValue } from '@openchamber/sdk';
 
 export interface EstablishedChannelCrypto {
   encryptor: FrameEncryptor;
@@ -38,7 +39,7 @@ const parseHandshakeMessage = (raw: string): E2eeHelloMessage | E2eeReadyMessage
     return null;
   }
   if (typeof parsed !== 'object' || parsed === null) return null;
-  const message = parsed as Record<string, unknown>;
+  const message = parsed as Record<string, JsonValue>;
   if (message.v !== RELAY_PROTOCOL_VERSION) return null;
   const batch = message.batch === true;
   const flowControl = message.flowControl === true;

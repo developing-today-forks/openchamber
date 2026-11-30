@@ -55,7 +55,7 @@ export function mergeBootstrapSessions(
   allSessions: Session[] | null,
   existingSessions: Session[],
   revisions?: BootstrapSessionRevisionOptions,
-): { sessions: Session[]; rootCount: number } {
+) {
   const completeSessions = allSessions ?? existingSessions.filter(
     (session) => Boolean(getParentId(session)),
   )
