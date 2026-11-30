@@ -1,3 +1,4 @@
+import type { JsonValue } from './project-setup';
 import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 import fs from 'fs';
 import os from 'os';
@@ -85,9 +86,13 @@ export type SkillsCatalogSourceConfig = {
 type CuratedSource = SkillsCatalogSourceConfig;
 
 type SkillFrontmatter = {
-  name?: unknown;
-  description?: unknown;
-  [key: string]: unknown;
+  name?: JsonValue;
+  description?: JsonValue;
+};
+
+type SkillMdParseResult = {
+  frontmatter: SkillFrontmatter;
+  warnings: string[];
 };
 
 type SkillsCatalogItem = {
@@ -268,7 +273,7 @@ function parseSkillRepoSource(input: string, subpath?: string) {
   return { ok: false as const, error: { kind: 'invalidSource' as const, message: 'Unsupported repository source format' } };
 }
 
-function parseSkillMd(content: string): { frontmatter: SkillFrontmatter; warnings: string[] } {
+function parseSkillMd(content: string): SkillMdParseResult {
   const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
   if (!match) {
     return {
