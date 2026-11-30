@@ -1,10 +1,15 @@
 // oxlint-disable-next-line typescript/no-namespace
 export namespace Binary {
+  export interface SearchResult {
+    found: boolean
+    index: number
+  }
+
   export function search<T>(
     array: readonly T[],
     id: string,
     compare: (item: T) => string,
-  ): { found: boolean; index: number } {
+  ): SearchResult {
     let left = 0
     let right = array.length - 1
 
