@@ -19,7 +19,7 @@ export const storedProviderEntrySchema = z.object({
   name: z.string().optional(),
   package: z.string().optional(),
   env: z.array(z.string()).optional(),
-  settings: z.record(z.string(), z.unknown()).optional(),
+  settings: z.record(z.string(), z.json()).optional(),
   headers: z.record(z.string(), z.string()).optional(),
   models: z.record(z.string(), z.object({
     modelID: z.string().optional(),
