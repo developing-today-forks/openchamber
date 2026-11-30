@@ -18,10 +18,7 @@ const countDescendants = (root: SessionNode): number => root.children.reduce(
   0,
 );
 
-export function useSessionMarkdownExport(): {
-  requestExport: (session: Session, directory: string | null, knownTree?: SessionNode | null) => void;
-  dialog: React.ReactNode;
-} {
+export function useSessionMarkdownExport() {
   const { t } = useI18n();
   const loadExportRecords = useSessionMessageRecordsForExport();
   const [dialogOpen, setDialogOpen] = React.useState(false);

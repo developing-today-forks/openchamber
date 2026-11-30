@@ -103,8 +103,8 @@ const enqueueWrite = <T>(projectId: string, field: 'notes' | 'todos' | 'plans', 
   return next;
 };
 
-const errorMessage = (error: unknown, fallback: string): string => (
-  error instanceof Error && error.message ? error.message : fallback
+const errorMessage = (cause: unknown, fallback: string): string => (
+  cause instanceof Error && cause.message ? cause.message : fallback
 );
 
 export const useProjectContextStore = create<ProjectContextStore>((set, get) => {

@@ -13,8 +13,8 @@ export function HandToLeadMenu({ session, projectId, slots }: { session: Session
   const leads = useProjectLeads(projectId, session.id);
   if (leads.length === 0) return null;
   const handTo = (lead: Session) => {
-    void handSessionToLead(session.id, lead.id).catch((error: unknown) => {
-      toast.error(t('sessions.sidebar.session.handToLead.failed'), { description: error instanceof Error ? error.message : undefined });
+    void handSessionToLead(session.id, lead.id).catch((cause: unknown) => {
+      toast.error(t('sessions.sidebar.session.handToLead.failed'), { description: cause instanceof Error ? cause.message : undefined });
     });
   };
   return (
