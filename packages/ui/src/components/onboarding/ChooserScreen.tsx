@@ -133,11 +133,9 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
     if (!isDesktopApp) return;
 
     const config = await desktopHostsGet();
-    await desktopHostsSet({
-      ...config,
-      ...(choice === 'local' ? { defaultHostId: 'local' } : {}),
-      initialHostChoiceCompleted: true,
-    });
+    const nextConfig = { ...config, initialHostChoiceCompleted: true };
+    if (choice === 'local') nextConfig.defaultHostId = 'local';
+    await desktopHostsSet(nextConfig);
   }, [isDesktopApp]);
 
   const announceAvailable = React.useCallback(async () => {

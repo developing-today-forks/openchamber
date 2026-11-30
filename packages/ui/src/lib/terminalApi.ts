@@ -437,7 +437,11 @@ export class TerminalTransport {
   }
 
   private attach(sessionId: string): void {
-    this.send({ t: 'attach', v: 3, s: sessionId, ...(canGunzip && !this.gunzipFailed ? { z: 1 as const } : {}) });
+    const message: Extract<ClientMessage, { t: 'attach' }> = { t: 'attach', v: 3, s: sessionId };
+    if (canGunzip && !this.gunzipFailed) {
+      message.z = 1;
+    }
+    this.send(message);
   }
 
   private receive(socket: RelayTunnelWebSocket, raw: RelayTunnelSocketMessageEvent['data']): void {

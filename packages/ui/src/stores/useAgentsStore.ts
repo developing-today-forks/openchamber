@@ -162,6 +162,8 @@ export interface AgentConfig extends AgentEntity {
   scope?: AgentScope;
 }
 
+type AgentConfigWrite = Omit<Partial<AgentConfig>, 'name'>;
+
 export interface AgentEntityEnvelope {
   source: 'md' | 'json' | 'none';
   scope: AgentScope | null;
@@ -241,11 +243,15 @@ const buildOptimisticAgent = (
 ): AgentWithExtras => {
   const previousExtras = previous as AgentWithExtras | undefined;
   const model = 'model' in config ? toModelRef(config.model) : previous?.model;
-  const request = config.request !== undefined
-    ? (config.request ?? { settings: {}, headers: {}, body: {} })
-    : previous?.request;
-  return {
-    ...(previous || { name }),
+  const request: Agent['request'] = config.request !== undefined
+    ? (config.request
+      ? { settings: {}, headers: config.request.headers ?? {}, body: config.request.body ?? {} }
+      : { settings: {}, headers: {}, body: {} })
+    : (previous?.request ?? { settings: {}, headers: {}, body: {} });
+  // SAFETY: store agent names are the wire ids (projectAgent maps an agent's
+  // name from its wire id), so a not-yet-loaded agent's id is its name.
+  const optimistic: AgentWithExtras = {
+    ...(previous || { name, id: name as Agent['id'], displayName: name, hidden: false }),
     name,
     description: config.description !== undefined ? (config.description || undefined) : previous?.description,
     mode: config.mode ?? previous?.mode ?? 'subagent',
@@ -259,7 +265,8 @@ const buildOptimisticAgent = (
       : (previous?.permissions ?? []),
     scope: config.scope ?? previousExtras?.scope,
     group: previousExtras?.group,
-  } as unknown as AgentWithExtras;
+  };
+  return optimistic;
 };
 
 const upsertOptimisticAgentLocal = (
@@ -586,7 +593,7 @@ export const useAgentsStore = create<AgentsStore>()(
           try {
             console.log('[AgentsStore] Creating agent:', config.name);
 
-            const agentConfig: Record<string, unknown> = {
+            const agentConfig: AgentConfigWrite = {
               mode: config.mode || 'subagent',
             };
 
@@ -639,7 +646,7 @@ export const useAgentsStore = create<AgentsStore>()(
 
         updateAgent: async (name: string, config: Partial<AgentConfig>, requestedDirectory?: string | null) => {
           try {
-            const agentConfig: Record<string, unknown> = {};
+            const agentConfig: AgentConfigWrite = {};
 
             if (config.mode !== undefined) agentConfig.mode = config.mode;
             if (config.description !== undefined) agentConfig.description = config.description;

@@ -158,28 +158,27 @@ export const useTurnMessageRenderer = ({
 
             const nextMessage = isAssistantMessage && isLastAssistant ? nextEntryFirstMessage : undefined;
 
-            const turnGroupingContext = isAssistantMessage
-                ? {
-                    turnId: turn.turnId,
-                    snapshotTurnId,
-                    isFirstAssistantInTurn: isFirstAssistant,
-                    isLastAssistantInTurn: isLastAssistant,
-                    opensAnswerText: message.info.id === answerTextOpenerId,
-                    earlierAssistantText: isLastAssistant && turnEarlierAssistantText.length > 0 ? turnEarlierAssistantText : undefined,
-                    isLatestTurn: isLastTurn,
-                    isWorking: isLastTurn && sessionIsWorking && message.info.id === streamingAssistantMessageId,
-                    hasTools: turn.hasTools,
-                    hasReasoning: turn.hasReasoning,
-                    ...(shouldAttachFullTurnContext ? {
-                        summaryBody: turnGroupingContextBase.summaryBody,
-                        activityParts: turnGroupingContextBase.activityParts,
-                        headerMessageId: turnGroupingContextBase.headerMessageId,
-                        changedFiles: turnGroupingContextBase.changedFiles,
-                        userMessageCreatedAt: turnGroupingContextBase.userMessageCreatedAt,
-                        assistantVariant: turnGroupingContextBase.assistantVariant,
-                    } : {}),
-                } satisfies TurnGroupingContext
-                : undefined;
+            const assistantGroupingContext: TurnGroupingContext = {
+                turnId: turn.turnId,
+                snapshotTurnId,
+                isFirstAssistantInTurn: isFirstAssistant,
+                isLastAssistantInTurn: isLastAssistant,
+                opensAnswerText: message.info.id === answerTextOpenerId,
+                earlierAssistantText: isLastAssistant && turnEarlierAssistantText.length > 0 ? turnEarlierAssistantText : undefined,
+                isLatestTurn: isLastTurn,
+                isWorking: isLastTurn && sessionIsWorking && message.info.id === streamingAssistantMessageId,
+                hasTools: turn.hasTools,
+                hasReasoning: turn.hasReasoning,
+            };
+            if (shouldAttachFullTurnContext) {
+                assistantGroupingContext.summaryBody = turnGroupingContextBase.summaryBody;
+                assistantGroupingContext.activityParts = turnGroupingContextBase.activityParts;
+                assistantGroupingContext.headerMessageId = turnGroupingContextBase.headerMessageId;
+                assistantGroupingContext.changedFiles = turnGroupingContextBase.changedFiles;
+                assistantGroupingContext.userMessageCreatedAt = turnGroupingContextBase.userMessageCreatedAt;
+                assistantGroupingContext.assistantVariant = turnGroupingContextBase.assistantVariant;
+            }
+            const turnGroupingContext = isAssistantMessage ? assistantGroupingContext : undefined;
 
             return (
                 <MessageRow

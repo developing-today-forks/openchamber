@@ -32,15 +32,15 @@ const setup = ({ settings = { agentImageToolEnabled: true, agentImageModel: 'ope
       },
     },
   };
-  const generateOptions = {
+  const actionOptions = {
     getClient: async () => client,
     readSettings: async () => settings,
     fsPromises: fs.promises,
     // Local time: the file is named by the clock the user sees.
     now: () => new Date(2026, 9, 27, 17, 10, 25, 942),
   };
-  if (randomSuffix) generateOptions.randomSuffix = randomSuffix;
-  const generate = createImageGenerationAction(generateOptions);
+  if (randomSuffix) actionOptions.randomSuffix = randomSuffix;
+  const generate = createImageGenerationAction(actionOptions);
   return { generate, requests };
 };
 

@@ -1,5 +1,6 @@
 
 import type { OpenCodeClient, OpenCodeEvent } from "@opencode/client"
+import type { JsonValue } from "@openchamber/sdk"
 import { z } from "zod"
 import { opencodeClient } from "@/lib/opencode/client"
 import { GLOBAL_EVENT_DIRECTORY, hostTurnStart, routeWireEvent, syncEventSessionID, type SyncEvent } from "@/lib/opencode/events"
@@ -66,13 +67,17 @@ export type EventPipeline = {
   reconnect: (reason?: string) => void
 }
 
+const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
+  z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)]),
+)
+
 const wsFrameSchema = z.object({
   type: z.enum(["ready", "event", "error", "backpressure"]),
   replayReset: z.boolean().optional(),
   resumed: z.boolean().optional(),
   // The newest OpenCode id the server has seen, on a ready frame. A client with no cursor adopts it.
   headEventId: z.string().optional(),
-  payload: z.unknown().optional(),
+  payload: jsonValueSchema.optional(),
   eventId: z.string().optional(),
   directory: z.string().optional(),
   message: z.string().optional(),
@@ -211,7 +216,7 @@ const payloadTypeSchema = z.object({ type: z.string() })
 
 const OPENCHAMBER_TYPE_PREFIX = "openchamber:"
 
-function translateOpenchamberStatus(payload: unknown): SyncEvent | null {
+function translateOpenchamberStatus(payload: JsonValue): SyncEvent | null {
   const parsed = openchamberStatusSchema.safeParse(payload)
   if (!parsed.success) return null
   const { sessionID, sessionId, status, metadata, timestamp, turnStartedAt } = parsed.data.properties
@@ -230,7 +235,7 @@ function translateOpenchamberStatus(payload: unknown): SyncEvent | null {
   return { type: "session.status", properties: { sessionID: id, status: { type: status }, ...turnStart } }
 }
 
-function translateOpenchamberEvent(type: string, payload: unknown): SyncEvent | null {
+function translateOpenchamberEvent(type: string, payload: JsonValue): SyncEvent | null {
   switch (type) {
     case "openchamber:session-status":
       return translateOpenchamberStatus(payload)
@@ -285,7 +290,7 @@ function translateOpenchamberEvent(type: string, payload: unknown): SyncEvent | 
   }
 }
 
-function translateWirePayload(payload: unknown, frameDirectory: string | undefined, isStale?: StaleWireEventCheck): Array<{ directory: string; event: SyncEvent }> {
+function translateWirePayload(payload: JsonValue, frameDirectory: string | undefined, isStale?: StaleWireEventCheck): Array<{ directory: string; event: SyncEvent }> {
   if (!wireEventSchema.safeParse(payload).success) return []
   // SAFETY: the discriminator and location were validated above; the rest of
   // the shape is the server's generated contract, narrowed per `type` by the
@@ -307,7 +312,7 @@ type ClassifiedStreamPayload =
 
 const NO_EVENTS: ClassifiedStreamPayload = { kind: "events", events: [] }
 
-export function classifyStreamPayload(payload: unknown, frameDirectory: string | undefined, isStale?: StaleWireEventCheck): ClassifiedStreamPayload {
+export function classifyStreamPayload(payload: JsonValue, frameDirectory: string | undefined, isStale?: StaleWireEventCheck): ClassifiedStreamPayload {
   const typed = payloadTypeSchema.safeParse(payload)
   if (!typed.success) return NO_EVENTS
   const { type } = typed.data
@@ -679,7 +684,8 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     scheduleDir(routedDirectory)
   }
 
-  const enqueuePayload = (payload: unknown, frameDirectory: string | undefined, frame?: number) => {
+  const enqueuePayload = (payload: JsonValue | undefined, frameDirectory: string | undefined, frame?: number) => {
+    if (payload === undefined) return
     const classified = classifyStreamPayload(payload, frameDirectory, isStaleTurnBoundary)
     if (classified.kind === "space-stream") {
       onSpaceStream?.(classified.properties)
@@ -821,7 +827,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         resolve()
       }
 
-      const settleReject = (error: unknown) => {
+      const settleReject = (error: Error) => {
         if (settled) return
         settled = true
         signal.removeEventListener("abort", handleAbort)
