@@ -3537,9 +3537,11 @@ process.exit(safe ? 0 : 1);
         spawnResults: [{ code: 0 }, { code: 0 }, { code: 0 }],
         spawnResponder: ({ args }) => { if (args.includes('rebase')) merged = true; return undefined; },
       });
-      setupValue.validateGitTransportContext.mockImplementation(async ({ endpointKind }) => ({
-        ...setupValue.authority, ...(merged ? afterMerge(setupValue.authority, endpointKind) : {}),
-      }));
+      setupValue.validateGitTransportContext.mockImplementation(async ({ endpointKind }) => {
+        const context = { ...setupValue.authority };
+        if (merged) Object.assign(context, afterMerge(setupValue.authority, endpointKind));
+        return context;
+      });
       return setupValue;
     };
     const changed = syncWith(() => ({ transportRevision: 'transport_after_merge' }));
