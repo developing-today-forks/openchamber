@@ -14,7 +14,8 @@ import { isInvisibleText } from '@/lib/invisibleText';
 
 // external: https://github.com/micromark/micromark#syntax-extensions GFM and CJK registrations merge, so both must disable single tildes.
 const strictTildes = { singleTilde: false } as const;
-const gfmEntry = defaultRemarkPlugins.gfm as [Plugin, Record<string, unknown>];
+type GfmPluginOptions = { singleTilde?: boolean };
+const gfmEntry = defaultRemarkPlugins.gfm as [Plugin, GfmPluginOptions];
 const defaultRemarkPluginList: Pluggable[] = [
   [gfmEntry[0], strictTildes],
   ...Object.values(defaultRemarkPlugins).filter((plugin) => plugin !== defaultRemarkPlugins.gfm),
