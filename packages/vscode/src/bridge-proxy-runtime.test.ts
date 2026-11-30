@@ -30,7 +30,7 @@ const connectedManager = {
 };
 
 // SAFETY: the proxy runtime only reads the manager members stubbed above.
-const asBridgeContext = (manager: typeof connectedManager): BridgeContext => ({ manager } as unknown as BridgeContext);
+const asBridgeContext = (manager: typeof connectedManager): BridgeContext => ({ manager } as BridgeContext);
 
 const ctx = asBridgeContext(connectedManager);
 
