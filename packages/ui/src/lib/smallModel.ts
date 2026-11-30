@@ -24,17 +24,25 @@ export async function summarizeSelectionForNotes(text: string, sessionId?: strin
     const { currentProviderId, currentModelId } = useConfigStore.getState();
     const preferredProviderID = sessionModel?.providerID || currentProviderId || '';
     const preferredModelID = sessionModel?.modelID || currentModelId || '';
+    const requestBody: {
+      prompt: string;
+      system: string;
+      sessionID: string | undefined;
+      restrictToPreferredProvider: boolean;
+      preferredProviderID?: string;
+      preferredModelID?: string;
+    } = {
+      prompt: trimmed,
+      system: NOTES_SYSTEM_PROMPT,
+      sessionID: sessionId || undefined,
+      restrictToPreferredProvider: true,
+    };
+    if (preferredProviderID) requestBody.preferredProviderID = preferredProviderID;
+    if (preferredModelID) requestBody.preferredModelID = preferredModelID;
     const response = await requestSmallModel({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        prompt: trimmed,
-        system: NOTES_SYSTEM_PROMPT,
-        sessionID: sessionId || undefined,
-        restrictToPreferredProvider: true,
-        ...(preferredProviderID ? { preferredProviderID } : {}),
-        ...(preferredModelID ? { preferredModelID } : {}),
-      }),
+      body: JSON.stringify(requestBody),
     }, { silentStatuses: [404] });
     if (!response.ok) {
       return trimmed;
@@ -64,16 +72,23 @@ const goalObjectiveSystemPrompt = (charLimit: number): string => [
 export async function distillGoalObjective(planContent: string, charLimit: number): Promise<string | null> {
   try {
     const { currentProviderId, currentModelId } = useConfigStore.getState();
+    const requestBody: {
+      prompt: string;
+      system: string;
+      restrictToPreferredProvider: boolean;
+      preferredProviderID?: string;
+      preferredModelID?: string;
+    } = {
+      prompt: planContent,
+      system: goalObjectiveSystemPrompt(charLimit),
+      restrictToPreferredProvider: true,
+    };
+    if (currentProviderId) requestBody.preferredProviderID = currentProviderId;
+    if (currentModelId) requestBody.preferredModelID = currentModelId;
     const response = await requestSmallModel({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        prompt: planContent,
-        system: goalObjectiveSystemPrompt(charLimit),
-        restrictToPreferredProvider: true,
-        ...(currentProviderId ? { preferredProviderID: currentProviderId } : {}),
-        ...(currentModelId ? { preferredModelID: currentModelId } : {}),
-      }),
+      body: JSON.stringify(requestBody),
     });
     if (!response.ok) return null;
     const payload = await response.json().catch(() => null) as { text?: unknown } | null;
