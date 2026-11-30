@@ -688,10 +688,9 @@ export class SessionMessageLoader {
     const messages = existing ? existing.filter((message) => message.id !== input.messageID) : undefined
     const part = { ...current.part }
     delete part[input.messageID]
-    store.setState({
-      ...(messages ? { message: { ...current.message, [target.sessionID]: messages } } : {}),
-      part,
-    })
+    const partial: Partial<DirectoryStore> = { part }
+    if (messages) partial.message = { ...current.message, [target.sessionID]: messages }
+    store.setState(partial)
   }
 
   optimisticConfirm(input: SessionMessageTarget & { messageID: string }): void {
@@ -1035,10 +1034,10 @@ export class SessionMessageLoader {
     const messagesChanged = materialized.message !== current.message
     const partsChanged = materialized.part !== current.part
     if (messagesChanged || partsChanged) {
-      store.setState({
-        ...(messagesChanged ? { message: materialized.message } : {}),
-        ...(partsChanged ? { part: materialized.part } : {}),
-      })
+      const partial: Partial<DirectoryStore> = {}
+      if (messagesChanged) partial.message = materialized.message
+      if (partsChanged) partial.part = materialized.part
+      store.setState(partial)
     }
     return { messages: materialized.messages }
   }
