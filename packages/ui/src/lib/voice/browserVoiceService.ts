@@ -15,6 +15,14 @@ type SpeechResultCallback = (text: string, isFinal: boolean) => void;
 type SpeechEndCallback = () => void;
 type ErrorCallback = (error: string) => void;
 
+type VoiceSupportDetails = {
+  recognition: boolean;
+  synthesis: boolean;
+  prefixed: boolean;
+  secureContext: boolean;
+};
+
+
 class BrowserVoiceService {
   private recognition: SpeechRecognition | null = null;
   private isListening = false;
@@ -33,12 +41,7 @@ class BrowserVoiceService {
     return hasRecognition && hasSynthesis;
   }
 
-  getSupportDetails(): {
-    recognition: boolean;
-    synthesis: boolean;
-    prefixed: boolean;
-    secureContext: boolean;
-  } {
+  getSupportDetails(): VoiceSupportDetails {
     return {
       recognition: 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
       synthesis: 'speechSynthesis' in window,
@@ -262,7 +265,10 @@ class BrowserVoiceService {
 
   async resumeAudioContext(): Promise<void> {
     if (!this.audioContext) {
-      this.audioContext = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
+      const windowValue: unknown = window;
+      // SAFETY: webkitAudioContext is the vendor-prefixed AudioContext constructor that the standard Window type does not declare; windowValue is window widened to unknown, so this single assertion states the exact assumed shape.
+      const webkitAudioContext = (windowValue as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.audioContext = new (window.AudioContext || webkitAudioContext)();
     }
     if (this.audioContext.state === 'suspended') {
       await this.audioContext.resume();
@@ -477,22 +483,22 @@ class BrowserVoiceService {
     const isMobileDevice = this.isMobileDevice();
     const isIOS = this.isIOSSafari();
     
-    const errorMessages: Record<string, string> = {
-      'no-speech': 'No speech detected',
-      'aborted': 'Speech recognition aborted',
-      'audio-capture': 'No microphone found',
-      'network': 'Network error - check connection',
-      'not-allowed': isMobileDevice 
-        ? 'Microphone permission denied. Check Settings > Safari > Microphone' 
-        : 'Microphone permission denied',
-      'service-not-allowed': isIOS 
-        ? 'Speech recognition requires a user gesture. Please tap the microphone button again.' 
-        : 'Speech recognition service not allowed',
-      'bad-grammar': 'Grammar error',
-      'language-not-supported': 'Language not supported',
-    };
-    
-    return errorMessages[error] || `Speech recognition error: ${error}`;
+    const errorMessages = new Map<string, string>([
+      ['no-speech', 'No speech detected'],
+      ['aborted', 'Speech recognition aborted'],
+      ['audio-capture', 'No microphone found'],
+      ['network', 'Network error - check connection'],
+      ['not-allowed', isMobileDevice
+        ? 'Microphone permission denied. Check Settings > Safari > Microphone'
+        : 'Microphone permission denied'],
+      ['service-not-allowed', isIOS
+        ? 'Speech recognition requires a user gesture. Please tap the microphone button again.'
+        : 'Speech recognition service not allowed'],
+      ['bad-grammar', 'Grammar error'],
+      ['language-not-supported', 'Language not supported'],
+    ]);
+
+    return errorMessages.get(error) || `Speech recognition error: ${error}`;
   }
 }
 
