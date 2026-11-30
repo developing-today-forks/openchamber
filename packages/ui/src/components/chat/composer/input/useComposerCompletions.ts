@@ -18,6 +18,7 @@ import { confirmMention } from '../../composer/language/mentions';
 import { lastPrefixSigilIndex } from '../../composer/language/prefixTokens';
 import { useComposerTextValue } from '../../composer/state/composerText';
 import { useStableHandler } from './useStableHandler';
+import type { Snippet } from '@/types/snippet';
 
 type Dependencies = {
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
@@ -144,7 +145,7 @@ export function useComposerCompletions({
         composerRef.current?.focus();
     });
 
-    const handleSnippetSelect = useStableHandler((_snippet: unknown, trigger: string) => {
+    const handleSnippetSelect = useStableHandler((_snippet: Snippet, trigger: string) => {
         const message = composerText.get();
         const textarea = composerRef.current;
         const cursorPosition = textarea?.getSelection().start ?? message.length;
