@@ -130,45 +130,45 @@ const GIT_DIFF_PRIORITY_BASELINE_LIMIT = 20;
 
 const REVERT_PATHS_CONCURRENCY = 2;
 
-const KEYWORD_MAP: Record<string, string> = {
-  'feat': ':sparkles:',
-  'feature': ':sparkles:',
-  'fix': ':bug:',
-  'bug': ':bug:',
-  'hotfix': ':ambulance:',
-  'docs': ':memo:',
-  'documentation': ':memo:',
-  'style': ':lipstick:',
-  'refactor': ':recycle:',
-  'perf': ':zap:',
-  'performance': ':zap:',
-  'test': ':white_check_mark:',
-  'tests': ':white_check_mark:',
-  'build': ':construction_worker:',
-  'ci': ':green_heart:',
-  'chore': ':wrench:',
-  'revert': ':rewind:',
-  'wip': ':construction:',
-  'security': ':lock:',
-  'release': ':bookmark:',
-  'merge': ':twisted_rightwards_arrows:',
-  'mv': ':truck:',
-  'move': ':truck:',
-  'rename': ':truck:',
-  'remove': ':fire:',
-  'delete': ':fire:',
-  'add': ':sparkles:',
-  'create': ':sparkles:',
-  'implement': ':sparkles:',
-  'update': ':recycle:',
-  'improve': ':zap:',
-  'optimize': ':zap:',
-  'upgrade': ':arrow_up:',
-  'downgrade': ':arrow_down:',
-  'deploy': ':rocket:',
-  'init': ':tada:',
-  'initial': ':tada:',
-};
+const KEYWORD_MAP = new Map<string, string>([
+  ['feat', ':sparkles:'],
+  ['feature', ':sparkles:'],
+  ['fix', ':bug:'],
+  ['bug', ':bug:'],
+  ['hotfix', ':ambulance:'],
+  ['docs', ':memo:'],
+  ['documentation', ':memo:'],
+  ['style', ':lipstick:'],
+  ['refactor', ':recycle:'],
+  ['perf', ':zap:'],
+  ['performance', ':zap:'],
+  ['test', ':white_check_mark:'],
+  ['tests', ':white_check_mark:'],
+  ['build', ':construction_worker:'],
+  ['ci', ':green_heart:'],
+  ['chore', ':wrench:'],
+  ['revert', ':rewind:'],
+  ['wip', ':construction:'],
+  ['security', ':lock:'],
+  ['release', ':bookmark:'],
+  ['merge', ':twisted_rightwards_arrows:'],
+  ['mv', ':truck:'],
+  ['move', ':truck:'],
+  ['rename', ':truck:'],
+  ['remove', ':fire:'],
+  ['delete', ':fire:'],
+  ['add', ':sparkles:'],
+  ['create', ':sparkles:'],
+  ['implement', ':sparkles:'],
+  ['update', ':recycle:'],
+  ['improve', ':zap:'],
+  ['optimize', ':zap:'],
+  ['upgrade', ':arrow_up:'],
+  ['downgrade', ':arrow_down:'],
+  ['deploy', ':rocket:'],
+  ['init', ':tada:'],
+  ['initial', ':tada:'],
+]);
 
 const matchGitmojiFromSubject = (subject: string, gitmojis: GitmojiEntry[]): GitmojiEntry | null => {
   const lowerSubject = subject.toLowerCase();
@@ -178,14 +178,14 @@ const matchGitmojiFromSubject = (subject: string, gitmojis: GitmojiEntry[]): Git
 
   if (match) {
     const type = match[1];
-    const mappedCode = KEYWORD_MAP[type];
+    const mappedCode = KEYWORD_MAP.get(type);
     if (mappedCode) {
       return gitmojis.find((g) => g.code === mappedCode) || null;
     }
   }
 
   const firstWord = lowerSubject.split(' ')[0];
-  const mappedCode = KEYWORD_MAP[firstWord];
+  const mappedCode = KEYWORD_MAP.get(firstWord);
   if (mappedCode) {
     return gitmojis.find((g) => g.code === mappedCode) || null;
   }
@@ -1834,8 +1834,8 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
 
 
 
-  const isUncommittedChangesError = React.useCallback((error: unknown): boolean => {
-    const message = error instanceof Error ? error.message.toLowerCase() : '';
+  const isUncommittedChangesError = React.useCallback((cause: unknown): boolean => {
+    const message = cause instanceof Error ? cause.message.toLowerCase() : '';
     return (
       message.includes('uncommitted changes') ||
       message.includes('local changes') ||
