@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { hasDesktopInvoke, invokeDesktop } from '@/lib/desktop';
+import { hasDesktopInvoke, invokeDesktop, type DesktopInvokeArgs } from '@/lib/desktop';
 import { createRelayTunnelClient, isRelayLimitReached } from '@/lib/relay/tunnel-client';
 import { parsePairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { fetchBypassingRuntimeBridge } from '@/lib/runtime-fetch';
 
-type DesktopInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+type DesktopInvoke = (cmd: string, args?: DesktopInvokeArgs) => Promise<unknown>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => {
   return typeof value === 'object' && value !== null;
@@ -377,7 +377,7 @@ export const desktopHostsSet = async (config: DesktopHostsConfigInput): Promise<
     input.localClientToken = config.localClientToken;
   }
   await invoke('desktop_hosts_set', {
-    input,
+    input: input as DesktopInvokeArgs,
   });
 };
 
