@@ -9,7 +9,7 @@ const transportErrors = await import("@/lib/relay/transport-error")
 
 // Records the client calls the actions make. The actions talk to
 // `opencodeClient` only: OpenCode's own SDK never reaches this layer.
-const replyCalls: Array<{ method: string; params: Record<string, unknown> }> = []
+const replyCalls: Array<{ method: string; params: RecordedReplyParams }> = []
 const registeredSessionDirectories: Array<{ sessionID: string; directory: string }> = []
 let formReplyError: unknown | null = null
 let selectionApplyError: unknown | null = null
@@ -53,13 +53,13 @@ let beforeSessionGetResolve: (() => void) | null = null
 const sessionMoveErrorsById = new Map<string, Error>()
 let globalHasLoaded = true
 const deletedChatDirectories: string[] = []
-const globalUpsertedSessions: unknown[] = []
+const globalUpsertedSessions: Session[] = []
 const globalUpsertedSessionBatches: Session[][] = []
 const globalRemovedSessionIds: string[] = []
 // Sessions this client is holding. `archiveSessions` reads them to decide which
 // sessions can be archived by the server in one batch.
 let globalActiveSessions: Session[] = []
-const openchamberRouteRequests: Array<{ path: string; body: Record<string, unknown> }> = []
+const openchamberRouteRequests: Array<{ path: string; body: Record<string, JsonValue> }> = []
 // Lets a test switch runtime while the archive/unarchive request is in flight.
 let beforeArchiveRouteResolve: ((path: string) => void) | null = null
 type MockRouteResponse = { status: number; body: unknown }
@@ -97,7 +97,7 @@ const notFound = (kind: string) => Object.assign(new Error(`${kind}NotFoundError
 const sdkClient = {}
 
 mock.module("@/lib/opencode/client", () => ({
-  isOpencodeNotFound: (error: unknown) => error instanceof Error && "status" in error && error.status === 404,
+  isOpencodeNotFound: (error: Error) => error instanceof Error && "status" in error && error.status === 404,
   ascendingId: (prefix: string) => `${prefix}_${(idCounter += 1).toString(16).padStart(12, "0")}`,
   opencodeClient: {
     getDirectory: () => "/test/project",
@@ -138,7 +138,7 @@ mock.module("@/lib/opencode/client", () => ({
       if (page) return page
       return { items: sessionMessageRecords.get(sessionId) ?? [], cursor: {} }
     }),
-    createSession: mock(async (params: Record<string, unknown>, directory?: string | null): Promise<Session> => {
+    createSession: mock(async (params?: { id?: string; title?: string; agent?: string; model?: ModelSelection; metadata?: Metadata; permissions?: Session["permissions"]; subagentPolicy?: SubagentPolicy }, directory?: string | null): Promise<Session> => {
       replyCalls.push({ method: "session.create", params: { ...params, directory } })
       // SAFETY: the fallback record carries the id the create flow reads from the reply; the directory and time fields are optional on this path and are read with fallbacks.
       return sessionRecords.get("created") ?? ({ id: "created" } as Session)
@@ -219,7 +219,7 @@ mock.module("@/lib/opencode/client", () => ({
     replyToForm: mock(async (
       sessionId: string,
       formId: string,
-      answer: Record<string, unknown>,
+      answer: FormAnswer,
       directory?: string | null,
     ) => {
       replyCalls.push({ method: "form.reply", params: { sessionID: sessionId, formID: formId, answer, directory } })
@@ -484,7 +484,7 @@ mock.module("@/stores/useGlobalSessionsStore", () => ({
       archivedSessions: globalArchivedSessions,
       entityById: new Map([...globalActiveSessions, ...globalArchivedSessions].map((session) => [session.id, session])),
       hasLoaded: globalHasLoaded,
-      upsertSession: (session: unknown) => {
+      upsertSession: (session: Session) => {
         globalUpsertedSessions.push(session)
       },
       upsertSessions: (sessions: Session[]) => {
@@ -566,7 +566,7 @@ mock.module("@/lib/relay/transport-error", () => ({
   ...transportErrors,
   markAmbiguousTransportFailure: (error: Error) => Object.assign(error, { [AMBIGUOUS_TRANSPORT_FAILURE]: true }),
   // SAFETY: the same expression checks error is a non-null object before this probe reads the optional failure marker.
-  isAmbiguousTransportFailure: (error: unknown) => Boolean(
+  isAmbiguousTransportFailure: (error: SendFailureProbeValue) => Boolean(
     error
     && typeof error === "object"
     && (error as { [AMBIGUOUS_TRANSPORT_FAILURE]?: boolean })[AMBIGUOUS_TRANSPORT_FAILURE],
@@ -574,7 +574,7 @@ mock.module("@/lib/relay/transport-error", () => ({
 }))
 
 mock.module("./send-failure-classification", () => ({
-  getErrorStatus: (error: unknown) => {
+  getErrorStatus: (error: SendFailureProbeValue) => {
     if (!error || typeof error !== "object") return null
     // SAFETY: the guard above has established error is a non-null object; the probe reads an optional status that is absent on other error shapes.
     const direct = (error as { status?: unknown }).status
@@ -583,7 +583,7 @@ mock.module("./send-failure-classification", () => ({
     const response = (error as { response?: { status?: unknown } }).response
     return typeof response?.status === "number" ? response.status : null
   },
-  isAmbiguousSendFailure: (error: unknown) => {
+  isAmbiguousSendFailure: (error: SendFailureProbeValue) => {
     // SAFETY: the same expression checks error is a non-null object before this probe reads the optional failure marker.
     if (error && typeof error === "object" && (error as { [AMBIGUOUS_TRANSPORT_FAILURE]?: boolean })[AMBIGUOUS_TRANSPORT_FAILURE]) {
       return true
@@ -642,8 +642,10 @@ import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from "@/li
 import { agentUnavailableFrom, isFormRequestNotFoundError } from "./form-request-error"
 import { INITIAL_STATE } from "./types"
 import type { State } from "./types"
-import type { DirectoryStore } from "./child-store"
-import type { Message, Metadata, Part, Session, SessionStatus, SubagentPolicy, ToolPart } from "@/lib/opencode/model"
+import { ChildStoreManager, type DirectoryStore } from "./child-store"
+import type { Message, Metadata, ModelSelection, Part, Session, SessionStatus, SubagentPolicy, ToolPart } from "@/lib/opencode/model"
+import type { FormAnswer } from "@opencode/client"
+import type { JsonValue } from "@openchamber/sdk"
 import type { LinkedIssue } from "@/lib/linkedIssues"
 import { DEFERRED_ANSWER_LEAD_IN, DEFERRED_QUESTION_NOTE, noteQuestionFormSnapshot, resetRecoverableQuestions, useRecoverableQuestionsStore, type RecoveredQuestion } from "./recoverable-questions"
 import { buildFormAnswer, type FormValues } from "../components/chat/formCardState"
@@ -655,6 +657,39 @@ type SessionWithDirectory = Session & {
   directory?: string | null
   project?: { worktree?: string | null }
 }
+
+/** The fields the mocked client entry points record for a call: the union
+ * of the per-method argument shapes the session actions pass, plus the
+ * session.create passthrough fields. */
+type RecordedReplyParams = {
+  sessionID?: string
+  directory?: string | null
+  messageID?: string
+  requestID?: string
+  reply?: string
+  message?: string
+  formID?: string
+  answer?: FormAnswer
+  selection?: { model?: { providerID: string; id: string; variant?: string | null }; agent?: string }
+  limit?: number
+  cursor?: string
+  title?: string
+  subagentPolicy?: SubagentPolicy
+  id?: string
+  agent?: string
+  model?: ModelSelection
+  metadata?: Metadata
+  permissions?: Session["permissions"]
+}
+
+/** The values the send-failure probes discriminate: an Error, a message
+ * string, or a status/marker-carrying object, as thrown by the send path. */
+type SendFailureProbeValue =
+  | Error
+  | string
+  | { status?: number; response?: { status?: number }; [AMBIGUOUS_TRANSPORT_FAILURE]?: boolean }
+  | null
+  | undefined
 
 type TestStoreApi<T> = {
   getState: () => T
@@ -687,8 +722,10 @@ function createStore(
 }
 
 function createChildStores(entries: Array<[string, TestStoreApi<DirectoryStore>]>) {
-  // SAFETY: the stub implements the members the actions call on the child store manager: children, ensureChild, and getChild, each backed by the entries map built here.
-  return {
+  // The double seeds a real manager instance and replaces only the three
+  // members the actions read (children, ensureChild, getChild) with the
+  // entries map, so the value carries the class contract without a cast.
+  return Object.assign(new ChildStoreManager(), {
     children: new Map(entries),
     ensureChild: (dir: string) => {
       const store = new Map(entries).get(dir)
@@ -696,7 +733,7 @@ function createChildStores(entries: Array<[string, TestStoreApi<DirectoryStore>]
       return store
     },
     getChild: (dir: string) => new Map(entries).get(dir),
-  } as unknown as import("./child-store").ChildStoreManager
+  })
 }
 
 describe("moveSessionToDirectory", () => {
@@ -1248,14 +1285,14 @@ describe("confirmed session removal", () => {
 
 /** A minimal active-session record: enough for the actions' store mirroring. */
 // SAFETY: the record carries id, directory, and time.created, plus the metadata a scenario passes; the batch archive path reads id and directory and mirrors the rest into the store untouched.
-const liveSession = (id: string, metadata?: Record<string, unknown>): Session => {
-  const record: Record<string, unknown> = {
+const liveSession = (id: string, metadata?: Metadata): Session => {
+  const record: Pick<Session, "id" | "directory"> & { time: { created: number }; metadata?: Metadata } = {
     id,
     directory: "/test/project",
     time: { created: 1 },
   }
   if (metadata) record.metadata = metadata
-  return record as unknown as Session
+  return record as Session
 }
 
 describe("archiving a batch through the server", () => {
@@ -1528,14 +1565,16 @@ describe("session restore (unarchive)", () => {
   // The route answers with stamps; the full record comes from the archived
   // list the global store already holds.
   const restored = (id: string, directory: string, archivedAt: number | null = null) => {
-    // SAFETY: the archived record carries id, projectID, directory, title, and time stamps, the fields the restore path reads when it upserts the record after the route confirms.
+    // sessionFixture builds the complete record; the overrides name the
+    // project, directory, title, and time stamps the restore path reads
+    // when it upserts the record after the route confirms.
     globalArchivedSessions.push({
-      id,
+      ...sessionFixture(id),
       projectID: "project-main",
       directory,
       title: `Title ${id}`,
       time: { created: 1, updated: 1, archived: 5 },
-    } as unknown as Session)
+    })
     return { id, archivedAt }
   }
 
@@ -1596,8 +1635,8 @@ describe("session restore (unarchive)", () => {
     const parent = restored("parent", "/test/project")
     // SAFETY: sessionFixture builds the complete record; each spread overrides directory, parentID, and time for the archived subsession, the fields the restore walk reads.
     globalArchivedSessions.push(
-      { ...sessionFixture("child"), directory: "/test/project", parentID: "parent", time: { created: 1, updated: 1, archived: 5 } } as unknown as Session,
-      { ...sessionFixture("grandchild"), directory: "/test/project", parentID: "child", time: { created: 1, updated: 1, archived: 5 } } as unknown as Session,
+      { ...sessionFixture("child"), directory: "/test/project", parentID: "parent", time: { created: 1, updated: 1, archived: 5 } },
+      { ...sessionFixture("grandchild"), directory: "/test/project", parentID: "child", time: { created: 1, updated: 1, archived: 5 } },
     )
     beforeArchiveRouteResolve = (path) => {
       if (!path.endsWith("/unarchive")) return
@@ -1654,7 +1693,7 @@ describe("session restore (unarchive)", () => {
   test("never restores a subsession of an archived or unknown parent on its own", async () => {
     // SAFETY: sessionFixture builds the complete record; each spread overrides directory, parentID, and time for the archived subsession, the fields the restore walk reads.
     globalArchivedSessions.push(
-      { ...sessionFixture("child"), directory: "/test/project", parentID: "parent", time: { created: 1, updated: 1, archived: 5 } } as unknown as Session,
+      { ...sessionFixture("child"), directory: "/test/project", parentID: "parent", time: { created: 1, updated: 1, archived: 5 } },
     )
     unarchiveBatchResponse = { status: 200, body: { restored: [{ id: "child", archivedAt: null }], failedIds: [] } }
     const source = createStore({}, { session: [] })
@@ -2005,8 +2044,9 @@ describe("optimisticSend target directory", () => {
     })
 
     expect(optimisticAdd).not.toBeNull()
-    // SAFETY: the mocked optimistic refs recorded the exact call the action made; the cast names the recorded call shape defined at the top of this file.
-    const add = optimisticAdd as unknown as OptimisticAddCall
+    // The expectation above has established the add was recorded; narrow it instead of casting.
+    const add = optimisticAdd
+    if (!add) throw new Error("expected the optimistic add to be recorded")
     expect(add.directory).toBe("/target/project")
     expect(add.sessionID).toBe("session-new")
     expect(add.message.id).toBe(sentMessageID)
@@ -2084,13 +2124,11 @@ describe("optimisticSend target directory", () => {
     expect(targetStore.getState().session[0].revert).toBe(undefined)
     expect(targetStore.getState().message["session-reverted"].map((message) => message.id)).toEqual([
       retainedMessage.id,
-      // SAFETY: the mocked optimistic ref stored the exact message the action built for this send; the cast reads back its id.
-      (optimisticMessage as unknown as Message).id,
+      optimisticMessage?.id,
     ])
     expect(targetStore.getState().part[revertedMessage.id]).toBe(undefined)
     expect(optimisticShadow.has(revertedMessage.id)).toBe(false)
-    // SAFETY: the mocked optimistic ref stored the exact message the action built for this send; the cast reads back its id.
-    expect(optimisticShadow.has((optimisticMessage as unknown as Message).id)).toBe(true)
+    expect(optimisticShadow.has(optimisticMessage?.id ?? "")).toBe(true)
   })
 
   // A failed send puts the revert back only while the server still has it staged.
@@ -2407,7 +2445,7 @@ describe("optimisticSend target directory", () => {
       },
     )
 
-    let caught: unknown = null
+    let caught: Error | null = null
     try {
       await optimisticSend({
         sessionId: "session-race",
@@ -2423,7 +2461,7 @@ describe("optimisticSend target directory", () => {
         },
       })
     } catch (error) {
-      caught = error
+      if (error instanceof Error) caught = error
     }
 
     expect(caught).toBeInstanceOf(Error)
@@ -2433,8 +2471,8 @@ describe("optimisticSend target directory", () => {
     expect(optimisticAdd).not.toBeNull()
     expect(finalSendCalled).toBe(false)
     expect(optimisticRemove).not.toBeNull()
-    // SAFETY: the mocked remove ref recorded the exact call the action made, and the expectation above has established it is not null; the cast names the recorded call shape defined at the top of this file.
-    expect((optimisticRemove as unknown as OptimisticRemoveCall).sessionID).toBe("session-race")
+    // The expectations above have established the remove was recorded; the optional chain covers the not-called case.
+    expect(optimisticRemove?.sessionID).toBe("session-race")
     expect(targetStore.getState().session_status["session-race"]?.type).toBe("idle")
   })
 
@@ -2544,7 +2582,7 @@ describe("optimisticSend target directory", () => {
       },
     )
 
-    let caught: unknown = null
+    let caught: Error | null = null
     try {
       await optimisticSend({
         sessionId: "session-missing",
@@ -2558,7 +2596,7 @@ describe("optimisticSend target directory", () => {
         },
       })
     } catch (error) {
-      caught = error
+      if (error instanceof Error) caught = error
     }
 
     expect(caught).toBeInstanceOf(Error)
