@@ -56,7 +56,10 @@ export interface QuotaPool extends ResolvedQuotaPool {
    * unreadable pool is unknown, not closed.
    */
   exhausted: boolean;
-  /** The fullest window across the pool's configured members, or null when none reported one. */
+  /**
+   * The fullest of the configured members' operative binding windows (each
+   * member's least-full credential), or null when none reported one.
+   */
   bindingWindow: QuotaPoolBindingWindow | null;
   members: QuotaPoolMember[];
 }
@@ -226,17 +229,26 @@ export const fetchQuotaPools = async (deps: QuotaPoolsDeps = {}): Promise<{ pool
     for (const member of members) {
       if (!member.configured) continue;
       configuredCount += 1;
-      let memberMax: number | null = null;
+      // Reduce per credential first: a credential's binding window is its
+      // own fullest window, and the member's operative binding window is
+      // the least-full of its credentials' — the member still serves while
+      // any credential has headroom, so it counts toward exhaustion only
+      // when every one of its credentials is full. A credential that
+      // reported no window (or whose fetch failed) is not full: it leaves
+      // the member unknown, not closed.
+      let memberBinding: QuotaPoolBindingWindow | null = null;
+      let sawCredentialWindow = false;
+      let everyCredentialFull = true;
       for (const result of member.results ?? []) {
-        if (!result?.ok) continue;
+        if (!result?.ok) { everyCredentialFull = false; continue; }
         const windows = isRecord(result.usage) && isRecord(result.usage.windows) ? result.usage.windows : null;
-        if (!windows) continue;
+        if (!windows) { everyCredentialFull = false; continue; }
+        let credentialBinding: QuotaPoolBindingWindow | null = null;
         for (const [windowName, window] of Object.entries(windows)) {
           if (!isRecord(window)) continue;
           const usedPercent = window.usedPercent;
           if (!isFiniteNumber(usedPercent)) continue;
-          if (memberMax === null || usedPercent > memberMax) memberMax = usedPercent;
-          if (!bindingWindow || usedPercent > bindingWindow.usedPercent) {
+          if (!credentialBinding || usedPercent > credentialBinding.usedPercent) {
             const binding: QuotaPoolBindingWindow = {
               providerId: member.providerId,
               window: windowName,
@@ -244,11 +256,16 @@ export const fetchQuotaPools = async (deps: QuotaPoolsDeps = {}): Promise<{ pool
               resetAt: isString(window.resetAt) || isNumber(window.resetAt) ? window.resetAt : null,
             };
             if (isString(result.credentialId)) binding.credentialId = result.credentialId;
-            bindingWindow = binding;
+            credentialBinding = binding;
           }
         }
+        if (!credentialBinding) { everyCredentialFull = false; continue; }
+        sawCredentialWindow = true;
+        if (credentialBinding.usedPercent < 100) everyCredentialFull = false;
+        if (!memberBinding || credentialBinding.usedPercent < memberBinding.usedPercent) memberBinding = credentialBinding;
       }
-      if (memberMax !== null && memberMax >= 100) exhaustedCount += 1;
+      if (sawCredentialWindow && everyCredentialFull) exhaustedCount += 1;
+      if (memberBinding && (!bindingWindow || memberBinding.usedPercent > bindingWindow.usedPercent)) bindingWindow = memberBinding;
     }
 
     return {

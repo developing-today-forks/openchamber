@@ -139,4 +139,50 @@ describe('fetchQuotaPools', () => {
     expect(workhorse.exhausted).toBe(false);
     expect(workhorse.bindingWindow).toBeNull();
   });
+
+  // #3104: exhaustion is per credential first — one full credential must not
+  // close a member whose other credential still has headroom.
+  it('does not count a member exhausted while one of its credentials still has headroom', async () => {
+    const fetchInstances = vi.fn(async (id) => [
+      quotaResult({
+        providerId: id,
+        credentialId: 'cred-full',
+        usage: { windows: { monthly: { usedPercent: 100, resetAt: 1000 } } },
+      }),
+      quotaResult({
+        providerId: id,
+        credentialId: 'cred-open',
+        usage: { windows: { monthly: { usedPercent: 20, resetAt: 1000 } } },
+      }),
+    ]);
+    const { pools } = await fetchQuotaPools(deps({ fetchInstances }));
+    const workhorse = pools.find((pool) => pool.poolId === 'opencode-route/workhorse');
+
+    expect(workhorse.exhausted).toBe(false);
+    // The pool's binding window is the operative (least-full) credential's,
+    // not the full one's.
+    expect(workhorse.bindingWindow).toMatchObject({
+      providerId: 'deepseek', window: 'monthly', usedPercent: 20, credentialId: 'cred-open',
+    });
+  });
+
+  it('counts a member exhausted when every one of its credentials is full', async () => {
+    const fetchInstances = vi.fn(async (id) => [
+      quotaResult({
+        providerId: id,
+        credentialId: 'cred-a',
+        usage: { windows: { monthly: { usedPercent: 100, resetAt: 1000 } } },
+      }),
+      quotaResult({
+        providerId: id,
+        credentialId: 'cred-b',
+        usage: { windows: { weekly: { usedPercent: 100, resetAt: 2000 }, monthly: { usedPercent: 100, resetAt: 1000 } } },
+      }),
+    ]);
+    const { pools } = await fetchQuotaPools(deps({ fetchInstances }));
+    const workhorse = pools.find((pool) => pool.poolId === 'opencode-route/workhorse');
+
+    expect(workhorse.exhausted).toBe(true);
+    expect(workhorse.bindingWindow).toMatchObject({ usedPercent: 100 });
+  });
 });
