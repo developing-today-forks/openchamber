@@ -1,3 +1,4 @@
+import type { JsonValue } from './opencode/model';
 
 type JsonTreeNodeType = 'object' | 'array' | 'string' | 'number' | 'boolean' | 'null';
 
@@ -29,7 +30,7 @@ const DEFAULT_OPTIONS: Required<JsonTreeOptions> = {
   initiallyExpandedDepth: 2,
 };
 
-function getType(value: unknown): JsonTreeNodeType {
+function getType(value: JsonValue): JsonTreeNodeType {
   if (value === null) return 'null';
   if (Array.isArray(value)) return 'array';
   if (typeof value === 'object') return 'object';
@@ -55,7 +56,7 @@ function getNodePath(pathSegments: string[]): string {
 let nodeCount = 0;
 
 function buildTreeNode(
-  value: unknown,
+  value: JsonValue,
   key: string,
   path: string[],
   depth: number,
@@ -80,8 +81,8 @@ function buildTreeNode(
 
   if (isExpandable && depth < options.maxDepth) {
     const entries = type === 'array'
-      ? (value as unknown[]).map((v, i) => [String(i), v] as const)
-      : Object.entries(value as Record<string, unknown>);
+      ? (Array.isArray(value) ? value.map((v, i) => [String(i), v] as const) : [])
+      : Object.entries(value as Record<string, JsonValue>);
 
     node.childCount = entries.length;
     node.children = [];
@@ -92,8 +93,8 @@ function buildTreeNode(
     }
   } else if (isExpandable) {
     node.childCount = type === 'array'
-      ? (value as unknown[]).length
-      : Object.keys(value as Record<string, unknown>).length;
+      ? (Array.isArray(value) ? value.length : 0)
+      : Object.keys(value as Record<string, JsonValue>).length;
   }
 
   return node;
