@@ -13,8 +13,10 @@
  * routing tables) reads as `{ available: false }`, never as an empty report.
  *
  * The direct-database helpers below (`openRouteDb`, `resolveOpenCodeDbPath`)
- * remain for `message-model-attribution.js` and `route-rules-routes.js`,
- * whose per-message joins no API shape serves yet (#2795 R2).
+ * remain for `route-rules-routes.js`'s wait estimator, whose per-target
+ * cooldown samples no API shape serves. Per-message attribution used to
+ * need them too; it rides the attribution endpoint below since
+ * opencode#2961 / openchamber#3057.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -132,7 +134,36 @@ export const createRouteAttemptClient = ({ buildOpenCodeUrl, getOpenCodeAuthHead
     return rows;
   };
 
-  return { stats, attemptsPage, allAttempts };
+  /**
+   * Per-message route attribution for one session, from the server's
+   * attribution endpoint (opencode#2961: `GET
+   * /api/experimental/route/attribution`). A build without the endpoint
+   * answers 404 like a stock build answers the reads above, but the
+   * distinction matters to the attribution reader — its fallback reason
+   * names the missing endpoint — so the shared `no-tables` is rethrown
+   * here as `no-attribution-endpoint`.
+   */
+  const attribution = async (sessionID) => {
+    let body;
+    try {
+      body = await request('/api/experimental/route/attribution', { session: sessionID });
+    } catch (error) {
+      if (error?.code === 'no-tables') {
+        throw routeApiError(
+          'no-attribution-endpoint',
+          404,
+          'This OpenCode build does not serve the route attribution endpoint (/api/experimental/route/attribution)',
+        );
+      }
+      throw error;
+    }
+    if (!Array.isArray(body?.data)) {
+      throw routeApiError('route-api', 502, 'OpenCode route attribution answered without an attribution payload');
+    }
+    return body.data;
+  };
+
+  return { stats, attemptsPage, allAttempts, attribution };
 };
 
 /** A read-only handle on OpenCode's database with the routing tables; the caller closes it. */
