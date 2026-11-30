@@ -67,7 +67,7 @@ const isActivityRunning = (activity: TurnActivityPart): boolean => {
 
 const getToolFileName = (activity: TurnActivityPart): string | null => {
     const part = activity.part as ToolPartType;
-    const state = part.state as { input?: Record<string, unknown>; metadata?: Record<string, unknown> } | undefined;
+    const state = part.state as { input?: ToolInput; metadata?: Metadata } | undefined;
     const input = state?.input;
     const metadata = state?.metadata;
 
@@ -89,7 +89,7 @@ const getToolFileName = (activity: TurnActivityPart): string | null => {
 
 const getToolFilePath = (activity: TurnActivityPart): string | null => {
     const part = activity.part as ToolPartType;
-    const state = part.state as { input?: Record<string, unknown>; metadata?: Record<string, unknown> } | undefined;
+    const state = part.state as { input?: ToolInput; metadata?: Metadata } | undefined;
     const input = state?.input;
     const metadata = state?.metadata;
 
@@ -106,7 +106,7 @@ const getToolFilePath = (activity: TurnActivityPart): string | null => {
 
 const getToolSkillDirectory = (activity: TurnActivityPart): string | null => {
     const part = activity.part as ToolPartType;
-    const state = part.state as { metadata?: Record<string, unknown> } | undefined;
+    const state = part.state as { metadata?: Metadata } | undefined;
     const dir = state?.metadata?.dir;
 
     return typeof dir === 'string' && dir.trim().length > 0 ? dir : null;
@@ -114,7 +114,7 @@ const getToolSkillDirectory = (activity: TurnActivityPart): string | null => {
 
 const getToolReadOffset = (activity: TurnActivityPart): number | undefined => {
     const part = activity.part as ToolPartType;
-    const state = part.state as { input?: Record<string, unknown>; metadata?: Record<string, unknown> } | undefined;
+    const state = part.state as { input?: ToolInput; metadata?: Metadata } | undefined;
     const input = state?.input;
     const metadata = state?.metadata;
 
