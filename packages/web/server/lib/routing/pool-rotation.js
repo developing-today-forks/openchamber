@@ -34,7 +34,7 @@ import path from 'node:path';
 import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 
-import { querySessionsOnTarget, queryTargetReliability, resolveOpenCodeDbPath } from './model-route-stats.js';
+import { createRouteAttemptClient, querySessionsOnTarget, queryTargetReliability } from './model-route-stats.js';
 import { readLayeredModelRoutes } from './model-routes.js';
 import { computePoolHealth } from './pool-health.js';
 
@@ -428,16 +428,17 @@ export const registerPoolRotationRoutes = (app, rotation) => {
 /** Builds the rotation job from the server's dependencies, registers its routes and starts its timer. */
 export const registerPoolRotation = (app, { readConfigLayers, readConfigSources, openchamberDataDir, buildOpenCodeUrl, getOpenCodeAuthHeaders, isAutoSession, isOpenCodeLocal = () => true }) => {
   const sessions = createOpenCodeSessionAccess({ buildOpenCodeUrl, getOpenCodeAuthHeaders });
+  const routeAttemptClient = createRouteAttemptClient({ buildOpenCodeUrl, getOpenCodeAuthHeaders });
   const rotation = createPoolRotation({
     dataDir: openchamberDataDir,
     // A remote OpenCode's telemetry is not on this machine; health then reports it unavailable and nothing moves.
-    computeHealth: () => computePoolHealth({ readConfigLayers, openchamberDataDir, telemetryLocal: isOpenCodeLocal() }),
+    computeHealth: () => computePoolHealth({ readConfigLayers, openchamberDataDir, routeAttemptClient, telemetryLocal: isOpenCodeLocal() }),
     // The same layered read as pool health: a later file's pool replaces an
     // earlier one whole, never a deep merge (with the project's folder files
     // when given a directory).
     readRoutes: (directory) => readLayeredModelRoutes(readConfigSources(directory ?? null)),
-    sessionsOnTarget: (target) => querySessionsOnTarget(resolveOpenCodeDbPath(), target),
-    targetReliability: () => queryTargetReliability(resolveOpenCodeDbPath()),
+    sessionsOnTarget: (target) => querySessionsOnTarget(routeAttemptClient, target),
+    targetReliability: () => queryTargetReliability(routeAttemptClient),
     getSession: sessions.getSession,
     activeSessionIDs: sessions.activeSessionIDs,
     switchModel: sessions.switchModel,

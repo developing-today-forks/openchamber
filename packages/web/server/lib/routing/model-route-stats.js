@@ -1,12 +1,20 @@
 /**
- * Read-only telemetry for OpenCode model pools, straight from OpenCode's own
- * `route_attempt` table. No prompts or responses are stored there (only exact
- * error tags, codes, statuses, truncated messages, timings and token counts),
- * so reading it needs no enterprise gate — though bodies are only present when
- * a request opted in, and messages are truncated at the source.
+ * Read-only telemetry for OpenCode model pools, from OpenCode's own
+ * route_attempt read API (`GET /api/route/attempts/stats` and
+ * `GET /api/route/attempts`, opencode#2497/#2795). The server owns the
+ * ledger now; this module used to open `opencode.db` directly and run the
+ * same aggregates as SQL. No prompts or responses are stored in the ledger
+ * (only exact error tags, codes, statuses, truncated messages, timings and
+ * token counts), so reading it needs no enterprise gate — though bodies are
+ * only present when a request opted in, and messages are truncated at the
+ * source.
  *
- * Anything missing (no database file, a stock OpenCode without the routing
- * tables) reads as `{ available: false }`, never as an empty report.
+ * Anything missing (OpenCode unreachable, a stock OpenCode without the
+ * routing tables) reads as `{ available: false }`, never as an empty report.
+ *
+ * The direct-database helpers below (`openRouteDb`, `resolveOpenCodeDbPath`)
+ * remain for `message-model-attribution.js` and `route-rules-routes.js`,
+ * whose per-message joins no API shape serves yet (#2795 R2).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,13 +64,77 @@ const hasRouteTables = (db) => {
 
 const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
+const routeApiError = (code, status, message) => Object.assign(new Error(message), { code, status });
+
 /**
- * Aggregates over the last `hours` of attempts: per-target counts and
- * latencies, failures grouped by exact error, and hedge win rates from the
- * pairs of `hedged` rows that share an assistant message. Throws with
- * `status`/`code` for missing database (`no-database`) or stock OpenCode
- * without the routing tables (`no-tables`).
+ * A client for OpenCode's route_attempt read API, built from the same
+ * `buildOpenCodeUrl` / `getOpenCodeAuthHeaders` pair the rest of the routing
+ * module calls OpenCode with. The error codes preserve the contract the
+ * direct-database readers had: an unreachable server is `no-database`
+ * (there is no ledger to read), a server that does not serve the read API
+ * (a stock OpenCode) is `no-tables`, and any other HTTP failure carries
+ * its status.
  */
+export const createRouteAttemptClient = ({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl = fetch }) => {
+  const request = async (pathname, params) => {
+    const url = new URL(buildOpenCodeUrl(pathname, ''));
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined) url.searchParams.set(key, String(value));
+    }
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        headers: { ...getOpenCodeAuthHeaders() },
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (error) {
+      throw routeApiError('no-database', 404, `OpenCode route telemetry is unreachable: ${error?.message ?? error}`);
+    }
+    if (response.status === 404) {
+      throw routeApiError('no-tables', 404, 'This OpenCode build does not record routing telemetry');
+    }
+    if (!response.ok) {
+      throw routeApiError('route-api', response.status, `OpenCode route telemetry failed with HTTP ${response.status}`);
+    }
+    return response.json();
+  };
+
+  /** The stats aggregate for attempts started at or after `since` (ms epoch). */
+  const stats = async (since) => {
+    const body = await request('/api/route/attempts/stats', { since });
+    if (!body?.data || !Array.isArray(body.data.targets)) {
+      throw routeApiError('route-api', 502, 'OpenCode route telemetry answered without a stats payload');
+    }
+    return body.data;
+  };
+
+  /** One page of the attempts read (newest first), plus the cursor for the next page when more rows follow. */
+  const attemptsPage = async ({ since, route, limit, cursor }) => {
+    const body = await request('/api/route/attempts', { since, route, limit, cursor });
+    if (!Array.isArray(body?.data)) {
+      throw routeApiError('route-api', 502, 'OpenCode route telemetry answered without an attempts payload');
+    }
+    return { rows: body.data, next: body.cursor?.next };
+  };
+
+  /** Every attempt in the read, following cursors past the server's page cap. */
+  const allAttempts = async (params) => {
+    const rows = [];
+    let cursor;
+    // The page cap is the server's (1,000 rows); 100 pages bounds a single
+    // read at 100k attempts, far past any window these readers sample.
+    for (let page = 0; page < 100; page += 1) {
+      const result = await attemptsPage({ ...params, limit: 1000, cursor });
+      rows.push(...result.rows);
+      if (!result.next) return rows;
+      cursor = result.next;
+    }
+    return rows;
+  };
+
+  return { stats, attemptsPage, allAttempts };
+};
+
 /** A read-only handle on OpenCode's database with the routing tables; the caller closes it. */
 export const openRouteDb = async (dbPath) => {
   if (!fs.existsSync(dbPath)) {
@@ -80,81 +152,43 @@ export const openRouteDb = async (dbPath) => {
   return db;
 };
 
-export const queryRouteStats = async (dbPath, { hours = 24, now = Date.now() } = {}) => {
+/**
+ * Aggregates over the last `hours` of attempts: per-target counts and
+ * latencies, failures grouped by exact error, and hedge win rates from the
+ * pairs of `hedged` rows that share an assistant message — all computed by
+ * the OpenCode server's stats read. Throws with `status`/`code` for an
+ * unreachable server (`no-database`) or stock OpenCode without the routing
+ * tables (`no-tables`).
+ *
+ * Two server semantics differ from the direct-SQL read this replaces, both
+ * deliberate on the server side: `failures` excludes content-policy
+ * rejections (the ledger counts those separately, opencode#1084), and a
+ * target's `lastAttempt` is its latest attempt's end time (the stats read
+ * serves `max(time_ended)`), not its start.
+ */
+export const queryRouteStats = async (client, { hours = 24, now = Date.now() } = {}) => {
   const windowHours = Math.min(336, Math.max(0.1, Number(hours) || 24));
-  if (!fs.existsSync(dbPath)) {
-    throw Object.assign(new Error(`OpenCode database not found at ${dbPath}`), { code: 'no-database', status: 404 });
-  }
-  const openDatabase = await loadSqlite();
-  const db = openDatabase(dbPath);
-  try {
-    if (!hasRouteTables(db)) {
-      throw Object.assign(new Error('This OpenCode build does not record routing telemetry'), {
-        code: 'no-tables',
-        status: 404,
-      });
-    }
-    const since = now - windowHours * 3_600_000;
-    const targets = db
-      .prepare(
-        `select provider_id as providerID, model_id as modelID,
-          count(*) as attempts,
-          sum(case when outcome in ('failure','timeout') then 1 else 0 end) as failures,
-          sum(case when outcome = 'timeout' then 1 else 0 end) as timeouts,
-          avg(first_token_ms) as avgFirstTokenMs,
-          avg(tokens_per_second) as avgTokensPerSecond,
-          max(time_started) as lastAttempt
-        from route_attempt where time_started >= ? group by provider_id, model_id order by attempts desc`,
-      )
-      .all(since);
-    const errors = db
-      .prepare(
-        `select provider_id as providerID, model_id as modelID,
-          error_tag as tag, error_code as code, error_status as status,
-          count(*) as count, max(time_started) as lastTime,
-          (select e.error_message from route_attempt e
-            where e.provider_id = route_attempt.provider_id and e.model_id = route_attempt.model_id
-              and e.error_tag is route_attempt.error_tag
-              and e.error_code is route_attempt.error_code
-              and e.error_status is route_attempt.error_status
-            order by e.time_started desc limit 1) as lastMessage
-        from route_attempt
-        where time_started >= ? and outcome != 'success'
-        group by provider_id, model_id, error_tag, error_code, error_status
-        order by count desc limit 50`,
-      )
-      .all(since);
-    const hedges = db
-      .prepare(
-        `select provider_id as providerID, model_id as modelID,
-          count(*) as hedges,
-          sum(case when outcome = 'success' then 1 else 0 end) as wins
-        from route_attempt
-        where time_started >= ? and hedged is true and assistant_message_id is not null
-          and exists (select 1 from route_attempt rival
-            where rival.assistant_message_id = route_attempt.assistant_message_id
-              and rival.hedged is true
-              and (rival.provider_id != route_attempt.provider_id or rival.model_id != route_attempt.model_id))
-        group by provider_id, model_id`,
-      )
-      .all(since);
-    return {
-      available: true,
-      windowHours,
-      targets: targets.map((row) => ({
-        ...row,
-        avgFirstTokenMs: num(row.avgFirstTokenMs) === null ? null : Math.round(num(row.avgFirstTokenMs)),
-        avgTokensPerSecond: num(row.avgTokensPerSecond),
-      })),
-      errors: errors.map((row) => ({
-        ...row,
-        lastMessage: typeof row.lastMessage === 'string' ? row.lastMessage.slice(0, 300) : null,
-      })),
-      hedges,
-    };
-  } finally {
-    db.close();
-  }
+  const since = now - windowHours * 3_600_000;
+  const data = await client.stats(since);
+  return {
+    available: true,
+    windowHours,
+    targets: data.targets.map((row) => ({
+      providerID: row.providerID,
+      modelID: row.modelID,
+      attempts: row.attempts,
+      failures: row.failures,
+      timeouts: row.timeouts,
+      avgFirstTokenMs: num(row.avgFirstTokenMs) === null ? null : Math.round(num(row.avgFirstTokenMs)),
+      avgTokensPerSecond: num(row.avgTokensPerSecond),
+      lastAttempt: row.last ?? null,
+    })),
+    errors: (data.errors ?? []).map((row) => ({
+      ...row,
+      lastMessage: typeof row.lastMessage === 'string' ? row.lastMessage.slice(0, 300) : null,
+    })),
+    hedges: data.hedges ?? [],
+  };
 };
 
 /**
@@ -163,42 +197,30 @@ export const queryRouteStats = async (dbPath, { hours = 24, now = Date.now() } =
  * where it is now. Counting is left to the caller, because a pattern target
  * (`openai/*`) covers several concrete models.
  */
-export const queryActiveSessionsPerTarget = async (dbPath, { minutes = 15, now = Date.now() } = {}) => {
-  const db = await openRouteDb(dbPath);
-  try {
-    const since = now - Math.max(1, Number(minutes) || 15) * 60_000;
-    // SQLite returns the other columns from the row that holds max(time_started).
-    const sessions = db
-      .prepare(
-        `select provider_id as providerID, model_id as modelID, session_id as sessionID, max(time_started) as lastAttempt
-        from route_attempt
-        where time_started >= ? and session_id is not null
-        group by session_id`,
-      )
-      .all(since)
-      .map(({ providerID, modelID, sessionID }) => ({ providerID, modelID, sessionID }));
-    return { available: true, minutes, sessions };
-  } finally {
-    db.close();
+export const queryActiveSessionsPerTarget = async (client, { minutes = 15, now = Date.now() } = {}) => {
+  const since = now - Math.max(1, Number(minutes) || 15) * 60_000;
+  const attempts = await client.allAttempts({ since });
+  // The read is newest first, so a session's first row is its latest attempt:
+  // the target that attempt went to is where the session counts.
+  const latestBySession = new Map();
+  for (const row of attempts) {
+    if (row.sessionID == null || latestBySession.has(row.sessionID)) continue;
+    latestBySession.set(row.sessionID, { providerID: row.providerID, modelID: row.modelID, sessionID: row.sessionID });
   }
+  return { available: true, minutes, sessions: [...latestBySession.values()] };
 };
 
 /** Attempts and tokens per target over `hours`, for a simple recent-burn-rate estimate. */
-export const queryAttemptCountsPerTarget = async (dbPath, { hours = 24, now = Date.now() } = {}) => {
-  const db = await openRouteDb(dbPath);
-  try {
-    const since = now - Math.max(0.1, Number(hours) || 24) * 3_600_000;
-    const rows = db
-      .prepare(
-        `select provider_id as providerID, model_id as modelID, count(*) as attempts,
-          coalesce(sum(coalesce(tokens_input, 0) + coalesce(tokens_output, 0) + coalesce(tokens_reasoning, 0)), 0) as tokens
-        from route_attempt where time_started >= ? group by provider_id, model_id`,
-      )
-      .all(since);
-    return { available: true, hours, targets: rows };
-  } finally {
-    db.close();
-  }
+export const queryAttemptCountsPerTarget = async (client, { hours = 24, now = Date.now() } = {}) => {
+  const since = now - Math.max(0.1, Number(hours) || 24) * 3_600_000;
+  const data = await client.stats(since);
+  const targets = data.targets.map((row) => ({
+    providerID: row.providerID,
+    modelID: row.modelID,
+    attempts: row.attempts,
+    tokens: (row.tokensInput ?? 0) + (row.tokensOutput ?? 0) + (row.tokensReasoning ?? 0),
+  }));
+  return { available: true, hours, targets };
 };
 
 /**
@@ -206,22 +228,17 @@ export const queryAttemptCountsPerTarget = async (dbPath, { hours = 24, now = Da
  * succeeded and last failed. Rotation uses it to keep sessions off a target
  * that is failing right now.
  */
-export const queryTargetReliability = async (dbPath, { minutes = 15, now = Date.now() } = {}) => {
-  const db = await openRouteDb(dbPath);
-  try {
-    const since = now - Math.max(1, Number(minutes) || 15) * 60_000;
-    return db
-      .prepare(
-        `select provider_id as providerID, model_id as modelID, count(*) as attempts,
-          sum(case when outcome in ('failure','timeout') then 1 else 0 end) as failures,
-          max(case when outcome = 'success' then time_started end) as lastSuccess,
-          max(case when outcome in ('failure','timeout') then time_started end) as lastFailure
-        from route_attempt where time_started >= ? group by provider_id, model_id`,
-      )
-      .all(since);
-  } finally {
-    db.close();
-  }
+export const queryTargetReliability = async (client, { minutes = 15, now = Date.now() } = {}) => {
+  const since = now - Math.max(1, Number(minutes) || 15) * 60_000;
+  const data = await client.stats(since);
+  return data.targets.map((row) => ({
+    providerID: row.providerID,
+    modelID: row.modelID,
+    attempts: row.attempts,
+    failures: row.failures,
+    lastSuccess: row.lastSuccess ?? null,
+    lastFailure: row.lastFailure ?? null,
+  }));
 };
 
 /**
@@ -229,27 +246,18 @@ export const queryTargetReliability = async (dbPath, { minutes = 15, now = Date.
  * went to `providerID/modelID`, with that attempt's time. A session that has
  * since moved to another target of the route is left out.
  */
-export const querySessionsOnTarget = async (dbPath, { routeID, ref, minutes = 15, now = Date.now() }) => {
-  const db = await openRouteDb(dbPath);
-  try {
-    const since = now - Math.max(1, Number(minutes) || 15) * 60_000;
-    const rows = db
-      .prepare(
-        `select session_id as sessionID, provider_id as providerID, model_id as modelID, time_started as time
-        from route_attempt
-        where route_id = ? and time_started >= ? and session_id is not null
-        order by time_started desc`,
-      )
-      .all(routeID, since);
-    const latest = new Map();
-    for (const row of rows) if (!latest.has(row.sessionID)) latest.set(row.sessionID, row);
-    return [...latest.values()]
-      // A pattern target (`openai/*`) covers every concrete model OpenCode recorded under it.
-      .filter((row) => keyNamesTarget(`${row.providerID}/${row.modelID}`, ref))
-      .map((row) => ({ sessionID: row.sessionID, lastAttempt: row.time }));
-  } finally {
-    db.close();
+export const querySessionsOnTarget = async (client, { routeID, ref, minutes = 15, now = Date.now() }) => {
+  const since = now - Math.max(1, Number(minutes) || 15) * 60_000;
+  const rows = await client.allAttempts({ since, route: routeID });
+  const latest = new Map();
+  for (const row of rows) {
+    if (row.sessionID == null || latest.has(row.sessionID)) continue;
+    latest.set(row.sessionID, row);
   }
+  return [...latest.values()]
+    // A pattern target (`openai/*`) covers every concrete model OpenCode recorded under it.
+    .filter((row) => keyNamesTarget(`${row.providerID}/${row.modelID}`, ref))
+    .map((row) => ({ sessionID: row.sessionID, lastAttempt: row.timeStarted }));
 };
 
 // A stats window is judged by its spelling as written, like every other
@@ -270,14 +278,19 @@ const parseCanonicalDecimalQuery = (value) => {
 };
 
 export const registerModelRouteStatsRoutes = (app, dependencies = {}) => {
-  const { resolveDbPath = resolveOpenCodeDbPath, isOpenCodeLocal = () => true } = dependencies;
+  const { buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, isOpenCodeLocal = () => true } = dependencies;
+  const client = dependencies.routeAttemptClient
+    ?? (buildOpenCodeUrl && getOpenCodeAuthHeaders
+      ? createRouteAttemptClient({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl })
+      : null);
 
   app.get('/api/model-routes/stats', async (req, res) => {
     // A remote OpenCode keeps its telemetry in its own database; a local file
     // here could be a stale one from another install, so read nothing.
     if (!isOpenCodeLocal()) return res.json({ available: false, reason: 'remote-opencode' });
+    if (!client) return res.json({ available: false, reason: 'no-database' });
     try {
-      res.json(await queryRouteStats(resolveDbPath(), { hours: parseCanonicalDecimalQuery(req.query?.hours) }));
+      res.json(await queryRouteStats(client, { hours: parseCanonicalDecimalQuery(req.query?.hours) }));
     } catch (error) {
       if (error?.code === 'no-database' || error?.code === 'no-tables' || error?.code === 'no-sqlite') {
         return res.json({ available: false, reason: error.code });

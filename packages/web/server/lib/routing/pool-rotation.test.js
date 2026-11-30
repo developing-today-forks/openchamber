@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
@@ -566,39 +565,42 @@ describe('pickDestination and orderForMove', () => {
 
 describe('querySessionsOnTarget', () => {
   it('returns sessions whose latest attempt in the route is on the target', async () => {
-    const dbPath = path.join(dir(), 'opencode.db');
-    const db = new DatabaseSync(dbPath);
-    db.exec(`create table route_attempt (time_started integer, session_id text, route_id text, provider_id text, model_id text)`);
-    const insert = db.prepare('insert into route_attempt values (?, ?, ?, ?, ?)');
     const now = Date.now();
-    insert.run(now - 3 * MINUTE, 'stays', 'busy', 'openai', 'a');
-    insert.run(now - 4 * MINUTE, 'moved', 'busy', 'openai', 'a');
-    insert.run(now - 1 * MINUTE, 'moved', 'busy', 'anthropic', 'b');
-    insert.run(now - 2 * MINUTE, 'other-route', 'calm', 'openai', 'a');
-    insert.run(now - 60 * MINUTE, 'stale', 'busy', 'openai', 'a');
-    db.close();
-    const rows = await querySessionsOnTarget(dbPath, { routeID: 'busy', ref: 'openai/a', minutes: 15, now });
+    // The attempts read, newest first within the filters it is given.
+    const attempts = [
+      { timeStarted: now - 3 * MINUTE, sessionID: 'stays', routeID: 'busy', providerID: 'openai', modelID: 'a' },
+      { timeStarted: now - 4 * MINUTE, sessionID: 'moved', routeID: 'busy', providerID: 'openai', modelID: 'a' },
+      { timeStarted: now - 1 * MINUTE, sessionID: 'moved', routeID: 'busy', providerID: 'anthropic', modelID: 'b' },
+      { timeStarted: now - 2 * MINUTE, sessionID: 'other-route', routeID: 'calm', providerID: 'openai', modelID: 'a' },
+      { timeStarted: now - 60 * MINUTE, sessionID: 'stale', routeID: 'busy', providerID: 'openai', modelID: 'a' },
+    ];
+    const client = {
+      allAttempts: async ({ since, route }) => attempts
+        .filter((row) => row.timeStarted >= since && (route === undefined || row.routeID === route))
+        .sort((a, b) => b.timeStarted - a.timeStarted),
+    };
+    const rows = await querySessionsOnTarget(client, { routeID: 'busy', ref: 'openai/a', minutes: 15, now });
     expect(rows).toEqual([{ sessionID: 'stays', lastAttempt: now - 3 * MINUTE }]);
     // A pattern source covers the concrete models OpenCode recorded under it.
-    const covered = await querySessionsOnTarget(dbPath, { routeID: 'busy', ref: 'openai/*', minutes: 15, now });
+    const covered = await querySessionsOnTarget(client, { routeID: 'busy', ref: 'openai/*', minutes: 15, now });
     expect(covered).toEqual([{ sessionID: 'stays', lastAttempt: now - 3 * MINUTE }]);
   });
 });
 
 describe('queryTargetReliability', () => {
   it('reports attempts, failures and the latest success and failure per target in the window', async () => {
-    const dbPath = path.join(dir(), 'opencode.db');
-    const db = new DatabaseSync(dbPath);
-    db.exec(`create table route_attempt (time_started integer, provider_id text, model_id text, outcome text)`);
-    const insert = db.prepare('insert into route_attempt values (?, ?, ?, ?)');
     const now = Date.now();
-    insert.run(now - 5 * MINUTE, 'anthropic', 'b', 'success');
-    insert.run(now - 2 * MINUTE, 'anthropic', 'b', 'failure');
-    insert.run(now - 1 * MINUTE, 'anthropic', 'b', 'timeout');
-    insert.run(now - 60 * MINUTE, 'anthropic', 'b', 'success');
-    insert.run(now - 3 * MINUTE, 'openai', 'a', 'success');
-    db.close();
-    const rows = await queryTargetReliability(dbPath, { minutes: 15, now });
+    // The stats read's per-target totals for the 15-minute window: the
+    // anthropic success an hour old is outside it and not counted.
+    const client = {
+      stats: async () => ({
+        targets: [
+          { providerID: 'anthropic', modelID: 'b', attempts: 3, failures: 2, lastSuccess: now - 5 * MINUTE, lastFailure: now - 1 * MINUTE },
+          { providerID: 'openai', modelID: 'a', attempts: 1, failures: 0, lastSuccess: now - 3 * MINUTE, lastFailure: null },
+        ],
+      }),
+    };
+    const rows = await queryTargetReliability(client, { minutes: 15, now });
     expect(rows.find((row) => row.providerID === 'anthropic')).toEqual({
       providerID: 'anthropic', modelID: 'b', attempts: 3, failures: 2, lastSuccess: now - 5 * MINUTE, lastFailure: now - 1 * MINUTE,
     });

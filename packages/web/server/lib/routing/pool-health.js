@@ -19,9 +19,9 @@ import { keyNamesTarget, readLayeredModelRoutes, sourcesFromLayers } from './mod
 import { readPlanStore } from './plans.js';
 import { readPoolPlanLinks } from './pool-plan-links.js';
 import {
+  createRouteAttemptClient,
   queryActiveSessionsPerTarget,
   queryAttemptCountsPerTarget,
-  resolveOpenCodeDbPath,
 } from './model-route-stats.js';
 
 const STATS_ERROR_CODES = new Set(['no-database', 'no-tables', 'no-sqlite']);
@@ -84,7 +84,7 @@ const positiveOr = (value, fallback) => (Number.isFinite(value) && value > 0 ? v
 export const computePoolHealth = async ({
   readConfigLayers,
   openchamberDataDir,
-  resolveDbPath = resolveOpenCodeDbPath,
+  routeAttemptClient = null,
   loadPlanStore = readPlanStore,
   loadPoolPlanLinks = readPoolPlanLinks,
   telemetryLocal = true,
@@ -126,11 +126,12 @@ export const computePoolHealth = async ({
   let statsReason;
   if (!telemetryLocal) {
     statsReason = 'remote-opencode';
+  } else if (!routeAttemptClient) {
+    statsReason = 'no-database';
   } else {
-    const dbPath = resolveDbPath();
     const [active, usage] = await Promise.allSettled([
-      queryActiveSessionsPerTarget(dbPath, { minutes: activeMinutes, now }),
-      queryAttemptCountsPerTarget(dbPath, { hours, now }),
+      queryActiveSessionsPerTarget(routeAttemptClient, { minutes: activeMinutes, now }),
+      queryAttemptCountsPerTarget(routeAttemptClient, { hours, now }),
     ]);
     if (active.status === 'fulfilled') sessionRows = active.value.sessions;
     if (usage.status === 'fulfilled') usageRows = usage.value.targets;
@@ -242,7 +243,11 @@ const parseCanonicalDecimalQuery = (value) => {
 };
 
 export const registerPoolHealthRoutes = (app, dependencies) => {
-  const { readConfigLayers, openchamberDataDir, isOpenCodeLocal = () => true } = dependencies;
+  const { readConfigLayers, openchamberDataDir, buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, isOpenCodeLocal = () => true } = dependencies;
+  const routeAttemptClient = dependencies.routeAttemptClient
+    ?? (buildOpenCodeUrl && getOpenCodeAuthHeaders
+      ? createRouteAttemptClient({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl })
+      : null);
 
   app.get('/api/model-routes/health', async (req, res) => {
     try {
@@ -250,6 +255,7 @@ export const registerPoolHealthRoutes = (app, dependencies) => {
         await computePoolHealth({
           readConfigLayers,
           openchamberDataDir,
+          routeAttemptClient,
           telemetryLocal: isOpenCodeLocal(),
           hours: parseCanonicalDecimalQuery(req.query?.hours),
           activeMinutes: parseCanonicalDecimalQuery(req.query?.activeMinutes),
