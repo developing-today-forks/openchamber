@@ -3,8 +3,31 @@ export interface RetryOptions {
   delay?: number
   factor?: number
   maxDelay?: number
-  retryIf?: (error: unknown) => boolean
+  retryIf?: (error: RetryFailure) => boolean
 }
+
+/** A caught failure parsed once at the catch boundary into the fields the
+ * retry decision reads: the lower-cased message text, the HTTP status when
+ * the failure carries a numeric one, and whether the failure's cause is an
+ * abort (a deliberate cancellation is never transient). */
+export interface RetryFailure {
+  message: string
+  status: number | null
+  aborted: boolean
+}
+
+const isStatusFailure = (cause: unknown): cause is { status: number } => {
+  // SAFETY: the status is read only through this guard; the typeof check
+  // rejects any non-numeric value before the status is trusted as a number.
+  const status = (cause as { status?: unknown } | null)?.status
+  return typeof status === "number"
+}
+
+export const parseRetryFailure = (cause: unknown): RetryFailure => ({
+  message: String(cause instanceof Error ? cause.message : cause).toLowerCase(),
+  status: isStatusFailure(cause) ? cause.status : null,
+  aborted: cause instanceof Error && cause.cause instanceof DOMException && cause.cause.name === "AbortError",
+})
 
 // external: #2470 Half-open undici connections and normalized SDK transport timeouts are transient read failures.
 const TRANSIENT_MESSAGES = [
@@ -24,14 +47,10 @@ const TRANSIENT_MESSAGES = [
   "request timed out",
 ]
 
-function isTransientError(error: unknown): boolean {
-  if (!error) return false
-  if (error instanceof Error && error.cause instanceof DOMException && error.cause.name === "AbortError") return false
-  const message = String(error instanceof Error ? error.message : error).toLowerCase()
-  if (TRANSIENT_MESSAGES.some((m) => message.includes(m))) return true
-  // SAFETY: the status is read only when error is truthy; the typeof number check below rejects any non-numeric value before the 5xx range test.
-  const status = (error as { status?: unknown } | null)?.status
-  if (typeof status === "number" && status >= 500 && status < 600) return true
+function isTransientFailure(failure: RetryFailure): boolean {
+  if (failure.aborted) return false
+  if (TRANSIENT_MESSAGES.some((m) => failure.message.includes(m))) return true
+  if (failure.status !== null && failure.status >= 500 && failure.status < 600) return true
   return false
 }
 
@@ -41,7 +60,7 @@ export async function retry<T>(fn: () => Promise<T>, options: RetryOptions = {})
     delay = 500,
     factor = 2,
     maxDelay = 10000,
-    retryIf = isTransientError,
+    retryIf = isTransientFailure,
   } = options
 
   let lastError: unknown
@@ -50,7 +69,7 @@ export async function retry<T>(fn: () => Promise<T>, options: RetryOptions = {})
       return await fn()
     } catch (error) {
       lastError = error
-      if (attempt === attempts - 1 || !retryIf(error)) throw error
+      if (attempt === attempts - 1 || !retryIf(parseRetryFailure(error))) throw error
       const wait = Math.min(delay * Math.pow(factor, attempt), maxDelay)
       await new Promise((resolve) => setTimeout(resolve, wait))
     }
