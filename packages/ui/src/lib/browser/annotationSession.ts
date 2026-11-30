@@ -18,7 +18,7 @@ export type PageCapture = {
 };
 
 export type AnnotationHost = {
-  readonly executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
+  readonly executeJavaScript: (code: string, userGesture?: boolean) => Promise<JsonValue>;
   readonly runIsolated?: (script: string) => Promise<JsonValue>;
   readonly capturePage: () => Promise<PageCapture | null>;
 };

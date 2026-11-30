@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import type { JsonValue } from '@openchamber/sdk';
+
 import type { AnnotationHost, PageCapture } from './annotationSession';
 import type { BrowserRect } from './contract';
 
@@ -10,11 +12,10 @@ const bridgeResultSchema = z.object({
   type: z.literal('result'),
   id: z.string(),
   ok: z.boolean(),
-  value: z.unknown(),
+  value: z.json().optional(),
 });
 
-type BridgeResult = z.infer<typeof bridgeResultSchema>;
-type Pending = { resolve: (value: BridgeResult['value']) => void; reject: (error: Error) => void };
+type Pending = { resolve: (value: JsonValue) => void; reject: (error: Error) => void };
 
 export type PreviewFrameHost = AnnotationHost & {
   readonly probe: (timeoutMs: number) => Promise<boolean>;
@@ -43,7 +44,7 @@ export const createPreviewFrameHost = ({
     const entry = pending.get(parsed.data.id);
     if (!entry) return;
     pending.delete(parsed.data.id);
-    if (parsed.data.ok) entry.resolve(parsed.data.value);
+    if (parsed.data.ok) entry.resolve(parsed.data.value ?? null);
     else entry.reject(new Error(String(parsed.data.value)));
   };
 
