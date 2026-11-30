@@ -32,15 +32,24 @@ export const hydrateConfigCatalogFromCache = async (directoryKey: string): Promi
         if (!providers && !agents) return state;
         markStartupTrace('configCatalogCache:hydrated', { directoryKey, providers: providers?.length ?? 0, agents: agents?.length ?? 0 });
         const defaultProviders = providers && cached.defaultProviders ? cached.defaultProviders : snapshot.defaultProviders;
-        const nextSnapshot: DirectoryScopedConfig = {
-            ...snapshot,
-            ...(providers ? { providers, defaultProviders } : {}),
-            ...(agents ? { agents } : {}),
-        };
-        return {
+        const nextSnapshot: DirectoryScopedConfig = { ...snapshot };
+        if (providers) {
+            nextSnapshot.providers = providers;
+            nextSnapshot.defaultProviders = defaultProviders;
+        }
+        if (agents) {
+            nextSnapshot.agents = agents;
+        }
+        const nextState: Partial<typeof state> = {
             directoryScoped: { ...state.directoryScoped, [directoryKey]: nextSnapshot },
-            ...(isActive && providers ? { providers, defaultProviders } : {}),
-            ...(isActive && agents ? { agents } : {}),
         };
+        if (isActive && providers) {
+            nextState.providers = providers;
+            nextState.defaultProviders = defaultProviders;
+        }
+        if (isActive && agents) {
+            nextState.agents = agents;
+        }
+        return nextState;
     });
 };
