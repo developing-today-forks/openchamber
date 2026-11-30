@@ -15,7 +15,10 @@ export const staticImportClosure = (bundle: Bundle, fileName: string): string[] 
   return [...seen];
 };
 
-export const chunkHasModule = (modules: object, moduleId: string): boolean => {
+/** One chunk's module table from the Rollup bundle: module id → its rendered-module record. Only the ids are read. */
+type ChunkModules = Record<string, unknown>;
+
+export const chunkHasModule = (modules: ChunkModules, moduleId: string): boolean => {
   const target = moduleId.replace(/\\/g, '/');
   return Object.keys(modules).some((id) => id.replace(/\\/g, '/') === target);
 };
