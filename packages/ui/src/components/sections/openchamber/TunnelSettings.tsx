@@ -1,7 +1,7 @@
 import React from 'react';
 import QRCode from 'qrcode';
 import { toast } from '@/components/ui';
-import { runtimeFetch } from '@/lib/runtime-fetch';
+import { runtimeFetch, type RuntimeFetchOptions } from '@/lib/runtime-fetch';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Input } from '@/components/ui/input';
@@ -163,6 +163,17 @@ interface TunnelStatusResponse {
     bootstrapTtlMs?: number | null;
     sessionTtlMs?: number;
   };
+}
+
+interface TunnelStartRequestBody {
+  provider: string;
+  mode: ApiTunnelMode;
+  managedRemoteTunnelPresetId?: string;
+  managedRemoteTunnelPresetName?: string;
+  managedRemoteTunnelHostname?: string;
+  managedRemoteTunnelToken?: string;
+  configPath?: string;
+  httpsPort?: number;
 }
 
 interface TunnelStartResponse {
@@ -558,10 +569,13 @@ export const TunnelSettings: React.FC = () => {
 
   const refreshTunnelDependencyCheck = React.useCallback(async (provider: string, signal?: AbortSignal): Promise<boolean | null> => {
     try {
-      const checkRes = await runtimeFetch('/api/openchamber/tunnel/check', {
+      const checkOptions: RuntimeFetchOptions = {
         query: { provider },
-        ...(signal ? { signal } : {}),
-      });
+      };
+      if (signal) {
+        checkOptions.signal = signal;
+      }
+      const checkRes = await runtimeFetch('/api/openchamber/tunnel/check', checkOptions);
       if (!checkRes.ok) {
         return null;
       }
@@ -913,21 +927,29 @@ export const TunnelSettings: React.FC = () => {
         });
       }
 
+      const startRequestBody: TunnelStartRequestBody = {
+        provider: tunnelProvider,
+        mode: tunnelMode,
+      };
+      if (tunnelMode === 'managed-remote' && selectedPreset) {
+        startRequestBody.managedRemoteTunnelPresetId = selectedPreset.id;
+        startRequestBody.managedRemoteTunnelPresetName = selectedPreset.name;
+      }
+      if (tunnelMode === 'managed-remote' && managedRemoteTunnelHostname) {
+        startRequestBody.managedRemoteTunnelHostname = managedRemoteTunnelHostname;
+      }
+      if (tunnelMode === 'managed-remote' && managedRemoteTunnelToken) {
+        startRequestBody.managedRemoteTunnelToken = managedRemoteTunnelToken;
+      }
+      if (tunnelMode === 'managed-local' && managedLocalConfigPath) {
+        startRequestBody.configPath = managedLocalConfigPath;
+      }
+      startRequestBody.httpsPort = selectedHttpsPort ?? undefined;
+
       const res = await runtimeFetch('/api/openchamber/tunnel/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: tunnelProvider,
-          mode: tunnelMode,
-          ...(tunnelMode === 'managed-remote' && selectedPreset ? {
-            managedRemoteTunnelPresetId: selectedPreset.id,
-            managedRemoteTunnelPresetName: selectedPreset.name,
-          } : {}),
-          ...(tunnelMode === 'managed-remote' && managedRemoteTunnelHostname ? { managedRemoteTunnelHostname } : {}),
-          ...(tunnelMode === 'managed-remote' && managedRemoteTunnelToken ? { managedRemoteTunnelToken } : {}),
-          ...(tunnelMode === 'managed-local' && managedLocalConfigPath ? { configPath: managedLocalConfigPath } : {}),
-          httpsPort: selectedHttpsPort ?? undefined,
-        }),
+        body: JSON.stringify(startRequestBody),
       });
       const data = (await res.json()) as TunnelStartResponse;
 
