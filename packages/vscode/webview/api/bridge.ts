@@ -18,7 +18,7 @@ interface BridgeAckMessage {
   _msgId: string;
 }
 
-type BridgeOutboundMessage =
+export type BridgeOutboundMessage =
   | BridgeRequest
   | BridgeNotificationMessage
   | WebviewReadyMessage
