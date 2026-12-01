@@ -1,7 +1,8 @@
 export function buildAppliedResponse(message: string, details?: Record<string, unknown> | null) {
-  return {
+  const response: { success: boolean; message: string } & Record<string, unknown> = {
     success: true,
     message,
-    ...(details && typeof details === 'object' ? details : {}),
   };
+  if (details && typeof details === 'object') Object.assign(response, details);
+  return response;
 }

@@ -338,17 +338,27 @@ export async function handleSystemBridgeMessage(
           : os.arch();
         const reportUsage = body.reportUsage !== false && !isEnterpriseMode();
 
-        const requestBody = {
+        const requestBody: {
+          appType: string;
+          deviceClass: string;
+          platform: ReturnType<typeof mapNodePlatformToApiPlatform>;
+          arch: ReturnType<typeof mapNodeArchToApiArch>;
+          channel: string;
+          currentVersion: string;
+          instanceMode: typeof instanceMode;
+          reportUsage: boolean;
+          installId?: string;
+        } = {
           appType: 'vscode',
           deviceClass,
           platform: mapNodePlatformToApiPlatform(platformRaw),
           arch: mapNodeArchToApiArch(archRaw),
           channel: 'stable',
           currentVersion,
-          ...(reportUsage ? { installId: getOrCreateInstallId('vscode') } : {}),
           instanceMode,
           reportUsage,
         };
+        if (reportUsage) requestBody.installId = getOrCreateInstallId('vscode');
 
         const response = await fetch(deps.updateCheckUrl, {
           method: 'POST',
