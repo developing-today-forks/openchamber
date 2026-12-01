@@ -30,7 +30,19 @@ export type IntegrateResult =
   | { kind: 'success'; moved: number }
   | { kind: 'conflict'; state: IntegrateInProgress; details: IntegrateConflictDetails };
 
-const postIntegrate = async <T>(action: string, body: unknown): Promise<T> => {
+export type IntegratePlanArgs = {
+  repoRoot: string;
+  sourceBranch: string;
+  targetBranch: string;
+};
+
+type IntegrateRequestBody =
+  | IntegratePlanArgs
+  | { tempWorktreePath: string }
+  | { plan: IntegratePlan }
+  | { state: IntegrateInProgress };
+
+const postIntegrate = async <T>(action: string, body: IntegrateRequestBody): Promise<T> => {
   const response = await runtimeFetch(`/api/git/integrate/${action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -43,11 +55,7 @@ const postIntegrate = async <T>(action: string, body: unknown): Promise<T> => {
   return response.json() as Promise<T>;
 };
 
-export async function computeIntegratePlan(args: {
-  repoRoot: string;
-  sourceBranch: string;
-  targetBranch: string;
-}): Promise<IntegratePlan> {
+export async function computeIntegratePlan(args: IntegratePlanArgs): Promise<IntegratePlan> {
   return postIntegrate<IntegratePlan>('plan', args);
 }
 

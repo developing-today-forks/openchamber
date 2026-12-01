@@ -206,7 +206,9 @@ const referenceLinkSchema = z.object({
   author: referenceAuthorSchema.optional(),
 }).passthrough();
 
-const withValidReferences = <T extends Record<string, unknown>>({ references, ...rest }: T) => {
+type JsonObjectPayload = z.output<typeof jsonObject>;
+
+const withValidReferences = ({ references, ...rest }: JsonObjectPayload) => {
   const links = Array.isArray(references)
     ? references.flatMap((entry) => {
       const parsed = referenceLinkSchema.safeParse(entry);
@@ -223,7 +225,7 @@ const referencesCarrierSchema = jsonObject.refine(
 
 const changeRequestContextSchema = z.object({
   reviewerStates: z.unknown().optional(),
-}).passthrough().refine(
+}).catchall(z.json()).refine(
   (value) => JSON.stringify(value).length <= SOURCE_CONTROL_PROVIDER_RESPONSE_MAX,
   { message: 'answer is larger than the response cap' },
 ).transform(({ reviewerStates, ...rest }) => {

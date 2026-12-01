@@ -8,7 +8,13 @@ if (!port || !token) {
   process.exit(1);
 }
 
-const json = (res: http.ServerResponse, status: number, body: unknown): void => {
+type EchoServiceResponse =
+  | { error: string }
+  | { ok: true }
+  | { calls: number; method: string | undefined; query: Record<string, string>; body: string; pid: number }
+  | { uname: string };
+
+const json = (res: http.ServerResponse, status: number, body: EchoServiceResponse): void => {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
 };

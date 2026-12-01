@@ -1,3 +1,5 @@
+import type { JsonValue } from "@openchamber/sdk";
+
 import type { IconName } from "@/components/icon/icons";
 import type { I18nKey } from "@/lib/i18n";
 
@@ -54,15 +56,14 @@ export const normalizeStarterLabel = (name: string): string => {
     return base.charAt(0).toUpperCase() + base.slice(1);
 };
 
-export const sanitizeStarterRefs = (value: unknown): DraftStarterRef[] => {
+export const sanitizeStarterRefs = (value: JsonValue): DraftStarterRef[] => {
     if (!Array.isArray(value)) return [];
     const out: DraftStarterRef[] = [];
     const seen = new Set<string>();
     for (const entry of value) {
-        if (!entry || typeof entry !== 'object') continue;
-        const record = entry as Record<string, unknown>;
-        const type = record.type === 'command' || record.type === 'skill' ? record.type : null;
-        const name = typeof record.name === 'string' ? record.name.trim() : '';
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const type = entry.type === 'command' || entry.type === 'skill' ? entry.type : null;
+        const name = typeof entry.name === 'string' ? entry.name.trim() : '';
         if (!type || !name) continue;
         const key = `${type}:${name}`;
         if (seen.has(key)) continue;
