@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import fsp from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-import { resolveDesktopReadFilePath } from './desktop-read-file.mjs';
+import { readDesktopFile, resolveDesktopReadFilePath } from './desktop-read-file.mjs';
 
 const realpath = (target) => fsp.realpath(target);
+const require = createRequire(import.meta.url);
+const nativePathModule = path.join(path.dirname(fileURLToPath(import.meta.url)), 'native/opened-file-path/build/Release/opened_file_path.node');
 
 const setup = async () => {
   const base = await fsp.mkdtemp(path.join(os.tmpdir(), 'desktop-read-file-'));
@@ -19,7 +24,14 @@ const setup = async () => {
   return { base, home, tmp, outside };
 };
 
-const gate = (dirs) => ({ home: dirs.home, tmp: dirs.tmp, realpath });
+const gate = (dirs) => ({
+  home: dirs.home,
+  tmp: dirs.tmp,
+  realpath,
+  ...(process.platform === 'linux'
+    ? { realpathHandle: (fd) => fsp.readlink(`/proc/self/fd/${fd}`) }
+    : {}),
+});
 
 test('a tmp symlink to a denied-segment file is rejected on its canonical path', async () => {
   const dirs = await setup();
@@ -126,7 +138,49 @@ test('a tmp symlink to a legitimate home file still reads', async () => {
     await fsp.writeFile(homeFile, 'home');
     const link = path.join(dirs.tmp, 'notes-link.txt');
     await fsp.symlink(homeFile, link);
-    assert.equal(await resolveDesktopReadFilePath(link, gate(dirs)), await fsp.realpath(homeFile));
+    const result = await readDesktopFile(link, { ...gate(dirs) });
+    assert.equal(result.filePath, await fsp.realpath(homeFile));
+    assert.equal(result.bytes.toString(), 'home');
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('a directory swapped to a denied symlink after validation is rejected before bytes are read', async () => {
+  const dirs = await setup();
+  try {
+    const allowedDir = path.join(dirs.home, 'project');
+    const heldDir = path.join(dirs.home, 'project-held');
+    const secret = path.join(dirs.home, '.aws', 'notes.txt');
+    await fsp.mkdir(allowedDir);
+    await fsp.writeFile(path.join(allowedDir, 'notes.txt'), 'allowed');
+    await fsp.writeFile(secret, 'CANARY-CREDENTIALS');
+    const requestPath = path.join(allowedDir, 'notes.txt');
+    let swapped = false;
+    let bytesRead = false;
+
+    await assert.rejects(() => readDesktopFile(requestPath, {
+      ...gate(dirs),
+      open: async (filePath, flags) => {
+        if (!swapped) {
+          swapped = true;
+          await fsp.rename(allowedDir, heldDir);
+          await fsp.symlink(path.join(dirs.home, '.aws'), allowedDir);
+        }
+        const handle = await fsp.open(filePath, flags);
+        return {
+          fd: handle.fd,
+          stat: () => handle.stat(),
+          readFile: () => {
+            bytesRead = true;
+            return handle.readFile();
+          },
+          close: () => handle.close(),
+        };
+      },
+    }), { message: 'File changed while it was being opened' });
+    assert.equal(swapped, true);
+    assert.equal(bytesRead, false);
   } finally {
     await fsp.rm(dirs.base, { recursive: true, force: true });
   }
@@ -138,6 +192,77 @@ test('a blank path is rejected', async () => {
     await assert.rejects(() => resolveDesktopReadFilePath('', gate(dirs)), {
       message: 'Path is required',
     });
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('a missing allowed file preserves the filesystem missing-file error', async () => {
+  const dirs = await setup();
+  try {
+    await assert.rejects(() => readDesktopFile(path.join(dirs.home, 'missing.txt'), gate(dirs)), {
+      code: 'ENOENT',
+    });
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('the size cap is checked on the opened handle before reading', async () => {
+  const dirs = await setup();
+  try {
+    const filePath = path.join(dirs.home, 'notes.txt');
+    await fsp.writeFile(filePath, 'four');
+    let bytesRead = false;
+    await assert.rejects(() => readDesktopFile(filePath, {
+      ...gate(dirs),
+      maxBytes: 3,
+      open: async (target, flags) => {
+        const handle = await fsp.open(target, flags);
+        return {
+          fd: handle.fd,
+          stat: () => handle.stat(),
+          readFile: () => {
+            bytesRead = true;
+            return handle.readFile();
+          },
+          close: () => handle.close(),
+        };
+      },
+    }), { message: 'File is too large. Maximum size is 50MB.' });
+    assert.equal(bytesRead, false);
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('an unlinked Linux handle is rejected when procfs cannot provide an unambiguous path', {
+  skip: process.platform !== 'linux' || !existsSync(nativePathModule),
+}, async () => {
+  const dirs = await setup();
+  try {
+    const filePath = path.join(dirs.home, 'notes.txt');
+    await fsp.writeFile(filePath, 'allowed');
+    const native = require(nativePathModule);
+    let bytesRead = false;
+    await assert.rejects(() => readDesktopFile(filePath, {
+      ...gate(dirs),
+      realpathHandle: native.openedFilePath,
+      open: async (target, flags) => {
+        const handle = await fsp.open(target, flags);
+        await fsp.unlink(filePath);
+        return {
+          fd: handle.fd,
+          stat: () => handle.stat(),
+          readFile: () => {
+            bytesRead = true;
+            return handle.readFile();
+          },
+          close: () => handle.close(),
+        };
+      },
+    }), { message: 'Unable to verify the opened file path' });
+    assert.equal(bytesRead, false);
   } finally {
     await fsp.rm(dirs.base, { recursive: true, force: true });
   }
