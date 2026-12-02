@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { resolveDesktopReadFilePath } from './desktop-read-file.mjs';
+import { readDesktopFile, resolveDesktopReadFilePath } from './desktop-read-file.mjs';
 
 const realpath = (target) => fsp.realpath(target);
 
@@ -126,7 +126,38 @@ test('a tmp symlink to a legitimate home file still reads', async () => {
     await fsp.writeFile(homeFile, 'home');
     const link = path.join(dirs.tmp, 'notes-link.txt');
     await fsp.symlink(homeFile, link);
-    assert.equal(await resolveDesktopReadFilePath(link, gate(dirs)), await fsp.realpath(homeFile));
+    const result = await readDesktopFile(link, { ...gate(dirs) });
+    assert.equal(result.filePath, await fsp.realpath(homeFile));
+    assert.equal(result.bytes.toString(), 'home');
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('a directory swapped to a denied symlink after validation is rejected before bytes are read', async () => {
+  const dirs = await setup();
+  try {
+    const allowedDir = path.join(dirs.home, 'project');
+    const heldDir = path.join(dirs.home, 'project-held');
+    const secret = path.join(dirs.home, '.aws', 'notes.txt');
+    await fsp.mkdir(allowedDir);
+    await fsp.writeFile(path.join(allowedDir, 'notes.txt'), 'allowed');
+    await fsp.writeFile(secret, 'CANARY-CREDENTIALS');
+    const requestPath = path.join(allowedDir, 'notes.txt');
+    let swapped = false;
+
+    await assert.rejects(() => readDesktopFile(requestPath, {
+      ...gate(dirs),
+      open: async (filePath, flags) => {
+        if (!swapped) {
+          swapped = true;
+          await fsp.rename(allowedDir, heldDir);
+          await fsp.symlink(path.join(dirs.home, '.aws'), allowedDir);
+        }
+        return fsp.open(filePath, flags);
+      },
+    }), { message: 'Access to this path is not allowed' });
+    assert.equal(swapped, true);
   } finally {
     await fsp.rm(dirs.base, { recursive: true, force: true });
   }

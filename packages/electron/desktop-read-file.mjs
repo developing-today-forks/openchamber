@@ -18,6 +18,7 @@
 // symlink or not, is judged by where it actually lives.
 
 import path from 'node:path';
+import fsp from 'node:fs/promises';
 
 const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
   '.ssh',
@@ -81,4 +82,38 @@ export async function resolveDesktopReadFilePath(rawPath, { home = '', tmp = '',
     throw new Error('Access to this path is not allowed');
   }
   return filePath;
+}
+
+export async function readDesktopFile(rawPath, {
+  home = '',
+  tmp = '',
+  realpath,
+  open = (filePath, flags) => fsp.open(filePath, flags),
+  realpathHandle = (fd) => fsp.realpath(`/dev/fd/${fd}`),
+  maxBytes = 50 * 1024 * 1024,
+} = {}) {
+  const filePath = await resolveDesktopReadFilePath(rawPath, { home, tmp, realpath });
+  const handle = await open(filePath, 'r');
+  try {
+    const openedStats = await handle.stat();
+    // Resolve the opened handle itself. Looking up the renderer path again
+    // cannot prove containment: that pathname can change between realpath
+    // and stat while still naming the opened inode at the last lookup.
+    let openedPath;
+    try {
+      openedPath = await realpathHandle(handle.fd);
+    } catch {
+      throw new Error('Unable to verify the opened file path');
+    }
+    const verifiedPath = await resolveDesktopReadFilePath(openedPath, { home, tmp, realpath });
+    if (verifiedPath !== filePath) {
+      throw new Error('File changed while it was being opened');
+    }
+    if (openedStats.size > maxBytes) {
+      throw new Error('File is too large. Maximum size is 50MB.');
+    }
+    return { filePath, bytes: await handle.readFile() };
+  } finally {
+    await handle.close();
+  }
 }
