@@ -19,7 +19,14 @@ const setup = async () => {
   return { base, home, tmp, outside };
 };
 
-const gate = (dirs) => ({ home: dirs.home, tmp: dirs.tmp, realpath });
+const gate = (dirs) => ({
+  home: dirs.home,
+  tmp: dirs.tmp,
+  realpath,
+  ...(process.platform === 'linux'
+    ? { realpathHandle: (fd) => fsp.readlink(`/proc/self/fd/${fd}`) }
+    : {}),
+});
 
 test('a tmp symlink to a denied-segment file is rejected on its canonical path', async () => {
   const dirs = await setup();
