@@ -19,7 +19,7 @@
 
 import path from 'node:path';
 
-export const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
+const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
   '.ssh',
   '.aws',
   '.gnupg',
@@ -36,6 +36,14 @@ const canonicalize = async (realpath, target) => {
   }
 };
 
+const hasDeniedPathSegment = (relativePath, deniedSegment) => {
+  const pathParts = relativePath.split('/').filter(Boolean).map((part) => part.toLowerCase());
+  const deniedParts = deniedSegment.split('/').map((part) => part.toLowerCase());
+  return pathParts.some((_, start) =>
+    deniedParts.every((part, offset) => pathParts[start + offset] === part),
+  );
+};
+
 export async function resolveDesktopReadFilePath(rawPath, { home = '', tmp = '', realpath } = {}) {
   if (!rawPath) throw new Error('Path is required');
   if (typeof realpath !== 'function') throw new Error('realpath resolver is required');
@@ -49,11 +57,16 @@ export async function resolveDesktopReadFilePath(rawPath, { home = '', tmp = '',
   if (!underHome && !underTmp) {
     throw new Error('File is outside the allowed workspace');
   }
-  const relFromHome = underHome ? filePath.slice(canonicalHome.length + 1) : '';
-  const relNormalized = relFromHome.split(path.sep).join('/');
+  const relativePaths = [];
+  if (underHome) {
+    relativePaths.push(filePath.slice(canonicalHome.length + 1).split(path.sep).join('/'));
+  }
+  if (underTmp) {
+    relativePaths.push(filePath.slice(canonicalTmp.length + 1).split(path.sep).join('/'));
+  }
   if (
     DESKTOP_READ_FILE_DENIED_SEGMENTS.some(
-      (segment) => relNormalized === segment || relNormalized.startsWith(`${segment}/`),
+      (segment) => relativePaths.some((relativePath) => hasDeniedPathSegment(relativePath, segment)),
     )
   ) {
     throw new Error('Access to this path is not allowed');
