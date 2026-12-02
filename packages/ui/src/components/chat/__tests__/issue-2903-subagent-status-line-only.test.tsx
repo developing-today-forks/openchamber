@@ -44,6 +44,9 @@ mock.module('@/stores/useConfigStore', () => ({
   invalidateConfigCatalogsForReload: () => undefined,
   selectCatalogLoadedForDirectory: () => false,
   selectConfigAgentsForDirectory: () => [],
+  // session-ui-store's retry-pin path (#2498 item 1) imports this selector; the
+  // fixture has no directory-scoped catalogs, so every directory is the same list.
+  selectProvidersForDirectory: (state: { providers: unknown[] }) => state.providers,
   invalidateConfigAgentsLoad: () => undefined,
   useConfigStore: {
     getState: () => ({ isConnected: true, hasEverConnected: true, settingsMessageStreamTransport: 'auto' }),
