@@ -18,21 +18,20 @@
 // symlink or not, is judged by where it actually lives.
 
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import fsp from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const resolveOpenedFilePath = (fd, { packaged = false, devNativeRoot = '' } = {}) => {
+const resolveOpenedFilePath = (fd, { packaged = false } = {}) => {
   if (packaged) {
-    return require(path.join(process.resourcesPath, 'native', 'opened_file_path.node')).openedFilePath(fd);
+    const packagedPath = path.join(process.resourcesPath, 'native', 'opened_file_path.node');
+    if (existsSync(packagedPath)) return require(packagedPath).openedFilePath(fd);
   }
   const moduleDir = path.dirname(fileURLToPath(import.meta.url));
   const electronDir = path.basename(moduleDir) === 'electron' ? moduleDir : path.resolve(moduleDir, '..');
-  const nativePath = path.join(
-    devNativeRoot || path.join(electronDir, 'native', 'opened-file-path', 'build', 'Release'),
-    'opened_file_path.node',
-  );
+  const nativePath = path.join(electronDir, 'native', 'opened-file-path', 'build', 'Release', 'opened_file_path.node');
   return require(nativePath).openedFilePath(fd);
 };
 
@@ -122,7 +121,11 @@ export async function readDesktopFile(rawPath, {
     } catch {
       throw new Error('Unable to verify the opened file path');
     }
-    if (path.resolve(openedPath) !== filePath) {
+    const openedCanonicalPath = path.resolve(openedPath);
+    const samePath = process.platform === 'win32'
+      ? openedCanonicalPath.toLowerCase() === filePath.toLowerCase()
+      : openedCanonicalPath === filePath;
+    if (!samePath) {
       throw new Error('File changed while it was being opened');
     }
     if (openedStats.size > maxBytes) {

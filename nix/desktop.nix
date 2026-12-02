@@ -1,6 +1,6 @@
 {
   lib,
-  stdenvNoCC,
+  stdenv,
   bun,
   nodejs_24,
   makeWrapper,
@@ -22,7 +22,7 @@ let
 
   version = (lib.importJSON "${cleanSrc}/packages/web/package.json").version;
 in
-stdenvNoCC.mkDerivation {
+stdenv.mkDerivation {
   pname = "openchamber-desktop";
   inherit version;
   src = cleanSrc;
@@ -65,6 +65,11 @@ stdenvNoCC.mkDerivation {
     # ahead of the fork's opencode on PATH); see nix/package.nix.
     OPENCHAMBER_SKIP_BUNDLED_OPENCODE_SERVER=1 bun run --cwd packages/electron build:web-assets
     bun run --cwd packages/electron bundle:main
+    mkdir -p packages/electron/native/opened-file-path/build/Release
+    cc -shared -fPIC -O2 -DNAPI_VERSION=8 \
+      -I${electron.headers}/include/node \
+      -o packages/electron/native/opened-file-path/build/Release/opened_file_path.node \
+      packages/electron/native/opened-file-path/opened_file_path.c
     ln -s ../resources packages/electron/dist-bundle/resources
     runHook postBuild
   '';

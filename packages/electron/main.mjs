@@ -4205,7 +4205,6 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
         tmp: os.tmpdir() || '',
         realpath: (target) => fsp.realpath(target),
         packaged: app.isPackaged,
-        devNativeRoot: path.resolve(__dirname, '../native/opened-file-path/build/Release'),
       });
       const ext = path.extname(filePath).toLowerCase();
       const mime = ({

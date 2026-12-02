@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import fsp from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { readDesktopFile, resolveDesktopReadFilePath } from './desktop-read-file.mjs';
 
 const realpath = (target) => fsp.realpath(target);
+const require = createRequire(import.meta.url);
+const nativePathModule = path.join(path.dirname(fileURLToPath(import.meta.url)), 'native/opened-file-path/build/Release/opened_file_path.node');
 
 const setup = async () => {
   const base = await fsp.mkdtemp(path.join(os.tmpdir(), 'desktop-read-file-'));
@@ -225,6 +230,38 @@ test('the size cap is checked on the opened handle before reading', async () => 
         };
       },
     }), { message: 'File is too large. Maximum size is 50MB.' });
+    assert.equal(bytesRead, false);
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('an unlinked Linux handle is rejected when procfs cannot provide an unambiguous path', {
+  skip: process.platform !== 'linux' || !existsSync(nativePathModule),
+}, async () => {
+  const dirs = await setup();
+  try {
+    const filePath = path.join(dirs.home, 'notes.txt');
+    await fsp.writeFile(filePath, 'allowed');
+    const native = require(nativePathModule);
+    let bytesRead = false;
+    await assert.rejects(() => readDesktopFile(filePath, {
+      ...gate(dirs),
+      realpathHandle: native.openedFilePath,
+      open: async (target, flags) => {
+        const handle = await fsp.open(target, flags);
+        await fsp.unlink(filePath);
+        return {
+          fd: handle.fd,
+          stat: () => handle.stat(),
+          readFile: () => {
+            bytesRead = true;
+            return handle.readFile();
+          },
+          close: () => handle.close(),
+        };
+      },
+    }), { message: 'Unable to verify the opened file path' });
     assert.equal(bytesRead, false);
   } finally {
     await fsp.rm(dirs.base, { recursive: true, force: true });

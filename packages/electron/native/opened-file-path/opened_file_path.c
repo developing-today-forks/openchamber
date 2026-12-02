@@ -91,6 +91,11 @@ static napi_value opened_file_path(napi_env env, napi_callback_info info) {
   }
   ssize_t length = readlink(link_path, buffer, PATH_MAX);
   if (length < 0 || length >= PATH_MAX) return throw_path_error(env, "Unable to resolve opened file handle");
+  static const char deleted_suffix[] = " (deleted)";
+  if (length >= (ssize_t)(sizeof(deleted_suffix) - 1) &&
+      memcmp(buffer + length - (sizeof(deleted_suffix) - 1), deleted_suffix, sizeof(deleted_suffix) - 1) == 0) {
+    return throw_path_error(env, "Opened file has no unambiguous canonical path");
+  }
   buffer[length] = '\0';
   napi_value result;
   return napi_create_string_utf8(env, buffer, NAPI_AUTO_LENGTH, &result) == napi_ok
