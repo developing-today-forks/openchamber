@@ -157,7 +157,11 @@ function installDomStub() {
   // / window.document); both bindings are definitely assigned before either
   // is read, and the cross-links are re-asserted explicitly after both
   // literals exist so no field is ever observed unset.
+  // assigned before either is read. `const` cannot express a pair that
+  // names each other, so these stay `let` with the rule silenced here.
+  // oxlint-disable-next-line eslint/prefer-const
   let document!: FakeDocument;
+  // oxlint-disable-next-line eslint/prefer-const
   let fakeWindow!: FakeWindow;
 
   const body = makeNode("body", document);
