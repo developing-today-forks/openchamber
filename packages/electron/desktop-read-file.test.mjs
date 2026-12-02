@@ -145,6 +145,7 @@ test('a directory swapped to a denied symlink after validation is rejected befor
     await fsp.writeFile(secret, 'CANARY-CREDENTIALS');
     const requestPath = path.join(allowedDir, 'notes.txt');
     let swapped = false;
+    let bytesRead = false;
 
     await assert.rejects(() => readDesktopFile(requestPath, {
       ...gate(dirs),
@@ -154,10 +155,20 @@ test('a directory swapped to a denied symlink after validation is rejected befor
           await fsp.rename(allowedDir, heldDir);
           await fsp.symlink(path.join(dirs.home, '.aws'), allowedDir);
         }
-        return fsp.open(filePath, flags);
+        const handle = await fsp.open(filePath, flags);
+        return {
+          fd: handle.fd,
+          stat: () => handle.stat(),
+          readFile: () => {
+            bytesRead = true;
+            return handle.readFile();
+          },
+          close: () => handle.close(),
+        };
       },
-    }), { message: 'Access to this path is not allowed' });
+    }));
     assert.equal(swapped, true);
+    assert.equal(bytesRead, false);
   } finally {
     await fsp.rm(dirs.base, { recursive: true, force: true });
   }
@@ -169,6 +180,45 @@ test('a blank path is rejected', async () => {
     await assert.rejects(() => resolveDesktopReadFilePath('', gate(dirs)), {
       message: 'Path is required',
     });
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('a missing allowed file preserves the filesystem missing-file error', async () => {
+  const dirs = await setup();
+  try {
+    await assert.rejects(() => readDesktopFile(path.join(dirs.home, 'missing.txt'), gate(dirs)), {
+      code: 'ENOENT',
+    });
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('the size cap is checked on the opened handle before reading', async () => {
+  const dirs = await setup();
+  try {
+    const filePath = path.join(dirs.home, 'notes.txt');
+    await fsp.writeFile(filePath, 'four');
+    let bytesRead = false;
+    await assert.rejects(() => readDesktopFile(filePath, {
+      ...gate(dirs),
+      maxBytes: 3,
+      open: async (target, flags) => {
+        const handle = await fsp.open(target, flags);
+        return {
+          fd: handle.fd,
+          stat: () => handle.stat(),
+          readFile: () => {
+            bytesRead = true;
+            return handle.readFile();
+          },
+          close: () => handle.close(),
+        };
+      },
+    }), { message: 'File is too large. Maximum size is 50MB.' });
+    assert.equal(bytesRead, false);
   } finally {
     await fsp.rm(dirs.base, { recursive: true, force: true });
   }

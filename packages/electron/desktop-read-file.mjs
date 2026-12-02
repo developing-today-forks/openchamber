@@ -19,6 +19,19 @@
 
 import path from 'node:path';
 import fsp from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const resolveOpenedFilePath = (fd) => {
+  if (process.resourcesPath) {
+    return require(path.join(process.resourcesPath, 'native', 'opened_file_path.node')).openedFilePath(fd);
+  }
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  const electronDir = path.basename(moduleDir) === 'electron' ? moduleDir : path.resolve(moduleDir, '..');
+  const nativePath = path.join(electronDir, 'native', 'opened-file-path', 'build', 'Release', 'opened_file_path.node');
+  return require(nativePath).openedFilePath(fd);
+};
 
 const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
   '.ssh',
@@ -89,7 +102,7 @@ export async function readDesktopFile(rawPath, {
   tmp = '',
   realpath,
   open = (filePath, flags) => fsp.open(filePath, flags),
-  realpathHandle = (fd) => fsp.realpath(`/dev/fd/${fd}`),
+  realpathHandle = resolveOpenedFilePath,
   maxBytes = 50 * 1024 * 1024,
 } = {}) {
   const filePath = await resolveDesktopReadFilePath(rawPath, { home, tmp, realpath });
@@ -97,16 +110,14 @@ export async function readDesktopFile(rawPath, {
   try {
     const openedStats = await handle.stat();
     // Resolve the opened handle itself. Looking up the renderer path again
-    // cannot prove containment: that pathname can change between realpath
-    // and stat while still naming the opened inode at the last lookup.
+    // cannot prove containment: that pathname can change between lookups.
     let openedPath;
     try {
       openedPath = await realpathHandle(handle.fd);
     } catch {
       throw new Error('Unable to verify the opened file path');
     }
-    const verifiedPath = await resolveDesktopReadFilePath(openedPath, { home, tmp, realpath });
-    if (verifiedPath !== filePath) {
+    if (path.resolve(openedPath) !== filePath) {
       throw new Error('File changed while it was being opened');
     }
     if (openedStats.size > maxBytes) {
