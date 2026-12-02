@@ -93,11 +93,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796022074,
-        "narHash": "sha256-XA8gBJMVn2h4VlVQr69GYftNs9lcxi0csyWfIHsDbAc=",
+        "lastModified": 1796196446,
+        "narHash": "sha256-NcL8tenFt66bl9yt8ZGVVI5yAtISJj1UFo6S6XD8ktE=",
         "owner": "developing-today-forks",
         "repo": "opencode",
-        "rev": "913c5db374a896a94b37b63a91f8257585351e98",
+        "rev": "195c71f04521df6eff9a42e9bb96f7d7b3ecace4",
         "type": "github"
       },
       "original": {
