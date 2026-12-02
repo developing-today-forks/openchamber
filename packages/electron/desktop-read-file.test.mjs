@@ -166,7 +166,7 @@ test('a directory swapped to a denied symlink after validation is rejected befor
           close: () => handle.close(),
         };
       },
-    }));
+    }), { message: 'File changed while it was being opened' });
     assert.equal(swapped, true);
     assert.equal(bytesRead, false);
   } finally {

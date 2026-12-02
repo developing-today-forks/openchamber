@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import fsp from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { rebuild } from '@electron/rebuild';
@@ -150,6 +150,16 @@ try {
   } finally {
     rebuildPath.cleanup();
   }
+}
+
+const openedPathBuild = spawnSync(process.execPath, [path.join(__dirname, 'build-opened-file-path.mjs')], {
+  cwd: repoRoot,
+  env: { ...process.env, OPENCHAMBER_TARGET_ARCH: targetArchitecture.node },
+  stdio: 'inherit',
+});
+if (openedPathBuild.error) throw openedPathBuild.error;
+if (openedPathBuild.status !== 0) {
+  throw new Error(`opened-file-path native build exited with code ${openedPathBuild.status}`);
 }
 
 console.log('[electron] native modules rebuilt successfully');

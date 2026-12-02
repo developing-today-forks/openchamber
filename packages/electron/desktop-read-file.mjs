@@ -23,13 +23,16 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const resolveOpenedFilePath = (fd) => {
-  if (process.resourcesPath) {
+const resolveOpenedFilePath = (fd, { packaged = false, devNativeRoot = '' } = {}) => {
+  if (packaged) {
     return require(path.join(process.resourcesPath, 'native', 'opened_file_path.node')).openedFilePath(fd);
   }
   const moduleDir = path.dirname(fileURLToPath(import.meta.url));
   const electronDir = path.basename(moduleDir) === 'electron' ? moduleDir : path.resolve(moduleDir, '..');
-  const nativePath = path.join(electronDir, 'native', 'opened-file-path', 'build', 'Release', 'opened_file_path.node');
+  const nativePath = path.join(
+    devNativeRoot || path.join(electronDir, 'native', 'opened-file-path', 'build', 'Release'),
+    'opened_file_path.node',
+  );
   return require(nativePath).openedFilePath(fd);
 };
 
@@ -102,7 +105,9 @@ export async function readDesktopFile(rawPath, {
   tmp = '',
   realpath,
   open = (filePath, flags) => fsp.open(filePath, flags),
-  realpathHandle = resolveOpenedFilePath,
+  packaged = false,
+  devNativeRoot = '',
+  realpathHandle = (fd) => resolveOpenedFilePath(fd, { packaged, devNativeRoot }),
   maxBytes = 50 * 1024 * 1024,
 } = {}) {
   const filePath = await resolveDesktopReadFilePath(rawPath, { home, tmp, realpath });
