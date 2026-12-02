@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import type { Message, Part, TextPart } from '@/lib/opencode/model'
+import type { Message, TextPart } from '@/lib/opencode/model'
 
 import {
   findLatestUserModelChoice,
