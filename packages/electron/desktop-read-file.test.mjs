@@ -79,6 +79,31 @@ test('a direct denied-segment path is rejected', async () => {
   }
 });
 
+test('denied segments are rejected at any depth under home and tmp', async () => {
+  const dirs = await setup();
+  try {
+    const deniedPaths = [
+      ['home', 'project/.aws/credentials'],
+      ['home', 'work/.config/gh/hosts.yml'],
+      ['home', 'project/.config/openchamber/credentials/access-token.json'],
+      ['tmp', '.ssh/id_rsa'],
+      ['tmp', 'work/.config/gh/hosts.yml'],
+      ['tmp', 'project/.config/openchamber/credentials/access-token.json'],
+    ];
+
+    for (const [root, relativePath] of deniedPaths) {
+      const secret = path.join(dirs[root], relativePath);
+      await fsp.mkdir(path.dirname(secret), { recursive: true });
+      await fsp.writeFile(secret, 'CANARY-CREDENTIALS');
+      await assert.rejects(() => resolveDesktopReadFilePath(secret, gate(dirs)), {
+        message: 'Access to this path is not allowed',
+      });
+    }
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
 test('legitimate tmp and home files resolve to their canonical paths', async () => {
   const dirs = await setup();
   try {
