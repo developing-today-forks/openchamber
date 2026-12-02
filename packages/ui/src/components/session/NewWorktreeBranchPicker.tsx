@@ -20,6 +20,7 @@ import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSearch, MobileSheetSection } from '@/components/ui/MobileSheetList';
+import { useGrowingList } from '@/hooks/useGrowingList';
 import { useI18n } from '@/lib/i18n';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { cn } from '@/lib/utils';
@@ -43,16 +44,6 @@ type PickerSection = { heading: string; rows: readonly PickerRow[] };
 const PULL_REQUEST_QUERY = /^[#!]?(\d{1,9})$/;
 
 const RENDER_STEP = 200;
-
-const findScrollableAncestor = (start: HTMLElement | null): HTMLElement | null => {
-  let node = start;
-  while (node && node !== document.body) {
-    const { overflowY } = window.getComputedStyle(node);
-    if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight) return node;
-    node = node.parentElement;
-  }
-  return null;
-};
 
 export function NewWorktreeBranchPicker({
   value,
@@ -92,9 +83,7 @@ export function NewWorktreeBranchPicker({
   const { t } = useI18n();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState('');
-  const [renderLimit, setRenderLimit] = React.useState(RENDER_STEP);
-  const desktopContentRef = React.useRef<HTMLDivElement | null>(null);
-  const mobileListRef = React.useRef<HTMLDivElement | null>(null);
+  const { limit: renderLimit, reset: resetRenderLimit, listEndRef, contentRef } = useGrowingList({ step: RENDER_STEP, open, query });
 
   const searching = query.trim().length > 0;
   const pullRequestNumber = pullRequests ? Number(PULL_REQUEST_QUERY.exec(query.trim())?.[1] ?? 0) : 0;
@@ -132,30 +121,9 @@ export function NewWorktreeBranchPicker({
   }).filter((section) => section.rows.length > 0);
   const hasMore = renderLimit < total;
 
-  const observeListEnd = React.useCallback((node: HTMLDivElement | null) => {
-    if (!node) return undefined;
-    const root = node.closest<HTMLElement>('[data-slot="command-list"]') ?? findScrollableAncestor(node.parentElement);
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setRenderLimit((limit) => limit + RENDER_STEP);
-    }, { root, rootMargin: '200px' });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
-  React.useEffect(() => {
-    if (!open) return;
-    if (isMobile) {
-      const scroller = findScrollableAncestor(mobileListRef.current);
-      if (scroller) scroller.scrollTop = 0;
-      return;
-    }
-    const list = desktopContentRef.current?.querySelector<HTMLElement>('[data-slot="command-list"]');
-    if (list) list.scrollTop = 0;
-  }, [open, query, isMobile]);
-
   const changeOpen = (next: boolean) => {
     setOpen(next);
-    if (!next) { setQuery(''); setRenderLimit(RENDER_STEP); }
+    if (!next) { setQuery(''); resetRenderLimit(); }
   };
   const choose = (row: PickerRow) => {
     if (row.pullRequest !== undefined) pullRequests?.onPick(row.pullRequest);
@@ -163,8 +131,8 @@ export function NewWorktreeBranchPicker({
     changeOpen(false);
   };
 
-  const changeQuery = (next: string) => { setRenderLimit(RENDER_STEP); setQuery(next); };
-  const listEndMarker = open && hasMore ? <div ref={observeListEnd} aria-hidden="true" className="h-px" /> : null;
+  const changeQuery = (next: string) => { resetRenderLimit(); setQuery(next); };
+  const listEndMarker = open && hasMore ? <div ref={listEndRef} aria-hidden="true" className="h-px" /> : null;
 
   const hasChoices = localBranches.length > 0
     || remoteBranches.length > 0
@@ -211,7 +179,7 @@ export function NewWorktreeBranchPicker({
           onClose={() => changeOpen(false)}
           subheader={<MobileSheetSearch value={query} onChange={changeQuery} placeholder={t('session.newWorktree.searchBranches')} />}
         >
-          <div ref={mobileListRef}>
+          <div ref={contentRef}>
             {status ? (
               <div className="px-2 py-8 text-center typography-meta text-muted-foreground">{status}</div>
             ) : visibleSections.map((section) => (
@@ -260,7 +228,7 @@ export function NewWorktreeBranchPicker({
           'flex max-h-[min(var(--available-height),24rem)] flex-col overflow-hidden p-0',
           variant === 'inline' ? 'w-72 max-w-[calc(100vw-2rem)]' : 'w-[var(--anchor-width)] min-w-[16rem]',
         )}
-        ref={desktopContentRef}
+        ref={contentRef}
       >
         <Command
           shouldFilter={false}

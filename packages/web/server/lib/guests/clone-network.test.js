@@ -1,11 +1,11 @@
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { syncBuiltinESMExports } from 'node:module';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_CAPTURED_STDOUT_BYTES, cloneGitRepository, gitNetworkArgs, isGitAuthFailure, isPublicHostname, publicAddressesOf, runGit, runGitNetwork } from './clone.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_CAPTURED_STDOUT_BYTES, cloneGitRepository, gitNetworkArgs, isAllowedInstallHost, isGitAuthFailure, resolveInstallAddresses, runGit, runGitNetwork } from './clone.js';
+import { checkGuestUpdate } from './updates.js';
 
 const dirs = [];
 afterEach(() => {
@@ -87,10 +87,9 @@ setInterval(() => {}, 1000);
       if (signal === 'SIGKILL') child.emit('close', null);
       return true;
     });
-    const spawn = vi.spyOn(childProcess, 'spawn').mockReturnValueOnce(child);
-    syncBuiltinESMExports();
+    const spawnImpl = vi.fn(() => child);
     try {
-      const pending = runGit(['fetch'], { timeoutMs: 1000 });
+      const pending = runGit(['fetch'], { timeoutMs: 1000, spawnImpl });
       await vi.advanceTimersByTimeAsync(1000);
       expect(child.kill.mock.calls).toEqual([['SIGTERM']]);
       await vi.advanceTimersByTimeAsync(2999);
@@ -98,9 +97,8 @@ setInterval(() => {}, 1000);
       await vi.advanceTimersByTimeAsync(1);
       expect(child.kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
       expect(await pending).toEqual({ ok: false, stderr: '' });
+      expect(spawnImpl).toHaveBeenCalledTimes(1);
     } finally {
-      spawn.mockRestore();
-      syncBuiltinESMExports();
       vi.useRealTimers();
     }
   });
@@ -171,14 +169,36 @@ describe('isGitAuthFailure', () => {
 });
 
 describe.skipIf(process.platform === 'win32')('cloneGitRepository', () => {
-  const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+  beforeEach(() => {
+    vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
+  });
+
+  it('allows a private host and pins the single checked DNS answer into the clone', async () => {
+    // Oracle: the child must receive the checked address even if another lookup would return metadata.
+    const lookup = vi.fn()
+      .mockResolvedValueOnce([{ address: '10.0.0.5', family: 4 }])
+      .mockResolvedValue([{ address: '169.254.169.254', family: 4 }]);
+    const { gitBinary, calls } = fakeGit('echo "$*" >> "$(dirname "$0")/calls"');
+
+    expect(await cloneGitRepository('https://gitlab.internal:8443/org/panel.git', 'dest', { gitBinary, lookup })).toEqual({ ok: true });
+    expect(lookup).toHaveBeenCalledExactlyOnceWith('gitlab.internal', { all: true });
+    expect(fs.readFileSync(calls, 'utf8')).toContain('http.curloptResolve=gitlab.internal:8443:10.0.0.5');
+  });
+
+  it('refuses link-local DNS answers before spawning git', async () => {
+    const { gitBinary, calls } = fakeGit('echo "$*" >> "$(dirname "$0")/calls"');
+    const lookup = async () => [{ address: '169.254.169.254', family: 4 }];
+
+    expect(await cloneGitRepository('https://metadata.test/repo.git', 'dest', { gitBinary, lookup })).toEqual({ ok: false, code: 'clone-failed' });
+    expect(fs.existsSync(calls)).toBe(false);
+  });
 
   it('answers clone-auth-failed when the host refuses the login', async () => {
     const { gitBinary } = fakeGit(`echo "fatal: Authentication failed for 'https://example.com/r.git/'" >&2
 exit 128`);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    const result = await cloneGitRepository('https://example.com/r.git', 'dest', { gitBinary, lookup });
+    const result = await cloneGitRepository('https://example.com/r.git', 'dest', { gitBinary });
 
     expect(result).toEqual({ ok: false, code: 'clone-auth-failed' });
   });
@@ -188,56 +208,145 @@ exit 128`);
 exit 128`);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    const result = await cloneGitRepository('https://example.com/r.git', 'dest', { gitBinary, lookup });
+    const result = await cloneGitRepository('https://example.com/r.git', 'dest', { gitBinary });
 
     expect(result).toEqual({ ok: false, code: 'clone-failed' });
   });
+
+  describe('with a Git identity that signs in with a connected account', () => {
+    const token = 'account-private-token';
+    const source = 'https://github.com/acme/private-extension.git';
+    const account = { provider: 'github', instance: 'github.com', accountId: 'github-account' };
+    const gitAccounts = () => ({
+      readAccount: vi.fn(async () => ({ credentialId: 'github-account', credentialRevision: 1, providerUserId: 'github.com#42' })),
+      credentialResolver: {
+        resolve: vi.fn(async ({ endpoint }) => ({
+          mode: 'managed', transport: 'https', username: 'x-access-token', password: token, allowedEndpoint: endpoint,
+        })),
+      },
+    });
+    // Asks the helpers it was configured with for the login, the way git does when the host answers 401.
+    const loginRecordingGit = () => fakeGit(`echo "$*" >> "$(dirname "$0")/calls"
+printf '%s' "$GIT_CONFIG_NOSYSTEM:$GIT_CONFIG_GLOBAL" > "$(dirname "$0")/config-env"
+helper=""
+for arg in "$@"; do case "$arg" in credential.helper=!*) helper="\${arg#credential.helper=!}";; esac; done
+[ -n "$helper" ] || exit 128
+printf 'protocol=https\\nhost=github.com\\npath=acme/private-extension.git\\n\\n' | sh -c "$helper get" > "$(dirname "$0")/login"`);
+
+    it('clones over HTTPS with that account, without putting its token on the command line', async () => {
+      const { createProfile } = await import('../git/identity-storage.js');
+      createProfile({ id: 'work-account', name: 'Work', userName: 'Work', userEmail: 'work@example.com', transport: 'account', account });
+      const { gitBinary, calls } = loginRecordingGit();
+      const accounts = gitAccounts();
+
+      const result = await cloneGitRepository(source, 'dest', { gitBinary, gitIdentityId: 'work-account', gitAccounts: accounts });
+
+      expect(result).toEqual({ ok: true });
+      expect(fs.readFileSync(path.join(path.dirname(gitBinary), 'login'), 'utf8')).toBe(`username=x-access-token\npassword=${token}\n\n`);
+      expect(fs.readFileSync(calls, 'utf8')).not.toContain(token);
+      expect(accounts.readAccount).toHaveBeenCalledWith(account);
+      // No system or user Git config: a server-side insteadOf, helper or proxy must not see the login.
+      expect(fs.readFileSync(path.join(path.dirname(gitBinary), 'config-env'), 'utf8')).toBe('1:/dev/null');
+    });
+
+    it('fails instead of falling back to the server login when no account can be read', async () => {
+      const { createProfile } = await import('../git/identity-storage.js');
+      createProfile({ id: 'gone-account', name: 'Gone', userName: 'Gone', userEmail: 'gone@example.com', transport: 'account', account });
+      const { gitBinary, calls } = loginRecordingGit();
+      const accounts = gitAccounts();
+      accounts.readAccount.mockResolvedValue(null);
+
+      const result = await cloneGitRepository(source, 'dest', { gitBinary, gitIdentityId: 'gone-account', gitAccounts: accounts });
+
+      expect(result).toEqual({ ok: false, code: 'clone-failed' });
+      expect(fs.existsSync(calls)).toBe(false);
+    });
+
+    it('authenticates the partial update fetch and the lazy manifest fetch separately', async () => {
+      const { createProfile } = await import('../git/identity-storage.js');
+      createProfile({ id: 'update-account', name: 'Update', userName: 'Update', userEmail: 'update@example.com', transport: 'account', account });
+      const manifest = JSON.stringify({ name: 'fixture', version: '1.1.0',
+        openchamber: { apiVersion: 1, contributes: { panel: { id: 'fixture', name: 'Fixture', icon: 'window', entry: 'panel/index.html' } } } });
+      const { gitBinary } = fakeGit(`
+helper=""
+operation=""
+for arg in "$@"; do
+  case "$arg" in
+    init|remote|fetch|ls-tree|cat-file) operation="$arg";;
+    credential.helper=!*) helper="\${arg#credential.helper=!}";;
+  esac
+done
+case "$operation" in
+  init|remote) exit 0;;
+  ls-tree) printf '100644 blob abc123\\tpackage.json\\n'; exit 0;;
+  fetch|cat-file) ;;
+  *) exit 128;;
+esac
+[ -n "$helper" ] || exit 128
+login=$(printf 'protocol=https\\nhost=github.com\\npath=acme/private-extension.git\\n\\n' | sh -c "$helper get")
+printf '%s\\n' "$login" | grep -q '^password=${token}$' || exit 128
+if [ "$operation" = cat-file ]; then printf '%s' '${manifest}'; fi`);
+
+      const result = await checkGuestUpdate({
+        guest: { version: '1.0.0', packageRoot: '/extensions/fixture' },
+        origin: { url: source, gitIdentityId: 'update-account' },
+        gitBinary, gitAccounts: gitAccounts(),
+      });
+
+      expect(result).toEqual({ available: true, version: '1.1.0', requested: [] });
+    });
+  });
 });
 
-describe('isPublicHostname IPv6 local ranges (#1517)', () => {
-  it.each(['fe80::1', 'fe81::1', 'fe9f::1', 'feaf::1', 'febf::1', 'fe80:0:0:0:0:0:0:1'])(
-    'refuses the full fe80::/10 link-local range: %s',
+describe('isAllowedInstallHost IPv6 link-local range (#1517)', () => {
+  it.each(['fe80::1', 'fe81::1', 'fe9f::1', 'feaf::1', 'febf::1', 'fe80:0:0:0:0:0:0:1', '::'])(
+    'refuses the full fe80::/10 link-local range and the unspecified address: %s',
     (host) => {
-      expect(isPublicHostname(host)).toBe(false);
+      expect(isAllowedInstallHost(host)).toBe(false);
     },
   );
 
-  it.each(['fec0::1', 'feff::1'])('refuses the deprecated fec0::/10 site-local range: %s', (host) => {
-    expect(isPublicHostname(host)).toBe(false);
-  });
-
-  it.each(['fc00::1', 'fd12:3456::1', '::1'])('keeps refusing existing IPv6 controls: %s', (host) => {
-    expect(isPublicHostname(host)).toBe(false);
-  });
-
-  it('keeps public addresses and hostnames public, and private IPv4 refused', () => {
-    expect(isPublicHostname('2606:2800:220:1:248:1893:25c8:1946')).toBe(true);
-    expect(isPublicHostname('93.184.216.34')).toBe(true);
-    expect(isPublicHostname('example.com')).toBe(true);
-    expect(isPublicHostname('10.0.0.1')).toBe(false);
-    expect(isPublicHostname('192.168.1.1')).toBe(false);
+  it('allows public, private-network and loopback hosts', () => {
+    expect(isAllowedInstallHost('2606:2800:220:1:248:1893:25c8:1946')).toBe(true);
+    expect(isAllowedInstallHost('93.184.216.34')).toBe(true);
+    expect(isAllowedInstallHost('example.com')).toBe(true);
+    expect(isAllowedInstallHost('10.0.0.1')).toBe(true);
+    expect(isAllowedInstallHost('fd12:3456::1')).toBe(true);
+    expect(isAllowedInstallHost('::1')).toBe(true);
   });
 });
 
-describe('publicAddressesOf / gitNetworkArgs IPv6 local ranges (#1517)', () => {
+describe('resolveInstallAddresses / gitNetworkArgs IPv6 link-local range (#1517)', () => {
   it('refuses an in-range literal without resolving it', async () => {
-    expect(await publicAddressesOf('fe90::1')).toBeNull();
-    expect(await publicAddressesOf('fec0::1')).toBeNull();
+    expect(await resolveInstallAddresses('fe90::1')).toBeNull();
   });
 
-  it('fails closed when a DNS answer lands in fe80::/10, producing no curloptResolve args', async () => {
+  it('fails closed when a DNS answer lands in fe80::/10', async () => {
     const lookup = async () => [{ address: 'fe90::1', family: 6 }];
-    expect(await publicAddressesOf('example.com', lookup)).toBeNull();
+    expect(await resolveInstallAddresses('example.com', lookup)).toBeNull();
     expect(await gitNetworkArgs('https://example.com/org/panel.git', lookup)).toBeNull();
   });
 
   it('fails closed when any one of several DNS answers is in range', async () => {
     const lookup = async () => [{ address: '93.184.216.34', family: 4 }, { address: 'febf::1', family: 6 }];
-    expect(await publicAddressesOf('example.com', lookup)).toBeNull();
+    expect(await resolveInstallAddresses('example.com', lookup)).toBeNull();
     expect(await gitNetworkArgs('https://example.com/org/panel.git', lookup)).toBeNull();
   });
 
-  it('still pins a public DNS answer into curloptResolve', async () => {
+  it('keeps an allowed DNS answer', async () => {
+    const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+    expect(await resolveInstallAddresses('example.com', lookup)).toEqual([{ address: '93.184.216.34', family: 4 }]);
+  });
+
+  it('pins all checked IPv4 and IPv6 answers and forbids redirects', async () => {
+    const lookup = async () => [{ address: '93.184.216.34' }, { address: '2606:2800:220:1:248:1893:25c8:1946' }];
+    expect(await gitNetworkArgs('https://example.com/org/panel.git', lookup)).toEqual([
+      '-c', 'http.followRedirects=false',
+      '-c', 'http.curloptResolve=example.com:443:93.184.216.34,2606:2800:220:1:248:1893:25c8:1946',
+    ]);
+  });
+
+  it('still pins an allowed DNS answer into curloptResolve', async () => {
     const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
     expect(await gitNetworkArgs('https://example.com/org/panel.git', lookup)).toEqual([
       '-c', 'http.followRedirects=false',

@@ -157,14 +157,6 @@
         "mobile"
       ]
     },
-    "messageSearchReasoningEnabled": {
-      "scope": "instance",
-      "surfaces": [
-        "web",
-        "desktop",
-        "mobile"
-      ]
-    },
     "modelChoiceRecordingEnabled": {
       "scope": "instance",
       "surfaces": [
@@ -1268,6 +1260,51 @@
       "surfaces": [
         "desktop"
       ]
+    },
+    "sttKeyProvider": {
+      "scope": "instance"
+    },
+    "sessionWorkIncludesPinned": {
+      "scope": "profile"
+    },
+    "sidebarShowSubagentSessions": {
+      "scope": "profile",
+      "perSurface": true
+    },
+    "showLiveActivityPreview": {
+      "scope": "profile"
+    },
+    "keepEarlierReplies": {
+      "scope": "profile"
+    },
+    "referencePreviewNewestFirst": {
+      "scope": "profile"
+    },
+    "referencePreviewCollapseDescription": {
+      "scope": "profile"
+    },
+    "keepModelOnAgentSwitch": {
+      "scope": "profile"
+    },
+    "sessionWorkAutoDoneDays": {
+      "scope": "profile"
+    },
+    "sessionCostAlertsEnabled": {
+      "scope": "profile"
+    },
+    "sessionCostWarnThreshold": {
+      "scope": "profile"
+    },
+    "sessionCostCriticalThreshold": {
+      "scope": "profile"
+    },
+    "gitSidebarWidth": {
+      "scope": "device",
+      "local": true
+    },
+    "lastGitPanelScope": {
+      "scope": "device",
+      "local": true
     }
   }
 }

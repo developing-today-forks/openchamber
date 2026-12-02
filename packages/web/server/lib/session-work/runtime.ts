@@ -32,9 +32,9 @@ import {
   decideReviewReady,
   decideWrapUp,
 } from './questions.js';
-import { resolveSessionWorkEntry } from './settings.js';
 import { clearSuggestionPatch, offerReviewPatch, openPatch, readWork, suggestDonePatch } from './state.js';
 import { createWorkMembership } from './membership.js';
+import { readWorkSettings, resolveSessionWorkEntry } from './settings.js';
 import { sessionParentId } from '../session-lineage.js';
 import type { createSessionLineage } from '../session-lineage.js';
 import type { SessionActivityProbe, RunningSessionJob } from '../opencode/session-activity.js';
@@ -51,7 +51,7 @@ export interface SessionWorkOptions {
   buildOpenCodeUrl: (route: string, query: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   // `entry` is how sessions go into work (settings.js): off, every-message or jev.
-  getSettings?: () => { enabled: boolean; reviewOffer: boolean; entry?: string };
+  getSettings?: () => { enabled: boolean; pinnedInWork: boolean; reviewOffer: boolean; entry?: string };
   classifierEndpoint: () => Promise<ClassifierEndpoint | null>;
   jev: Pick<ReturnType<typeof createJevClient>, 'ask'>;
   readMetadata: (sessionId: string, directory: string) => Promise<SessionMetadata | null | undefined>;
@@ -115,7 +115,7 @@ const OPENCHAMBER_SETTINGS_FILE = path.join(
 const readSessionWorkSettings = () => {
   const settings = readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });
   return {
-    enabled: settings.sessionWorkEnabled !== false,
+    ...readWorkSettings(settings),
     entry: resolveSessionWorkEntry(settings),
     reviewOffer: settings.sessionReviewOfferEnabled === true,
   };
@@ -243,7 +243,7 @@ export function createSessionWorkRuntime({
   };
 
   const tryOpen = async ({ sessionId, directory, createdAt, text = '' }: OpenRequest & { text?: string }) => {
-    const { enabled, entry } = getSettings();
+    const { enabled, entry, pinnedInWork } = getSettings();
     if (stopped || !enabled || entry === 'off') return 'settled';
     // Jev judges words, so it reads only messages with text.
     if (entry === 'jev' && !text.trim()) return 'settled';
@@ -257,7 +257,7 @@ export function createSessionWorkRuntime({
     const client = openCodeClient(directory);
     const session = await workSession(client, sessionId, signal);
     if (!session) return 'settled';
-    if (await isWorktreePinned(session.location?.directory ?? session.directory ?? directory)) return 'settled';
+    if (!pinnedInWork && await isWorktreePinned(session.location?.directory ?? session.directory ?? directory)) return 'settled';
     if (await isSessionArchived(sessionId)) return 'archived';
     if (stopped) return 'settled';
     let by: 'auto' | 'jev' = 'auto';
@@ -270,7 +270,7 @@ export function createSessionWorkRuntime({
       if (stopped || !decideOpen(answers)) return 'settled';
       by = 'jev';
     }
-    await updateMetadata(sessionId, (metadata) => openPatch(metadata, { requestAt: createdAt, now: now(), by }), { directory });
+    await updateMetadata(sessionId, (metadata) => openPatch(metadata, { requestAt: createdAt, now: now(), by, pinnedInWork }), { directory });
     return 'settled';
   };
 

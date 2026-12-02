@@ -25,6 +25,7 @@ export interface PierreDiffViewerProps {
   fileDiff?: FileDiffMetadata;
   language: string;
   fileName?: string;
+  commentLabel?: string;
   commentOrigin?: DiffCommentOrigin;
   renderSideBySide: boolean;
   wrapLines?: boolean;
@@ -36,6 +37,7 @@ export interface PierreDiffViewerProps {
   pendingContextExpansion?: ContextExpansionRequest | null;
   contextLoading?: boolean;
   onFindWordRequest?: (request: DiffFindWordRequest) => void;
+  onUnsavedCommentChange?: (unsaved: boolean) => void;
 }
 
 export interface DiffFindWordRequest {

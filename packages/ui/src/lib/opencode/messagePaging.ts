@@ -3,10 +3,10 @@ import type { Message, Part } from './model';
 
 export type MessagePageItem = { info: Message; parts: Part[] };
 
-export type FindMessagePageItemOptions = {
-  limit?: number;
+type FindMessagePageItemOptions = {
   order?: 'asc' | 'desc';
-};
+  isCurrent?: () => boolean;
+} & ({ requireComplete: true; limit?: never } | { requireComplete?: false; limit?: number });
 
 // A server that keeps handing out fresh cursors must not keep the lookup
 // paging forever; past this many pages the message counts as not found.
@@ -19,7 +19,11 @@ export async function findMessagePageItem(
   directory?: string | null,
 ): Promise<MessagePageItem | null> {
   const seenCursors = new Set<string>();
+  const assertCurrent = () => {
+    if (options.isCurrent?.() === false) throw new Error('runtime changed');
+  };
   let cursor: string | undefined;
+  let anchorID: string | undefined;
   let pagesFetched = 0;
   for (;;) {
     const page: MessagePage = await opencodeClient.getSessionMessages(
@@ -28,12 +32,27 @@ export async function findMessagePageItem(
       directory,
     );
     pagesFetched += 1;
+    assertCurrent();
+    const next = page.cursor.next;
+    const repeated = next !== undefined && seenCursors.has(next);
+    if (options.requireComplete && next !== undefined && (!next || repeated || page.items.length === 0)) {
+      throw new Error('Session history pagination made no progress');
+    }
     const found = page.items.find(matches);
     if (found) return found;
-    const next = page.cursor.next;
-    if (!next || seenCursors.has(next)) return null;
-    if (pagesFetched >= FIND_MESSAGE_MAX_PAGES) return null;
+    if (!next || repeated) {
+      if (options.requireComplete && anchorID && page.items.length === 0) {
+        await opencodeClient.getSessionMessage(sessionId, anchorID, directory);
+        assertCurrent();
+      }
+      return null;
+    }
+    if (pagesFetched >= FIND_MESSAGE_MAX_PAGES) {
+      if (options.requireComplete) throw new Error('Session history pagination made no progress');
+      return null;
+    }
     seenCursors.add(next);
     cursor = next;
+    anchorID = page.items.at(-1)?.info.id;
   }
 }

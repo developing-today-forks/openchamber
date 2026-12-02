@@ -409,6 +409,45 @@ const expandedKey = (renderContext: SessionSidebarRenderContext, archived: boole
   `${renderContext}:${archived ? 'archived' : 'active'}:${id}`
 );
 
+export type SessionSidebarSessionDemand = {
+  /** Session rows open to their children: the window holds all of them. */
+  expanded: string[];
+  /** Closed session rows: the window holds one child, so the row keeps its chevron. */
+  collapsed: { id: string; archived: boolean }[];
+  /** What the startup snapshot keeps so these rows paint before the server answers. */
+  retainedIds: string[];
+};
+
+// What the child-session window (`sync/session-children-window.ts`) and the
+// startup snapshot need for the rows on the list, read from the rows the model
+// drew.
+export const collectSidebarSessionDemand = (
+  model: SessionSidebarRowModel,
+  expandedParents: ReadonlySet<string>,
+): SessionSidebarSessionDemand => {
+  const expanded: string[] = [];
+  const collapsed: { id: string; archived: boolean }[] = [];
+  const retained = new Set<string>();
+  for (const row of model.rows) {
+    if (row.kind === 'session') {
+      const id = row.node.session.id;
+      retained.add(id);
+      const firstChild = row.node.children[0];
+      if (firstChild) retained.add(firstChild.session.id);
+      if (expandedParents.has(expandedKey(row.renderContext, row.archived, id))) expanded.push(id);
+      else collapsed.push({ id, archived: row.archived });
+    } else if (row.kind === 'run') {
+      for (const lane of row.laneNodes) retained.add(lane.session.id);
+    } else if (row.kind === 'folder-header') {
+      for (const node of row.nodes) retained.add(node.session.id);
+    } else if (row.kind === 'group-header') {
+      const first = row.allSessions[0];
+      if (first) retained.add(first.id);
+    }
+  }
+  return { expanded, collapsed, retainedIds: [...retained] };
+};
+
 export const resolveSessionSidebarStickyHeader = (
   stickyHeaders: readonly SessionSidebarStickyHeader[],
   firstVisibleIndex: number,

@@ -426,14 +426,13 @@ export const invalidateRepoPullsCache = (owner: string, repo: string, octokitOrC
   }
   // Search-miss keys carry comma-separated owner/repo entries (the #1496
   // owner-qualified search scope), so match on the full owner/repo ref.
-  const repoRefLower = normalizeLower(`${owner}/${repo}`);
   for (const key of _searchMissCache.keys()) {
-    if (repoKey && key.split('::').some((part) => part.split(',').includes(repoRefLower)) && matchesIdentity(key)) {
+    if (repoKey && key.split('::').some((part) => part.split(',').includes(repoKey)) && matchesIdentity(key)) {
       _searchMissCache.delete(key);
     }
   }
   for (const [token, key] of pendingSearchMissWrites) {
-    if (repoKey && key.split('::').some((part) => part.split(',').includes(repoRefLower)) && matchesIdentity(key)) {
+    if (repoKey && key.split('::').some((part) => part.split(',').includes(repoKey)) && matchesIdentity(key)) {
       pendingSearchMissWrites.delete(token);
     }
   }
@@ -494,7 +493,7 @@ const parseRepoFromApiUrl = (value: string | undefined) => {
   }
   try {
     const url = new URL(normalized);
-    const parts = url.pathname.replace(/^\/+/, '').split('/').filter(Boolean);
+    const parts = url.pathname.replace(/^\/+(?:api\/v3\/)?/, '').split('/').filter(Boolean);
     if (parts.length < 2 || parts[0] !== 'repos') {
       return null;
     }
@@ -641,7 +640,7 @@ const searchFallbackPr = async ({ octokit, branch, repos, host }: { octokit: Oct
       responses = [await runSearch(targetRepos)];
       if (repoKey) _searchApiDisabledRepos.delete(repoKey);
     } catch (error) {
-      noteIfGitHubRateLimit(error);
+      noteIfGitHubRateLimit(error, host);
       if (hasProperty(error, 'status') && error.status === 403) {
         if (repoKey) setBoundedCacheEntry(_searchApiDisabledRepos, repoKey, Date.now());
         return null;

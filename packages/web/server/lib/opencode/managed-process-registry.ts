@@ -1,7 +1,7 @@
 
 import { randomBytes } from 'node:crypto';
 import fsp from 'node:fs/promises';
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { renameWithRetry } from '../shared/atomic-rename.js';
 import { readBoundedFile, readBoundedFileSync } from '../shared/bounded-file-read.js';
 import os from 'node:os';
@@ -10,6 +10,10 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { errorCodeOf, isString } from '../shared/object-guards.js';
 import type {} from './dependency-options.js';
+import { linuxManagedProcessRecovery } from './linux-managed-process.js';
+import { createDarwinManagedProcessRecovery } from './darwin-managed-process.js';
+import { isManagedInstanceId } from './instance-dir.js';
+import type { ProcessEnvironment } from '../environment/variables.js';
 
 const defaultExecFileAsync = promisify(execFile);
 
@@ -19,6 +23,10 @@ export interface ManagedProcessRegistration {
   port?: number | null;
   binary?: unknown;
   runtime?: unknown;
+  launchFingerprint?: string | null;
+  appVersion?: string | undefined;
+  instanceId?: string | undefined;
+  callbackUrl?: string | undefined;
 }
 
 export interface ReapOptions {
@@ -27,21 +35,51 @@ export interface ReapOptions {
 
 export interface StoredProcessEntry {
   pid: number;
+  scope?: unknown;
   ownerPid?: unknown;
   port?: unknown;
+  identity?: unknown;
+  ownerIdentity?: unknown;
+  binary?: unknown;
+  launchFingerprint?: unknown;
+  appVersion?: unknown;
+  instanceId?: unknown;
+  callbackUrl?: unknown;
 }
+
+export interface ManagedProcessCandidate {
+  pid: number;
+  port: number;
+  launchFingerprint: string;
+  appVersion: string | undefined;
+  instanceId: string | undefined;
+}
+
+export type ManagedProcessRecovery = {
+  readWorker: (pid: number, port: number, cwd: string, bindHost: string, binary: string) => Promise<{ env: ProcessEnvironment; origin: string } | null>;
+  withLock: <T>(directory: string, run: () => Promise<T>) => Promise<T>;
+} & (
+  | { platform: 'linux'; readIdentity: (pid: number) => ProcessBirth | null }
+  | { platform: 'darwin'; readIdentity: (pid: number) => Promise<ProcessBirth | null> }
+);
+
+interface ProcessBirth {
+  id: string;
+  exited: boolean;
+}
+
+const matchesBirth = (birth: ProcessBirth | null, identity: string) => birth?.id === identity && !birth.exited;
 
 const hasFields = (value: unknown): value is { pid?: unknown; code?: unknown; message?: unknown } => value != null;
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
-const isStoredEntry = (value: unknown): value is StoredProcessEntry => Boolean(value) && hasFields(value) && isInteger(value.pid);
+const isProcessPid = (value: unknown): value is number => isInteger(value) && value > 1;
+const isStoredEntry = (value: unknown): value is StoredProcessEntry => Boolean(value) && hasFields(value) && isProcessPid(value.pid);
 
 const resolveRegistryDir = () => {
   const override = process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
   if (override && override.trim()) return override.trim();
   return path.join(os.homedir(), '.config', 'openchamber', 'managed-opencode');
 };
-
-const entryFilePath = (pid: number) => path.join(resolveRegistryDir(), `${pid}.json`);
 
 // Entries are small fixed-shape records (pid, ownerPid, port, binary path,
 // runtime, timestamp); claim files hold one pid integer. Both are read
@@ -62,10 +100,10 @@ const readBoundedTextSync = (filePath: string, maxBytes: number) => {
  * The OpenChamber process that registered OpenCode `pid`, or null when the
  * registry has no readable entry for it. Synchronous, for the launch decision.
  */
-export const readManagedProcessOwner = (pid: number): number | null => {
+export const readManagedProcessOwner = (pid: number, directory = resolveRegistryDir()): number | null => {
   if (!Number.isInteger(pid)) return null;
   try {
-    const raw = readBoundedTextSync(entryFilePath(Number(pid)), MANAGED_PROCESS_ENTRY_MAX_BYTES);
+    const raw = readBoundedTextSync(path.join(directory, `${pid}.json`), MANAGED_PROCESS_ENTRY_MAX_BYTES);
     if (raw === null) return null;
     const entry = JSON.parse(raw);
     return Number.isInteger(entry?.ownerPid) ? entry.ownerPid : null;
@@ -83,8 +121,8 @@ export const readManagedProcessOwner = (pid: number): number | null => {
  * claim: `claimant` when it won or already held it, another pid otherwise, or
  * null when the claim could not be read.
  */
-export const claimManagedProcess = (pid: number, fromOwner: number, claimant: number = process.pid): number | null => {
-  const claimPath = path.join(resolveRegistryDir(), `${pid}.claim-from-${fromOwner}`);
+export const claimManagedProcess = (pid: number, fromOwner: number, claimant: number = process.pid, directory = resolveRegistryDir()): number | null => {
+  const claimPath = path.join(directory, `${pid}.claim-from-${fromOwner}`);
   const readHolder = (holderPath = claimPath) => {
     try {
       const raw = readBoundedTextSync(holderPath, MANAGED_PROCESS_CLAIM_MAX_BYTES);
@@ -96,7 +134,7 @@ export const claimManagedProcess = (pid: number, fromOwner: number, claimant: nu
     }
   };
   try {
-    mkdirSync(resolveRegistryDir(), { recursive: true });
+    mkdirSync(directory, { recursive: true });
     writeFileSync(claimPath, String(claimant), { flag: 'wx' });
     return claimant;
   } catch (error) {
@@ -153,7 +191,7 @@ export const claimManagedProcess = (pid: number, fromOwner: number, claimant: nu
 };
 
 const isPidAlive = (pid: number) => {
-  if (!Number.isInteger(pid)) return false;
+  if (!isProcessPid(pid)) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -180,8 +218,16 @@ export const commandIdentifiesOurServer = (command: string | undefined, entry: S
   return true;
 };
 
-
-export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = defaultExecFileAsync, boundedRead = readBoundedFile }: { fs?: typeof fsp; execFileAsync?: typeof defaultExecFileAsync; boundedRead?: typeof readBoundedFile } = {}) => {
+export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsync = defaultExecFileAsync, boundedRead = readBoundedFile, recovery, installationScoped = false }: {
+  directory?: string;
+  fs?: typeof fsp;
+  execFileAsync?: typeof defaultExecFileAsync;
+  boundedRead?: typeof readBoundedFile;
+  recovery?: ManagedProcessRecovery;
+  installationScoped?: boolean;
+} = {}) => {
+  const dir = path.resolve(directory ?? resolveRegistryDir());
+  const entryFilePath = (pid: number) => path.join(dir, `${pid}.json`);
   // Async spelling of readBoundedTextSync for the injected-fs seam: a
   // non-ok bounded result (missing / not-regular / too-large) throws a
   // coded error so each caller's existing corrupt-file handling applies.
@@ -198,7 +244,6 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
   // whose recorded holder is dead.
   const claimFilePattern = /^(\d+)\.claim-from-(\d+)$/;
   const listClaimFiles = async () => {
-    const dir = resolveRegistryDir();
     let names = [];
     try {
       const listed = await fs.readdir(dir);
@@ -322,11 +367,10 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
     return { reapedClaims, unreadableClaims };
   };
 
-  const writeEntryFile = async (entry: StoredProcessEntry & { binary: string | null; runtime: string; startedAt: string }) => {
-    const dir = resolveRegistryDir();
+  const writeEntryFile = async (entry: StoredProcessEntry) => {
     try {
       await fs.mkdir(dir, { recursive: true });
-      const filePath = path.join(dir, `${entry.pid}.json`);
+      const filePath = entryFilePath(entry.pid);
       // The temp file is created exclusively ('wx') under an unpredictable
       // suffix, then renamed over the entry file: a pre-planted symlink at
       // the old pid-only path is never followed (#2769; same
@@ -347,13 +391,13 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
         await renameWithRetry((from, to) => fs.rename(from, to), tmp, filePath);
         written = true;
       }
+      return written;
     } catch {
-      void 0;
+      return false;
     }
   };
 
   const readAllEntries = async ({ pruneInvalid = true, throwOnDirError = false } = {}) => {
-    const dir = resolveRegistryDir();
     let names = [];
     try {
       names = await fs.readdir(dir);
@@ -376,7 +420,9 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
       try {
         const entry: unknown = JSON.parse(await readBoundedText(filePath, MANAGED_PROCESS_ENTRY_MAX_BYTES));
         if (isStoredEntry(entry)) {
-          out.push({ entry, filePath });
+          // Legacy unscoped APIs keep their existing records; runtime-scoped
+          // registries only consume records from their own directory.
+          if ((entry.scope === dir || (!directory && entry.scope === undefined)) && filePath === entryFilePath(entry.pid)) out.push({ entry, filePath });
         } else if (pruneInvalid) {
           await fs.rm(filePath, { force: true });
         }
@@ -395,20 +441,34 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
     return out;
   };
 
-  const registerManagedProcess = async ({ pid, ownerPid, port, binary, runtime }: ManagedProcessRegistration = {}) => {
-    if (!isInteger(pid)) return;
-    await writeEntryFile({
+  const registerManagedProcess = async ({ pid, ownerPid, port, binary, runtime, launchFingerprint, appVersion, instanceId, callbackUrl }: ManagedProcessRegistration = {}) => {
+    if (!isProcessPid(pid)) return;
+    const owner = isProcessPid(ownerPid) ? ownerPid : process.pid;
+    const entry = {
       pid,
-      ownerPid: Number.isInteger(ownerPid) ? ownerPid : process.pid,
+      scope: dir,
+      ownerPid: owner,
       port: Number.isInteger(port) ? port : null,
       binary: isString(binary) ? binary : null,
       runtime: isString(runtime) ? runtime : 'web',
       startedAt: new Date().toISOString(),
-    });
+      ...(recovery && {
+        identity: (await recovery.readIdentity(pid))?.id,
+        ownerIdentity: (await recovery.readIdentity(owner))?.id,
+        launchFingerprint,
+        appVersion,
+        instanceId,
+        callbackUrl,
+      }),
+    };
+    if (recovery) {
+      await recovery.withLock(dir, () => writeEntryFile(entry));
+    } else {
+      await writeEntryFile(entry);
+    }
   };
 
-  const unregisterManagedProcess = async (pid?: number) => {
-    if (!isInteger(pid)) return;
+  const removeEntryFile = async (pid: number) => {
     try {
       await fs.rm(entryFilePath(pid), { force: true });
     } catch {
@@ -418,6 +478,17 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
     // leaving them would leak a file per handover and let a dead holder
     // keep answering ownership questions for this pid.
     await removeClaimFilesForPid(pid);
+  };
+
+  const unregisterManagedProcess = async (pid?: number) => {
+    if (!isProcessPid(pid)) return;
+    if (!recovery) return removeEntryFile(pid);
+    await recovery.withLock(dir, async () => {
+      const birth = await recovery.readIdentity(pid);
+      if (birth?.exited || !isPidAlive(pid)) {
+        await removeEntryFile(pid);
+      }
+    });
   };
 
   const readUnixProcInfo = async (pid: number) => {
@@ -450,7 +521,7 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
     }
   };
 
-  const killOrphan = async (pid: number) => {
+  const killOrphan = async (pid: number, isAlive: () => boolean | Promise<boolean> = () => isPidAlive(pid)) => {
     if (process.platform === 'win32') {
       try {
         await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
@@ -464,25 +535,24 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
       return;
     }
 
-    const signalTree = (signal: NodeJS.Signals) => {
+    const signalTree = async (signal: NodeJS.Signals) => {
+      if (!await isAlive()) return;
       try {
         process.kill(-pid, signal);
       } catch {
         void 0;
       }
-      try {
-        process.kill(pid, signal);
-      } catch {
-        void 0;
+      if (await isAlive()) {
+        try { process.kill(pid, signal); } catch { void 0; }
       }
     };
 
-    signalTree('SIGTERM');
-    for (let waited = 0; waited < 1500 && isPidAlive(pid); waited += 150) {
+    await signalTree('SIGTERM');
+    for (let waited = 0; waited < 1500 && await isAlive(); waited += 150) {
       await sleep(150);
     }
-    if (isPidAlive(pid)) {
-      signalTree('SIGKILL');
+    if (await isAlive()) {
+      await signalTree('SIGKILL');
       await sleep(300);
     }
   };
@@ -490,14 +560,14 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
   const processEntry = async (entry: StoredProcessEntry, { log }: ReapOptions) => {
     if (!isPidAlive(entry.pid)) return false;
 
-    const ownerGone = isInteger(entry.ownerPid) && !isPidAlive(entry.ownerPid);
+    const ownerGone = isProcessPid(entry.ownerPid) && !isPidAlive(entry.ownerPid);
 
     if (process.platform === 'win32') {
       const image = await readWindowsImageName(entry.pid);
       const looksLikeOpencode = image !== null && image.toLowerCase().includes('opencode');
       if (looksLikeOpencode && ownerGone) {
         await killOrphan(entry.pid);
-        log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (owner ${entry.ownerPid} gone)`);
+        log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (owner ${entry.ownerPid}, registry ${dir}, reaper ${process.pid})`);
         return true;
       }
       return false;
@@ -510,12 +580,16 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
     if (!orphaned) return false;
 
     await killOrphan(entry.pid);
-    log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (reparented/owner gone)`);
+    log?.(`[lifecycle] reaped orphaned OpenCode pid ${entry.pid} (owner ${entry.ownerPid}, registry ${dir}, reaper ${process.pid})`);
     return true;
   };
 
   const reapOrphanedProcesses = async ({ log, keepPids = [] }: ReapOptions & { keepPids?: readonly number[] } = {}) => {
     await sweepDeadHolderClaims({ log });
+    if (recovery) {
+      const { inspected, reaped } = await recoverOrphanedProcess<never>(async () => null, { log, keepPids });
+      return { inspected, reaped };
+    }
     const records = await readAllEntries();
     if (records.length === 0) return { inspected: 0, reaped: 0 };
 
@@ -542,6 +616,96 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
     return { inspected: records.length, reaped };
   };
 
+  const recoverOrphanedProcess = async <T>(
+    accept: (candidate: ManagedProcessCandidate) => Promise<T | null>,
+    { log, callbackUrl, requestedPort }: ReapOptions & { callbackUrl?: string | undefined; requestedPort?: number | null } = {},
+  ) => {
+    if (!recovery) throw new Error('Managed OpenCode recovery is unavailable');
+    return recovery.withLock(dir, async () => {
+      const records = await readAllEntries();
+      let reaped = 0;
+      let portOwnedByAnotherListener = false;
+      let legacyPortPid: number | undefined;
+      let adopted: { value: T; pid: number; isAlive: () => boolean; verifyAlive?: () => Promise<boolean>; close: () => Promise<void> } | null = null;
+      for (const { entry } of records) {
+        const { pid, ownerPid, ownerIdentity, identity, binary, port, launchFingerprint, appVersion, instanceId } = entry;
+        if (!isPidAlive(pid)) {
+          await removeEntryFile(pid);
+          continue;
+        }
+        if (!isString(identity) || !identity) {
+          if (requestedPort && port === requestedPort) legacyPortPid = pid;
+          continue;
+        }
+        const birth = await recovery.readIdentity(pid);
+        if (birth ? !matchesBirth(birth, identity) : !isPidAlive(pid)) {
+          await removeEntryFile(pid);
+          continue;
+        }
+        const callbackChanged = callbackUrl && isString(entry.callbackUrl) && callbackUrl !== entry.callbackUrl;
+        if (callbackChanged && !installationScoped) {
+          if (birth && requestedPort && port === requestedPort) portOwnedByAnotherListener = true;
+          continue;
+        }
+        if (!isProcessPid(ownerPid) || !isString(ownerIdentity)) continue;
+        const currentOwner = await recovery.readIdentity(ownerPid);
+        if (currentOwner ? !currentOwner.exited && currentOwner.id === ownerIdentity : isPidAlive(ownerPid)) continue;
+
+        const stillMatches = async () => {
+          const birth = await recovery.readIdentity(pid);
+          if (!birth && isPidAlive(pid)) throw new Error('Could not verify the surviving OpenCode process identity');
+          return matchesBirth(birth, identity);
+        };
+        if (!birth) throw new Error('Could not verify the surviving OpenCode process identity');
+        const stopWorker = async () => {
+          await killOrphan(pid, stillMatches);
+          if (await stillMatches()) throw new Error('Could not stop the surviving OpenCode process');
+        };
+        if (!callbackChanged && isString(binary) && isInteger(port) && port > 0 && port <= 65535 && isString(launchFingerprint)) {
+          let value: T | null = null;
+          try {
+            value = await accept({
+              pid, port, launchFingerprint,
+              appVersion: isString(appVersion) ? appVersion : undefined,
+              instanceId: isManagedInstanceId(instanceId) ? instanceId : undefined,
+            });
+          } catch (error) {
+            if (await stillMatches()) throw error;
+          }
+          if (value !== null) {
+            const newOwner = await recovery.readIdentity(process.pid);
+            if (!await stillMatches()) {
+              await removeEntryFile(pid);
+              continue;
+            }
+            if (!newOwner || !await writeEntryFile({ ...entry, ownerPid: process.pid, ownerIdentity: newOwner.id })) {
+              throw new Error('Could not claim managed OpenCode process in registry');
+            }
+            adopted = {
+              value, pid,
+              isAlive: recovery.platform === 'linux'
+                ? () => matchesBirth(recovery.readIdentity(pid), identity)
+                : () => isPidAlive(pid),
+              ...(recovery.platform === 'darwin' && { verifyAlive: stillMatches }),
+              close: async () => {
+                await stopWorker();
+                await unregisterManagedProcess(pid).catch(() => log?.(`[lifecycle] could not clear the stopped OpenCode registry record for pid ${pid}`));
+              },
+            };
+            break;
+          }
+        }
+        if (await stillMatches()) {
+          await stopWorker();
+          reaped += 1;
+          log?.(`[lifecycle] reaped orphaned OpenCode pid ${pid}`);
+        }
+        if (!isPidAlive(pid)) await removeEntryFile(pid);
+      }
+      return { inspected: records.length, reaped, adopted, portOwnedByAnotherListener, legacyPortPid };
+    });
+  };
+
   return {
     registerManagedProcess,
     unregisterManagedProcess,
@@ -552,8 +716,13 @@ export const createManagedProcessRegistry = ({ fs = fsp, execFileAsync = default
     // as an empty registry.
     readAllEntries: async () =>
       (await readAllEntries({ pruneInvalid: false, throwOnDirError: true })).map(({ entry }) => entry),
+    recovery,
+    supportsRecovery: !!recovery,
+    recoverOrphanedProcess,
   };
 };
+
+export type ManagedProcessRegistry = ReturnType<typeof createManagedProcessRegistry>;
 
 const defaultRegistry = createManagedProcessRegistry();
 
@@ -561,3 +730,57 @@ export const registerManagedProcess = defaultRegistry.registerManagedProcess;
 export const unregisterManagedProcess = defaultRegistry.unregisterManagedProcess;
 export const reapOrphanedProcesses = defaultRegistry.reapOrphanedProcesses;
 export const readManagedProcessEntries = defaultRegistry.readAllEntries;
+
+const desktopProcess: NodeJS.Process & { resourcesPath?: string } = process;
+
+export const createWebManagedProcessRegistry = (dataDir: string, env: NodeJS.ProcessEnv = process.env, {
+  resourcesPath = desktopProcess.resourcesPath,
+  readDarwinProcess,
+}: {
+  resourcesPath?: string;
+  readDarwinProcess?: Parameters<typeof createDarwinManagedProcessRecovery>[1];
+} = {}) => {
+  const desktopRegistryId = env.OPENCHAMBER_DESKTOP_REGISTRY_ID;
+  const desktopScope = desktopRegistryId && /^[a-f0-9]{64}$/.test(desktopRegistryId)
+    ? `desktop-${desktopRegistryId}` : 'desktop';
+  const desktop = env.OPENCHAMBER_RUNTIME === 'desktop';
+  const scope = desktop ? desktopScope : 'web';
+  let recovery: ManagedProcessRecovery | undefined;
+  if (process.platform === 'linux') recovery = linuxManagedProcessRecovery;
+  if (process.platform === 'darwin' && desktop && resourcesPath) {
+    const isDev = env.OPENCHAMBER_ELECTRON_DEV === '1';
+    const helperDirectory = isDev && env.OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR
+      ? env.OPENCHAMBER_BUNDLED_OPENCODE_SERVER_DIR : path.join(resourcesPath, 'opencode-server');
+    const helper = path.join(helperDirectory, 'opencode-process-probe');
+    if (!isDev || existsSync(helper)) recovery = createDarwinManagedProcessRecovery(helper, readDarwinProcess);
+  }
+  return createManagedProcessRegistry({
+    directory: path.join(dataDir, 'managed-opencode', scope),
+    recovery,
+    installationScoped: desktop && desktopScope !== 'desktop',
+  });
+};
+
+export const protectedManagedInstanceIds = async (dataDir: string) => {
+  const root = path.join(dataDir, 'managed-opencode');
+  const directories = await fsp.readdir(root, { withFileTypes: true }).catch(() => []);
+  const protectedIds = new Set<string>();
+  for (const directory of directories) {
+    if (!directory.isDirectory()) continue;
+    const dir = path.join(root, directory.name);
+    for (const file of await fsp.readdir(dir).catch(() => [])) {
+      if (!/^\d+\.json$/.test(file)) continue;
+      const read = await readBoundedFile(path.join(dir, file), MANAGED_PROCESS_ENTRY_MAX_BYTES).catch(() => null);
+      let entry: unknown = null;
+      try {
+        entry = read?.ok ? JSON.parse(read.buffer.toString('utf8')) : null;
+      } catch {
+        entry = null;
+      }
+      if (!isStoredEntry(entry) || entry.scope !== dir || file !== `${entry.pid}.json` || !isPidAlive(entry.pid)) continue;
+      if (isManagedInstanceId(entry.instanceId)) protectedIds.add(entry.instanceId);
+      else if (isProcessPid(entry.ownerPid)) protectedIds.add(String(entry.ownerPid));
+    }
+  }
+  return protectedIds;
+};

@@ -1,6 +1,7 @@
 import React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import { useLiveSessionsExcluding } from '@/sync/sync-context';
+import { useWithoutPendingRemovals } from '@/sync/session-optimistic-edits';
 import {
   EMPTY_SESSION_ORDER_RANKS,
   orderSessionsByLifecycleScopes,
@@ -8,6 +9,7 @@ import {
 } from '@/sync/session-ordering';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { normalizePath } from '../utils';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
@@ -274,9 +276,15 @@ export const useSessionProjectCollection = ({
   isVisible,
   heldRank = null,
 }: UseSessionProjectCollectionArgs) => {
-  const globalActiveSessions = useGlobalSessionsStore((state) => state.activeSessions);
+  // Sessions of a repository nested in a project folder whose checkout lives
+  // outside every registered folder (`useNestedSessionDiscovery`).
+  const nestedSessionOwners = useSessionUIStore((state) => state.nestedSessionOwners);
+  // Archive and delete hide their rows at the click and bring them back when
+  // the server refuses; the stored lists keep them until the server answers.
+  const storedActiveSessions = useGlobalSessionsStore((state) => state.activeSessions);
+  const globalActiveSessions = useWithoutPendingRemovals(storedActiveSessions);
   const globalStructure = useGlobalSessionsStore((state) => state.structure);
-  const archivedSessions = useGlobalSessionsStore((state) => state.archivedSessions);
+  const archivedSessions = useWithoutPendingRemovals(useGlobalSessionsStore((state) => state.archivedSessions));
   const hasAuthoritativeGlobalSessions = useGlobalSessionsStore((state) => state.status === 'ready');
   const pinnedSessionIds = useSessionPinnedStore((state) => state.ids);
   const liveSessionOrderRanks = useSessionOrderingStore(React.useCallback(
@@ -293,13 +301,13 @@ export const useSessionProjectCollection = ({
       : liveSessionOrderRanks
   ), [heldRankValue, heldSessionId, liveSessionOrderRanks]);
   const globalSessionIds = React.useMemo(
-    () => new Set(globalActiveSessions.map((session) => session.id)),
-    [globalActiveSessions],
+    () => new Set(storedActiveSessions.map((session) => session.id)),
+    [storedActiveSessions],
   );
   // Only the live sessions the global cache does not hold yet: the merge drops
   // a covered session's live copy, so its live bumps (`time.updated` on every
   // streamed step) neither re-render the sidebar nor rebuild the structure.
-  const liveGapSessions = useLiveSessionsExcluding(globalSessionIds);
+  const liveGapSessions = useWithoutPendingRemovals(useLiveSessionsExcluding(globalSessionIds));
   const structure = React.useMemo(() => buildSidebarSessionStructure({
     globalActiveSessions,
     globalStructure,
@@ -365,5 +373,6 @@ export const useSessionProjectCollection = ({
     sessions,
     sessionById,
     rootSessions: structure.rootSessions,
+    nestedSessionOwners,
   };
 };

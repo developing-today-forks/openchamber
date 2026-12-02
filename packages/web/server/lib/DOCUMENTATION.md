@@ -26,8 +26,13 @@ belong to `../DOCUMENTATION.md`.
   Windows and systems without `env` retain their original launch.
 - Address-family attempts allow 5 seconds for distant providers while retaining
   IPv6-to-IPv4 fallback. System certificates augment the default trust store
-  unless OpenSSL trust was explicitly selected. Unsupported runtime APIs
-  retain the existing catch-and-return behavior.
+  unless OpenSSL trust was explicitly selected; the bundled OpenCode server
+  (`opencode-server/serve.mjs`) runs the same step in its own process.
+  Unsupported runtime APIs retain the existing catch-and-return behavior.
+  The choice is read as Node reads it: `NODE_OPTIONS` splits on spaces outside
+  double quotes (a backslash escapes only inside them), `_` equals `-` in option
+  names, a value after `=` is ignored, and the last of `--use-openssl-ca` and
+  `--no-use-openssl-ca` wins, with the command line after `NODE_OPTIONS`.
 - Outbound proxy environment resolution accepts uppercase and lowercase names,
   appends loopback bypasses and writes both NO_PROXY spellings. Node's optional
   global proxy API and Bun's environment-based fetch retain their own behavior.
@@ -130,6 +135,18 @@ accepts both formats.
 scripts in pnpm 10+. Update commands approve the existing `msgpackr-extract` and
 `node-pty` builds only from 10.4 onward, because earlier releases reject
 `--allow-build`.
+
+### Why DO_NOT_TRACK drops the install ID and keeps the update check
+
+`usage-reporting.ts` decides whether an update check carries the anonymous
+install ID. Enterprise mode and the
+[DO_NOT_TRACK](https://consoledonottrack.com) convention both turn it off; any
+value except empty, `0` or `false` counts as set. The check itself keeps running
+without the ID, because dropping it would also stop security fixes from
+reaching the user. The server and the VS Code extension host read the variable
+where the report is sent, and the enterprise-policy endpoint returns
+`doNotTrack` so Settings can show the usage-report checkbox as off with the
+reason.
 
 ### Why WebSocket send accepts raw Buffer arrays
 

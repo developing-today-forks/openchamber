@@ -1,11 +1,11 @@
 import { isPlainObject, isString } from '../shared/guards.js';
 import fs from 'node:fs/promises';
-import fsSync from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { updateRawSettingsFile } from '../settings/settings-update-read.js';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
-import { renameWithRetry, renameSyncWithRetry } from '../shared/atomic-rename.js';
+import { renameWithRetry } from '../shared/atomic-rename.js';
 import { isVaultReference } from '../environment/vault.js';
 import { readBoundedFile, readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { createSourceControlAuthStore } from '../source-control/auth-storage.js';
@@ -547,13 +547,11 @@ const invalidSettings = () => Object.assign(
   { code: 'MALFORMED_SETTINGS' },
 );
 
-// Strict read for write paths (the linear/auth.js readSettingsForUpdate rule,
-// #907): a write built on a malformed settings.json would rewrite the whole
-// shared file from an empty base and erase every other setting. Missing and
-// empty files read as {} (the first-run case); malformed files and non-object
-// documents throw, and any other read failure propagates — a writer that
-// cannot see the current contents must not replace them. Read-only callers
-// keep the lenient readSettingsFile above.
+// Strict read (the linear/auth.js readSettingsForUpdate rule, #907): missing
+// and empty files read as {} (the first-run case); malformed files and
+// non-object documents throw, and any other read failure propagates. Writes go
+// through updateRawSettingsFile, which applies the same refusal under the
+// settings lock; read-only callers keep the lenient readSettingsFile above.
 function readSettingsFileForUpdate() {
   const result = readBoundedFileSync(SETTINGS_FILE, SETTINGS_FILE_MAX_BYTES);
   if (!result.ok) {
@@ -571,44 +569,6 @@ function readSettingsFileForUpdate() {
   }
   if (!isPlainObject(parsed)) throw invalidSettings();
   return parsed;
-}
-
-function writeSettingsFile(settings: Settings) {
-  fsSync.mkdirSync(STORAGE_DIR, { recursive: true });
-  // Create the temp file exclusively ('wx') under an unpredictable name,
-  // then rename it over the settings file. A symlink or file planted at
-  // the old predictable <file>.<pid>.<timestamp>.tmp path is never
-  // followed, renamed or removed: the write either creates a fresh temp
-  // file of its own or retries under another name, and only a temp file
-  // this call created is renamed or cleaned up (#2761; same
-  // planted-symlink class as #2744).
-  const body = JSON.stringify(settings, null, 2);
-  let lastExistsError: unknown;
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const tmpFile = `${SETTINGS_FILE}.${process.pid}.${randomUUID()}.tmp`;
-    try {
-      fsSync.writeFileSync(tmpFile, body, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    } catch (error) {
-      // SAFETY: error is the throw of the writeFileSync above, a Node
-      // ErrnoException whose `code` is a string; the assertion only reads
-      // `code`, and anything that is not EEXIST is rethrown here.
-      if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error;
-      lastExistsError = error;
-      continue;
-    }
-    try {
-      renameSyncWithRetry((from, to) => fsSync.renameSync(from, to), tmpFile, SETTINGS_FILE);
-    } catch (error) {
-      try {
-        fsSync.unlinkSync(tmpFile);
-      } catch {
-        // The rename outcome matters, not the cleanup.
-      }
-      throw error;
-    }
-    return;
-  }
-  throw lastExistsError ?? new Error(`could not allocate a unique temp file for ${SETTINGS_FILE}`);
 }
 
 // Reads a vault reference's secret (`readSecret` of ../environment/vault.js),
@@ -667,7 +627,7 @@ export const readGitHubVaultToken = (reference: string) => (readVaultSecret
 export async function setGitHubAuth({ accessToken, tokenReference, scope, tokenType, user, accountId, source = 'oauth' }: SaveCredential & { accountId?: string }) {
   if (accountId !== undefined) throw new Error('GitHub credential IDs are server assigned');
   const credential = await authStore.setAccount({ accessToken, tokenReference, scope, tokenType, user, source });
-  if (readSettingsFile().ghCliActive) setGhCliActive(false);
+  if (readSettingsFile().ghCliActive) await setGhCliActive(false);
   return credential;
 }
 
@@ -676,7 +636,7 @@ export async function setGitHubAuthForHost(host: string, { accessToken, scope, t
   const credential = normalizeInstance(host) === 'github.com'
     ? await authStore.setAccountForHost(host, { accessToken, scope, tokenType, user, source })
     : await instanceAuthStore().github.setAccount(host, { accessToken, scope, tokenType, user, source });
-  if (normalizeInstance(host) === 'github.com' && readSettingsFile().ghCliActive) setGhCliActive(false);
+  if (normalizeInstance(host) === 'github.com' && readSettingsFile().ghCliActive) await setGhCliActive(false);
   return credential;
 }
 
@@ -684,7 +644,7 @@ export async function activateGitHubAuthForHost(host: string, credentialId: stri
   const activated = normalizeInstance(host) === 'github.com'
     ? await authStore.activateForHost(host, credentialId)
     : await instanceAuthStore().github.activate(host, credentialId);
-  if (activated && normalizeInstance(host) === 'github.com' && readSettingsFile().ghCliActive) setGhCliActive(false);
+  if (activated && normalizeInstance(host) === 'github.com' && readSettingsFile().ghCliActive) await setGhCliActive(false);
   return activated;
 }
 export interface GitHubErrorIdentity { instance?: unknown; accountId?: unknown }
@@ -720,13 +680,13 @@ export function isGhCliDisabled() {
 }
 
 export function setGhCliDisabled(disabled: boolean) {
-  const settings = readSettingsFileForUpdate();
-  settings.ghCliDisabled = Boolean(disabled);
-  if (settings.ghCliDisabled) {
-    settings.ghCliActive = false;
-    settings.ghCliLogin = null;
-  }
-  writeSettingsFile(settings);
+  return updateRawSettingsFile(SETTINGS_FILE, (settings) => {
+    settings.ghCliDisabled = Boolean(disabled);
+    if (settings.ghCliDisabled) {
+      settings.ghCliActive = false;
+      settings.ghCliLogin = null;
+    }
+  });
 }
 
 function isGhCliActive() {
@@ -735,12 +695,12 @@ function isGhCliActive() {
 }
 
 export function setGhCliActive(active: boolean, login?: string | null) {
-  const settings = readSettingsFileForUpdate();
-  settings.ghCliActive = Boolean(active) && !settings.ghCliDisabled;
-  const requested = isString(login) && login.trim() ? login.trim() : null;
-  const existing = isString(settings.ghCliLogin) && settings.ghCliLogin.trim() ? settings.ghCliLogin.trim() : null;
-  settings.ghCliLogin = !settings.ghCliActive ? null : login === undefined ? existing : requested;
-  writeSettingsFile(settings);
+  return updateRawSettingsFile(SETTINGS_FILE, (settings) => {
+    settings.ghCliActive = Boolean(active) && !settings.ghCliDisabled;
+    const requested = isString(login) && login.trim() ? login.trim() : null;
+    const existing = isString(settings.ghCliLogin) && settings.ghCliLogin.trim() ? settings.ghCliLogin.trim() : null;
+    settings.ghCliLogin = !settings.ghCliActive ? null : login === undefined ? existing : requested;
+  });
 }
 
 export const isGhCliDisabledForHost = async (host: string) => {

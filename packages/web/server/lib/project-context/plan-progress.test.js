@@ -4,6 +4,7 @@ import fsPromises from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { PLAN_FILE_MAX_BYTES } from './plan-file.js';
 import { createPlanSummaryCache, parsePlanProgress, readBoundedUtf8, PLAN_FILE_READ_MAX_BYTES, PLAN_SUMMARY_CACHE_MAX_ENTRIES } from './plan-progress.js';
 
 describe('parsePlanProgress', () => {
@@ -39,8 +40,7 @@ describe('createPlanSummaryCache', () => {
       const file = path.join(dir, 'plan.md');
       await fsPromises.writeFile(file, '# Plan\n\n## Steps\n- [ ] one\n- [ ] two\n');
       let reads = 0;
-      const counting = { stat: fsPromises.stat, readFile: (...args) => { reads += 1; return fsPromises.readFile(...args); } };
-      const cache = createPlanSummaryCache({ fsPromises: counting, parseTitle: () => 'Plan' });
+      const cache = createPlanSummaryCache({ fsPromises, parseTitle: () => { reads += 1; return 'Plan'; } });
 
       expect((await cache.summaryOf(file)).progress).toEqual({ done: 0, total: 2 });
       await cache.summaryOf(file);
@@ -58,16 +58,15 @@ describe('createPlanSummaryCache', () => {
       const big = await cache.summaryOf(file);
       expect(big.tooLarge).toBe(true);
       expect(big.progress).toBeNull();
-      expect(reads).toBe(readsBefore);
+      expect(reads).toBe(readsBefore + 1);
     } finally {
       await fsPromises.rm(dir, { recursive: true, force: true });
     }
   });
 
   test('bounds the cache: entries past the cap evict least recently used first', async () => {
-    // In-memory fs: stat/readFile over a Map, counting reads per path, so the
-    // test can plant more distinct plans than the cap without real files.
-    // No `open`, so the bounded read falls back to readFile.
+    // Oracle: a re-listed plan survives while untouched plans age out at the cap.
+    // Handles over a Map follow the plan-file contract without creating 500 files.
     const files = new Map();
     const reads = new Map();
     const addPlan = (name) => {
@@ -75,18 +74,18 @@ describe('createPlanSummaryCache', () => {
       files.set(`/plans/${name}.md`, { mtimeMs: 1, size: content.length, content });
     };
     const fake = {
-      stat: async (filePath) => {
+      open: async (filePath) => {
         const file = files.get(filePath);
-        if (!file) {
-          const error = new Error('gone');
-          error.code = 'ENOENT';
-          throw error;
-        }
-        return { mtimeMs: file.mtimeMs, size: file.size };
-      },
-      readFile: async (filePath) => {
-        reads.set(filePath, (reads.get(filePath) ?? 0) + 1);
-        return files.get(filePath).content;
+        if (!file) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+        const content = Buffer.from(file.content);
+        return {
+          stat: async () => ({ isFile: () => true, mtimeNs: BigInt(file.mtimeMs) * 1_000_000n, size: BigInt(file.size), dev: 1n, ino: BigInt([...files.keys()].indexOf(filePath) + 1) }),
+          read: async (buffer, offset, length, position) => {
+            if (position === 0) reads.set(filePath, (reads.get(filePath) ?? 0) + 1);
+            return { bytesRead: content.copy(buffer, offset, position, position + length) };
+          },
+          close: async () => {},
+        };
       },
     };
     const cache = createPlanSummaryCache({ fsPromises: fake, parseTitle: () => 'Plan' });
@@ -125,7 +124,7 @@ describe('createPlanSummaryCache', () => {
       stat: async () => ({ mtimeMs: 1, size: 10 }),
       readFile: async () => { throw new Error('readFile must not be used when open exists'); },
       open: async () => ({
-        stat: async () => ({ isFile: () => true, size: 10 }),
+        stat: async () => ({ isFile: () => true, size: 10n, mtimeNs: 1_000_000n, dev: 1n, ino: 1n }),
         read: async (buffer, offset, length) => {
           buffer.fill(120, offset, offset + length);
           return { bytesRead: length };
@@ -149,7 +148,29 @@ describe('readBoundedUtf8 non-regular files', () => {
       execFileSync('mkfifo', [file]);
       await expect(readBoundedUtf8(fsPromises, file, 1024)).rejects.toThrow('not a regular file');
       const cache = createPlanSummaryCache({ fsPromises, parseTitle: () => 'Plan' });
-      await expect(cache.summaryOf(file)).rejects.toThrow('not a regular file');
+      const startedAt = performance.now();
+      expect(await cache.summaryOf(file)).toBeNull();
+      expect(performance.now() - startedAt).toBeLessThan(1000);
+    } finally {
+      await fsPromises.rm(dir, { recursive: true, force: true });
+    }
+  }, 2000);
+
+  test('never reads through a symbolic link, and reads a huge file only as far as the limit', async () => {
+    const dir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-plan-progress-'));
+    try {
+      const outside = path.join(dir, 'secret.md');
+      await fsPromises.writeFile(outside, '# Secret\n\n## Steps\n- [x] one\n');
+      await fsPromises.symlink(outside, path.join(dir, 'link.md'));
+      const titles = [];
+      const cache = createPlanSummaryCache({ fsPromises, parseTitle: (raw) => { titles.push(raw.slice(0, 8)); return 'Plan'; } });
+      expect(await cache.summaryOf(path.join(dir, 'link.md'))).toBeNull();
+      expect(titles).toEqual([]);
+
+      const huge = path.join(dir, 'huge.md');
+      await fsPromises.writeFile(huge, `# Huge\n\n## Steps\n- [ ] one\n${'x'.repeat(PLAN_FILE_MAX_BYTES)}`);
+      expect(await cache.summaryOf(huge)).toMatchObject({ title: 'Plan', progress: null });
+      expect(titles).toEqual(['# Huge\n\n']);
     } finally {
       await fsPromises.rm(dir, { recursive: true, force: true });
     }

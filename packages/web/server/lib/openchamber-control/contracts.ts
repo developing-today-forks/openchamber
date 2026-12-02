@@ -67,8 +67,10 @@ export interface ControlInput {
   inWork?: unknown;
   busy?: unknown;
   mine?: unknown;
+  leads?: unknown;
   brief?: unknown;
   edits?: unknown;
+  strands?: unknown;
   needsYou?: unknown;
   now?: unknown;
   news?: unknown;
@@ -149,6 +151,8 @@ export interface ControlInput {
   setupTarget?: unknown;
   projectAction?: unknown;
   actionId?: unknown;
+  folder?: unknown;
+  parentId?: unknown;
 }
 
 export interface ActionContext {

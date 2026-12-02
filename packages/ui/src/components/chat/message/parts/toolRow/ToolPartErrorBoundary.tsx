@@ -1,7 +1,9 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
 import { getToolIcon } from '../toolPresentation';
-import { TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_ERROR_TITLE_STYLE } from './toolRowStyles';
+import { TOOL_PART_ERROR_CLASS, TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_ERROR_TITLE_STYLE } from './toolRowStyles';
+
+type ToolPartErrorState = { hasError: boolean; error?: Error };
 
 interface ToolPartErrorBoundaryProps {
     children: React.ReactNode;
@@ -9,21 +11,23 @@ interface ToolPartErrorBoundaryProps {
     errorLabel: string;
     resetKey: unknown;
     toolName: string;
+    onFailureChange?: (failed: boolean) => void;
+    renderFallback?: (content: React.ReactNode) => React.ReactNode;
 }
 
-interface ToolPartErrorBoundaryState {
-    hasError: boolean;
-    error?: Error;
-}
+export class ToolPartErrorBoundary extends React.Component<ToolPartErrorBoundaryProps, ToolPartErrorState> {
+    state: ToolPartErrorState = { hasError: false };
 
-export class ToolPartErrorBoundary extends React.Component<ToolPartErrorBoundaryProps, ToolPartErrorBoundaryState> {
-    state: ToolPartErrorBoundaryState = { hasError: false };
-
-    static getDerivedStateFromError(error: Error): ToolPartErrorBoundaryState {
+    static getDerivedStateFromError(error: Error): ToolPartErrorState {
         return { hasError: true, error };
     }
 
-    componentDidUpdate(prevProps: ToolPartErrorBoundaryProps) {
+    componentDidMount() {
+        if (this.state.hasError) this.props.onFailureChange?.(true);
+    }
+
+    componentDidUpdate(prevProps: ToolPartErrorBoundaryProps, prevState: ToolPartErrorState) {
+        if (this.state.hasError !== prevState.hasError) this.props.onFailureChange?.(this.state.hasError);
         if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
             this.setState({ hasError: false, error: undefined });
         }
@@ -41,8 +45,8 @@ export class ToolPartErrorBoundary extends React.Component<ToolPartErrorBoundary
         }
 
         const message = this.state.error?.message;
-        return (
-            <div className="flex items-center gap-1.5 pe-2 ps-px py-1.5 rounded-xl min-w-0">
+        const content = (
+            <>
                 <div className="h-3.5 w-3.5 flex-shrink-0" style={TOOL_ERROR_ICON_STYLE}>
                     {getToolIcon(this.props.toolName)}
                 </div>
@@ -54,7 +58,10 @@ export class ToolPartErrorBoundary extends React.Component<ToolPartErrorBoundary
                         {this.props.errorLabel}: {message}
                     </span>
                 ) : null}
-            </div>
+            </>
         );
+        return this.props.renderFallback
+            ? this.props.renderFallback(content)
+            : <div className={TOOL_PART_ERROR_CLASS}>{content}</div>;
     }
 }

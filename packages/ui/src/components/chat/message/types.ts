@@ -44,3 +44,5 @@ export interface ToolPopupContent {
         size?: number;
     };
 }
+
+export type ShowToolPopup = (content: ToolPopupContent, trigger?: HTMLElement) => void;

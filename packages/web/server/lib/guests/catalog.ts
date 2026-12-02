@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { GUEST_PROVIDER_LOGO_BYTES_MAX, hasGuestPage, requestedGuestCapabilities, resolveAttachEntry, resolveAttachMode, resolvePageEntry, resolvePageMobile, resolveStatusSectionEntry, resolveStatusSectionSource, toPublicNotifications,
-  toPublicQuota, toPublicTracker, toPublicService, toPublicSessionEvents, toPublicSourceControl, toPublicIntegration, toPublicWaits, hostMeetsOpenChamberEngine, openChamberEngineMinimum } from '@openchamber/sdk';
+  toPublicQuota, toPublicTracker, toPublicService, toPublicSessionEvents, toPublicSourceControl, toPublicIntegration, toPublicWaits } from '@openchamber/sdk';
 import { parseManifestJson } from '@openchamber/sdk/schemas';
 
 import { listRelativeGuestScriptHrefs, resolveGuestHtmlRelativePath } from './html-tokens.js';
@@ -11,6 +11,7 @@ import { effectiveGrants, guestGrantScope } from './grant-scope.js';
 import { enterpriseBlockedCapabilities } from './enterprise.js';
 import { readEnterprisePolicy } from '../enterprise-mode.js';
 import { readBoundedFile } from '../shared/bounded-file-read.js';
+import { recoverGuestCheckouts, recoverIdleGuestCheckouts } from './checkout-swap.js';
 import { ensureGuestStorageIds, onExtensionStoreWrite, readExtensionStore } from './persist.js';
 import { buildPublicSocketBindings } from './sockets.js';
 import { isReservedBuiltInId, readBuiltInRegistry } from './builtins.js';
@@ -234,23 +235,13 @@ export const inspectGuestPackage = async (packageRoot: string, { openchamberVers
   if (raw === null) {
     return { ok: false, code: 'invalid-manifest' };
   }
-  const parsed = parseManifestJson(raw);
+  const parsed = skipEngineCheck ? parseManifestJson(raw) : parseManifestJson(raw, { hostVersion: openchamberVersion ?? '' });
   if (!parsed.ok) {
+    if (parsed.code === 'host-too-old') return parsed;
     return { ok: false, code: 'invalid-manifest', reason: parsed.message };
   }
   if (!skipEngineCheck && !parsed.version) {
     return { ok: false, code: 'invalid-manifest' };
-  }
-  const engine = parsed.manifest.engines?.openchamber;
-  if (engine && !skipEngineCheck) {
-    const hostVersion = openchamberVersion ?? '';
-    if (!hostMeetsOpenChamberEngine(hostVersion, engine)) {
-      return {
-        ok: false,
-        code: 'host-too-old',
-        required: openChamberEngineMinimum(engine) ?? engine,
-      };
-    }
   }
   const panel = parsed.manifest.contributes.panel;
   if (hasGuestPage(parsed.manifest.contributes)) {
@@ -713,11 +704,20 @@ const withEnterprisePolicy = (guests: InstalledGuest[]) => {
   });
 };
 
-export const listInstalledGuests = async ({ persistPath }: { persistPath: string }) => {
-  const cached = persistPath ? catalogCache.get(persistPath) : undefined;
+const recoveryListeners = new Map<string, (guestId: string) => void>();
+
+export const onGuestCheckoutRecovered = (persistPath: string, listener: (guestId: string) => void) => {
+  recoveryListeners.set(persistPath, listener);
+};
+
+export const listInstalledGuests = async ({ persistPath, underCheckoutLock = false }: { persistPath: string; underCheckoutLock?: boolean }) => {
+  const cached = persistPath && !underCheckoutLock ? catalogCache.get(persistPath) : undefined;
   if (cached && cached.expiresAt > Date.now()) {
     return withEnterprisePolicy(cached.guests);
   }
+  const recovered = persistPath ? await (underCheckoutLock ? recoverGuestCheckouts : recoverIdleGuestCheckouts)(persistPath) : [];
+  if (recovered.length > 0) invalidateGuestCatalog(persistPath);
+  for (const id of recovered) recoveryListeners.get(persistPath)?.(id);
   const version = persistPath ? catalogVersionOf(persistPath) : 0;
   const guests = await listInstalledGuestsUncached({ persistPath });
   if (persistPath && catalogVersionOf(persistPath) === version) {

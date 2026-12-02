@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { z } from 'zod';
-import { readBoundedResponseJson } from '../shared/response-body.js';
+import { readBoundedResponseJson, readBoundedResponseText } from '../shared/response-body.js';
 
 const execute = promisify(execFile);
 const versionSchema = z.string().regex(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/);
@@ -53,9 +53,20 @@ export const isSupportedOpenCodeVersion = (version: string) => versionSchema.saf
   && releaseParts(version)[0] === 2
   && !isOlderThanMinimum(version);
 
-export const readOpenCodeInfo = async (response: Response) => {
+// Adoption (managed-process-adoption.ts) treats a failed body read as inconclusive, so it keeps the
+// read error and an unparseable body as thrown errors; an over-cap body still answers null.
+const readInfoBodyOrThrow = async (response: Response) => {
+  const bounded = await readBoundedResponseText(response, OPEN_CODE_VERSION_RESPONSE_MAX_BYTES);
+  if (bounded.tooLarge) return null;
+  const parsed: unknown = JSON.parse(bounded.text.charCodeAt(0) === 0xfeff ? bounded.text.slice(1) : bounded.text);
+  return parsed;
+};
+
+export const readOpenCodeInfo = async (response: Response, { propagateBodyError = false } = {}) => {
   if (!response.ok) return null;
-  const parsed = infoSchema.safeParse(await readBoundedResponseJson(response, OPEN_CODE_VERSION_RESPONSE_MAX_BYTES));
+  const parsed = infoSchema.safeParse(propagateBodyError
+    ? await readInfoBodyOrThrow(response)
+    : await readBoundedResponseJson(response, OPEN_CODE_VERSION_RESPONSE_MAX_BYTES));
   return parsed.success ? parsed.data : null;
 };
 

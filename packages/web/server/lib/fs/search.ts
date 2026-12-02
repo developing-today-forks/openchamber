@@ -2,15 +2,16 @@ import { StringDecoder } from 'node:string_decoder';
 
 import { parseBoundedIntWithDefault } from '../shared/parse-int.js';
 import { createTraversalBudget } from '../shared/traversal-budget.js';
+import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
 import type nodeFsPromises from 'node:fs/promises';
 import type nodePath from 'node:path';
-import type { spawn as nodeSpawn } from 'node:child_process';
+import type { GitProcess, StartGit } from '../git-process/index.js';
 import { isString } from '../shared/object-guards.js';
 
 interface FsSearchOptions {
   fsPromises: Pick<typeof nodeFsPromises, 'readdir'>;
   path: typeof nodePath;
-  spawn: typeof nodeSpawn;
+  spawn: StartGit;
   resolveGitBinaryForSpawn: () => string;
   workspaceSearch?: boolean;
 }
@@ -154,8 +155,8 @@ export const createFsSearchRuntime = ({ fsPromises, path, spawn, resolveGitBinar
         const args = workspaceSearch
           ? ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z']
           : ['check-ignore', '--stdin', '-z'];
-        const child = spawn(resolveGitBinaryForSpawn(), args, {
-          cwd: directory,
+        const child = spawn(resolveGitBinaryForSpawn(), gitArgsIn(directory, args), {
+          cwd: GIT_LAUNCH_DIRECTORY,
           windowsHide: true,
           stdio: [workspaceSearch ? 'ignore' : 'pipe', 'pipe', 'ignore'],
         });
@@ -350,3 +351,46 @@ export const createFsSearchRuntime = ({ fsPromises, path, spawn, resolveGitBinar
     searchFilesystemFiles,
   };
 };
+
+export const listGitIgnoredNames = (startGit: StartGit, gitBinary: string, directory: string, names: string[], timeoutMs: number) => (
+  new Promise<string[]>((resolve) => {
+    if (names.length === 0) {
+      resolve([]);
+      return;
+    }
+    let child: GitProcess;
+    try {
+      child = startGit(gitBinary, gitArgsIn(directory, ['check-ignore', '--', ...names]), {
+        cwd: GIT_LAUNCH_DIRECTORY,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    } catch {
+      resolve([]);
+      return;
+    }
+    let stdout = '';
+    const decoder = new StringDecoder('utf8');
+    let settled = false;
+    let timeout: ReturnType<typeof setTimeout> | null = null;
+    const finish = (output: string) => {
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      resolve(output.split('\n').filter(Boolean).map((name) => name.trim()));
+    };
+    if (timeoutMs > 0) {
+      timeout = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          void 0;
+        }
+        finish('');
+      }, timeoutMs);
+    }
+    child.stdout?.on('data', (data: Buffer | string) => { stdout += isString(data) ? data : decoder.write(data); });
+    child.on('close', () => finish(stdout + decoder.end()));
+    child.on('error', () => finish(''));
+  })
+);

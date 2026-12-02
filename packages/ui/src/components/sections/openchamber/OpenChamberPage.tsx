@@ -2,6 +2,7 @@ import React from 'react';
 import { OpenChamberVisualSettings } from './OpenChamberVisualSettings';
 import { getAppearanceVisibleSettings } from './appearanceVisibleSettings';
 import { SessionRetentionSettings } from './SessionRetentionSettings';
+import { SessionCostSettings } from './SessionCostSettings';
 import { FinishedWorktreesSettings } from './FinishedWorktreesSettings';
 import { AutoCreateWorktreeSettings } from './AutoCreateWorktreeSettings';
 import { SessionWorkSettings } from './SessionWorkSettings';
@@ -138,6 +139,7 @@ const SessionsSectionContent: React.FC<{ runtimeEndpointEpoch: number }> = ({ ru
         <>
             <DefaultsSettings key={`defaults-${runtimeEndpointEpoch}`} />
             <SessionWorkSettings />
+            <SessionCostSettings />
             <SessionRetentionSettings />
             {!isVSCodeRuntime() && <AutoCreateWorktreeSettings />}
             {!isVSCodeRuntime() && <FinishedWorktreesSettings />}

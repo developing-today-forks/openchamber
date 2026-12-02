@@ -24,11 +24,13 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, 'opencode-server/**/*.test.mjs'],
     testTimeout: 30_000,
     hookTimeout: 30_000,
-    setupFiles: ['./test/isolated-data-dir.ts', './test/loopback-supertest.js'],
+    globalSetup: ['./test/temporary-directory.ts'],
+    setupFiles: ['./test/isolated-data-dir.ts', './test/isolated-git-config.ts', './test/loopback-supertest.js'],
     env: {
       // React chooses its build from NODE_ENV; a production value from the shell drops act().
       NODE_ENV: 'test',
       OPENCHAMBER_ENTERPRISE_MODE: '',
+      DO_NOT_TRACK: '',
       OPENCHAMBER_RELAY_URL: '',
       // shared.js resolves the global OpenCode config directory from
       // OPENCODE_CONFIG_DIR when the module loads and prefers it over
@@ -47,7 +49,6 @@ export default defineConfig({
       OPENCHAMBER_MANAGED_PROCESS_REGISTRY: path.join(tmpdir(), `openchamber-test-managed-registry-${process.pid}`),
       OPENCODE_DISABLE_CLAUDE_CODE: '',
       OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: '',
-      OPENCODE_DISABLE_EXTERNAL_SKILLS: '',
     },
   },
 });

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
@@ -11,11 +12,26 @@ type VoiceKeyKind = 'openai' | 'openaiCompatible' | 'stt';
 
 const VOICE_KEY_KINDS: VoiceKeyKind[] = ['openai', 'openaiCompatible', 'stt'];
 
+export const speechServerOrigin = (address: string | undefined) => {
+  if (!address || !URL.canParse(address)) return null;
+  const { protocol, origin } = new URL(address);
+  return protocol === 'http:' || protocol === 'https:' ? origin : null;
+};
+
 const storedKey = z.string().trim().min(1).max(1024);
+const approvedOrigin = z.string().refine((origin) => speechServerOrigin(origin) === origin);
 const storedKeysSchema = z.object({
   openai: storedKey.optional().catch(undefined),
   openaiCompatible: storedKey.optional().catch(undefined),
   stt: storedKey.optional().catch(undefined),
+  openaiCompatibleOrigins: z.array(approvedOrigin).catch([]),
+  providerApprovals: z.array(z.object({
+    provider: z.string().min(1),
+    origin: approvedOrigin,
+    entry: z.string().min(1).optional(),
+    digest: z.string().min(1),
+  })).optional().catch(undefined),
+  identitySecret: z.string().min(32).optional().catch(undefined),
 });
 const patchValue = z.union([z.literal(''), z.null(), storedKey]);
 export const voiceKeysPatchSchema = z.object({
@@ -41,6 +57,8 @@ const isStoredKeysValue = (value: unknown): value is z.infer<typeof storedKeysSc
 
 const errorDetails = z.object({ code: z.unknown().optional(), message: z.unknown().optional() });
 
+const NO_STORED_KEYS: z.infer<typeof storedKeysSchema> = { openaiCompatibleOrigins: [] };
+
 const readStoredKeys = (): z.infer<typeof storedKeysSchema> => {
   let result;
   try {
@@ -48,14 +66,14 @@ const readStoredKeys = (): z.infer<typeof storedKeysSchema> => {
   } catch (error) {
     const details = errorDetails.safeParse(error).data;
     console.warn('[voice] voice-keys.json is unreadable:', details?.message ?? error);
-    return {};
+    return NO_STORED_KEYS;
   }
-  if (result.state === 'missing') return {};
+  if (result.state === 'missing') return NO_STORED_KEYS;
   if (result.state === 'malformed') {
     // The parse error itself is never logged: it quotes the file, and the
     // file holds API keys.
     console.warn('[voice] voice-keys.json is malformed: ignoring its contents');
-    return {};
+    return NO_STORED_KEYS;
   }
   return storedKeysSchema.parse(result.value);
 };
@@ -71,14 +89,14 @@ const readStoredKeys = (): z.infer<typeof storedKeysSchema> => {
 // is a race no update should chase).
 const readStoredKeysForUpdate = (filePath: string, replacements = 0): z.infer<typeof storedKeysSchema> => {
   const result = readDurableJsonFileSync(filePath, { validateValue: isStoredKeysValue });
-  if (result.state === 'missing') return {};
+  if (result.state === 'missing') return { openaiCompatibleOrigins: [] };
   if (result.state === 'valid') return storedKeysSchema.parse(result.value);
   const preservation = preserveMalformedJsonFileSync(filePath, { validateValue: isStoredKeysValue });
   if (preservation.preserved) {
     console.warn(`[voice] voice-keys.json is malformed: preserved the unreadable file at ${preservation.preservedPath}`);
-    return {};
+    return { openaiCompatibleOrigins: [] };
   }
-  if (preservation.outcome === 'missing') return {};
+  if (preservation.outcome === 'missing') return { openaiCompatibleOrigins: [] };
   if (preservation.outcome === 'replaced' && replacements < 3) {
     return readStoredKeysForUpdate(filePath, replacements + 1);
   }
@@ -92,7 +110,66 @@ export const describeVoiceKeys = () => {
   return Object.fromEntries(VOICE_KEY_KINDS.map((kind) => [kind, Boolean(keys[kind])]));
 };
 
-export const updateVoiceKeys = (body: VoiceKeysPatch) => {
+const writeStoredKeys = (keys: z.infer<typeof storedKeysSchema>) => {
+  writeDurableJsonFileSync(voiceKeysPath(), JSON.stringify(keys, null, 2), { mode: 0o600 });
+};
+
+const keyIdSecret = crypto.randomBytes(32);
+export const keyIdOf = (key: string) => crypto.createHmac('sha256', keyIdSecret).update(key).digest('base64url');
+
+export const speechServerKeyId = () => {
+  const key = readVoiceKey('openaiCompatible');
+  return key === undefined ? undefined : keyIdOf(key);
+};
+
+export const readSpeechServerKey = (address: string) => {
+  const { openaiCompatible: key, openaiCompatibleOrigins: origins } = readStoredKeys();
+  if (key === undefined) return null;
+  const origin = speechServerOrigin(address);
+  const approved = origin !== null && origins.includes(origin);
+  return { keyId: keyIdOf(key), approvedKey: approved ? key : undefined };
+};
+
+export const approveSpeechServer = (address: string, keyId: string): 'added' | 'kept' | 'refused' => {
+  const keys = readStoredKeys();
+  const origin = speechServerOrigin(address);
+  if (origin === null || keys.openaiCompatible === undefined || keyIdOf(keys.openaiCompatible) !== keyId) return 'refused';
+  if (keys.openaiCompatibleOrigins.includes(origin)) return 'kept';
+  writeStoredKeys({ ...keys, openaiCompatibleOrigins: [...keys.openaiCompatibleOrigins, origin] });
+  return 'added';
+};
+
+export interface ApprovalSubject {
+  id: string;
+  key: string;
+  credentialID?: string | undefined;
+}
+
+const digestOf = (key: string, secret: string) => crypto.createHmac('sha256', secret).update(key).digest('base64url');
+
+export const hasProviderServerGrant = (origin: string, provider: string | undefined) =>
+  readStoredKeys().providerApprovals?.some((grant) => grant.origin === origin && (provider === undefined || grant.provider === provider)) === true;
+
+export const isProviderServerApproved = (provider: ApprovalSubject, origin: string) => {
+  const { providerApprovals, identitySecret } = readStoredKeys();
+  if (identitySecret === undefined) return false;
+  const digest = digestOf(provider.key, identitySecret);
+  return providerApprovals?.some((grant) => grant.provider === provider.id && grant.origin === origin && grant.entry === provider.credentialID && grant.digest === digest) === true;
+};
+
+export const approveProviderServer = (provider: ApprovalSubject, address: string, keyId: string): 'added' | 'kept' | 'refused' => {
+  const origin = speechServerOrigin(address);
+  if (origin === null || keyIdOf(provider.key) !== keyId) return 'refused';
+  if (isProviderServerApproved(provider, origin)) return 'kept';
+  const keys = readStoredKeys();
+  const identitySecret = keys.identitySecret ?? crypto.randomBytes(32).toString('base64url');
+  const others = (keys.providerApprovals ?? []).filter((grant) => grant.provider !== provider.id || grant.origin !== origin);
+  const grant = { provider: provider.id, origin, entry: provider.credentialID, digest: digestOf(provider.key, identitySecret) };
+  writeStoredKeys({ ...keys, identitySecret, providerApprovals: [...others, grant] });
+  return 'added';
+};
+
+export const updateVoiceKeys = (body: VoiceKeysPatch, speechServer?: string) => {
   const patch = voiceKeysPatchSchema.parse(body);
   const filePath = voiceKeysPath();
   const next = { ...readStoredKeysForUpdate(filePath) };
@@ -102,6 +179,10 @@ export const updateVoiceKeys = (body: VoiceKeysPatch) => {
     if (value) next[kind] = value;
     else delete next[kind];
   }
-  writeDurableJsonFileSync(filePath, JSON.stringify(next, null, 2), { mode: 0o600 });
+  if ('openaiCompatible' in patch) {
+    const origin = next.openaiCompatible === undefined ? null : speechServerOrigin(speechServer);
+    next.openaiCompatibleOrigins = origin === null ? [] : [origin];
+  }
+  writeStoredKeys(next);
   return describeVoiceKeys();
 };

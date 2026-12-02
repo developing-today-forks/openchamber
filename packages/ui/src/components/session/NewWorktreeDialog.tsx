@@ -621,7 +621,7 @@ export function NewWorktreeDialog({
           const name = descriptorOf(reference.provider).features.branchHeads ? head : branch;
           return projectRef
             ? (await validateWorktreeCreate(projectRef, { mode: 'new', branchName: name, worktreeName: name }))
-              .errors.some((entry) => entry.code === 'branch_in_use')
+              .errors.some((entry) => entry.code === 'branch_in_use' && !entry.setupFailed)
             : false;
         },
       });

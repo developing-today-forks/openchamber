@@ -14,6 +14,8 @@ import {
   MESSAGE_STREAM_GLOBAL_WS_PATH,
   MESSAGE_STREAM_WS_HEARTBEAT_INTERVAL_MS,
   MESSAGE_STREAM_WS_MAX_PAYLOAD_BYTES,
+  MESSAGE_STREAM_WS_HEARTBEAT_QUERY_PARAM,
+  resolveMessageStreamWsHeartbeat,
   serializeMessageStreamWsEvent,
   sendMessageStreamWsFrame,
   sendSerializedMessageStreamWsFrame,
@@ -152,6 +154,10 @@ export function createMessageStreamWsRuntime({
     const isGlobalStream = pathname === MESSAGE_STREAM_GLOBAL_WS_PATH;
     const requestedLastEventId = requestUrl.searchParams.get('lastEventId')?.trim() || '';
     const requestedDirectory = requestUrl.searchParams.get('directory')?.trim() || '';
+    const heartbeat = resolveMessageStreamWsHeartbeat(
+      requestUrl.searchParams.get(MESSAGE_STREAM_WS_HEARTBEAT_QUERY_PARAM),
+      heartbeatIntervalMs,
+    );
 
     // A repeated scope parameter is ambiguous: never silently stream under
     // its first value (issue #2315). The sibling directory-scoped HTTP
@@ -173,6 +179,7 @@ export function createMessageStreamWsRuntime({
     if (isGlobalStream) {
       globalBridge.accept(socket, {
         requestedLastEventId,
+        heartbeat,
       });
       return;
     }
@@ -191,7 +198,7 @@ export function createMessageStreamWsRuntime({
       processForwardedEventPayload,
       wsClients,
       triggerHealthCheck,
-      heartbeatIntervalMs,
+      heartbeatIntervalMs: heartbeat.intervalMs,
       upstreamStallTimeoutMs,
       upstreamReconnectDelayMs,
       fetchImpl,

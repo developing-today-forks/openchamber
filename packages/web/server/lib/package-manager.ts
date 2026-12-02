@@ -7,7 +7,7 @@ import { pathToFileURL } from 'url';
 import { getWebPackagePaths } from './web-package-paths.js';
 import { compareVersions as compareVersionOrder } from './version-order.js';
 import { readBoundedResponseText } from './shared/response-body.js';
-import { isEnterpriseMode } from './enterprise-mode.js';
+import { isUsageReportingAllowed } from './usage-reporting.js';
 import { getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
 
 import { resolveNpmRegistryRequest } from './npm/npm-registry-config.js';
@@ -283,8 +283,8 @@ async function checkForUpdatesFromApi(currentVersion: VersionValue, options: Upd
     const platform = shouldTrustClientPlatform ? normalizePlatform(options.platform) : hostPlatform;
     const arch = shouldTrustClientPlatform ? normalizeArch(options.arch) : hostArch;
     // Enterprise mode keeps the update check (security fixes must reach the
-    // company) but never reports usage, whatever the client asked for.
-    const reportUsage = options.reportUsage !== false && !isEnterpriseMode();
+    // company) but never reports usage. The shared check also honours DO_NOT_TRACK.
+    const reportUsage = isUsageReportingAllowed(options.reportUsage);
     const payload = {
       appType,
       deviceClass: normalizeDeviceClass(options.deviceClass),

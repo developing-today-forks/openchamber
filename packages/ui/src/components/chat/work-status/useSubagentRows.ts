@@ -16,12 +16,11 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
-import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
+import { useBackgroundWorkSessionIds, useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useAllSessionStatuses, useDirectorySync } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
 import { reportFirstLine } from './subagentActivity';
 import { useSessionsWithListedChildren } from './useSubagentCostRollup';
-import { buildChildrenIndex } from './subagentCost';
 
 export type SubagentRow = {
   child: Session;
@@ -32,6 +31,7 @@ export type SubagentRow = {
   blocked: boolean;
   asked: boolean;
   busy: boolean;
+  waitingOnBackground: boolean;
   failed: boolean;
   done: boolean;
   finished: boolean;
@@ -107,6 +107,8 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
     })
     .join('\n'), [children]));
 
+  const childIds = React.useMemo(() => children.map((child) => child.id), [children]);
+  const childrenWithBackgroundWork = useBackgroundWorkSessionIds(childIds);
   const reports = useSubagentReports(sessionId, directory, children.length > 0);
 
   return React.useMemo(() => {
@@ -135,7 +137,9 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
       const asked = node.subtreeIds.some((id) => (forms[id]?.length ?? 0) > 0 || Boolean(requestsById.get(id)?.includes('f')));
       const status = statuses[child.id]?.type;
       const observed = observedById.get(child.id);
-      const busy = node.subtreeIds.some(isRunning);
+      const subtreeBusy = node.subtreeIds.some(isRunning);
+      const waitingOnBackground = !subtreeBusy && node.subtreeIds.some((id) => childrenWithBackgroundWork.has(id));
+      const busy = subtreeBusy || waitingOnBackground;
       const failed = !busy && observed === 'failed';
       const snapshotCovers = statusReady === true && !statusInvalidated?.[child.id]
         && panelDirectory !== null && spaceIdOfDirectory(normalizePath(child.directory)) === panelSpaceId;
@@ -154,6 +158,7 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
         blocked,
         asked,
         busy,
+        waitingOnBackground,
         failed,
         done,
         finished,
@@ -175,7 +180,7 @@ export const useSubagentRows = (sessionId: string | null, directory: string | nu
         || ((right.row.child.time?.created ?? 0) - (left.row.child.time?.created ?? 0)))
       .flatMap(({ row, node }) => [row, ...orderRows(node.children)]);
     return orderRows(tree);
-  }, [children, tree, directory, forms, indexedRequests, observedChildren, reports, permissions, projects, providers, statusInvalidated, statusReady, statuses, worktrees]);
+  }, [children, childrenWithBackgroundWork, tree, directory, forms, indexedRequests, observedChildren, reports, permissions, projects, providers, statusInvalidated, statusReady, statuses, worktrees]);
 };
 
 /** A subagent and, nested under it, the subagents it launched. */
@@ -186,6 +191,17 @@ type SubagentNode = {
   /** What the subagent and every subagent below it cost. */
   cost: number;
   children: SubagentNode[];
+};
+
+const buildChildrenIndex = (sessions: Session[]): Map<string, Session[]> => {
+  const index = new Map<string, Session[]>();
+  for (const session of sessions) {
+    if (!session.parentID) continue;
+    const siblings = index.get(session.parentID);
+    if (siblings) siblings.push(session);
+    else index.set(session.parentID, [session]);
+  }
+  return index;
 };
 
 /** Every subagent below `rootId`, each nested under the subagent that launched it. */

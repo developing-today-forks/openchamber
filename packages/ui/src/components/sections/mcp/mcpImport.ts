@@ -1,4 +1,4 @@
-import { MCP_PROTOCOLS, type McpCodemodeChoice, type McpDraft, type McpProtocol } from '@/stores/useMcpConfigStore';
+import { MCP_PROTOCOLS, poolChoiceOf, type McpCodemodeChoice, type McpDraft, type McpPoolChoice, type McpProtocol } from '@/stores/useMcpConfigStore';
 import type { JsonValue } from '@/lib/opencode/model';
 import { normalizeImportedMcpServerName } from './mcpDraft';
 
@@ -46,6 +46,8 @@ export interface ImportedMcpResult {
   readonly timeoutCatalog: string;
   readonly timeoutExecution: string;
   readonly codemode: McpCodemodeChoice;
+  readonly pool: McpPoolChoice;
+  readonly cwd: string;
   readonly disabled: boolean;
   readonly protocol: McpProtocol;
 }
@@ -115,8 +117,10 @@ function buildResult(
     timeoutCatalog: timeouts.catalog,
     timeoutExecution: timeouts.execution,
     codemode: raw.codemode === true ? 'on' : raw.codemode === false ? 'off' : 'default',
+    pool: poolChoiceOf(typeof raw.pool === 'boolean' ? raw.pool : undefined),
+    cwd: type === 'local' ? readString(raw, 'cwd') : '',
     disabled: buildDisabled(raw),
-    protocol: MCP_PROTOCOLS.find((candidate) => candidate === raw.protocol) ?? 'legacy',
+    protocol: MCP_PROTOCOLS.find((candidate) => candidate === raw.protocol) ?? 'auto',
   };
 }
 
@@ -386,6 +390,8 @@ export function applyImportedMcpToDraft(
     timeoutCatalog: result.timeoutCatalog,
     timeoutExecution: result.timeoutExecution,
     codemode: result.codemode,
+    pool: result.pool,
+    cwd: result.cwd,
     disabled: result.disabled,
     protocol: result.protocol,
   };

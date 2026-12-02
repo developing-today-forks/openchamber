@@ -12,8 +12,13 @@ vi.hoisted(() => {
 });
 
 const readAuth = async () => ({ openai: { access: 'test-token' } });
+const credentials = vi.hoisted(() => ({ file: { openai: { access: 'test-token' } } }));
 
-import { fetchQuota } from './codex.js';
+vi.mock('../../opencode/auth.js', () => ({
+  readOpenCodeCredentials: async () => credentials.file,
+}));
+
+import { fetchQuota, isConfigured } from './codex.js';
 
 const createdConfigPaths = [];
 
@@ -27,6 +32,7 @@ const setMergedConfig = (config) => {
 let codexHome;
 
 beforeEach(() => {
+  credentials.file = { openai: { access: 'test-token' } };
   codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
   process.env.CODEX_HOME = codexHome;
 });
@@ -441,5 +447,70 @@ describe('Codex quota instance fallback', () => {
     expect(result.ok).toBe(false);
     expect(result.configured).toBe(false);
     expect(result.error).toBe('Not configured');
+  });
+});
+
+describe('Codex credential lookup across aliases', () => {
+  const apiKeyEntry = { type: 'api', key: 'sk-openai-api-key' };
+  const oauthEntry = (access) => ({ type: 'oauth', access, refresh: 'refresh-token', expires: Date.now() + 60_000, accountId: 'acct_oauth' });
+  const captureAuthorization = () => {
+    const calls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      calls.push(init.headers.Authorization);
+      return Response.json({ rate_limit: { primary_window: { used_percent: 9, limit_window_seconds: 18000 } } });
+    }));
+    return calls;
+  };
+
+  it('skips an openai API-key entry that carries no access token', async () => {
+    credentials.file = { openai: apiKeyEntry, codex: oauthEntry('oauth-token') };
+    const calls = captureAuthorization();
+
+    expect(isConfigured(credentials.file)).toBe(true);
+    const result = await fetchQuota();
+
+    expect(result.ok).toBe(true);
+    expect(calls).toEqual(['Bearer oauth-token']);
+  });
+
+  it('falls back to the chatgpt alias when codex is absent', async () => {
+    credentials.file = { openai: apiKeyEntry, chatgpt: oauthEntry('chatgpt-token') };
+    const calls = captureAuthorization();
+
+    await fetchQuota();
+
+    expect(calls).toEqual(['Bearer chatgpt-token']);
+  });
+
+  it('skips an alias whose access value is blank, matching the VS Code rule', async () => {
+    credentials.file = { openai: oauthEntry('   '), codex: oauthEntry('oauth-token') };
+    const calls = captureAuthorization();
+
+    expect(isConfigured(credentials.file)).toBe(true);
+    await fetchQuota();
+
+    expect(calls).toEqual(['Bearer oauth-token']);
+  });
+
+  it('keeps the account id of the entry it picked', async () => {
+    credentials.file = { openai: apiKeyEntry, codex: oauthEntry('oauth-token') };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ rate_limit: null })));
+
+    const result = await fetchQuota();
+
+    expect(result.usage.windows).toBeDefined();
+    expect(vi.mocked(fetch).mock.calls[0][1].headers['ChatGPT-Account-Id']).toBe('acct_oauth');
+  });
+
+  it('reports an API-key-only credential as not configured without a request', async () => {
+    credentials.file = { openai: apiKeyEntry };
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(isConfigured(credentials.file)).toBe(false);
+    const result = await fetchQuota();
+
+    expect(result.configured).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

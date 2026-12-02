@@ -28,8 +28,8 @@ vi.hoisted(() => {
   process.env.OPENCODE_CONFIG_DIR = 'quota-providers-test-without-config-dir';
 });
 
-import * as google from './google/index.js';
 import { resetClaudeQuotaCache } from './claude/index.js';
+import * as google from './google/index.js';
 import { configureClaudeCredentialEnvironment } from './claude/auth.js';
 import { OpenCodeUpstreamAuthError } from '../../opencode/credential-auth-error.js';
 import { configureOpenCodeCredentials } from '../../opencode/auth.js';

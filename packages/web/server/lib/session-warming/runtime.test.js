@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ACTIVITY_LIMIT, createSessionWarmingRuntime, DEFAULT_WARMING_MINUTES, readSessionCacheLifetime, WARMING_INTERVAL_MS } from './runtime.js';
+import { ACTIVITY_LIMIT, createSessionWarmingRuntime, DEFAULT_WARMING_MINUTES, readSessionModel, WARMING_INTERVAL_MS } from './runtime.js';
 
 const SESSION = 'ses_warm_1';
 const DIRECTORY = '/repo';
@@ -21,9 +21,9 @@ const status = (type, sessionID = SESSION) => ({ type: 'session.status', propert
 
 /**
  * A fake OpenCode: `active` is what `/api/session/active` lists (the running
- * sessions), `answer` what a ping gets back.
+ * sessions), `answer` what a ping gets back, `config` the user's OpenCode config.
  */
-const makeRuntime = ({ dataDir = makeDataDir(), answer = () => new Response('{"data":{"text":"OK"}}'), active = {}, activeResponse = null, model, modelGate } = {}) => {
+const makeRuntime = ({ dataDir = makeDataDir(), answer = () => new Response('{"data":{"text":"OK"}}'), active = {}, activeResponse = null, model, modelGate, config = {} } = {}) => {
   const events = [];
   const opencode = { active, answer };
   const fetchImpl = vi.fn(async (url) => {
@@ -44,6 +44,7 @@ const makeRuntime = ({ dataDir = makeDataDir(), answer = () => new Response('{"d
     getOpenCodeAuthHeaders: () => ({ Authorization: 'Basic x' }),
     broadcast: (event) => events.push(event),
     fetchImpl,
+    readConfigFiles: () => [config],
   });
   runtimes.push(runtime);
   return { runtime, fetchImpl, events, dataDir, opencode };
@@ -182,8 +183,8 @@ describe('session warming runtime', () => {
         return Response.json({ data: [{ id: 'm1', providerID: 'p1', cost: [], settings: { cache: { ttl: '1h' } } }] });
       },
     };
-    // Over-cap is refused up front: no lifetime, even though the small body would parse.
-    await expect(readSessionCacheLifetime(reader, SESSION, DIRECTORY)).resolves.toBeNull();
+    // Over-cap is refused up front: no model, even though the small body would parse.
+    await expect(readSessionModel(reader, SESSION, DIRECTORY)).resolves.toBeNull();
   });
 
   it('parses an active-sessions body at the exact 16 MiB cap, envelope included', async () => {
@@ -493,8 +494,8 @@ describe('session warming runtime', () => {
     expect(runtime.activity.has('ses_fill_1')).toBe(true);
   });
   describe('ping interval from the cache lifetime', () => {
-    const warmAfterTurn = async (model) => {
-      const made = makeRuntime({ model });
+    const warmAfterTurn = async (model, config) => {
+      const made = makeRuntime({ model, config });
       made.runtime.setEnabled(true);
       made.runtime.processPayload(status('busy'));
       made.runtime.setSessionWarm(SESSION, DIRECTORY, true);
@@ -581,6 +582,18 @@ describe('session warming runtime', () => {
     it('keeps 4 minutes for Claude Agent billed by key, which caches for 5', async () => {
       const { fetchImpl } = await warmAfterTurn({ id: 'opus', providerID: 'claude-agent', cost: [{ input: 15 }] });
       await vi.advanceTimersByTimeAsync(WARMING_INTERVAL_MS);
+      expect(pings(fetchImpl)).toHaveLength(1);
+    });
+
+    it.each(['providers', 'provider'])('keeps the hour for Claude Agent on a subscription when the config adds a price under %s to show spending', async (key) => {
+      const cost = { input: 15, output: 75 };
+      const { fetchImpl } = await warmAfterTurn(
+        { id: 'opus', providerID: 'claude-agent', cost: [cost] },
+        { [key]: { 'claude-agent': { models: { opus: { cost } } } } },
+      );
+      await vi.advanceTimersByTimeAsync(54 * MINUTE - 1);
+      expect(pings(fetchImpl)).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
       expect(pings(fetchImpl)).toHaveLength(1);
     });
   });

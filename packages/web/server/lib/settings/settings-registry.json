@@ -157,14 +157,6 @@
         "mobile"
       ]
     },
-    "messageSearchReasoningEnabled": {
-      "scope": "instance",
-      "surfaces": [
-        "web",
-        "desktop",
-        "mobile"
-      ]
-    },
     "modelChoiceRecordingEnabled": {
       "scope": "instance",
       "surfaces": [
@@ -313,6 +305,9 @@
     "sttEndpointPath": {
       "scope": "instance"
     },
+    "sttKeyProvider": {
+      "scope": "instance"
+    },
     "sttModel": {
       "scope": "instance"
     },
@@ -378,6 +373,9 @@
       "scope": "profile",
       "perSurface": true
     },
+    "sessionWorkIncludesPinned": {
+      "scope": "profile"
+    },
     "sidebarProjectSortOrder": {
       "scope": "profile"
     },
@@ -397,6 +395,10 @@
       "perSurface": true
     },
     "sidebarHeaderless": {
+      "scope": "profile",
+      "perSurface": true
+    },
+    "sidebarShowSubagentSessions": {
       "scope": "profile",
       "perSurface": true
     },
@@ -476,6 +478,9 @@
     "showToolFileIcons": {
       "scope": "profile"
     },
+    "showLiveActivityPreview": {
+      "scope": "profile"
+    },
     "codeBlockLineWrap": {
       "scope": "profile"
     },
@@ -486,6 +491,9 @@
       "scope": "profile"
     },
     "selectionApprovalText": {
+      "scope": "profile"
+    },
+    "keepEarlierReplies": {
       "scope": "profile"
     },
     "showTurnChangedFiles": {
@@ -510,6 +518,12 @@
       "scope": "profile"
     },
     "diffHideWhitespace": {
+      "scope": "profile"
+    },
+    "referencePreviewNewestFirst": {
+      "scope": "profile"
+    },
+    "referencePreviewCollapseDescription": {
       "scope": "profile"
     },
     "gitChangesViewMode": {
@@ -661,6 +675,9 @@
       "scope": "profile"
     },
     "savePastedImagesAsFiles": {
+      "scope": "profile"
+    },
+    "keepModelOnAgentSwitch": {
       "scope": "profile"
     },
     "followUpBehavior": {
@@ -836,6 +853,9 @@
         "mobile"
       ]
     },
+    "sessionWorkAutoDoneDays": {
+      "scope": "profile"
+    },
     "sessionReviewOfferEnabled": {
       "scope": "profile",
       "surfaces": [
@@ -951,6 +971,15 @@
         "desktop",
         "mobile"
       ]
+    },
+    "sessionCostAlertsEnabled": {
+      "scope": "profile"
+    },
+    "sessionCostWarnThreshold": {
+      "scope": "profile"
+    },
+    "sessionCostCriticalThreshold": {
+      "scope": "profile"
     },
     "summarizeLastMessage": {
       "scope": "profile"
@@ -1125,6 +1154,14 @@
       "local": true
     },
     "contextEditorTreeWidth": {
+      "scope": "device",
+      "local": true
+    },
+    "gitSidebarWidth": {
+      "scope": "device",
+      "local": true
+    },
+    "lastGitPanelScope": {
       "scope": "device",
       "local": true
     },

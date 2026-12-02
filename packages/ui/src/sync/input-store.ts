@@ -297,7 +297,7 @@ export type InputState = {
   pendingComposerRestore: {
     target: ChatDraftIdentity
     text: string
-    files: Array<{ url: string; mimeType: string; filename: string }>
+    files: Array<RestoredAttachment>
   } | null
   consumePendingComposerRestore: (target: ChatDraftIdentity | null) => InputState["pendingComposerRestore"]
   pendingInputText: string | null
@@ -321,6 +321,7 @@ export type InputState = {
    */
   pendingSessionSubmits: { target: string | null; sessionId: string; text: string }[]
   pendingDraftContent: PendingDraftContent | null
+  pendingDraftDictation: { draftId: number } | null
   pendingGuestIssue: AttachIssueRequest | null
   pendingBtwComposerRequest: PendingBtwComposerRequest | null
   attachedFiles: AttachedFile[]
@@ -344,6 +345,8 @@ export type InputState = {
   consumePendingSessionSubmit: (target: string | null, sessionId: string | null) => string | null
   requestDraftContent: (draftId: number, content: { files: File[]; text?: string | null; rejected?: RejectedSharedFile[]; accept?: () => void }) => void
   consumePendingDraftContent: (draftId: number | null) => Omit<PendingDraftContent, "draftId"> | null
+  requestDraftDictation: (draftId: number) => void
+  consumePendingDraftDictation: (draftId: number) => boolean
   setPendingGuestIssue: (issue: AttachIssueRequest | null) => void
   consumePendingGuestIssue: () => AttachIssueRequest | null
   requestBtwComposer: (request: PendingBtwComposerRequest) => void
@@ -365,8 +368,10 @@ export type InputState = {
   addVSCodeFileAttachment: (path: string, name: string, fileSize: number | null) => void
   addVSCodeSelectionAttachment: (path: string, file: File) => Promise<void>
   setActiveEditorFile: (file: VSCodeActiveEditorFile | null) => void
-  addRestoredAttachment: (file: { url: string; mimeType: string; filename: string }, target?: ChatDraftIdentity | null) => void
+  addRestoredAttachment: (file: RestoredAttachment, target?: ChatDraftIdentity | null) => void
 }
+
+type RestoredAttachment = { url: string; mimeType: string; filename: string; draftAttachmentId?: string }
 
 export const useInputStore = create<InputState>()((set, get) => ({
   pendingComposerRestore: null,
@@ -397,6 +402,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
   pendingDraftSubmit: null,
   pendingSessionSubmits: [],
   pendingDraftContent: null,
+  pendingDraftDictation: null,
   pendingGuestIssue: null,
   pendingBtwComposerRequest: null,
   attachedFiles: [],
@@ -505,6 +511,14 @@ export const useInputStore = create<InputState>()((set, get) => ({
       rejected: pendingDraftContent.rejected,
       accept: pendingDraftContent.accept,
     }
+  },
+
+  requestDraftDictation: (draftId) => set({ pendingDraftDictation: { draftId } }),
+
+  consumePendingDraftDictation: (draftId) => {
+    if (get().pendingDraftDictation?.draftId !== draftId) return false
+    set({ pendingDraftDictation: null })
+    return true
   },
 
   setPendingGuestIssue: (issue) => set({ pendingGuestIssue: issue }),
@@ -722,7 +736,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
     set({ activeEditorFile: file })
   },
 
-  addRestoredAttachment: ({ url, mimeType, filename }, target) => {
+  addRestoredAttachment: ({ url, mimeType, filename, draftAttachmentId }, target) => {
     const id = `restored-${Date.now()}-${Math.random().toString(36).slice(2)}`
     const basename = attachmentBasename(filename)
     const dataUrl = withRestoredPathNoteMarker(url)
@@ -736,6 +750,7 @@ export const useInputStore = create<InputState>()((set, get) => ({
       size: getDataUrlByteSize(url),
       source: "local",
       serverPath: url,
+      draftAttachmentId,
     }
     set((state) => appendAttachedFiles(state, [attached], target))
   },

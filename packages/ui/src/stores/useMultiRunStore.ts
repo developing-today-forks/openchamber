@@ -225,16 +225,16 @@ export const useMultiRunStore = create<MultiRunStore>()(
             return null;
           }
 
-          const directory = project.path;
-          const sharedDirectory = normalizePath(params.sharedDirectory) || directory;
+          const directory = params.spaceDirectory ?? project.path;
+          const sharedDirectory = params.spaceDirectory ?? (normalizePath(params.sharedDirectory) || directory);
 
-          const isGit = await checkIsGitRepository(directory);
+          const isGit = !params.spaceDirectory && await checkIsGitRepository(directory);
           assertCurrent();
-          if (!isGit && params.isolateRuns !== false) {
+          if (!params.spaceDirectory && !isGit && params.isolateRuns !== false) {
             set({ error: MULTIRUN_ISOLATION_UNAVAILABLE, isLoading: false });
             return null;
           }
-          const shouldIsolateRuns = isGit && params.isolateRuns !== false;
+          const shouldIsolateRuns = !params.spaceDirectory && isGit && params.isolateRuns !== false;
 
           const groupSlug = toGitSafeSlug(groupName) || 'multi-run';
           const membershipGroup: MultiRunMembership['group'] = { kind: 'id', id: generateUuid() };

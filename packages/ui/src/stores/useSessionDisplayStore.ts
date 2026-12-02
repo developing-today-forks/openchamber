@@ -152,6 +152,8 @@ type SessionDisplayStore = {
   setHeaderlessSidebar: (headerless: boolean) => void;
   listSessionGrouping: ListSessionGrouping;
   setListSessionGrouping: (grouping: ListSessionGrouping) => void;
+  /** Mirrors the sessionWorkIncludesPinned setting: pinned sessions may also be in work. */
+  pinnedInWork: boolean;
   /** Local display preference; motion remains opt-in. */
   animatedActivityIndicators: boolean;
   setAnimatedActivityIndicators: (enabled: boolean) => void;
@@ -165,6 +167,8 @@ type SessionDisplayStore = {
   sessionRowDisplay: SessionRowDisplay;
   setSessionRowDisplay: (patch: Partial<SessionRowDisplay>) => void;
   setSessionRowElement: <K extends keyof SessionRowElements>(key: K, value: SessionRowElements[K]) => void;
+  /** Whether subagent sessions are listed under their parent rows. */
+  showSubagentSessions: boolean;
   // VS Code only: the compact webview keeps archived buckets inline because it
   // has no room for the full Archive page. Web/desktop ignore this flag and
   // always route archived sessions to the Archive page instead.
@@ -177,6 +181,7 @@ type SessionDisplayStore = {
   setShowChatsSection: (show: boolean) => void;
   setShowWorkSection: (show: boolean) => void;
   setShowPinnedSection: (show: boolean) => void;
+  setShowSubagentSessions: (show: boolean) => void;
   setShowArchivedSessions: (show: boolean) => void;
   toggleArchivedSessions: () => void;
   setProjectSortOrder: (order: ProjectSortOrder) => void;
@@ -276,10 +281,12 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       setHeaderlessSidebar: (headerless) => set({ headerlessSidebar: headerless }),
       listSessionGrouping: 'project',
       setListSessionGrouping: (grouping) => set({ listSessionGrouping: grouping }),
+      pinnedInWork: false,
       showChatsSection: true,
       showWorkSection: true,
       showPinnedSection: false,
       sessionRowDisplay: DEFAULT_SESSION_ROW_DISPLAY,
+      showSubagentSessions: true,
       // Default to HIDDEN so the pre-hydration state matches the quiet/safe
       // option: archived sessions must never flash visible on startup and then
       // disappear once the persisted preference rehydrates.
@@ -293,6 +300,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       setShowPinnedSection: (show) => set({ showPinnedSection: show }),
       setSessionRowDisplay: (patch) => set((state) => ({ sessionRowDisplay: { ...state.sessionRowDisplay, ...patch } })),
       setSessionRowElement: (key, value) => set((state) => ({ sessionRowDisplay: { ...state.sessionRowDisplay, [key]: value } })),
+      setShowSubagentSessions: (show) => set({ showSubagentSessions: show }),
       setShowArchivedSessions: (show) => set({ showArchivedSessions: show }),
       toggleArchivedSessions: () => set((state) => ({ showArchivedSessions: !state.showArchivedSessions })),
       setProjectSortOrder: (order) => set({ projectSortOrder: order }),
@@ -347,3 +355,8 @@ export type {
   ProjectSortOrder,
   WorktreeSortOrder
 };
+
+export const useSidebarRowDisplay = (): Pick<SessionDisplayStore, 'showChatsSection' | 'showSubagentSessions'> => ({
+  showChatsSection: useSessionDisplayStore((state) => state.showChatsSection),
+  showSubagentSessions: useSessionDisplayStore((state) => state.showSubagentSessions),
+});

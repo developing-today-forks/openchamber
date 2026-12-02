@@ -12,7 +12,7 @@ const gitLibraries = {
   getStatus: vi.fn(),
   createWorktree: vi.fn(),
   seedBranchTaskTitle: vi.fn(),
-  setWorktreeTaskTitle: vi.fn(),
+  setLinkedTaskTitle: vi.fn(),
   markGeneratedBranchName: vi.fn(),
   validateWorktreeCreate: vi.fn(),
   getWorktrees: vi.fn(),
@@ -120,21 +120,21 @@ describe('worktree title ownership', () => {
   it.each([[undefined, 'user'], ['user', 'user'], ['agent', 'agent']])('accepts %s ownership as %s', async (by, expected) => {
     const { app, getRoute } = createRouteRegistry();
     registerGitRoutes(app, { gitLibraryService: gitLibraries });
-    gitLibraries.setWorktreeTaskTitle.mockResolvedValueOnce({ title: 'Task', branch: 'fix/task', applied: true });
+    gitLibraries.setLinkedTaskTitle.mockResolvedValueOnce({ title: 'Task', branch: 'fix/task', applied: true });
     const response = createMockResponse();
     await getRoute('PUT', '/api/git/worktrees/title')({ query: { directory: '/wt' }, body: { title: 'Task', by } }, response);
     expect(response.statusCode).toBe(200);
-    expect(gitLibraries.setWorktreeTaskTitle).toHaveBeenLastCalledWith('/wt', { title: 'Task', by: expected });
+    expect(gitLibraries.setLinkedTaskTitle).toHaveBeenLastCalledWith('/wt', { title: 'Task', by: expected });
   });
 
   it('refuses unknown ownership', async () => {
     const { app, getRoute } = createRouteRegistry();
     registerGitRoutes(app, { gitLibraryService: gitLibraries });
     const response = createMockResponse();
-    const calls = gitLibraries.setWorktreeTaskTitle.mock.calls.length;
+    const calls = gitLibraries.setLinkedTaskTitle.mock.calls.length;
     await getRoute('PUT', '/api/git/worktrees/title')({ query: { directory: '/wt' }, body: { title: 'Task', by: 'unknown' } }, response);
     expect(response.statusCode).toBe(400);
-    expect(gitLibraries.setWorktreeTaskTitle.mock.calls.length).toBe(calls);
+    expect(gitLibraries.setLinkedTaskTitle.mock.calls.length).toBe(calls);
   });
 });
 

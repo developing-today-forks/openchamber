@@ -5,6 +5,7 @@ export interface VSCodeBootstrapConfig {
   initialComposer?: unknown;
   viewMode?: unknown;
   initialSessionId?: unknown;
+  uriScheme?: string;
 }
 
 export const getVSCodeBootstrapConfig = (): VSCodeBootstrapConfig | null => {

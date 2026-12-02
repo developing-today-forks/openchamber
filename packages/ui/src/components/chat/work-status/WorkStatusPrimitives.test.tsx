@@ -292,3 +292,61 @@ test('the pull request pill paints its text in the readable colour', () => {
   expect(/color=\{`var\(--pr-\$\{prSummary\.visualState\}-text\)`\}/.test(pills[0] ?? '')).toBe(true);
   expect(/background=\{`color-mix\(in srgb, var\(--pr-\$\{prSummary\.visualState\}\) \$\{PR_PILL_TINT \* 100\}%, transparent\)`\}/.test(pills[0] ?? '')).toBe(true);
 });
+
+test('titleAction sits between the title and summary without toggling the section on click', async () => {
+  const dom = new Window({ url: 'http://status.test' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries({
+    window: dom,
+    document: dom.document,
+    navigator: dom.navigator,
+    HTMLElement: dom.HTMLElement,
+    Event: dom.Event,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const previous = useUIStore.getState().workStatusExpandedSections;
+  let clicks = 0;
+
+  try {
+    await act(async () => useUIStore.setState({ workStatusExpandedSections: { usage: false } }));
+    await act(async () => root.render(
+      <WorkStatusCollapsibleSection
+        id="usage"
+        title="Usage"
+        summary="20%"
+        titleAction={<button type="button" onClick={() => { clicks += 1; }}>Refresh</button>}
+      >
+        <span>Usage body</span>
+      </WorkStatusCollapsibleSection>,
+    ));
+
+    const heading = container.querySelector('[data-work-status-heading]');
+    expect(heading?.textContent).toBe('UsageRefresh20%');
+
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    const describedBy = toggle?.getAttribute('aria-describedby');
+    expect(describedBy ? document.getElementById(describedBy)?.textContent : null).toBe('20%');
+
+    const refresh = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Refresh');
+    if (!refresh) throw new Error('Title action button did not render');
+    await act(async () => refresh.click());
+
+    expect(clicks).toBe(1);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.textContent).not.toContain('Usage body');
+  } finally {
+    await act(async () => useUIStore.setState({ workStatusExpandedSections: previous }));
+    await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    for (const [key, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

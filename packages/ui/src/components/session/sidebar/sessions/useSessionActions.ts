@@ -6,7 +6,8 @@ import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 import { streamPerfMark } from '@/stores/utils/streamDebug';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { collectSessionSubtreeIds, runSessionSubtreeAction } from './sessionSubtreeActions';
+import { collectSessionSubtreeIds, resolveSessionSubtreeIds, runSessionSubtreeAction } from './sessionSubtreeActions';
+import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
 import { describeSessionActionError } from './sessionActionError';
 
 type DeleteSessionSource = {
@@ -109,22 +110,23 @@ export const useSessionActions = (args: Args) => {
     const editingId = editingIdRef.current;
     if (!editingId) return;
     const trimmed = (titleOverride ?? editTitleRef.current).trim();
-    if (trimmed) {
-      try {
-        await updateSessionTitle(editingSessionId, trimmed);
-      } catch (error) {
-        // The form closes either way: a rename that silently stays open
-        // reads as "Enter does nothing". The toast says what OpenCode
-        // answered, with its log ref, so the failure can be looked up.
-        console.error('[session-actions] rename failed', error);
-        toast.error(t('sessions.sidebar.session.rename.error', {
-          detail: describeSessionActionError(error instanceof Error ? error : new Error(String(error)), t),
-        }));
-      }
-    }
+    // The form closes at the click and the row shows the new title at once;
+    // the store rolls the title back if OpenCode refuses it.
+    editingIdRef.current = null;
     setEditingId(null);
     setEditingRowKey(null);
     setEditTitle('');
+    if (!trimmed) return;
+    try {
+      await updateSessionTitle(editingSessionId, trimmed);
+    } catch (error) {
+      // The toast says what OpenCode answered, with its log ref, so the
+      // failure can be looked up.
+      console.error('[session-actions] rename failed', error);
+      toast.error(t('sessions.sidebar.session.rename.error', {
+        detail: describeSessionActionError(error instanceof Error ? error : new Error(String(error)), t),
+      }));
+    }
   }, [editingSessionId, setEditTitle, setEditingId, setEditingRowKey, t, updateSessionTitle]);
 
   const handleCancelEdit = React.useCallback(() => {
@@ -171,19 +173,30 @@ export const useSessionActions = (args: Args) => {
   const handleDeleteSession = React.useCallback(
     (session: Session, source?: DeleteSessionSource) => {
       const shouldHardDelete = source?.archivedBucket === true || source?.hardDelete === true;
-      const effectiveDescendantIds = collectSessionSubtreeIds(session.id, descendantIds, shouldHardDelete);
-      if (!showDeletionDialog || source?.skipConfirm === true) {
-        void executeDeleteSession(session, source, { descendantIds: effectiveDescendantIds });
+      const confirmOrRun = (resolvedDescendantIds: string[]) => {
+        if (!showDeletionDialog || source?.skipConfirm === true) {
+          void executeDeleteSession(session, source, { descendantIds: resolvedDescendantIds });
+          return;
+        }
+        setDeleteSessionConfirm({
+          session,
+          descendantCount: resolvedDescendantIds.length,
+          descendantIds: resolvedDescendantIds,
+          archivedBucket: shouldHardDelete,
+        });
+      };
+      // With child sessions windowed the window may hold only part of the
+      // subtree, so the whole lineage loads before the targets are chosen.
+      if (areChildSessionsWindowed()) {
+        void resolveSessionSubtreeIds(session.id, descendantIds, shouldHardDelete).then((resolved) => {
+          if (!resolved) toast.error(shouldHardDelete ? t('sessions.sidebar.session.delete.error') : t('sessions.sidebar.session.archive.error'));
+          else confirmOrRun(resolved);
+        });
         return;
       }
-      setDeleteSessionConfirm({
-        session,
-        descendantCount: effectiveDescendantIds.length,
-        descendantIds: effectiveDescendantIds,
-        archivedBucket: shouldHardDelete,
-      });
+      confirmOrRun(collectSessionSubtreeIds(session.id, descendantIds, shouldHardDelete));
     },
-    [descendantIds, executeDeleteSession, setDeleteSessionConfirm, showDeletionDialog],
+    [descendantIds, executeDeleteSession, setDeleteSessionConfirm, showDeletionDialog, t],
   );
 
   const confirmDeleteSession = React.useCallback(async () => {

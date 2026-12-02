@@ -4,7 +4,7 @@ import type { MessageListInput, OpenCodeClient, SessionMessageGetInput } from '@
 import type { SQLOutputValue } from 'node:sqlite';
 import type { GlobalStreamEvent } from '../event-stream/global-hub.js';
 import type { applyOwnedArchiveState } from '../opencode/proxy.js';
-import type { IndexedMessage, openMessageSearchStore } from './store.js';
+import type { IndexedMessage, MessageSearchStoreLike } from './store.js';
 
 import { combineAbortSignals } from '../shared/bounded-fetch.js';
 
@@ -42,7 +42,6 @@ const messagePageSchema = sessionPageSchema;
 const createdSchema = z.object({ time: z.object({ created: z.number() }) });
 const recordIdSchema = z.object({ id: z.string().min(1) });
 const textPartSchema = z.object({ type: z.literal('text'), text: z.string() });
-const reasoningPartSchema = z.object({ type: z.literal('reasoning'), text: z.string() });
 const messageSchema = z.discriminatedUnion('type', [
   z.object({ id: z.string().min(1), type: z.literal('user'), text: z.string().nullish(), time: z.object({ created: z.number() }) }),
   z.object({
@@ -71,6 +70,7 @@ const archivedEventSchema = z.object({
 
 type StoredIdentifier = NonNullable<SQLOutputValue>;
 type Session = z.output<typeof sessionSchema>;
+export type IndexerSession = Session;
 type Message = z.output<typeof messageSchema>;
 type AssistantMessage = Extract<Message, { type: 'assistant' }>;
 type ArchiveTimes = Record<string, number | null> | null;
@@ -89,14 +89,14 @@ export interface IndexerClient {
 }
 
 export interface IndexerOptions {
-  store: ReturnType<typeof openMessageSearchStore>;
+  store: MessageSearchStoreLike;
   createClient: (directory: string) => IndexerClient;
   pageSize?: number;
   liveDebounceMs?: number;
   backfillPauseMs?: number;
   readTimeoutMs?: number;
-  includeReasoning?: () => boolean;
   getArchivedSessions?: () => Promise<ArchiveTimes>;
+  listRootSessions?: (() => Promise<IndexerSession[] | null>) | undefined;
   applyOwnedArchiveState?: typeof applyOwnedArchiveState<Session>;
   logger?: Pick<Console, 'warn'>;
 }
@@ -111,7 +111,7 @@ const hasArchiveTime = (value: unknown): value is { time: { archived: number } }
 
 const stripTerminalContext = (text: string) => text.replace(/\n*<terminal_context>\n[\s\S]*?\n<\/terminal_context>\s*$/, '');
 
-const joinParts = (message: AssistantMessage, schema: typeof textPartSchema | typeof reasoningPartSchema) => {
+const joinParts = (message: AssistantMessage, schema: typeof textPartSchema) => {
   const blocks = [];
   for (const part of message.content ?? []) {
     const parsed = schema.safeParse(part);
@@ -134,8 +134,8 @@ export const createMessageSearchIndexer = ({
   liveDebounceMs = LIVE_DEBOUNCE_MS,
   backfillPauseMs = BACKFILL_PAUSE_MS,
   readTimeoutMs = INDEXER_READ_TIMEOUT_MS,
-  includeReasoning = () => false,
   getArchivedSessions = async () => null,
+  listRootSessions,
   applyOwnedArchiveState = (session) => session,
   logger = console,
 }: IndexerOptions) => {
@@ -263,9 +263,15 @@ export const createMessageSearchIndexer = ({
     return overlaid;
   };
 
+  const trackWork = (work: Promise<void>) => {
+    pendingLifecycleWork.add(work);
+    void work.finally(() => pendingLifecycleWork.delete(work));
+    return work;
+  };
+
   const processLifecycleEvent = async (sessionId: string, archivedAt: number | null) => {
     const revision = ++lifecycleRevision;
-    const current = store.readSession(sessionId);
+    const current = await store.readSession(sessionId);
     const hasEffectiveState = current?.lifecycle_known === 1;
     lifecycleMutations.set(sessionId, {
       revision,
@@ -284,17 +290,14 @@ export const createMessageSearchIndexer = ({
     const effectiveArchiveTime = hasArchiveTime(overlaid) ? overlaid.time.archived : null;
     if (lifecycleMutations.get(sessionId)?.revision !== revision) return;
     lifecycleMutations.set(sessionId, { revision, archivedAt: effectiveArchiveTime, lifecycleKnown: true });
-    store.setArchiveState(sessionId, effectiveArchiveTime);
+    await store.setArchiveState(sessionId, effectiveArchiveTime);
   };
 
-  const trackLifecycleEvent = (sessionId: string, archivedAt: number | null) => {
-    const work = processLifecycleEvent(sessionId, archivedAt).catch((error) => {
+  const trackLifecycleEvent = (sessionId: string, archivedAt: number | null) => trackWork(
+    processLifecycleEvent(sessionId, archivedAt).catch((error) => {
       logger.warn?.('[message-search] could not apply lifecycle event:', (hasMessage(error) ? error.message : undefined) ?? error);
-    });
-    pendingLifecycleWork.add(work);
-    void work.finally(() => pendingLifecycleWork.delete(work));
-    return work;
-  };
+    }),
+  );
 
   const runSyncSession = async (sessionId: string, directoryHint: string, { retried = false }: { retried?: boolean } = {}, startedAtRevision: number): Promise<void> => {
     const client = createClient(directoryHint);
@@ -305,23 +308,23 @@ export const createMessageSearchIndexer = ({
       session = applySnapshotLifecycle(upstream, archived, startedAtRevision);
     } catch (error) {
       if (hasTag(error) && error._tag === 'SessionNotFoundError') {
-        store.deleteSession(sessionId);
+        await store.deleteSession(sessionId);
         return;
       }
       throw error;
     }
     if ((deletedLifecycleSessions.get(sessionId) ?? 0) > startedAtRevision) return;
     if (sessionParentId(session)) {
-      store.deleteSession(sessionId);
+      await store.deleteSession(sessionId);
       return;
     }
     const directory = session.location?.directory || directoryHint || '';
-    store.upsertSession({ id: sessionId, directory, title: session.title ?? '', createdAt: session.time?.created, archivedAt: session.time?.archived, lifecycleKnown: true });
+    await store.upsertSession({ id: sessionId, directory, title: session.title ?? '', createdAt: session.time?.created, archivedAt: session.time?.archived, lifecycleKnown: true });
     backfillWalkProtected?.add(sessionId);
 
     const revertId = session.revert?.messageID ?? null;
-    const known = store.readSession(sessionId);
-    if ((known?.revert_id ?? null) !== revertId) store.resetSession(sessionId, revertId);
+    const known = await store.readSession(sessionId);
+    if ((known?.revert_id ?? null) !== revertId) await store.resetSession(sessionId, revertId);
     let cutoff = Number.POSITIVE_INFINITY;
     if (revertId) {
       let revertedRaw = null;
@@ -339,12 +342,12 @@ export const createMessageSearchIndexer = ({
       cutoff = reverted.success ? reverted.data.time.created : Number.NEGATIVE_INFINITY;
     }
 
-    const startOver = (): Promise<void> => {
-      store.resetSession(sessionId, revertId);
+    const startOver = async (): Promise<void> => {
+      await store.resetSession(sessionId, revertId);
       return syncSession(sessionId, directory, { retried: true });
     };
 
-    const readingSession = store.readSession(sessionId);
+    const readingSession = await store.readSession(sessionId);
     let walkTruncated = false;
     for (const role of ROLES) {
       let cursor = revertId ? null : (role === 'user' ? readingSession?.user_cursor : readingSession?.assistant_cursor) ?? null;
@@ -378,18 +381,14 @@ export const createMessageSearchIndexer = ({
           }
           const text = readSearchableText(message);
           if (text) rows.push({ id: message.id, sessionId, role, createdAt: message.time.created, text });
-          const reasoning = message.type === 'assistant' && includeReasoning() ? joinParts(message, reasoningPartSchema) : null;
-          if (reasoning) {
-            rows.push({ id: `${message.id}:reasoning`, messageId: message.id, sessionId, role: 'reasoning', createdAt: message.time.created, text: reasoning });
-          }
         }
-        store.putMessages(rows);
+        await store.putMessages(rows);
         if (!complete) break;
         const next = page.cursor?.next ?? null;
         const last = recordIdSchema.safeParse(records.at(-1));
         if (next && !revertId && last.success) {
           anchor = last.data.id;
-          store.setCursor(sessionId, role, next, anchor);
+          await store.setCursor(sessionId, role, next, anchor);
         }
         if (!next || records.length < pageSize) break;
         pages += 1;
@@ -412,7 +411,7 @@ export const createMessageSearchIndexer = ({
     // per-page cursors were stored as they were read, so leaving the
     // session un-marked lets a later sync resume from the last stored
     // cursor instead of skipping the unread remainder as if it were read.
-    if (!walkTruncated) store.markSynced(sessionId, session.time?.updated ?? null);
+    if (!walkTruncated) await store.markSynced(sessionId, session.time?.updated ?? null);
   };
 
   const syncSession = (sessionId: string, directoryHint: string, options?: { retried?: boolean }): Promise<void> => withLifecycleReader(
@@ -474,7 +473,17 @@ export const createMessageSearchIndexer = ({
     const listed: Map<SQLOutputValue | undefined, Session> = resumed?.listed ?? new Map<SQLOutputValue | undefined, Session>();
     let cursor: string | null = resumed?.cursor ?? null;
     let listComplete = false;
+    const addRoot = (session: Session) => {
+      if (!sessionParentId(session)) listed.set(session.id, session);
+    };
     try {
+      const indexed = listRootSessions ? await listRootSessions() : null;
+      if (indexed) {
+        listed.clear();
+        for (const session of indexed) addRoot(session);
+        listComplete = true;
+        backfillContinuation = null;
+      } else {
       const seenCursors = new Set();
       let pages = 0;
       // A resumed walk's saved head pages are stale: a session changed
@@ -604,6 +613,7 @@ export const createMessageSearchIndexer = ({
         cursor = next;
       }
       }
+      }
     } catch (error) {
       if (!stopped) logger.warn?.('[message-search] could not list sessions:', (hasMessage(error) ? error.message : undefined) ?? error);
       // A failed fresh walk protects nothing; a failed resumed walk keeps
@@ -620,31 +630,33 @@ export const createMessageSearchIndexer = ({
       return;
     }
     if (run !== backfillRun || stopped) return;
-    // Only a complete list replaces the known set: a walk stopped by the
-    // repeated-cursor guard or the page cap read a partial list, and a
-    // partial list must not delete sessions it never reached.
     if (listComplete) {
-      for (const id of store.sessionIds()) {
+      for (const id of await store.sessionIds()) {
+        if (run !== backfillRun || stopped) return;
         if (listed.has(id) || backfillWalkProtected?.has(id)) continue;
         if (id === undefined) throw new TypeError('Missing id column in search index');
-        store.deleteSession(id);
+        await store.deleteSession(id);
         recordSessionDeletion(id);
       }
       backfillWalkProtected = null;
     }
     let queued = 0;
     for (const rawSession of listed.values()) {
+      if (run !== backfillRun || stopped) return;
       if ((deletedLifecycleSessions.get(rawSession.id) ?? 0) > startedAtRevision) continue;
       const session = applySnapshotLifecycle(rawSession, archived, startedAtRevision);
-      store.upsertSession({ id: session.id, directory: session.location?.directory ?? '', title: session.title ?? '', createdAt: session.time?.created, archivedAt: session.time?.archived, lifecycleKnown: true });
-      const known = store.readSession(session.id);
+      await store.upsertSession({ id: session.id, directory: session.location?.directory ?? '', title: session.title ?? '', createdAt: session.time?.created, archivedAt: session.time?.archived, lifecycleKnown: true });
+      if (run !== backfillRun || stopped) return;
+      const known = await store.readSession(session.id);
+      if (run !== backfillRun || stopped) return;
       const updatedAt = session.time?.updated ?? null;
       const synced = known?.synced_updated_at;
       if (known && synced !== null && updatedAt !== null && (isBigInt(synced) ? synced >= updatedAt : Number(synced) >= updatedAt)) continue;
       backfillQueue.set(session.id, session.location?.directory ?? '');
       queued += 1;
     }
-    store.markLifecycleComplete();
+    if (run !== backfillRun || stopped) return;
+    await store.markLifecycleComplete();
     backfill = { state: queued > 0 || backfillContinuation ? 'running' : 'done', total: queued, done: 0 };
     // Await the drain so a serialized next run (see onConnected) starts
     // only after this run's syncs have finished adding to the protection
@@ -652,7 +664,11 @@ export const createMessageSearchIndexer = ({
     await drain();
   };
 
-  const startBackfill = () => withLifecycleReader(runBackfill);
+  const startBackfill = () => trackWork(
+    withLifecycleReader(runBackfill).catch((error) => {
+      if (!stopped) logger.warn?.('[message-search] backfill failed:', (hasMessage(error) ? error.message : undefined) ?? error);
+    }),
+  );
 
   return {
     processPayload(payload: ReturnType<GlobalStreamEvent['translated']>[number], directory = '') {
@@ -668,8 +684,16 @@ export const createMessageSearchIndexer = ({
           if (Number.isFinite(info?.time?.completed)) queueLive(sessionId, directory);
           return;
         case 'session.updated': {
-          if (info?.title !== undefined) store.renameSession(sessionId, info.title);
-          if (info?.directory) store.moveSession(sessionId, info.directory);
+          if (info?.title !== undefined) {
+            void trackWork(Promise.resolve(store.renameSession(sessionId, info.title)).catch((error) => {
+              logger.warn?.('[message-search] could not rename session:', (hasMessage(error) ? error.message : undefined) ?? error);
+            }));
+          }
+          if (info?.directory) {
+            void trackWork(Promise.resolve(store.moveSession(sessionId, info.directory)).catch((error) => {
+              logger.warn?.('[message-search] could not move session:', (hasMessage(error) ? error.message : undefined) ?? error);
+            }));
+          }
           return;
         }
         case 'session.unarchived':
@@ -679,8 +703,10 @@ export const createMessageSearchIndexer = ({
           liveTimers.delete(sessionId);
           liveQueue.delete(sessionId);
           backfillQueue.delete(sessionId);
-          store.deleteSession(sessionId);
           recordSessionDeletion(sessionId);
+          void trackWork(Promise.resolve(store.deleteSession(sessionId)).catch((error) => {
+            logger.warn?.('[message-search] could not delete session:', (hasMessage(error) ? error.message : undefined) ?? error);
+          }));
           return;
         default:
       }
@@ -700,8 +726,8 @@ export const createMessageSearchIndexer = ({
       return trackLifecycleEvent(event.data.data.sessionID, event.data.created);
     },
 
-    status() {
-      return { backfill: { ...backfill, queued: backfillQueue.size }, ...store.counts() };
+    async status() {
+      return { backfill: { ...backfill, queued: backfillQueue.size }, ...(await store.counts()) };
     },
 
     idle: async () => {

@@ -171,6 +171,7 @@ const GOAL_MISSION_INSTRUCTIONS = [
   '- When a step is finished, start the next one in the same run.',
   '- Decide open questions yourself with the most sensible default, note the choice, and go on.',
   '- When something fails, find the cause and try another route.',
+  '- When one part needs the user, finish every other part first.',
   '- Check each part by running it, and fix what the check finds.',
   '- Autonomy covers the objective\'s own work. Leave out irreversible or outward-facing actions it does not ask for.',
 ].join('\n');

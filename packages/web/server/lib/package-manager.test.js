@@ -122,6 +122,36 @@ describe('checkForUpdates', () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('developing-today-forks/openchamber/releases?per_page'))).toBe(false);
   });
 
+  it.each([
+    ['enterprise mode', 'OPENCHAMBER_ENTERPRISE_MODE', '1', false],
+    ['DO_NOT_TRACK', 'DO_NOT_TRACK', '1', false],
+    ['DO_NOT_TRACK=true', 'DO_NOT_TRACK', 'true', false],
+    ['DO_NOT_TRACK=0', 'DO_NOT_TRACK', '0', true],
+  ])('still checks for updates under %s and reports usage only when allowed', async (_label, name, value, reports) => {
+    process.env.OPENCHAMBER_UPDATE_API_URL = 'https://api.openchamber.dev/v1/update/check';
+    fetchMock
+      .when('api.openchamber.dev', {
+        ok: true,
+        json: async () => ({ latestVersion: '1.10.0', updateAvailable: true, releaseNotes: '' }),
+      });
+    process.env[name] = value;
+    try {
+      const result = await checkForUpdates({
+        appType: 'desktop-electron',
+        currentVersion: '1.9.10',
+        installId: '4f4dfead-9688-4c4f-97d7-4607fbbfc3ab',
+        platform: 'windows',
+        arch: 'arm64',
+      });
+      expect(result.available).toBe(true);
+      const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(sent.reportUsage).toBe(reports);
+      expect(sent.installId).toBe(reports ? '4f4dfead-9688-4c4f-97d7-4607fbbfc3ab' : undefined);
+    } finally {
+      delete process.env[name];
+    }
+  });
+
   it('reports no update when the update API returns a malformed latest version', async () => {
     process.env.OPENCHAMBER_UPDATE_API_URL = 'https://api.openchamber.dev/v1/update/check';
     fetchMock.when('api.openchamber.dev', {

@@ -7,6 +7,8 @@ import { useGlobalSyncStore } from '@/sync/global-sync-store';
 import { useSession, useSessionSelector } from '@/sync/sync-context';
 import { ContinueWithModelDialog } from '@/components/chat/ContinueWithModelDialog';
 import { canContinueWithAnotherModel } from '@/sync/continue-with-model';
+import { useSessionRecordRefresh } from '@/sync/use-sync';
+import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import ChatEmptyState from './ChatEmptyState';
 import { type MessageListHandle } from './MessageList';
 import { useScrollShadow } from '@/components/ui/useScrollShadow';
@@ -158,6 +160,13 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         effectiveSessionDirectory,
         columnRootRef,
     });
+    const sessionBeingCreated = useSessionUIStore((s) => (currentSessionId ? s.pendingDraftSends.has(currentSessionId) : false));
+    useSessionRecordRefresh({
+        sessionID: currentSessionId ?? null,
+        directory: effectiveSessionDirectory ?? null,
+        ownsContextSources: active && !pinned && chatSurfaceMode !== 'mini-chat',
+        hasRenderableSnapshot: hasRenderableSessionSnapshot && !sessionBeingCreated,
+    }, sync.refreshSessionRecord);
     const messageListRef = React.useRef<MessageListHandle | null>(null);
 
     const hideReturnToParent = pinned && currentSessionId === pinnedOrigin?.sessionId;
@@ -193,6 +202,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         onIsAtEndChange,
         onListMetricsChange,
         onManualNavigation,
+        takeViewport,
         restoreSnapshot,
         onTimelineDataChange,
         goToBottom,
@@ -317,6 +327,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         isDesktopExpandedInput,
         isSessionHydrating,
         messageCount: sessionMessages.length,
+        showsCachedRows: sessionMessages.some((message) => isCachedTranscriptRecord(message.info)),
         sessionIsWorking,
         spaceStopped,
         effectiveSessionDirectory,
@@ -421,6 +432,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                                 sessionId={currentSessionId}
                                 scrollNode={scrollNode}
                                 focusRequest={chatSearch.focusRequest}
+                                onTakeViewport={takeViewport}
                                 onClose={closeChatSearch}
                             />
                         </div>

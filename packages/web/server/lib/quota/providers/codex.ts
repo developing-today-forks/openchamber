@@ -18,6 +18,7 @@ import {
   formatMoney
 } from '../utils/index.js';
 import { readCodexCliLogin, signInEmailOf } from './codex-cli.js';
+import { codexCredentialEntry } from './codex-credential.js';
 
 interface CodexFields {
   access?: unknown;
@@ -68,10 +69,7 @@ const getAccessToken = (entry: CodexFields | null) => asNonEmptyString(entry?.ac
 const USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
 const REQUEST_TIMEOUT_MS = 15_000;
 
-export const isConfigured = (auth: LegacyAuthFile) => {
-  const entry = asFields(normalizeAuthEntry(getAuthEntry(auth, aliases)));
-  return Boolean(getAccessToken(entry));
-};
+export const isConfigured = (auth: LegacyAuthFile) => Boolean(codexCredentialEntry(auth));
 
 const requestUsage = ({ accessToken, accountId }: UsageCredential) => {
   const headers: UsageHeaders = {
@@ -239,7 +237,7 @@ const entryWithToken = <Entry>(entry: Entry) => {
  * the base row instead (see providers/index.ts).
  */
 const resolveCodexEntry = (auth: LegacyAuthFile) => {
-  const direct = entryWithToken(getAuthEntry(auth, aliases));
+  const direct = entryWithToken(codexCredentialEntry(auth));
   if (direct) return direct;
   for (const instanceId of readCodexInstanceIds()) {
     const entry = entryWithToken(getAuthEntry(auth, [instanceId]));
