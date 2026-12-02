@@ -45,10 +45,25 @@ const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
 ];
 
 const canonicalize = async (realpath, target) => {
+  const absolutePath = path.resolve(target);
   try {
-    return await realpath(target);
+    return await realpath(absolutePath);
   } catch {
-    return path.resolve(target);
+    const missingParts = [];
+    let current = absolutePath;
+    while (true) {
+      const parent = path.dirname(current);
+      if (parent === current) return absolutePath;
+      missingParts.unshift(path.basename(current));
+      current = parent;
+      try {
+        const canonicalParent = await realpath(current);
+        return path.join(canonicalParent, ...missingParts);
+      } catch {
+        // Walk to the nearest existing parent; this preserves canonical roots
+        // such as macOS /var -> /private/var for a missing final component.
+      }
+    }
   }
 };
 
