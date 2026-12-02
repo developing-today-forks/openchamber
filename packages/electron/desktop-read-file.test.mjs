@@ -84,6 +84,7 @@ test('denied segments are rejected at any depth under home and tmp', async () =>
   try {
     const deniedPaths = [
       ['home', 'project/.aws/credentials'],
+      ['home', 'project/.AWS/credentials'],
       ['home', 'work/.config/gh/hosts.yml'],
       ['home', 'project/.config/openchamber/credentials/access-token.json'],
       ['tmp', '.ssh/id_rsa'],

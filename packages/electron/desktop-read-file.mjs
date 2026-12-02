@@ -37,8 +37,8 @@ const canonicalize = async (realpath, target) => {
 };
 
 const hasDeniedPathSegment = (relativePath, deniedSegment) => {
-  const pathParts = relativePath.split('/').filter(Boolean);
-  const deniedParts = deniedSegment.split('/');
+  const pathParts = relativePath.split('/').filter(Boolean).map((part) => part.toLowerCase());
+  const deniedParts = deniedSegment.split('/').map((part) => part.toLowerCase());
   return pathParts.some((_, start) =>
     deniedParts.every((part, offset) => pathParts[start + offset] === part),
   );
