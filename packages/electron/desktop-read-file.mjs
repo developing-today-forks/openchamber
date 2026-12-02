@@ -19,7 +19,7 @@
 
 import path from 'node:path';
 
-export const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
+const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
   '.ssh',
   '.aws',
   '.gnupg',
