@@ -52,6 +52,14 @@ const canonicalize = async (realpath, target) => {
   }
 };
 
+const comparableOpenedPath = (value) => {
+  if (process.platform !== 'win32') return path.resolve(value);
+  let normalized = path.win32.normalize(value);
+  if (normalized.startsWith('\\\\?\\UNC\\')) normalized = `\\\\${normalized.slice(8)}`;
+  else if (normalized.startsWith('\\\\?\\')) normalized = normalized.slice(4);
+  return normalized.replace(/^([a-z]):/i, (_, drive) => `${drive.toUpperCase()}:`);
+};
+
 const hasDeniedPathSegment = (relativePath, deniedSegment) => {
   const pathParts = relativePath.split('/').filter(Boolean).map((part) => part.toLowerCase());
   const deniedParts = deniedSegment.split('/').map((part) => part.toLowerCase());
@@ -121,10 +129,7 @@ export async function readDesktopFile(rawPath, {
     } catch {
       throw new Error('Unable to verify the opened file path');
     }
-    const openedCanonicalPath = path.resolve(openedPath);
-    const samePath = process.platform === 'win32'
-      ? openedCanonicalPath.toLowerCase() === filePath.toLowerCase()
-      : openedCanonicalPath === filePath;
+    const samePath = comparableOpenedPath(openedPath) === comparableOpenedPath(filePath);
     if (!samePath) {
       throw new Error('File changed while it was being opened');
     }
