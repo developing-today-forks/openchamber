@@ -610,6 +610,67 @@ describe('managed agent tool runtime', () => {
     }
   });
 
+  it('executes a mutating action once when its callback delivery is retried after execution', async () => {
+    const { runtime, executeAction } = await createRuntime();
+    const delivery = {
+      tool: 'openchamber',
+      sessionID: 'ses_1',
+      callID: 'call_1',
+      input: { action: 'session.send', sessionId: 'ses_1', prompt: 'hello' },
+    };
+
+    const first = await runtime.execute(delivery);
+    // The first attempt executed on this side; only its response was lost
+    // to the connection drop, so the generated client retries the identical
+    // delivery (same session id and call id) and must get the first result
+    // back instead of running the action a second time.
+    const retried = await runtime.execute(delivery);
+
+    expect(executeAction).toHaveBeenCalledTimes(1);
+    expect(retried).toEqual(first);
+    expect(retried.ok).toBe(true);
+  });
+
+  it('joins a duplicate callback delivery that arrives while the first is still executing', async () => {
+    let releaseExecution;
+    const gate = new Promise((resolve) => { releaseExecution = resolve; });
+    const executeAction = vi.fn(async () => {
+      await gate;
+      return { projects: [] };
+    });
+    const { runtime } = await createRuntime({ executeAction });
+    const delivery = {
+      tool: 'openchamber',
+      sessionID: 'ses_1',
+      callID: 'call_1',
+      input: { action: 'session.send', sessionId: 'ses_1', prompt: 'hello' },
+    };
+
+    const first = runtime.execute(delivery);
+    const duplicate = runtime.execute(delivery);
+    releaseExecution();
+    const [firstResult, duplicateResult] = await Promise.all([first, duplicate]);
+
+    expect(executeAction).toHaveBeenCalledTimes(1);
+    expect(duplicateResult).toEqual(firstResult);
+  });
+
+  it('executes deliveries that are not the same call', async () => {
+    const { runtime, executeAction } = await createRuntime();
+    const base = { tool: 'openchamber', sessionID: 'ses_1', callID: 'call_1', input: { action: 'session.send', sessionId: 'ses_1', prompt: 'hello' } };
+
+    await runtime.execute(base);
+    // A new call id is a new call, even in the same session.
+    await runtime.execute({ ...base, callID: 'call_2' });
+    // The same call id in another session is another session's call.
+    await runtime.execute({ ...base, sessionID: 'ses_2' });
+    // A delivery without a call id cannot be recognised as a repeat.
+    await runtime.execute({ tool: 'openchamber', sessionID: 'ses_1', input: { action: 'session.send', sessionId: 'ses_1', prompt: 'hello' } });
+    await runtime.execute({ tool: 'openchamber', sessionID: 'ses_1', input: { action: 'session.send', sessionId: 'ses_1', prompt: 'hello' } });
+
+    expect(executeAction).toHaveBeenCalledTimes(5);
+  });
+
   it('declares the workflow tool only when asked, with the scripting guide on script', async () => {
     const { runtime, dataDir } = await createRuntime();
     await prepareManagedEnv(runtime, { includeControl: true, includeWorkflow: true });
