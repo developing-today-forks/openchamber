@@ -861,6 +861,15 @@ OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/html-render-pag
 
 It skips without Chrome and fails on an explicit invalid Chrome path, the same as the JSON tree test.
 
+## Composer model line regression
+
+`composer-slot-model-line.browser.test.mjs` renders the real `ComposerSlot` and `CurrentModelIndicator` with the UI stylesheet in an isolated Vite fixture that has its own optimizer cache. The input is a stand-in carrying the real form's root classes, and the session and config hooks are stubbed, only for imports from those two components, to one answered turn. On desktop at 1280 and 900 px it checks that the current model line reads on one line above the input and inside its column, and that the floating composer stays at the bottom of the chat no taller than the line and the input; expanded, that the input still ends inside the composer. On a 390 px phone the slot draws no line of its own and the input spans it. A line laid out beside the input, as when the slot's flex row held it, fails it. Like the tests above, it stays on loopback and stops what it started.
+
+```bash
+node --test scripts/perf/composer-slot-model-line.browser.test.mjs
+OPENCHAMBER_TEST_CHROME=/path/to/chrome node --test scripts/perf/composer-slot-model-line.browser.test.mjs
+```
+
 ## profile:heap
 
 Reads the JS heap, DOM nodes and listeners three times, each after two forced
