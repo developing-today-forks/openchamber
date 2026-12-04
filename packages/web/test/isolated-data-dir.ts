@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, inject } from 'vitest';
 
+import { removeTestDirectory as removeSuiteDirectory } from './remove-test-directory.js';
+
 const runTemp = inject('webTestTemporaryDirectory');
 const temp = fs.mkdtempSync(path.join(runTemp, `suite-${process.pid}-`));
 const tempKeys = process.platform === 'win32' ? ['TMPDIR', 'TMP', 'TEMP'] : ['TMPDIR'];
@@ -24,5 +26,5 @@ afterAll(() => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   });
-  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  removeSuiteDirectory(temp);
 });

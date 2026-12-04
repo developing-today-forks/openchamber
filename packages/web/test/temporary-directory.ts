@@ -4,6 +4,8 @@ import path from 'node:path';
 
 import type { TestProject } from 'vitest/node';
 
+import { removeTestDirectory } from './remove-test-directory.js';
+
 const prefix = 'openchamber-web-tests-';
 const ownedName = /^openchamber-web-tests-([1-9]\d*)-[A-Za-z0-9]{6}$/;
 const suiteName = /^suite-([1-9]\d*)-[A-Za-z0-9]{6}$/;
@@ -18,7 +20,7 @@ function ownerExited(pid: number) {
 }
 
 function remove(root: string) {
-  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  removeTestDirectory(root);
 }
 
 function workersExited(root: string) {
