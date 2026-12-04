@@ -261,6 +261,8 @@ jobs:
           bun run verify:opencode-server:packaged
 
       - name: Verify signature + entitlements + notarization
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
         run: |
           set -euo pipefail
 
@@ -285,20 +287,27 @@ jobs:
             exit 1
           fi
 
-          # Require notary ticket stapled
-          # stapler validate looks the ticket up in Apple CloudKit, which drops
-          # connections now and then (error 68); retry before failing the build.
-          for attempt in 1 2 3 4 5; do
-            if xcrun stapler validate "$APP_PATH"; then
-              break
-            fi
-            if [ "$attempt" -eq 5 ]; then
-              echo "Error: stapler validate failed after $attempt attempts"
-              exit 1
-            fi
-            echo "stapler validate failed (attempt $attempt), retrying in 30s"
-            sleep 30
-          done
+          # Require notary ticket stapled — only when the build was
+          # notarized, i.e. when the Apple notarization credentials are
+          # provisioned (electron-builder.config.cjs enables notarize only
+          # then). Without them the build is signed but not notarized.
+          if [ -n "${APPLE_ID:-}" ]; then
+            # stapler validate looks the ticket up in Apple CloudKit, which drops
+            # connections now and then (error 68); retry before failing the build.
+            for attempt in 1 2 3 4 5; do
+              if xcrun stapler validate "$APP_PATH"; then
+                break
+              fi
+              if [ "$attempt" -eq 5 ]; then
+                echo "Error: stapler validate failed after $attempt attempts"
+                exit 1
+              fi
+              echo "stapler validate failed (attempt $attempt), retrying in 30s"
+              sleep 30
+            done
+          else
+            echo "APPLE_ID is not provisioned: this build is signed but not notarized; skipping stapler validation."
+          fi
 
           if ! ENTITLEMENTS=$(codesign -d --entitlements :- "$APP_PATH" 2>&1); then
             echo "Error: codesign failed to read entitlements: $ENTITLEMENTS"
