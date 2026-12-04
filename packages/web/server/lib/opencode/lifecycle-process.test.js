@@ -3,44 +3,33 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createOpenCodeLifecycleRuntime } from './lifecycle.js';
-<<<<<<< HEAD
 import { isProcessAlive } from '../process-alive.js';
-||||||| 3a0dbeafb4
-=======
 import { createManagedProcessRegistry, createWebManagedProcessRegistry } from './managed-process-registry.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
->>>>>>> upstream/main
 
 const alive = isProcessAlive;
 
-<<<<<<< HEAD
-const createRuntime = (waitForReady, state, dataDir) => createOpenCodeLifecycleRuntime({
-||||||| 3a0dbeafb4
-const createRuntime = (waitForReady, state) => createOpenCodeLifecycleRuntime({
-=======
-const createRuntime = (waitForReady, state, overrides = {}) => createOpenCodeLifecycleRuntime({
->>>>>>> upstream/main
-  state,
-<<<<<<< HEAD
-  dataDir,
-||||||| 3a0dbeafb4
-=======
-  managedProcessRegistry: createManagedProcessRegistry({ directory: path.join(state.openCodeWorkingDirectory, 'registry') }),
->>>>>>> upstream/main
-  env: { ENV_CONFIGURED_OPENCODE_PORT: 45678, ENV_CONFIGURED_OPENCODE_HOSTNAME: '127.0.0.1' },
-  syncToHmrState() {}, syncFromHmrState() {},
-  checkOpenCodeBinary: async () => '2.0.14',
-  ensureOpencodeCliEnv: () => process.execPath,
-  applyOpencodeBinaryFromSettings: async () => {},
-  ensureLocalOpenCodeServerPassword: async () => 'fixture-only',
-  resolveManagedOpenCodeLaunchSpec: (binary) => ({ binary, args: [] }),
-  normalizeApiPrefix: (value) => value,
-  setOpenCodePort() {}, setDetectedOpenCodeApiPrefix() {},
-  waitForReady,
-  managedStartupTimeoutMs: 1500,
-  ...overrides,
-});
+const createRuntime = (waitForReady, state, dataDirOrOverrides = {}) => {
+  const overrides = typeof dataDirOrOverrides === 'string' ? { dataDir: dataDirOrOverrides } : dataDirOrOverrides;
+  return createOpenCodeLifecycleRuntime({
+    state,
+    dataDir: state.openCodeWorkingDirectory,
+    managedProcessRegistry: createManagedProcessRegistry({ directory: path.join(state.openCodeWorkingDirectory, 'registry') }),
+    env: { ENV_CONFIGURED_OPENCODE_PORT: 45678, ENV_CONFIGURED_OPENCODE_HOSTNAME: '127.0.0.1' },
+    syncToHmrState() {}, syncFromHmrState() {},
+    checkOpenCodeBinary: async () => '2.0.14',
+    ensureOpencodeCliEnv: () => process.execPath,
+    applyOpencodeBinaryFromSettings: async () => {},
+    ensureLocalOpenCodeServerPassword: async () => 'fixture-only',
+    resolveManagedOpenCodeLaunchSpec: (binary) => ({ binary, args: [] }),
+    normalizeApiPrefix: (value) => value,
+    setOpenCodePort() {}, setDetectedOpenCodeApiPrefix() {},
+    waitForReady,
+    managedStartupTimeoutMs: 1500,
+    ...overrides,
+  });
+};
 
 describe('managed process lifecycle with real children', () => {
   for (const failure of ['invalid-readiness', 'health-error', 'startup-timeout', 'shutdown-during-startup', 'none', 'stdio-readiness']) {

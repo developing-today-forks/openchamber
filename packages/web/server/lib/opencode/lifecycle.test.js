@@ -12,39 +12,17 @@ import { injectedEnvKeys } from '../injected-env.js';
 
 const spawnMock = vi.fn();
 const spawnSyncMock = vi.fn();
-const execFileMock = vi.fn();
 const recordStartupPerformanceMock = vi.fn();
 // The managed-servers read verifies recorded pids through an async `ps`
 // read (execFile in lifecycle.js). Tests steer it by setting
 // `recordedProcessCommand`; the callback shape matches the real execFile,
 // so lifecycle's async wrapper resolves with this stdout.
 let recordedProcessCommand = '';
-const execFileMock = vi.fn((file, args, options, callback) => callback(null, recordedProcessCommand, ''));
+const defaultExecFileImpl = (file, args, options, callback) => {
+  if (typeof callback === 'function') callback(null, recordedProcessCommand, '');
+};
+const execFileMock = vi.fn(defaultExecFileImpl);
 
-<<<<<<< HEAD
-const {
-  createOpenCodeLifecycleRuntime,
-  getBoundedTextTail,
-  parsePositiveInt,
-  resolveHealthCheckIntervalOverrideMs,
-  resolveHealthCheckTimeoutMs,
-} = await import('./lifecycle.js');
-||||||| 3a0dbeafb4
-vi.mock('node:child_process', () => ({
-  spawn: spawnMock,
-  spawnSync: spawnSyncMock,
-  // `managed-process-registry.js` (imported transitively via lifecycle.js)
-  // calls `promisify(execFile)` at module load, so the mock must expose a
-  // function here. Lifecycle tests don't exercise the reaper path, so a plain
-  // stub is enough; the registry's best-effort writes are no-ops on errors.
-  execFile: vi.fn(),
-}));
-vi.mock('../diagnostics/startup-performance.js', () => ({
-  recordStartupPerformance: recordStartupPerformanceMock,
-}));
-
-const { createOpenCodeLifecycleRuntime } = await import('./lifecycle.js');
-=======
 vi.mock('node:child_process', () => ({
   spawn: spawnMock,
   spawnSync: spawnSyncMock,
@@ -58,9 +36,14 @@ vi.mock('../diagnostics/startup-performance.js', () => ({
   recordStartupPerformance: recordStartupPerformanceMock,
 }));
 
-const { createOpenCodeLifecycleRuntime } = await import('./lifecycle.js');
+const {
+  createOpenCodeLifecycleRuntime,
+  getBoundedTextTail,
+  parsePositiveInt,
+  resolveHealthCheckIntervalOverrideMs,
+  resolveHealthCheckTimeoutMs,
+} = await import('./lifecycle.js');
 const { registerSettingsUtilityRoutes } = await import('../server-frame/core-routes.js');
->>>>>>> upstream/main
 const { createServerDiagnosticJournal } = await import('../diagnostics/server-journal.js');
 const {
   appendGeneration,
@@ -130,12 +113,9 @@ afterEach(async () => {
   activeLogPath = null;
   await Promise.all(tempDataDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
   spawnSyncMock.mockReset();
-<<<<<<< HEAD
   recordedProcessCommand = '';
-||||||| 3a0dbeafb4
-=======
   execFileMock.mockReset();
->>>>>>> upstream/main
+  execFileMock.mockImplementation(defaultExecFileImpl);
   recordStartupPerformanceMock.mockReset();
   globalThis.fetch = originalFetch;
   if (typeof originalOpencodeBinary === 'string') {
@@ -2003,76 +1983,6 @@ describe('OpenCode lifecycle', () => {
 
 });
 
-<<<<<<< HEAD
-||||||| 3a0dbeafb4
-describe('killProcessOnPort on Windows', () => {
-  const originalPlatform = process.platform;
-
-  afterEach(() => {
-    Object.defineProperty(process, 'platform', { value: originalPlatform });
-  });
-
-  const setPlatform = (platform) => {
-    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
-  };
-
-  it('force-kills the process listening on the target port via taskkill', () => {
-    setPlatform('win32');
-    const orphanPid = 54321;
-    spawnSyncMock.mockImplementation((cmd) => {
-      if (cmd === 'powershell') {
-        return { stdout: `${orphanPid}\r\n` };
-      }
-      return { stdout: '' };
-    });
-
-    const runtime = createRuntime();
-    runtime.killProcessOnPort(45678);
-
-    expect(spawnSyncMock).toHaveBeenCalledWith(
-      'powershell',
-      expect.arrayContaining([expect.stringContaining('-LocalPort 45678')]),
-      expect.objectContaining({ windowsHide: true })
-    );
-    expect(spawnSyncMock).toHaveBeenCalledWith(
-      'taskkill',
-      ['/PID', String(orphanPid), '/F'],
-      expect.objectContaining({ windowsHide: true })
-    );
-  });
-
-  it('never force-kills its own process id', () => {
-    setPlatform('win32');
-    spawnSyncMock.mockImplementation((cmd) => {
-      if (cmd === 'powershell') {
-        return { stdout: `${process.pid}\r\n` };
-      }
-      return { stdout: '' };
-    });
-
-    const runtime = createRuntime();
-    runtime.killProcessOnPort(45678);
-
-    expect(spawnSyncMock).not.toHaveBeenCalledWith('taskkill', expect.anything(), expect.anything());
-  });
-
-  it('does nothing when no process is listening on the target port', () => {
-    setPlatform('win32');
-    spawnSyncMock.mockImplementation((cmd) => {
-      if (cmd === 'powershell') {
-        return { stdout: '' };
-      }
-      return { stdout: '' };
-    });
-
-    const runtime = createRuntime();
-    runtime.killProcessOnPort(45678);
-
-    expect(spawnSyncMock).not.toHaveBeenCalledWith('taskkill', expect.anything(), expect.anything());
-  });
-});
-
-=======
 describe('killProcessOnPort on Windows', () => {
   const originalPlatform = process.platform;
 
@@ -2136,8 +2046,6 @@ describe('killProcessOnPort on Windows', () => {
     expect(killedPids()).toEqual([]);
   });
 });
-
->>>>>>> upstream/main
 it('shares the managed CLI preflight with desktop while startup is pending', async () => {
   let finish;
   let entered;
@@ -2185,7 +2093,6 @@ it('a rejected CLI preflight never permits desktop bootstrap', async () => {
   expect(spawnMock).not.toHaveBeenCalled();
 });
 
-<<<<<<< HEAD
 describe('readiness on a log shared by several servers', () => {
   it('takes only the listening line for the port its child was given', async () => {
     spawnMock.mockImplementationOnce(() => {
@@ -3054,8 +2961,9 @@ describe('launch database log line (#2501)', () => {
       else process.env.XDG_DATA_HOME = previousXdg;
       await fs.rm(xdg, { recursive: true, force: true });
     }
-||||||| 3a0dbeafb4
-=======
+  });
+});
+
 describe('OpenCode lifecycle shared-service restart outcome', () => {
   const sharedServiceEnv = { ENV_EFFECTIVE_PORT: null };
 
@@ -3118,10 +3026,7 @@ describe('OpenCode lifecycle shared-service restart outcome', () => {
       {},
       sharedServiceEnv,
     );
-    globalThis.fetch = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ version: '2.4.1', pid: 1, urls: [], paths: { tmp: '/tmp' } }),
-    }));
+    globalThis.fetch = vi.fn(async () => Response.json({ version: '2.4.1', pid: 1, urls: [], paths: { tmp: '/tmp' } }));
 
     await runtime.refreshOpenCodeAfterConfigChange('enable-shared');
     expect(runtime.testState.isExternalOpenCode).toBe(true);
@@ -3149,10 +3054,7 @@ describe('OpenCode lifecycle shared-service restart outcome', () => {
       { sharedService: createSharedService(connect), applyOpencodeBinaryFromSettings },
       sharedServiceEnv,
     );
-    globalThis.fetch = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ version: '2.4.1', pid: 1, urls: [], paths: { tmp: '/tmp' } }),
-    }));
+    globalThis.fetch = vi.fn(async () => Response.json({ version: '2.4.1', pid: 1, urls: [], paths: { tmp: '/tmp' } }));
     // The retry attaches the shared service before it waits for readiness.
     runtime.testState.isExternalOpenCode = true;
     runtime.testState.openCodePort = 49374;
@@ -3233,6 +3135,5 @@ describe('OpenCode lifecycle shared-service restart outcome', () => {
 
     await expect(upgrade).rejects.toThrow('An external OpenCode server cannot be stopped');
     expect(whileStopped).not.toHaveBeenCalled();
->>>>>>> upstream/main
   });
 });
