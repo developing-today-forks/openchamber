@@ -1183,10 +1183,11 @@ export class ElectronSshManager {
 
   async resolveRemoteTool(parsed, controlPath, commandName, extraCandidates = []) {
     const candidateList = [...extraCandidates, `"$(command -v ${commandName} 2>/dev/null)"`].join(' ');
+    const marker = '__OPENCHAMBER_TOOL__=';
     const script = [
       `for candidate in ${candidateList}; do`,
       '  [ -f "$candidate" ] && [ -x "$candidate" ] || continue;',
-      `  printf '%s' "$candidate";`,
+      `  printf '${marker}%s' "$candidate";`,
       '  exit 0;',
       'done',
     ].join(' ');
@@ -1196,15 +1197,17 @@ export class ElectronSshManager {
       // The script prints its one answer last, with no trailing newline, and
       // login-shell banner output can only precede it. Banner lines are
       // newline-terminated, so banner-only output is empty or ends with a
-      // newline and its final segment is empty. Take the final segment
-      // as-is: the answer is that segment, and only when it is an absolute
-      // path to the named tool. The script only ever prints one of the
-      // probed candidates, and every candidate is a path ending in the
-      // tool's name. Skipping empty segments instead would promote the
-      // last banner line, which can itself start with '/' and read as a
-      // path with spaces.
+      // newline and its final segment is empty. Tagged output carries the
+      // script's marker so an explicit OPENCODE_BINARY override with a custom
+      // basename (e.g. opencode-cli) is accepted without admitting banner lines;
+      // untagged output (used by stubbed callers) still requires ending in
+      // `/<commandName>`.
       const lines = output.split(/\r?\n/);
       const last = (lines[lines.length - 1] || '').trim();
+      if (last.startsWith(marker)) {
+        const tagged = last.slice(marker.length);
+        return isRemotePathLine(tagged) ? tagged : null;
+      }
       return isRemotePathLine(last) && last.endsWith(`/${commandName}`) ? last : null;
     } catch {
       return null;
