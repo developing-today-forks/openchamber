@@ -50,21 +50,24 @@ export const createUnreadBaseline = ({
 
   const create = async () => {
     const since = now();
-    // Set once the exclusive temp file exists, so cleanup only removes a file
-    // this write created and never a pre-existing entry at the temp path.
+    // The temp path is recorded before the exclusive ('wx') write so a write
+    // that creates the file and then fails part-way (e.g. ENOSPC mid-write) is
+    // still cleaned up. An EEXIST rejection means the file at that path was
+    // never ours, so it is left alone (#3178).
     let createdTmp: string | null = null;
     try {
       await fsPromises.mkdir(dataDir, { recursive: true });
       // Unpredictable per-write name, created exclusively: a planted symlink
       // or file at the temp path fails closed instead of being followed.
       const tmpPath = `${filePath}.${randomUUID()}.tmp`;
-      await fsPromises.writeFile(tmpPath, JSON.stringify({ since }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       createdTmp = tmpPath;
+      await fsPromises.writeFile(tmpPath, JSON.stringify({ since }), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       await fsPromises.chmod(tmpPath, 0o600);
       await fsPromises.rename(tmpPath, filePath);
       createdTmp = null;
     } catch (error) {
-      if (createdTmp) await fsPromises.rm(createdTmp, { force: true }).catch(() => {});
+      if (createdTmp && !(hasCode(error) && error.code === 'EEXIST'))
+        await fsPromises.rm(createdTmp, { force: true }).catch(() => {});
       console.warn('[openchamber-sessions] could not save the unread baseline:', (hasMessage(error) ? error.message : undefined) ?? error);
     }
     return since;

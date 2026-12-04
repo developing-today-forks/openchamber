@@ -219,6 +219,34 @@ describe('tracked-items persistence', () => {
     // ever touches the temp file a save itself created.
     expect(await fs.readFile(leftoverPath, 'utf8')).toBe('partial write from a crashed save');
   });
+
+  it('removes its own temp when the write fails part-way, e.g. ENOSPC mid-write (#3178)', async () => {
+    let failNextWrite = true;
+    const failingFs = {
+      ...fs,
+      writeFile: async (target, ...rest) => {
+        if (!failNextWrite) return fs.writeFile(target, ...rest);
+        failNextWrite = false;
+        // The 'wx' create succeeded, then the write failed: a partial temp is on disk.
+        await fs.writeFile(target, 'partial', 'utf8');
+        const error = new Error('ENOSPC: no space left on device, write');
+        error.code = 'ENOSPC';
+        throw error;
+      },
+    };
+
+    const persistence = createTrackedItemsPersistence({ dataDir, fs: failingFs });
+    const items = [
+      {
+        item: { owner: 'owner', repo: 'repo', number: 1, provider: 'github', kind: 'issue' },
+        state: { state: 'open' },
+        fetchedAt: 1,
+      },
+    ];
+    await expect(persistence.save(items)).rejects.toThrow('ENOSPC');
+    const leftovers = (await fs.readdir(dataDir)).filter((name) => name.includes('.tmp'));
+    expect(leftovers).toEqual([]);
+  });
 });
 
 function createFakeFs(files) {

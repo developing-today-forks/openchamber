@@ -328,21 +328,20 @@ export function createAutoReviewRuntime({
       let lastError: unknown;
       for (let attempt = 0; attempt < 8; attempt += 1) {
         const tmpPath = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+        let wrote = false;
         try {
           await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+          wrote = true;
+          await fs.promises.rename(tmpPath, filePath);
         } catch (error) {
-          // SAFETY: error is the rejection of the writeFile above, a Node
-          // system error whose `code` is a string; the assertion only reads
-          // `code`, and anything that is not EEXIST is rethrown below.
-          if ((error as { code?: unknown })?.code === 'EEXIST') {
+          // A 'wx' write may have created the temp before failing (e.g.
+          // ENOSPC mid-write); a failed rename leaves it too. Clean up the
+          // file this call created, then retry only on a write EEXIST (#3178).
+          // SAFETY: error is a Node system error whose `code` is a string.
+          if (!wrote && (error as { code?: unknown })?.code === 'EEXIST') {
             lastError = error;
             continue;
           }
-          throw error;
-        }
-        try {
-          await fs.promises.rename(tmpPath, filePath);
-        } catch (error) {
           await fs.promises.unlink(tmpPath).catch(() => {});
           throw error;
         }

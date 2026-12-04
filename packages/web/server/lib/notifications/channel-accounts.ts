@@ -97,8 +97,17 @@ export const createNotificationChannelAccounts = ({ persistPath, now = Date.now,
     if (!parsed.success) throw new Error('Invalid notification channel accounts store');
     await fsImpl.mkdir(path.dirname(persistPath), { recursive: true });
     const tmp = `${persistPath}.tmp-${process.pid}-${now()}-${(writeSequence += 1)}`;
-    await fsImpl.writeFile(tmp, `${JSON.stringify(parsed.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    await fsImpl.rename(tmp, persistPath);
+    // Cleanup only ever removes a temp this call itself created: a failed
+    // write (the 'wx' create may succeed before a mid-write failure, e.g.
+    // ENOSPC) or a failed rename must not leave a partial store in the data
+    // directory (#3178).
+    try {
+      await fsImpl.writeFile(tmp, `${JSON.stringify(parsed.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      await fsImpl.rename(tmp, persistPath);
+    } catch (error) {
+      await fsImpl.rm(tmp, { force: true }).catch(() => {});
+      throw error;
+    }
     await fsImpl.chmod(persistPath, 0o600);
   };
 
