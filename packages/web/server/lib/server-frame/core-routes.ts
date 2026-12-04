@@ -6,7 +6,7 @@ import { serverDiagnosticJournal } from '../diagnostics/server-journal.js';
 import { getBearerTokenFromRequest } from '../ui-auth/ui-auth.js';
 import { candidateUrlType, isLoopbackCandidateUrl, normalizeCandidateUrl } from '../client-auth/pairing-candidates.js';
 import { isString } from '../shared/object-guards.js';
-import { createApiAuthGate, isRouteGatedApiRequest } from './api-auth-gate.js';
+import { createApiAuthGate, isInboundWebhookRequest, isRouteGatedApiRequest } from './api-auth-gate.js';
 import { registerPairingSessionCreateRoute } from './pairing-session-create-route.js';
 import { registerHealthRoute } from './health-route.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
@@ -197,7 +197,7 @@ export const registerServerStatusRoutes = (app: Application, dependencies: Serve
       'realtime.sse.v1',
       'realtime.websocket.global-events.v1',
       'terminal.websocket.v1',
-      'api.message-part-shells.v1', 'api.session-index.v1', 'api.session-roots-only.v1',
+      'api.message-part-shells.v1', 'api.cold-message-window.v1', 'api.session-index.v1', 'api.session-roots-only.v1',
     ],
   };
 
@@ -1127,7 +1127,7 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
   const { express, verboseRequestLogs = false, skipBodyParsing = () => false } = dependencies;
 
   app.use((req, res, next) => {
-    if (skipBodyParsing(req)) {
+    if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {
       next();
     } else if (req.path === '/api/config/themes' || req.path.startsWith('/api/config/themes/')) {
       express.json({ limit: '1mb' })(req, res, next);
@@ -1162,7 +1162,6 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
       req.path === '/api/openchamber/directory' ||
       req.path.startsWith('/api/push') ||
       req.path.startsWith('/api/notifications') ||
-      req.path.startsWith('/api/permission-auto-accept') ||
       req.path.startsWith('/api/message-queue') ||
       req.path.startsWith('/api/auto-review') ||
       req.path.startsWith('/api/provider') ||
@@ -1187,7 +1186,7 @@ export const registerCommonRequestMiddleware = (app: Application, dependencies: 
 
   const urlencoded = express.urlencoded({ extended: true, limit: '50mb' });
   app.use((req, res, next) => {
-    if (skipBodyParsing(req)) {
+    if (skipBodyParsing(req) || isInboundWebhookRequest(req)) {
       next();
       return;
     }

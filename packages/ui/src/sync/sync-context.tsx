@@ -32,7 +32,6 @@ import { subscribeSessionWarmingSync } from "./session-warming-sync"
 import { subscribeSessionTodosSync } from "./session-todos-sync"
 import { subscribeSessionFoldersSync } from "./session-folders-sync"
 import { subscribeSessionDraftsSync } from "./session-drafts-sync"
-import { subscribePermissionPolicySync, subscribeSpacePermissionModes } from "./permission-mode-sync"
 import { subscribeControlStreamSync } from "./control-stream-sync"
 import { subscribeSpaceCatalogs } from "./space-catalog-sync"
 import { subscribeSpaceSessionProject } from "./space-session-project"
@@ -330,7 +329,7 @@ export function SyncProvider(props: {
   }, [childStores])
 
   useEffect(() => {
-    void usePermissionStore.getState().hydrate().catch(() => undefined)
+    if (isVSCodeRuntime()) void usePermissionStore.getState().hydrate().catch(() => undefined)
     void useMessageQueueStore.getState().hydrate().catch(() => undefined)
     if (isAutoReviewAvailable()) void useAutoReviewStore.getState().hydrate().catch(() => undefined)
   }, [props.sdk])
@@ -532,11 +531,6 @@ export function SyncProvider(props: {
     const unsubscribeSessionTodos = subscribeSessionTodosSync(runtimeKey)
     const unsubscribeFolderEvents = subscribeSessionFoldersSync(runtimeKey)
     const unsubscribeDraftEvents = subscribeSessionDraftsSync(runtimeKey)
-    const unsubscribeSpaceModes = subscribeSpacePermissionModes(runtimeKey)
-    const unsubscribePermissionPolicy = subscribePermissionPolicySync(
-      runtimeKey,
-      (event) => handleEvent("global", event, childStores, routingIndex, runtimeKey),
-    )
     const unsubscribeControlStream = subscribeControlStreamSync(runtimeKey, (event) => {
       if (event.type === "session.patched") handleEvent("global", event, childStores, routingIndex, runtimeKey)
       else applyControlStreamOnlyEvent(event)
@@ -608,10 +602,6 @@ export function SyncProvider(props: {
       onSpaceSetup: () => {
         void refreshSpacesJourney().catch(() => undefined)
       },
-      onSpacePermissionStream: (spaceId) => {
-        if (runtimeKey !== getRuntimeKey()) return
-        void usePermissionStore.getState().refreshSpaceModes(spaceId)
-      },
       onReconnect: ({ replayReset, resumed }) => {
         if (useUIStore.getState().isolatedSpacesEnabled && !isVSCodeRuntime()) {
           void refreshSpacesJourney().catch(() => undefined)
@@ -671,8 +661,6 @@ export function SyncProvider(props: {
       unsubscribeSessionTodos()
       unsubscribeFolderEvents()
       unsubscribeDraftEvents()
-      unsubscribeSpaceModes()
-      unsubscribePermissionPolicy()
       unsubscribeControlStream()
       unsubscribeSpaceCatalogs()
       unsubscribeSpaceSessionProject()

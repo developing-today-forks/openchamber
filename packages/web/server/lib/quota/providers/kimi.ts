@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readQuotaJson } from '../utils/response-body.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
@@ -171,7 +172,7 @@ const collectApiKeys = (auth: LegacyAuthFile) => {
 
 export const isConfigured = (auth: LegacyAuthFile) => collectApiKeys(auth).length > 0;
 
-export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: KimiDependencies = {}) => {
+export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy }: KimiDependencies = {}) => {
   const apiKeys = collectApiKeys(await readAuth());
 
   if (apiKeys.length === 0) {

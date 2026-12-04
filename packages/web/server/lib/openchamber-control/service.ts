@@ -108,7 +108,6 @@ export interface ControlDependencies {
   savedSecrets?: Parameters<typeof createSecretRequests>[0]['saved'];
   onPageWaitChange?: NonNullable<Parameters<typeof createPageAnswers>[0]>['onWaitChange'];
   readPendingRequests?: () => { [sessionID: string]: { forms: object[]; pages: object[]; permissions: PendingPermission[] } };
-  isPermissionAutoAnswered?: (sessionID: string | undefined, directory: PendingPermission['directory'], permissionID: PendingPermission['id']) => Promise<boolean>;
   showPlan?: KnowledgeDependencies['showPlan'];
   dispatchResults?: ReturnType<typeof createDispatchResultsRuntime> | null;
   prWatch?: WaitActionRequest['prWatch'];
@@ -266,7 +265,6 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     savedSecrets = null,
     onPageWaitChange = () => {},
     readPendingRequests = (): ReturnType<NonNullable<ControlDependencies['readPendingRequests']>> => ({}),
-    isPermissionAutoAnswered = async () => false,
     showPlan = null,
     dispatchResults = null,
     prWatch = null,
@@ -698,10 +696,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   const isWaitingForUser = async (sessionID: string | undefined) => {
     const pending = readPendingRequests()[String(sessionID)];
     if (!pending) return false;
-    if (pending.forms.length > 0 || pending.pages.length > 0) return true;
-    const answered = await Promise.all(pending.permissions.map((permission) =>
-      isPermissionAutoAnswered(sessionID, permission.directory, permission.id)));
-    return answered.includes(false);
+    return pending.forms.length > 0 || pending.pages.length > 0 || pending.permissions.length > 0;
   };
 
   const asPublicStatus = async (statuses: Awaited<ReturnType<typeof activeSessions>>, sessionID: string | undefined): Promise<PublicSessionStatus> => {
@@ -1091,7 +1086,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     const sessionID = asNonEmptyString(input.sessionId);
     const parentSessionID = asNonEmptyString(contextSessionId);
     const ownWork = input.ownWork === true;
-    if (ownWork && action !== 'session.create') throw new OpenChamberControlError('ownWork applies only to session.create', 400);
+    if (ownWork && action !== 'session.create') throw new OpenChamberControlError(`ownWork applies only to session.create${!parentSessionID ? '' : action === 'session.send' && sessionID === parentSessionID ? '. returnResult works only when sending to another session; to prompt your own session, omit both ownWork and returnResult' : `. To get this session's answer back from ${action}, pass returnResult: true with the prompt`}`, 400);
     if (ownWork && !parentSessionID) throw new OpenChamberControlError('ownWork needs a calling session to nest the new session under', 400);
     const returnResult = input.returnResult === true
       || (ownWork && input.returnResult === undefined && input.wait !== true && Boolean(dispatchResults) && Boolean(asNonEmptyString(input.prompt)));

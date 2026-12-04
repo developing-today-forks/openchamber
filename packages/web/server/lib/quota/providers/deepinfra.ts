@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readQuotaJson } from '../utils/response-body.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
@@ -54,7 +55,7 @@ export const fetchQuota = async ({ readCredentials = readOpenCodeCredentials } =
   const timeoutSignal = AbortSignal.timeout(15_000);
 
   try {
-    const response = await fetch(DEEPINFRA_ME_URL, {
+    const response = await fetchWithOutboundProxy(DEEPINFRA_ME_URL, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${apiKey}`,

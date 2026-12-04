@@ -19,4 +19,5 @@ export type SubmitOptions = {
     presetText?: string;
     /** The goal writer's outcome for this send; set when the writer dialog sends again. */
     goal?: GoalSubmitChoice;
+    startedInDraft?: string | null;
 };

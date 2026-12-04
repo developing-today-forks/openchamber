@@ -20,6 +20,7 @@ function readBoundedTextSync(filePath: string, maxBytes: number) {
   return result.buffer.toString('utf8');
 }
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
+import type { LaunchEnv } from './cli-launch-env.js';
 
 export interface CliNotice {
   level?: string;
@@ -36,6 +37,7 @@ export type InstanceFileFields = {
   apiOnly?: JsonValue;
   startedAt?: JsonValue;
   runtime?: JsonValue;
+  launchEnv?: JsonValue;
 };
 
 export interface InstanceWriteFields {
@@ -48,6 +50,7 @@ export interface InstanceWriteFields {
   version?: string | undefined;
   entry?: string | undefined;
   handoffProtocol?: number | undefined;
+  launchEnv?: LaunchEnv | undefined;
 }
 
 export interface ProcessStateOptions {
@@ -157,6 +160,7 @@ function writeInstanceOptions(instanceFilePath: string, options: InstanceWriteFi
       version: options.version ? options.version : undefined,
       entry: options.entry ? options.entry : undefined,
       handoffProtocol: Number.isInteger(options.handoffProtocol) ? options.handoffProtocol : undefined,
+      launchEnv: options.launchEnv,
     };
     fs.writeFileSync(instanceFilePath, JSON.stringify(toStore, null, 2), { mode: 0o600 });
   } catch (error) {

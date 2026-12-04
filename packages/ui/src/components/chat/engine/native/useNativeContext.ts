@@ -33,7 +33,6 @@ export const useNativeContext = (
     const settings = useUIStore(useShallow((state) => ({
         showToolFileIcons: state.showToolFileIcons,
         showReasoningTraces: state.showReasoningTraces,
-        showLiveActivityPreview: state.showLiveActivityPreview,
         collapsibleThinkingBlocks: state.collapsibleThinkingBlocks,
         showSplitAssistantMessageActions: state.showSplitAssistantMessageActions,
         collapsibleUserMessages: state.collapsibleUserMessages,

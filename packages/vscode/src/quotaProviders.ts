@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
+import { OPENCODE_CONFIG_DIR, OPENCODE_DATA_DIR } from './opencodeConfigPaths';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -14,7 +14,9 @@ import { fetchExeDevUsage } from './exeDevQuota';
 import { QUOTA_RESPONSE_MAX_BYTES, readBoundedResponseBody, ResponseBodyTooLargeError } from './bounded-response-body';
 import { refreshGoogleAccessToken } from '../../web/server/lib/quota/providers/google/oauth.js';
 import { readConsoleBudgets, withConsoleBudgets, type ConsoleBudgets } from '../../web/server/lib/quota/console-budgets.js';
+import { antigravityHeaders, warnIfGeminiGroupMissing } from '../../web/server/lib/quota/providers/antigravity/client.js';
 import { miniMaxStatusError } from '../../web/server/lib/quota/providers/minimax-status.js';
+import { codexUnauthorizedMessage } from '../../web/server/lib/quota/providers/codex-unauthorized.js';
 import { readCodexCliLogin, signInEmailOf } from '../../web/server/lib/quota/providers/codex-cli.js';
 import { isUsageTimeout, requestCodexUsage, requestUsageWithDeadline, type UsageResponse } from './usageRequest';
 import { formatCredits } from '../../web/server/lib/quota/utils/formatters.js';
@@ -83,6 +85,23 @@ type OpenAiUsagePayload = {
       used_percent?: number | string;
     };
   };
+};
+
+type GoogleModelsPayload = {
+  models?: Record<string, {
+    quotaInfo?: {
+      remainingFraction?: number;
+      resetTime?: string;
+    };
+  }>;
+};
+
+type GoogleQuotaBucketsPayload = {
+  buckets?: Array<{
+    modelId?: string;
+    remainingFraction?: number;
+    resetTime?: string;
+  }>;
 };
 
 type ZaiLimit = {
@@ -941,8 +960,12 @@ const codexEntryWithToken = (auth: AuthFile, aliases: string[]) => {
  * sync per the quota DOCUMENTATION.md parity note).
  */
 const resolveCodexEntry = (auth: AuthFile) => {
-  const direct = codexEntryWithToken(auth, CODEX_AUTH_ALIASES);
-  if (direct) return direct;
+  // Each alias on its own: an `openai` API key must not hide a Codex sign-in
+  // stored under `codex` or `chatgpt` (same rule as codexCredentialEntry on web).
+  for (const alias of CODEX_AUTH_ALIASES) {
+    const direct = codexEntryWithToken(auth, [alias]);
+    if (direct) return direct;
+  }
   for (const instanceId of readCodexInstanceIds()) {
     const entry = codexEntryWithToken(auth, [instanceId]);
     if (entry) return entry;
@@ -1158,10 +1181,9 @@ export const fetchCodexQuota = async ({ readAuth = readOpenCodeCredentials }: Co
     const response = await requestCodexUsage(accessToken, accountId);
     if (response.ok) return codexUsageResult(await codexUsagePayloadOf(response));
     if (response.status !== 401) return codexFailure(`API error: ${response.status}`);
-
     const body = codexErrorBodySchema.safeParse(await readQuotaJson(response).catch(unlessTimedOut));
     if (!body.success || body.data.error.type !== 'rejected_by_access_enforcement') {
-      return codexFailure('Session expired \u2014 please re-authenticate with OpenAI');
+      return codexFailure(codexUnauthorizedMessage(entry));
     }
     return await codexUsageFromCli()
       ?? codexFailure('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');

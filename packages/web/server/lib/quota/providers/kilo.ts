@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readQuotaJson } from '../utils/response-body.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
@@ -78,7 +79,7 @@ export const isConfigured = (auth: LegacyAuthFile) => Boolean(getApiKey(auth));
 export const fetchQuota = async ({
   readAuth = readOpenCodeCredentials,
   readOpencodeConfig = readConfig,
-  fetchImpl = fetch
+  fetchImpl = fetchWithOutboundProxy
 }: KiloDependencies = {}) => {
   const auth = await readAuth();
   const entry = getAuthEntryForKilo(auth);

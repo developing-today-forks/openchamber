@@ -40,6 +40,7 @@ import { continueWithModelI18n } from './continue-with-model.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { facadeVoiceCaptureI18n } from './facade-voice-capture.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -88,6 +89,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -964,11 +967,13 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'עץ עבודה',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'נתיב עץ העבודה לא זמין.',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': 'שינויים שלא בוצע להם קומיט יימחקו.',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': 'לא ניתן לבדוק אם יש שינויים שלא בוצע להם commit. הם יאבדו.',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'מחק ענף מרוחק',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'המידע על הענף המרוחק לא זמין',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'מחק ענף מקומי',
   'sessions.sidebar.sessionDialogs.actions.deleting': 'מוחק…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'מחק עץ עבודה',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'למחוק בכל זאת',
   'gitView.branch.branchToMergeInto': 'ענף למיזוג לתוך {branch}',
   'gitView.branch.branchToRebaseOnto': 'ענף לביצוע rebase עליו',
   'gitView.branch.create': 'צור ענף חדש…',
@@ -1638,6 +1643,7 @@ export const dict = {
   'contextPanel.browser.annotate.commentPlaceholder': 'תאר את השינוי…',
   'contextPanel.browser.annotate.submit': 'צרף',
   'contextPanel.tab.closeTabAria': 'סגור את הכרטיסייה {label}',
+  'contextPanel.tab.menu.openInMainChat': 'פתח בצ\'אט הראשי',
   'contextPanel.tab.menu.close': 'סגור',
   'contextPanel.tab.menu.closeOthers': 'סגור את האחרות',
   'contextPanel.tab.menu.closeToLeft': 'סגור כרטיסיות משמאל',
@@ -2507,6 +2513,7 @@ export const dict = {
   'chat.revert.toast.redo': 'בוצע שוב',
   'chat.revert.toast.restored': 'כל ההודעות שוחזרו',
   'chat.revert.toast.filesUnchanged': 'השיחה הוחזרה. הקבצים לא שונו.',
+  'chat.revert.toast.failed': 'לא ניתן לחזור להודעה הזו',
   'chat.toast.opencodeRestartInterrupted.title': 'הצ\'אט נקטע',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode הופעל מחדש בזמן שתגובה עדיין רצה. אפשר לשלוח הודעה כדי להמשיך.',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode הופעל מחדש בזמן שתגובה עדיין רצה. השיחה תמשיך אוטומטית; שלחו הודעה אם לא.',
@@ -3497,6 +3504,7 @@ export const dict = {
   'updateDialog.actions.openMobileUpdate': 'פתח את העדכון',
   'updateDialog.status.updating': 'מעדכן…',
   'updateDialog.error.updateFailed': 'העדכון נכשל',
+  'updateDialog.error.installFailed': 'העדכון נכשל. OpenChamber {version} עדיין פועל.',
   'updateDialog.error.takingLonger': 'העדכון נמשך יותר מהצפוי. אפשר לחכות קצת ולרענן, או להריץ: openchamber update',
   'updateDialog.error.signatureRejected': 'העדכון שהורד נדחה: חתימת הקוד שלו לא תואמת להתקנה הזו. בדרך כלל זה אומר שהעותק הפועל לא הותקן מגרסה רשמית חתומה. יש להתקין את OpenChamber מגרסה רשמית ולעדכן שוב.',
   'updateDialog.error.updaterDisabled': 'מנגנון העדכון נעצר אחרי התקנה שנכשלה. יש לצאת מ-OpenChamber, לפתוח אותו שוב ולנסות לעדכן שוב.',
@@ -3797,6 +3805,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'יש לפתוח את הקישור ואז להמשיך.',
   'chat.permissionCard.title': 'נדרשת הרשאה',
   'chat.permissionCard.summary.externalDirectory': 'גישה לקבצים מחוץ לפרויקט',
+  'chat.permissionCard.summary.anyFolderOutsideProject': "כל תיקייה מחוץ לפרויקט",
   'chat.permissionCard.summary.read': 'קריאת קובץ',
   'chat.permissionCard.summary.edit': 'עריכת קבצים',
   'chat.permissionCard.summary.shell': 'הרצת פקודה',
@@ -3911,6 +3920,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': 'לשמור את {name}? ההרצה האחרת תועבר לארכיון ועץ העבודה שלה יוסר. עדיין יהיה אפשר לשחזר את העבודה שלה.',
   'multirun.overview.keep.done': '{name} נשמר',
   'multirun.overview.keep.failed': 'לא ניתן היה לנקות את ההרצות האחרות.',
+  'multirun.overview.keep.inUsePlural': '{name} נשמר. {count} עצי עבודה נשארים: עדיין פתוחים בהם צ׳אטים.',
+  'multirun.overview.keep.inUseSingle': '{name} נשמר. עץ העבודה של {other} נשאר: עדיין פתוח בו צ׳אט.',
   'multirun.overview.keep.partialPlural': '{name} נשמר. לא ניתן היה לנקות {count} הרצות, והן נשארו כפי שהיו.',
   'multirun.overview.keep.partialSingle': '{name} נשמר. לא ניתן היה לנקות הרצה אחת, והיא נשארה כפי שהייתה.',
   'multirun.overview.keep.working': 'מנקה…',
@@ -4003,6 +4014,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': 'כל הרצה לוקחת את מודל ברירת המחדל, רמת החשיבה והסוכן מ„הגדרות ← הפעלות” (או מברירות המחדל של הפרויקט) ברגע שהיא מתחילה.',
   'sessions.scheduledTasks.editor.worktree.label': 'הפעלת כל הרצה ב-worktree חדש',
   'sessions.scheduledTasks.editor.worktree.hint': 'כל הרצה מקבלת worktree וענף משלה.',
+  'sessions.scheduledTasks.editor.check.label': 'להריץ רק אם',
+  'sessions.scheduledTasks.editor.check.hint': 'מריץ את הפקודה הזו בתיקיית הפרויקט לפני כל הרצה. אם היא לא מדפיסה דבר או מסתיימת עם קוד יציאה 1, ההרצה מדולגת. אחרת הפלט שלה מתווסף להנחיה.',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'ענף מקור',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': 'ניקוי ה-worktree לאחר ההרצה',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': 'ה-worktree והענף שלו מוסרים עם סיום ההרצה.',
@@ -4240,6 +4253,7 @@ export const dict = {
   ...secretRequestI18n.he,
   ...questionsInChatI18n.he,
   ...connectionHeartbeatI18n.he,
+  ...openCodeProxyI18n.he,
   ...facadeVoiceCaptureI18n.he,
   ...compactionSettingsI18n.he,
   ...heapSnapshotI18n.he,
@@ -4267,6 +4281,8 @@ export const dict = {
   ...markdownGithubI18n['he'],
   ...autocompleteScopeI18n['he'],
   ...workflowsI18n['he'],
+  ...workflowsPanelI18n['he'],
+  ...workflowWebhooksI18n['he'],
   ...subagentsI18n['he'],
   ...sessionReferencesI18n['he'],
   ...guestStatusViewI18n['he'],

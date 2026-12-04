@@ -152,9 +152,10 @@ mock.module("@/stores/permissionStore", () => ({
 mock.module("@/stores/useConfigStore", () => ({
   selectCatalogLoadedForDirectory: () => false,
   selectConfigAgentsForDirectory: () => [],
-  // session-ui-store's retry-pin path (#2498 item 1) reads this selector; the
-  // fixture has no directory-scoped catalogs, so every directory is the same list.
-  selectProvidersForDirectory: (state: { providers: unknown[] }) => state.providers,
+  // session-ui-store's retry-pin path (#2498 item 1) and session-selection's
+  // shown-model fallback read this selector; the fixture has no directory-scoped
+  // catalogs, so every directory is the same list, empty when it holds none.
+  selectProvidersForDirectory: (state: { providers?: unknown[] }) => state.providers ?? [],
   useConfigStore: {
     getState: () => ({
       currentAgentName: "agent-default",

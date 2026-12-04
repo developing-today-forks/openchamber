@@ -13,11 +13,11 @@ import {
 } from '../../proxy-headers.js';
 import { DEFAULT_UPSTREAM_STALL_TIMEOUT_MS } from '../event-stream/upstream-reader.js';
 import { createSseCursor } from '../event-stream/sse-cursor.js';
-import { recordStartupPerformance } from '../diagnostics/startup-performance.js';
 import { beginUpstreamRequest } from './upstream-requests.js';
 import { getWorktreeBootstrapStatus, waitForWorktreeRemoval } from '../git/service.js';
-import { PART_SHELLS_HEADER, parsePartShellsHeader, shellMessagePage } from './message-shells.js';
-import { markHeldPrompt, markRefusedPrompt } from './prompt-delivery.js';
+import { PART_SHELLS_HEADER, parsePartShellsHeader, readMessageShellPage, shellMessagePage } from './message-shells.js';
+import { markRefusedPrompt } from './prompt-delivery.js';
+import { createReadinessHold } from './readiness-hold.js';
 import { diagnosticApiRoute, diagnosticErrorMessage } from '../diagnostics/vocabulary.js';
 import { readBoundedResponseText } from '../shared/response-body.js';
 import { withUnreadBaseline } from '../openchamber-sessions/unread-baseline.js';
@@ -65,6 +65,7 @@ export interface OpenCodeProxyDependencies {
   SSE_RECONNECT_DELAY_MS?: number;
   SSE_RECONNECT_MAX_DELAY_MS?: number;
   createProxyMiddleware?: typeof createProxyMiddleware;
+  registerAccountActivation?: ((app: Application) => void) | null;
 }
 
 interface ErrorFields {
@@ -435,6 +436,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     hiddenSessions = null,
     openCodeTrust = null,
     mcpOAuthSignIn = null,
+    registerAccountActivation = null,
   } = deps;
 
   const readArchivedSessions = async () => {
@@ -1117,77 +1119,8 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     next();
   });
 
-  const READINESS_HOLD_POLL_MS = 75;
-  const READINESS_HOLD_MAX_MS = 6000;
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-  const isStillWaiting = (runtimeState: ReturnType<OpenCodeProxyDependencies['getRuntime']>) => {
-    const waitElapsed = runtimeState.openCodeNotReadySince === 0 ? 0 : Date.now() - runtimeState.openCodeNotReadySince;
-    return (
-      (!runtimeState.isOpenCodeReady && (runtimeState.openCodeNotReadySince === 0 || waitElapsed < OPEN_CODE_READY_GRACE_MS)) ||
-      runtimeState.isRestartingOpenCode ||
-      !runtimeState.openCodePort
-    );
-  };
-  const classifyReadinessRoute = (requestPath: string) => {
-    if (/^\/session\/[^/]+\/message(?:\/|$)/.test(requestPath)) return 'session-messages';
-    if (requestPath === '/session' || requestPath.startsWith('/session/')) return 'session';
-    if (requestPath === '/event') return 'events';
-    return 'other';
-  };
-
-  app.use('/api', async (req, res, next) => {
-    if (
-      req.path.startsWith('/themes/custom') ||
-      req.path.startsWith('/push') ||
-      req.path.startsWith('/config/agents') ||
-      req.path.startsWith('/config/opencode-resolution') ||
-      req.path.startsWith('/config/settings') ||
-      req.path.startsWith('/config/skills') ||
-      req.path === '/config/reload' ||
-      req.path === '/health'
-    ) {
-      return next();
-    }
-
-    if (!isStillWaiting(getRuntime())) {
-      return next();
-    }
-
-    const holdStartedAt = performance.now();
-    const routeClass = classifyReadinessRoute(req.path);
-    const deadline = Date.now() + Math.min(OPEN_CODE_READY_GRACE_MS, READINESS_HOLD_MAX_MS);
-    while (Date.now() < deadline) {
-      if (res.writableEnded || req.aborted) {
-        recordStartupPerformance('proxy.readiness-hold', {
-          durationMs: performance.now() - holdStartedAt,
-          outcome: 'aborted',
-          routeClass,
-        });
-        return;
-      }
-      await sleep(READINESS_HOLD_POLL_MS);
-      if (!isStillWaiting(getRuntime())) {
-        recordStartupPerformance('proxy.readiness-hold', {
-          durationMs: performance.now() - holdStartedAt,
-          outcome: 'ready',
-          routeClass,
-        });
-        return next();
-      }
-    }
-
-    recordStartupPerformance('proxy.readiness-hold', {
-      durationMs: performance.now() - holdStartedAt,
-      outcome: 'timeout',
-      routeClass,
-    });
-    if (!res.headersSent) {
-      markHeldPrompt(req, res).status(503).json({
-        error: 'OpenCode is restarting',
-        restarting: true,
-      });
-    }
-  });
+  app.use('/api', createReadinessHold({ getRuntime, readyGraceMs: OPEN_CODE_READY_GRACE_MS }));
 
   app.use('/api', async (req, _res, next) => {
     const named = directoriesAsOpenCodeReadsThem(req, new URL(req.url, 'http://localhost'));
@@ -1374,7 +1307,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     try {
       const signal = createUpstreamReadSignal({ res, timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS });
       const upstreamPath = await getRequestUpstreamPath(req);
-      const result = await fetchSessionListPayload(upstreamPath, { req, signal });
+      const result = await readMessageShellPage(upstreamPath, keepWhole, req.query, (path) => fetchSessionListPayload(path, { req, signal }));
       res.status(result.upstream.status);
       applyForwardProxyResponseHeaders(result.upstream.headers, res);
       res.setHeader('content-type', result.contentType);
@@ -1382,7 +1315,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         res.end(result.bodyText);
         return;
       }
-      res.json(shellMessagePage(result.payload, keepWhole));
+      res.json(shellMessagePage(result.payload, keepWhole, req.query));
     } catch (error) {
       if (isResponseTooLargeError(error)) {
         if (!res.headersSent) {
@@ -1478,6 +1411,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
 
   app.use('/api', applyProxyResponseDeadline);
   mcpOAuthSignIn?.registerStartRoutes(app, { readBody });
+  registerAccountActivation?.(app);
   app.use('/api', (req, _res, next) => {
     for (const name of PROXY_REQUEST_HEADERS_TO_STRIP) delete req.headers[name];
     const { Authorization } = getOpenCodeAuthHeaders();

@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { readAsarFiles, findPackagedAppContentProblems, noReplacePrebuild } = require('./packaged-app-contents.cjs');
+const { readAsarFiles, findPackagedAppContentProblems, notifierPath, noReplacePrebuild } = require('./packaged-app-contents.cjs');
 
 const web = 'node_modules/@openchamber/web';
 const helpers = [
@@ -14,13 +14,14 @@ const helpers = [
   `${web}/build/server/lib/git/repository-credential-helper.js`,
   `${web}/build/server/lib/git/repository-credential-helper-runtime.js`,
   `${web}/build/server/built-in-extensions/registry.json`,
+  'node_modules/piper-phonemize-node/espeak-ng-data/phontab',
 ];
 
 const completeApp = (target = {}) => {
   const platform = target.platform ?? process.platform;
   const arch = target.arch ?? process.arch;
   return [
-    ...['dist-bundle/entry.mjs', 'dist-bundle/main.mjs', 'dist-bundle/early-startup.mjs', 'preload.cjs', 'browser-panel-preload.cjs', 'package.json'],
+    ...['dist-bundle/entry.mjs', 'dist-bundle/main.mjs', 'dist-bundle/early-startup.mjs', 'dist-bundle/service.mjs', 'dist-bundle/agent.mjs', 'dist-bundle/server-build.json', 'preload.cjs', 'browser-panel-preload.cjs', 'package.json'],
     `${web}/package.json`,
     `${web}/build/server/index.js`,
     `${web}/build/server/index.js.map`,
@@ -149,4 +150,10 @@ test('reads nested files and the unpacked flag from an asar header', () => {
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('the notifier is required where each platform packages it', () => {
+  assert.equal(notifierPath('/A.app/Contents/Resources', { platform: 'darwin' }), path.join('/A.app/Contents/Helpers/OpenChamber Notifications.app/Contents/MacOS/OpenChamber Notifications'));
+  assert.equal(notifierPath('/app/resources', { platform: 'win32' }), path.join('/app/resources/notifier/openchamber-notifier.exe'));
+  assert.equal(notifierPath('/app/resources', { platform: 'linux' }), path.join('/app/resources/notifier/openchamber-notifier'));
 });

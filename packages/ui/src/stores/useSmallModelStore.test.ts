@@ -16,6 +16,7 @@ environment.respond(async (url) => {
 });
 
 const { useSmallModelStore, selectSmallModelAvailability } = await import('./useSmallModelStore');
+const { notifySettingsSynced } = await import('@/lib/settingsSynced');
 
 type SmallModelAnswerBody = { available: boolean } | { error: string };
 
@@ -125,5 +126,19 @@ describe('useSmallModelStore', () => {
     fresh.resolve();
     await requestB;
     expect(selectSmallModelAvailability(useSmallModelStore.getState(), '/p')).toBe('available');
+  });
+
+  test('a settings sync forgets the cached answer', async () => {
+    responses = [{ status: 200, body: { available: false } }];
+    await useSmallModelStore.getState().ensureFresh('/p');
+    expect(selectSmallModelAvailability(useSmallModelStore.getState(), '/p')).toBe('unavailable');
+
+    responses = [{ status: 200, body: { available: true } }];
+    notifySettingsSynced();
+    expect(selectSmallModelAvailability(useSmallModelStore.getState(), '/p')).toBe('unknown');
+
+    await useSmallModelStore.getState().ensureFresh('/p');
+    expect(selectSmallModelAvailability(useSmallModelStore.getState(), '/p')).toBe('available');
+    expect(calls).toHaveLength(2);
   });
 });

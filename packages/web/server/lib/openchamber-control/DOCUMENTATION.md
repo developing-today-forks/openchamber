@@ -63,6 +63,19 @@ constructor retains its existing `Object.assign` behavior.
   empty or null on update to clear the stored branch. Anything else is a 400
   before upsert, because the CLI HTTP route forwards raw JSON and a wrong type
   would turn isolation off or erase the branch.
+  Both actions also take `permissionAutoAccept`, the editor's "auto-accept
+  permissions" switch: `true` stores it on the task's execution, `false` on
+  update removes it, and a non-boolean is a 400 (#7594). Create keeps it only
+  for an explicit `true`. `true` with an existing-session target is a 400: a
+  reused session keeps its own permission mode, so the flag would be stored and
+  never applied. The tool description tells the agent to set it only when the
+  user asks, the same as `goal`.
+  Both actions take `check`, the editor's "Run only if" command
+  (`../scheduled-tasks/run-check.ts`): a string stored trimmed on the
+  execution, empty on update removes it, and update leaves it alone when the
+  field is absent. The command runs as the user, outside OpenCode's permission
+  rules; that is no more than a task with `permissionAutoAccept` already runs,
+  so it takes no extra confirmation.
   A `name` over 80 characters or a `prompt` over 20,000 characters after
   trimming is a 400 from either action that names the limit. The CLI exits
   non-zero with that message. The refused request applies none of its fields.
@@ -424,10 +437,9 @@ constructor retains its existing `Object.assign` behavior.
   does not name is idle or does not exist. An unknown id is a 404. A lookup
   that fails is a 503 with its own message, never a 404 or an idle status.
 - A session status is `busy`, `idle`, or `waiting`: a running session with an
-  open permission, form, secret card or page (`readPendingRequests`). A
-  permission the server answers by itself does not count
-  (`isPermissionAutoAnswered`, the rule notifications use; in `safety` mode the
-  read waits for the verdict). Each session answers for itself: a parent whose
+  open permission, form, secret card or page (`readPendingRequests`): every
+  open permission waits for the user, since OpenCode settles Safety and Auto
+  before a request exists. Each session answers for itself: a parent whose
   child waits stays `busy`. The pending list comes from this server's event
   stream, so a request opened before this server connected to OpenCode reads as
   `busy`. `session.list` with `withStatus` uses the same rule.
@@ -455,6 +467,11 @@ constructor retains its existing `Object.assign` behavior.
 - `session.create` with `ownWork: true` makes a session that is part of the
   calling agent's own work (an operator's child), not one the user asked for.
   It needs a calling session (400 without one) and applies to create only.
+  On send or fork the 400 from a calling session tells the agent to pass
+  `returnResult: true` with the prompt instead; a send to the calling
+  session itself is told to omit both flags, since `returnResult` cannot
+  deliver a session's result to itself. A direct call without a calling
+  session gets the plain refusal, because `returnResult` would fail there too.
   The session service creates it with `metadata.openchamber` `{ kind:
   'operator-child', parentID: <caller> }`, session permission rules that
   deny the `question` and `openchamber_secret` tools (OpenCode drops a wholly
@@ -477,8 +494,7 @@ constructor retains its existing `Object.assign` behavior.
   session is the user's from the start: both fork repairs (`fork-inheritance.js`
   here, `sessionForkInheritance.ts` in the UI) drop the link and the rule,
   which OpenCode copies into a fork. The metadata store's
-  `onWritten` tells the lineage cache and the auto-accept cache, which then
-  read the session again.
+  `onWritten` tells the lineage cache, which then reads the session again.
 - `returnResult` and `wait` must be booleans when present. Both are compared
   with `=== true`, so a string `"true"` (the tool path forwards raw JSON, and a
   model or harness can stringify a boolean) would read as false: a dispatch
@@ -1433,3 +1449,6 @@ body tests each character against `\1`. The chat's copy in
 same rule, because the grant route allows exactly the paths the chat reads
 (#6806).
 
+### Why session.messages clamps the native page
+
+A bounded read asks OpenCode for `Math.min(MESSAGE_PAGE_LIMIT, Math.max(100, limit * 4))` records. The floor of 100 still brings a short history back in one page, and the cap stays inside the page OpenCode accepts. The cursor walk collects the rest until that many text messages are in hand, and the caller still receives the requested total. A single request of `limit * 4` was rejected: OpenCode refuses a message page outside 1..`MESSAGE_PAGE_LIMIT`, so 51 becomes 204 and 200 becomes 800. Lowering the caller's limit to 50 was rejected too, because the returned total must stay the requested one. Only the native page argument is capped. `all: true` still asks for `MESSAGE_PAGE_LIMIT` and sends no `order` on the first page.

@@ -44,6 +44,7 @@ const malformedSettingsError = (filePath) => Object.assign(
 
 export const readJsonObjectForUpdate = async (filePath, options = {}) => {
   const readFile = options.readFile ?? ((target) => fsp.readFile(target, 'utf8'));
+  const parse = options.parse ?? JSON.parse;
   const wait = options.wait ?? sleep;
 
   for (let attempt = 0; ; attempt += 1) {
@@ -53,7 +54,7 @@ export const readJsonObjectForUpdate = async (filePath, options = {}) => {
       if (/^[\s\0]*$/.test(raw)) return {};
       let value;
       try {
-        value = JSON.parse(raw);
+        value = parse(raw);
       } catch {
         value = undefined;
       }

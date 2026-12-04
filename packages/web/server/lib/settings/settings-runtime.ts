@@ -8,7 +8,7 @@ import { backupHiddenLegacyProfile } from './settings-legacy-profile-backup.js';
 import { createSettingsFileReplace } from './settings-file-replace.js';
 import { publishSettingsFile } from './settings-publication.js';
 import { withSettingsRecoveryLock } from './settings-lock.js';
-import { createRuntimeSettingsApplier } from './settings-reconciliation.js';
+import { createRuntimeSettingsApplier, type SettingsChangeHandlers } from './settings-reconciliation.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
 import type { SettingsProject, createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
 import type { createManagedTunnelConfigRuntime } from '../tunnels/managed-config.js';
@@ -34,6 +34,8 @@ import {
   seedPreferencesFrom,
   serializePreferencesDocument,
 } from './settings-files.js';
+import { parseJsonFileText } from '../shared/json-values.js';
+
 // Settings and preferences are single documents a user edits by hand; 8 MiB
 // is the cap the other settings readers use (#1631), applied here to both
 // files and to the JSON files readJsonFile loads (#1653). The gate sits on
@@ -67,7 +69,7 @@ export type SettingsRuntimeDependencies = Pick<Normalization,
   'sanitizeProjects' | 'normalizeSettingsPaths' | 'normalizeStringArray'
   | 'normalizeManagedRemoteTunnelHostname' | 'normalizeManagedRemoteTunnelPresets'
   | 'normalizeManagedRemoteTunnelPresetTokens'> & Pick<Helpers,
-  'sanitizeSettingsUpdate' | 'mergePersistedSettings' | 'formatSettingsResponse'> & {
+  'sanitizeSettingsUpdate' | 'mergePersistedSettings' | 'formatSettingsResponse'> & SettingsChangeHandlers & {
   refreshCanonicalPaths?: (...documents: SettingsDocument[]) => Promise<void>;
   fsPromises: Pick<typeof fsModule, 'readFile' | 'writeFile' | 'mkdir' | 'readdir' | 'access' | 'rename' | 'rm' | 'stat' | 'realpath' | 'copyFile' | 'chmod' | 'open'> & { constants?: typeof import('node:fs').constants };
   path: Pick<typeof pathModule, 'join' | 'dirname' | 'relative' | 'isAbsolute' | 'resolve' | 'basename'>;
@@ -77,10 +79,6 @@ export type SettingsRuntimeDependencies = Pick<Normalization,
   syncManagedRemoteTunnelConfigWithPresets: TunnelConfig['syncManagedRemoteTunnelConfigWithPresets'];
   upsertManagedRemoteTunnelToken: TunnelConfig['upsertManagedRemoteTunnelToken'];
   chatRoots?: string[];
-  onManagedPluginSettingsChanged?: (settings: SettingsDocument) => void;
-  onMessageSearchEnabledChanged?: (enabled: boolean) => void;
-  onPermissionDefaultModeChanged?: (mode: SettingsDocument[string]) => void;
-  onLastDirectoryChanged?: (directory: SettingsDocument[string]) => void;
 };
 
 interface SettingsMigration {
@@ -176,6 +174,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     onMessageSearchEnabledChanged = () => {},
     onPermissionDefaultModeChanged = () => {},
     onLastDirectoryChanged = () => {},
+    onOutboundProxyChanged = () => {},
   } = deps;
 
   const PREFERENCES_FILE_PATH = preferencesFilePathFor(SETTINGS_FILE_PATH, path);
@@ -245,8 +244,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
 
   const readJsonFile = async (filePath: string) => {
     try {
-      const raw = await readGatedFile(filePath);
-      const parsed: unknown = JSON.parse(raw);
+      const parsed: unknown = parseJsonFileText(await readGatedFile(filePath));
       return hasFields(parsed) ? parsed : null;
     } catch (error) {
       if (hasErrorCode(error) && error.code === 'ENOENT') {
@@ -744,7 +742,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
       }
       throw error;
     }
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = parseJsonFileText(raw);
     if (!hasFields(parsed) || Array.isArray(parsed)) {
       throw new Error('Settings file is malformed (non-object payload)');
     }
@@ -1140,7 +1138,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
 
   const applyRuntimeSettings = createRuntimeSettingsApplier({
     onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
-    onPermissionDefaultModeChanged, onLastDirectoryChanged,
+    onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged,
   });
 
   const exclusive = createExclusiveSettingsSave({

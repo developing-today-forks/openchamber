@@ -19,12 +19,14 @@ export interface ToolPopupContent {
     metadata?: Record<string, JsonValue>;
     image?: {
         url: string;
+        blob?: Blob;
         mimeType?: string;
         filename?: string;
         size?: number;
         load?: () => Promise<Blob>;
         gallery?: Array<{
             url: string;
+            blob?: Blob;
             mimeType?: string;
             filename?: string;
             size?: number;

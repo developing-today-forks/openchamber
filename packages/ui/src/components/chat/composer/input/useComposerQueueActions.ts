@@ -26,6 +26,7 @@ import { useInputStore, type SyntheticContextPart } from '@/sync/input-store';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
+import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
 import { parseAgentMentions } from '@/lib/messages/agentMentions';
 import { CONTEXT_METADATA_KEY, draftFromContextPayload } from '@/lib/messages/contextParts';
 import { toast } from '@/components/ui';
@@ -191,20 +192,23 @@ export function useComposerQueueActions({
         };
     }, [attachmentsToSend, sanitizeAttachmentsForSend, prepareReadOnSendMentions, extractInlineFileMentions, mentionableAgents, availableSkills, consumePendingSyntheticParts, mailboxTarget, inlineDraftTarget, consumeDrafts, linkedReferences, currentProviderId, currentModelId, t, readSessionMentionsBeforeSend, sessionMentionsIn, referenceLinksIn, projectActionsRef]);
 
-    // `presetText` queues that text instead of the composer's: the goal
-    // writer's resubmit sends the generated spec as the message.
-    const handleQueueMessage = React.useCallback(async (presetText?: string) => {
+    // `startedInDraft` drops a send resumed after a wait when another draft is
+    // open now. `presetText` queues that text instead of the composer's: the
+    // goal writer's resubmit sends the generated spec as the message.
+    const handleQueueMessage = React.useCallback(async (startedInDraft?: string | null, presetText?: string) => {
         if (isMobileCommentOpen()) return;
+        const draftKey = chatDraftIdentity ? getChatDraftIdentityKey(chatDraftIdentity) : null;
+        if (startedInDraft !== undefined && startedInDraft !== draftKey) return;
         if (largeTextPasteOffer) return;
         if (await waitForPendingAttachments()) {
-            void handleQueueMessageRef.current(presetText);
+            void handleQueueMessageRef.current(draftKey, presetText);
             return;
         }
         const sent = attachmentsToSend(presetText ?? getCurrentInputSnapshot().message);
         const held = await saveAttachmentsHeldForSend(chatDraftIdentity, messageQueueTarget?.directory ?? undefined, sent, t);
         if (held === 'stopped') return;
         if (held === 'saved') {
-            void handleQueueMessageRef.current(presetText);
+            void handleQueueMessageRef.current(draftKey, presetText);
             return;
         }
         const composerSnapshot = getCurrentInputSnapshot();
@@ -215,7 +219,7 @@ export function useComposerQueueActions({
 
         if (planLocalSlashCommand(inputSnapshot.message, inputMode, hasDrafts, true)
             || routeGuestSlashCommand(inputSnapshot.message, inputMode, guestCommands)) {
-            void handleSubmitRef.current();
+            void handleSubmitRef.current({ startedInDraft: draftKey });
             return;
         }
         if (sendHeldByMissingFolderRef.current()) return;

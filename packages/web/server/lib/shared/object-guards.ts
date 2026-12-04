@@ -17,6 +17,12 @@ export const asNonEmptyString = (value: unknown): string | null => {
 
 export const isBoolean = (value: unknown): value is boolean => value === true || value === false;
 
+export const isNumber = (value: unknown): value is number => typeof value === 'number';
+
+export const isInteger = (value: unknown): value is number => Number.isInteger(value);
+
+export const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
+
 export function isRecord<Value extends object>(value: Value): boolean;
 export function isRecord(value: unknown): value is Record<string, unknown>;
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -35,8 +41,6 @@ export const errorFieldValue = (value: unknown): string | number | null | undefi
 
 /** The `code` of a thrown value (a Node system error's `ENOENT`, an app error's code), or undefined. */
 export const errorCodeOf = (error: unknown): string | number | null | undefined => (error != null && typeof error === 'object' && 'code' in error ? errorFieldValue(error.code) : undefined);
-
-export const isNumber = (value: unknown): value is number => typeof value === 'number';
 
 export const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 

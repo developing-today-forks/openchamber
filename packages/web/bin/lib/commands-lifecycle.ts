@@ -27,6 +27,7 @@ import { getDataDir } from './cli-paths.js';
 import { z } from 'zod';
 import { asNonEmptyString, isString } from '../../server/lib/shared/guards.js';
 import { writeHandoffRequest } from '../../server/lib/opencode/handoff-request.js';
+import { readLaunchEnv, withLaunchEnv } from './cli-launch-env.js';
 import {
   intro as clackIntro,
   outro as clackOutro,
@@ -400,7 +401,7 @@ async function restartCommand(this: RestartContext, options: RestartOptions, ser
 
         await new Promise((resolve) => setTimeout(resolve, 500));
 
-        const restartedPort = await runServe({
+        const restartedPort = await withLaunchEnv(readLaunchEnv(storedOptions.launchEnv), () => runServe({
           port: restartPort,
           host: instanceHost,
           explicitPort: true,
@@ -410,7 +411,7 @@ async function restartCommand(this: RestartContext, options: RestartOptions, ser
           quiet: true,
           suppressUiPasswordWarning: true,
           suppressQuietOutput: true,
-        });
+        }));
         restarted.push({ fromPort: instance.port, toPort: restartedPort, launchMode, ok: true });
         restartSpin?.stop(`Restarted OpenChamber on port ${restartedPort}`);
         if (showOutput && !restartSpin) {
@@ -665,7 +666,7 @@ async function rotateCredentialsCommand(this: RestartContext, options: RotateOpt
 
         await new Promise((resolve) => setTimeout(resolve, 500));
 
-        const restartedPort = await runServe({
+        const restartedPort = await withLaunchEnv(readLaunchEnv(storedOptions.launchEnv), () => runServe({
           port: restartPort,
           host: instanceHost,
           explicitPort: true,
@@ -676,7 +677,7 @@ async function rotateCredentialsCommand(this: RestartContext, options: RotateOpt
           quiet: true,
           suppressUiPasswordWarning: true,
           suppressQuietOutput: true,
-        });
+        }));
         rotated.push({ fromPort: instance.port, toPort: restartedPort, launchMode, ok: true });
         rotateSpin?.stop(`Rotated credentials for OpenChamber on port ${restartedPort}`);
         if (showOutput && !rotateSpin) {

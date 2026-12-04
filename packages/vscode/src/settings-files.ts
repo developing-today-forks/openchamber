@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { SETTINGS_REGISTRY_FIELDS } from './settings-registry-gate';
 import type { JsonObject, JsonValue } from './project-setup';
+import { stripByteOrderMark } from '../../web/server/lib/shared/json-values.js';
 
 const PREFERENCES_FILE_NAME = 'preferences.json';
 const PREFERENCES_DOCUMENT_VERSION = 1;
@@ -72,7 +73,7 @@ const sameValue = (left: JsonValue | undefined, right: JsonValue | undefined): b
 export const parsePreferencesDocument = (raw: string): ParsedPreferencesDocument => {
   let parsed: JsonValue;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(stripByteOrderMark(raw));
   } catch (error) {
     return { ok: false, reason: `invalid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }

@@ -30,7 +30,6 @@ const routingConfigSchema = z.object({
   categories: z.array(routingCategorySchema),
 });
 
-const heldPermissionSchema = z.object({ permissionId: z.string(), score: z.number(), kind: z.string().nullable() });
 
 const builtinCategorySchema = z.object({ id: z.string().min(1), name: z.string().min(1), description: z.string().min(1) });
 
@@ -64,12 +63,10 @@ export const routingStateSchema = z.object({
   classification: classifierSchema.nullable().default(null),
   config: routingConfigSchema.nullable(),
   builtins: z.array(builtinCategorySchema),
-  heldPermissions: z.array(heldPermissionSchema).optional(),
 }).transform(({ classification, ...state }) => ({ ...state, classifier: classification ?? state.classifier }));
 
 export type RoutingCategory = z.infer<typeof routingCategorySchema>;
 export type RoutingConfig = z.infer<typeof routingConfigSchema>;
-export type RoutingHeldPermission = z.infer<typeof heldPermissionSchema>;
 export type RoutingJevSource = z.infer<typeof jevSourceSchema>;
 export type ClassifierSource = z.infer<typeof classifierSourceSchema>;
 export type RoutingState = z.infer<typeof routingStateSchema>;
@@ -92,7 +89,6 @@ export const ROUTING_UNAVAILABLE: RoutingState = {
   classifier: null,
   config: null,
   builtins: [],
-  heldPermissions: [],
 };
 
 const errorPayloadSchema = z.object({ error: z.string().min(1) });

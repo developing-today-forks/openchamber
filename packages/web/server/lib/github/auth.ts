@@ -11,6 +11,7 @@ import { readBoundedFile, readBoundedFileSync } from '../shared/bounded-file-rea
 import { createSourceControlAuthStore } from '../source-control/auth-storage.js';
 import { isSourceControlFiniteNumber, isSourceControlInteger } from '../source-control/input-guards.js';
 import type { AuthCredentialFields, AuthJson, AuthUser, GitHubAccountInput, GitHubCredential, GitHubCredentialInvalidation } from '../source-control/auth-storage.js';
+import { stripByteOrderMark } from '../shared/json-values.js';
 
 const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
   ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
@@ -533,7 +534,7 @@ function readSettingsFile(): Settings {
   try {
     const result = readBoundedFileSync(SETTINGS_FILE, SETTINGS_FILE_MAX_BYTES);
     if (!result.ok) return {};
-    return JSON.parse(result.buffer.toString('utf8')) || {};
+    return JSON.parse(stripByteOrderMark(result.buffer.toString('utf8'))) || {};
   } catch {
     return {};
   }

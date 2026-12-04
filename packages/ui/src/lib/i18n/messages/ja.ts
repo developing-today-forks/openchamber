@@ -41,6 +41,7 @@ import { continueWithModelI18n } from './continue-with-model.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { facadeVoiceCaptureI18n } from './facade-voice-capture.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -90,6 +91,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -1051,11 +1054,13 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'ワークツリー',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'ワークツリーパスは利用できません。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未コミットの変更は破棄されます。',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '未コミットの変更を確認できませんでした。変更は失われます。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': 'リモートブランチを削除',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': 'リモートブランチ情報は利用できません',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': 'ローカルブランチを削除',
   'sessions.sidebar.sessionDialogs.actions.deleting': '削除中…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': 'ワークツリーを削除',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': 'それでも削除',
   'gitView.branch.branchToMergeInto': '{branch}にマージするブランチ',
   'gitView.branch.branchToRebaseOnto': 'リベース先のブランチ',
   'gitView.branch.create': '新しいブランチを作成...',
@@ -1722,6 +1727,7 @@ export const dict = {
   'contextPanel.browser.annotate.commentPlaceholder': '変更内容を記述...',
   'contextPanel.browser.annotate.submit': '添付',
   'contextPanel.tab.closeTabAria': '{label}タブを閉じる',
+  'contextPanel.tab.menu.openInMainChat': 'メインチャットで開く',
   'contextPanel.tab.menu.close': '閉じる',
   'contextPanel.tab.menu.closeOthers': '他を閉じる',
   'contextPanel.tab.menu.closeToLeft': '左のタブを閉じる',
@@ -2612,6 +2618,7 @@ export const dict = {
   'chat.revert.toast.redo': 'やり直しました',
   'chat.revert.toast.restored': 'すべてのメッセージを復元しました',
   'chat.revert.toast.filesUnchanged': 'チャットを元に戻しました。ファイルは変更されていません。',
+  'chat.revert.toast.failed': 'このメッセージまで元に戻せませんでした',
   'chat.toast.opencodeRestartInterrupted.title': 'チャットが中断されました',
   'chat.toast.opencodeRestartInterrupted.description': '応答の生成中に OpenCode が再起動しました。続行するにはメッセージを送信してください。',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': '応答の生成中に OpenCode が再起動しました。チャットは自動的に再開されます。再開しない場合はメッセージを送信してください。',
@@ -3618,6 +3625,7 @@ export const dict = {
   'updateDialog.actions.openMobileUpdate': '更新を開く',
   'updateDialog.status.updating': '更新中...',
   'updateDialog.error.updateFailed': '更新に失敗しました',
+  'updateDialog.error.installFailed': '更新に失敗しました。OpenChamber {version} は引き続き実行中です。',
   'updateDialog.error.takingLonger': '更新に予想以上に時間がかかっています。しばらく待ってから更新するか、次を実行: openchamber update',
   'updateDialog.error.signatureRejected': 'ダウンロードした更新は拒否されました。コード署名がこのインストールと一致しません。通常は、実行中のコピーが公式の署名済みリリースからインストールされていないことを意味します。公式リリースから OpenChamber をインストールし直してから、もう一度更新してください。',
   'updateDialog.error.updaterDisabled': 'インストールに失敗したため、アップデーターが停止しました。OpenChamber を終了して開き直し、更新をやり直してください。',
@@ -3634,6 +3642,7 @@ export const dict = {
   ...secretRequestI18n.ja,
   ...questionsInChatI18n.ja,
   ...connectionHeartbeatI18n.ja,
+  ...openCodeProxyI18n.ja,
   ...facadeVoiceCaptureI18n.ja,
   ...compactionSettingsI18n.ja,
   ...heapSnapshotI18n.ja,
@@ -3661,6 +3670,8 @@ export const dict = {
   ...markdownGithubI18n['ja'],
   ...autocompleteScopeI18n['ja'],
   ...workflowsI18n['ja'],
+  ...workflowsPanelI18n['ja'],
+  ...workflowWebhooksI18n['ja'],
   ...subagentsI18n['ja'],
   ...sessionReferencesI18n['ja'],
   ...guestStatusViewI18n['ja'],
@@ -3997,6 +4008,7 @@ export const dict = {
   'chat.formDock.linkInfo': 'リンクを開いてから続けてください。',
   'chat.permissionCard.title': '許可が必要です',
   'chat.permissionCard.summary.externalDirectory': "プロジェクト外のファイルにアクセス",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "プロジェクト外の任意のフォルダー",
   'chat.permissionCard.summary.read': "ファイルを読み取る",
   'chat.permissionCard.summary.edit': "ファイルを編集",
   'chat.permissionCard.summary.shell': "コマンドを実行",
@@ -4093,6 +4105,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': '{name} を残しますか？もう1件の実行はアーカイブされ、ワークツリーは削除されます。作業内容は復元できます。',
   'multirun.overview.keep.done': '{name} を残しました',
   'multirun.overview.keep.failed': '他の実行を整理できませんでした。',
+  'multirun.overview.keep.inUsePlural': '{name} を残しました。{count} 件のワークツリーはまだチャットが開いているため残しています。',
+  'multirun.overview.keep.inUseSingle': '{name} を残しました。{other} のワークツリーはまだチャットが開いているため残しています。',
   'multirun.overview.keep.partialPlural': '{name} を残しました。{count} 件の実行は整理できず、そのままにしています。',
   'multirun.overview.keep.partialSingle': '{name} を残しました。1件の実行は整理できず、そのままにしています。',
   'multirun.overview.keep.working': '整理中…',
@@ -4185,6 +4199,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': '各実行は開始時点で、設定 → セッション（またはプロジェクト独自の既定値）の既定モデル、思考レベル、エージェントを使います。',
   'sessions.scheduledTasks.editor.worktree.label': '各実行を新しいワークツリーで実行',
   'sessions.scheduledTasks.editor.worktree.hint': '各実行は専用のワークツリーとブランチを取得します。',
+  'sessions.scheduledTasks.editor.check.label': '実行条件',
+  'sessions.scheduledTasks.editor.check.hint': '各実行の前に、このコマンドをプロジェクトフォルダーで実行します。何も出力しないか終了コード 1 で終わった場合、その実行はスキップされます。それ以外の場合は、出力がプロンプトに追加されます。',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': 'ソースブランチ',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '実行後にワークツリーを削除',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '実行が終わるとワークツリーとブランチは削除されます。',

@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { parseJsonFileText } from '../../server/lib/shared/json-values.js';
 
 import { readBoundedFileSync } from '../../server/lib/shared/bounded-file-read.js';
 
@@ -17,7 +18,7 @@ function readBoundedJsonSync(filePath: string, maxBytes: number) {
   if (!result.ok) {
     return undefined;
   }
-  return JSON.parse(result.buffer.toString('utf8'));
+  return parseJsonFileText(result.buffer.toString('utf8'));
 }
 
 const TUNNEL_PROFILES_FILE_NAME = 'tunnel-profiles.json';

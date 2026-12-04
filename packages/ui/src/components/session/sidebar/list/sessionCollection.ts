@@ -15,6 +15,7 @@ import { normalizePath } from '../utils';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { isBtwSession } from '@/lib/sessionBtwMetadata';
+import { isSessionlessWorkflowAgent } from '@/lib/sessionWorkflowMetadata';
 import type { GlobalSessionStructure } from '@/stores/globalSessionStructure';
 import { countSyncPerformance } from '@/sync/performance-diagnostics';
 import type { SessionNode } from '../types';
@@ -49,7 +50,7 @@ export const partitionSidebarSessions = (
   const chatSessions: Session[] = [];
   const excludeChats = isVSCode && !isVSCodeWithoutWorkspace();
   for (const session of sessions) {
-    if (isBtwSession(session)) continue;
+    if (isBtwSession(session) || isSessionlessWorkflowAgent(session)) continue;
     if (isChatDirectoryPath(session.directory)) {
       if (excludeChats) continue;
       chatSessions.push(session);

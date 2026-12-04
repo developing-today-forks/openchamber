@@ -124,15 +124,13 @@ type SyncEventPayload =
   | { type: "catalog.updated"; properties: { kind: CatalogKind } }
   | { type: "location.shutdown"; properties: Record<never, never> }
   | { type: "openchamber.notification"; properties: OpenchamberNotification }
-  | { type: "openchamber.permission-auto-accept"; properties: { sessions: Record<string, boolean>; modes?: Record<string, "ask" | "safety" | "auto">; revision?: number; spaceId?: string } }
-  | { type: "openchamber.permission-left-for-user"; properties: { permissionId: string; sessionId: string; directory: string | null; spaceId?: string } }
   | { type: "openchamber.page-waiting"; properties: { sessionID: string; directory: string | null; page: { id: string; title: string } } }
   | { type: "openchamber.page-settled"; properties: { sessionID: string; pageID: string } }
   /** A message was written to a messaging topic (OpenCode builds with messaging; global, no directory). */
   | { type: "messaging.message.created"; properties: MessagingCreated }
   | { type: "openchamber.session-assist"; properties: { sessionID: string; directory: string | null; pending: boolean } }
   | { type: "openchamber.workflow-run"; properties: { run: WorkflowRun } }
-  | { type: "openchamber.workflow-run-removed"; properties: { runId: string; parentSessionId: string } }
+  | { type: "openchamber.workflow-run-removed"; properties: { runId: string; parentSessionId: string | null } }
 
 export type { OpenchamberNotification }
 

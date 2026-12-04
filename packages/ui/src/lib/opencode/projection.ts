@@ -3,7 +3,6 @@ import type {
   ConfigEntry,
   JsonValue,
   Project as ProjectWire,
-  PromptFileAttachment,
   VcsInfo,
   SessionInboxSyntheticPayload,
   SessionInboxUserPayload,
@@ -37,6 +36,7 @@ import {
 import { formatModelSelection, parseModelSelection } from "../modelIdentifier"
 import { workflowAgentParentId } from "../sessionWorkflowMetadata"
 import { operatorChildParentId } from "../sessionOperatorChild"
+import { compactHistoryFile, decodeHistoryImage } from "./history-image"
 
 export type AssistantContentItem = SessionMessageAssistant["content"][number]
 export type AssistantToolItem = Extract<AssistantContentItem, { type: "tool" }>
@@ -123,7 +123,7 @@ export function toolAttachments(
   const files = content.filter((item): item is Extract<ToolContent, { type: "file" }> => item.type === "file")
   if (files.length === 0) return undefined
   return files.map((file, index) =>
-    compact<FilePart>({
+    compactHistoryFile(compact<FilePart>({
       id: `${owner.callID}:file:${index}`,
       sessionID: owner.sessionID,
       messageID: owner.messageID,
@@ -131,7 +131,7 @@ export function toolAttachments(
       mime: file.mime,
       filename: file.name ?? undefined,
       url: file.uri,
-    }),
+    })),
   )
 }
 
@@ -266,11 +266,6 @@ function projectAssistantMessage(info: SessionMessageAssistant, sessionID: strin
 }
 
 
-function fileAttachmentUrl(file: PromptFileAttachment): string {
-  if (file.source.type === "uri") return file.source.uri
-  return `data:${file.mime};base64,${file.data}`
-}
-
 export type InboxMessageItem = (
   | { type: "user"; payload: SessionInboxUserPayload }
   | { type: "synthetic"; payload: SessionInboxSyntheticPayload }
@@ -335,16 +330,19 @@ export function projectUserParts(
     })
   }
   payload.files?.forEach((file, index) => {
+    const id = partIds.userFile(owner.messageID, index)
+    const inlineImage = file.source.type === "inline" ? decodeHistoryImage(file.mime, file.data) : undefined
     parts.push(
-      compact<FilePart>({
-        id: partIds.userFile(owner.messageID, index),
+      compactHistoryFile(compact<FilePart>({
+        id,
         sessionID: owner.sessionID,
         messageID: owner.messageID,
         type: "file",
         mime: file.mime,
         filename: file.name,
-        url: fileAttachmentUrl(file),
-      }),
+        url: file.source.type === "uri" ? file.source.uri : inlineImage ? `inline-image:${id}` : `data:${file.mime};base64,${file.data}`,
+        inlineImage,
+      })),
     )
   })
   payload.agents?.forEach((agent, index) => {

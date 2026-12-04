@@ -47,6 +47,7 @@ interface NotificationRouteDependencies extends Pick<PushRuntime,
   writeSseEvent: (res: SseWriter, payload: { type: string; properties: { uiToken: string } }) => void;
   getPendingBlockingRequestsSnapshot?: SessionRuntime['getPendingBlockingRequestsSnapshot'];
   getSessionContextSnapshot?: SessionRuntime['getSessionContextSnapshot'];
+  isSessionStatusComplete: () => boolean;
   isLocalOnlyPushRequest: (req: NotificationRequest, uiToken: string) => Promise<boolean>;
 }
 
@@ -104,6 +105,7 @@ export const registerNotificationRoutes = (app: {
     isOpenCodeDraining = () => false,
     getPendingBlockingRequestsSnapshot,
     getSessionContextSnapshot,
+    isSessionStatusComplete,
     setPushInitialized,
     isLocalOnlyPushRequest,
   } = dependencies;
@@ -407,6 +409,7 @@ export const registerNotificationRoutes = (app: {
       // current OpenCode's running list does not name them: clients must not
       // settle a session from that list while this is true.
       openCodeDraining: isOpenCodeDraining() === true,
+      complete: isSessionStatusComplete(),
       serverTime: Date.now(),
     });
   });

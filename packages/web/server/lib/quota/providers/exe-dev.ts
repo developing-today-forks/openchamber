@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readQuotaJson } from '../utils/response-body.js';
 import { z } from 'zod';
 import { readManagedCredential } from '../credentials/providers.js';
@@ -73,7 +74,7 @@ export const fetchQuota = async () => {
   }
 
   try {
-    const windows = await fetchExeDevUsage(credential);
+    const windows = await fetchExeDevUsage(credential, fetchWithOutboundProxy);
     return buildResult({ providerId, providerName, ok: true, configured: true, usage: { windows } });
   } catch (error) {
     return buildResult({

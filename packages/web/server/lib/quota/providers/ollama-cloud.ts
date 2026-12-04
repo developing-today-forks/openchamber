@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 
 import { readQuotaJson } from '../utils/response-body.js';
 import { z } from 'zod';
@@ -113,8 +114,8 @@ export const fetchQuota = async () => {
 
   try {
     const [windows, plan] = await Promise.all([
-      fetchOllamaCloudUsage(apiKey),
-      fetchOllamaCloudPlan(apiKey).catch(() => null),
+      fetchOllamaCloudUsage(apiKey, fetchWithOutboundProxy),
+      fetchOllamaCloudPlan(apiKey, fetchWithOutboundProxy).catch(() => null),
     ]);
     return buildResult({ providerId, providerName, ok: true, configured: true, usage: { windows }, planLabel: plan });
   } catch (error) {

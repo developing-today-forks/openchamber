@@ -62,7 +62,8 @@ export function updateStreamingState(state: State, now = Date.now()) {
   for (const [sessionID, status] of Object.entries(state.session_status ?? {})) {
     countSyncPerformance("streamingStatusEntriesVisited")
     // SAFETY: state.session_status is typed Record<string, SessionStatus>, so each entry already has the status shape and `type` is compared, not trusted.
-    if ((status as SessionStatus).type === "busy") {
+    const type = (status as SessionStatus).type
+    if (type === "busy" || type === "retry") {
       busySessionIds.add(sessionID)
     }
   }
@@ -194,7 +195,8 @@ export function updateChangedStreamingSessions(state: State, previous: State, no
   for (const sessionID of changedSessionIds) {
     countSyncPerformance("streamingSessionCandidatesVisited")
     const previousMessageID = currentStore.streamingMessageIds.get(sessionID)
-    if (state.session_status?.[sessionID]?.type !== "busy") {
+    const statusType = state.session_status?.[sessionID]?.type
+    if (statusType !== "busy" && statusType !== "retry") {
       if (previousMessageID) complete(sessionID, previousMessageID)
       continue
     }

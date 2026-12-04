@@ -20,6 +20,7 @@ export type ScheduledTaskDraft = {
   };
   execution: {
     prompt: string;
+    check: string;
     providerID: string;
     modelID: string;
     variant: string;
@@ -78,6 +79,7 @@ export const toDraft = (
       },
       execution: {
         prompt: '',
+        check: '',
         providerID: defaults.providerID,
         modelID: defaults.modelID,
         variant: defaults.variant,
@@ -120,6 +122,7 @@ export const toDraft = (
     },
     execution: {
       prompt: task.execution.prompt,
+      check: task.execution.check || '',
       providerID: task.execution.providerID || defaults.providerID,
       modelID: task.execution.modelID || defaults.modelID,
       variant: task.execution.variant || '',
@@ -229,6 +232,10 @@ export const buildScheduledTaskPayload = (draft: ScheduledTaskDraft): Partial<Sc
   }
   if (draft.execution.goalEnabled && draft.execution.goalTokenBudget) {
     execution.goalTokenBudget = draft.execution.goalTokenBudget;
+  }
+  const check = draft.execution.check.trim();
+  if (check) {
+    execution.check = check;
   }
 
   const payload: Partial<ScheduledTask> = {};

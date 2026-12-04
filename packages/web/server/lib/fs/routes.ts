@@ -6,11 +6,12 @@ import { containedMkdirPath, containedPathOrChatFolder, containedRenamePaths, is
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
 import { registerTextFileRoutes } from './text-file-routes.js';
+import { decodeText, detectTextEncoding } from './text-encoding.js';
 import { injectPreviewBridge } from './preview-bridge.js';
 import { openWindowsFolder, selectInWindowsExplorer } from './windows-shell-open.js';
 import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
 import { runCommandInDirectory, type CapturedCommandResult, type CommandOptions } from './exec-command.js';
-import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames } from './search.js';
+import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames, readIgnoredFoldersWithin } from './search.js';
 import { createExecJobStore, type CommandResult } from './exec-jobs.js';
 import { EXEC_JOB_MAX_OUTPUT_BYTES } from './exec-output.js';
 import { parseBoundedIntWithDefault } from '../shared/parse-int.js';
@@ -1126,28 +1127,31 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
       // opened handle (readBoundedFile, design #1254): the stat above
       // is only a hint, so a file grown past MAX_READ_BYTES after it —
       // or swapped for a non-regular file — is refused here having
-      // buffered at most the cap + 1 byte, never read whole.
+      // buffered at most the cap + 1 byte, never read whole. The bytes
+      // are then decoded in their detected encoding, as readTextFile does.
       const readBounded = async () => {
         const bounded = await readBoundedFile(canonicalPath, MAX_READ_BYTES, { fs: fsPromises });
-        if (bounded.ok) return bounded.buffer.toString('utf8');
+        if (bounded.ok) return bounded.buffer;
         if (bounded.reason === 'too-large') return res.status(413).json({ error: 'File too large to read' });
         if (bounded.reason === 'not-regular') return res.status(400).json({ error: 'Specified path is not a file' });
         throw Object.assign(new Error('ENOENT: no such file or directory, open ' + canonicalPath), { code: 'ENOENT' });
       };
-      let content = await readBounded();
-      if (!isString(content)) return content;
-      if (content.length === 0 && stats.size > 0) {
+      let bytes = await readBounded();
+      if (!Buffer.isBuffer(bytes)) return bytes;
+      if (bytes.length === 0 && stats.size > 0) {
         for (let attempt = 0; attempt < 3; attempt++) {
           await new Promise((r) => setTimeout(r, 50 * (attempt + 1)));
-          content = await readBounded();
-          if (!isString(content)) return content;
-          if (content.length > 0) break;
+          bytes = await readBounded();
+          if (!Buffer.isBuffer(bytes)) return bytes;
+          if (bytes.length > 0) break;
         }
-        if (content.length === 0) {
+        if (bytes.length === 0) {
           console.warn(`Read retry exhausted for ${canonicalPath}: stat reported ${stats.size} bytes but content is empty`);
         }
       }
-      return res.type('text/plain').send(content);
+      const encoding = detectTextEncoding(bytes);
+      res.setHeader('X-File-Encoding', encoding);
+      return res.type('text/plain').send(decodeText(bytes, encoding));
     } catch (error) {
       const err = error;
       if (isErrorObject(err) && err.code === 'ENOENT') {
@@ -1923,7 +1927,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         return res.status(400).json({ error: 'Specified path is not a directory', reason: 'not-directory' });
       }
 
-      const { repositories, complete } = await findGitDirectories({ rootPath: resolved.resolved, fsPromises, path });
+      const { repositories, complete } = await findGitDirectories({ rootPath: resolved.resolved, fsPromises, path, readIgnoredFolders: readIgnoredFoldersWithin(startGit, resolveGitBinaryForSpawn(), gitCheckIgnoreTimeoutMs) });
 
       return res.json({
         path: resolved.resolved,

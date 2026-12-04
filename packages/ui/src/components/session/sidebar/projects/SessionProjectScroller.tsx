@@ -1,4 +1,5 @@
 import React from 'react';
+import { usePendingSessionRemovalStore } from '@/sync/session-optimistic-edits';
 import {
   DndContext,
   KeyboardSensor,
@@ -140,6 +141,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
   streamPerfCount('ui.sidebar_projects_list.render');
   const { t } = useI18n();
   const childStores = useChildStoreManager();
+  const removalPending = usePendingSessionRemovalStore((state) => state.ids.size > 0);
   const { files } = useRuntimeAPIs();
   const toggleFolderCollapse = useSessionFoldersStore((state) => state.toggleFolderCollapse);
   const renameFolder = useSessionFoldersStore((state) => state.renameFolder);
@@ -574,7 +576,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     .map(({ kind, id, rowIndex }) => `${kind}:${id}:${rowIndex}`)
     .join('\u0001'), [model.rowModel.stickyHeaders]);
 
-  return <div className="relative flex min-h-0 flex-1">
+  return <div className="relative flex min-h-0 flex-1" aria-busy={removalPending || undefined}>
     <CrossfadeZoneHeaders
       suspended={isHeaderDragging}
       layoutKey={zoneLayoutKey}

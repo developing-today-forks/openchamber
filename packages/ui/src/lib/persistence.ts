@@ -4,6 +4,7 @@ import { loadAppearancePreferences, applyAppearancePreferences } from '@/lib/app
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { setStoredMobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { dispatchSettingsSynced } from '@/lib/settingsSynced';
 import { isCapacitorApp } from '@/lib/platform';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
@@ -194,18 +195,6 @@ export interface SettingsSyncedDetail {
   adoptTheme: boolean;
 }
 
-const dispatchSettingsSynced = (settings: DesktopSettings, bootstrap: boolean, adoptTheme = bootstrap): void => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  // Events are constructed from the dispatch target's own realm: the global
-  // constructors can belong to a different window than the current one (a
-  // webview, or a test file that replaced the globals), and a window rejects
-  // an event created by another realm's constructor.
-  window.dispatchEvent(new (window.CustomEvent ?? CustomEvent)<SettingsSyncedDetail>('openchamber:settings-synced', {
-    detail: { settings, bootstrap, adoptTheme },
-  }));
-};
 
 type SettingsSaveState = 'idle' | 'saving' | 'error';
 

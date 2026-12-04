@@ -1197,7 +1197,9 @@ describe('managed agent tool runtime', () => {
     try {
       expect(tools.openchamber.input.properties.parameters.additionalProperties).toBe(true);
       for (const action of ['lead.brief', 'lead.digest']) {
-        await call({ action, parameters: { body: 'x', disabled: null, timeout: '', extra: [] } });
+        // `daily` stands in for an undeclared field: the fork keeps `disabled`
+        // declared on the control tool for its toggles.
+        await call({ action, parameters: { body: 'x', daily: null, timeout: '', extra: [] } });
         expect(sent).toEqual({ action, body: 'x' });
       }
       await call({ action: 'session.create', wait: true, parameters: { title: 'T', body: 'x', wait: false, timeout: 5 } });
@@ -1406,13 +1408,14 @@ describe('managed agent tool runtime', () => {
     expect(tools.openchamber.input.properties.action.enum.filter((action) => action.startsWith('schedule.'))).toEqual([]);
     const scheduleParameters = tools.openchamber_schedule.input.properties.parameters.properties;
     expect(Object.keys(scheduleParameters)).toEqual(expect.arrayContaining(['taskId', 'daily', 'cron', 'prompt', 'model', 'projectId']));
-    for (const field of ['taskId', 'daily', 'cron', 'targetSessionId']) {
+    for (const field of ['taskId', 'daily', 'cron', 'targetSessionId', 'permissionAutoAccept', 'check']) {
       expect(tools.openchamber.input.properties.parameters.properties).not.toHaveProperty(field);
     }
     // `disabled` and `name` stay in the control tool for its provider, model,
     // MCP, skill and integration toggles; the schedule tool gets them bare.
     expect(scheduleParameters.disabled).toEqual({ type: 'boolean' });
     expect(scheduleParameters.name).toEqual({ type: 'string' });
+    expect(scheduleParameters.permissionAutoAccept.type).toBe('boolean');
     for (const field of ['runInWorktree', 'baseBranch', 'cleanupWorktree']) {
       expect(scheduleParameters).toHaveProperty(field);
       expect(tools.openchamber.input.properties.parameters.properties).not.toHaveProperty(field);
@@ -1420,6 +1423,12 @@ describe('managed agent tool runtime', () => {
     expect(scheduleParameters.runInWorktree.type).toBe('boolean');
     expect(scheduleParameters.cleanupWorktree.type).toBe('boolean');
     expect(scheduleParameters.baseBranch.type).toBe('string');
+    // A new session without an agent takes the configured default, which can be
+    // plan, so a dispatched or scheduled worker that edits files is told to pass build.
+    for (const parameters of [tools.openchamber.input.properties.parameters.properties, scheduleParameters]) {
+      expect(parameters.agent.description).toContain('which can be plan; pass build for a task that edits files');
+      expect(parameters.agent.description).not.toContain('Default: build');
+    }
 
     await runtime.materializePlugin({ includeControl: true, includeSchedule: false });
     expect(await loadTools(dataDir, 'schedule-disabled')).not.toHaveProperty('openchamber_schedule');

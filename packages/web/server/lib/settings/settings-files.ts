@@ -3,6 +3,7 @@ import type pathModule from 'node:path';
 import type { SettingsDocument } from './settings-helpers.js';
 import type { Query } from '../shared/http-contracts.js';
 import { isString } from '../shared/object-guards.js';
+import { parseJsonFileText } from '../shared/json-values.js';
 
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 
@@ -95,7 +96,7 @@ const parseStamp = (value: SettingsDocument[string]) => (isFiniteNumber(value) ?
 export const parsePreferencesDocument = (raw: string): PreferencesParseResult => {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = parseJsonFileText(raw);
   } catch (error) {
     return { ok: false, reason: `invalid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
@@ -251,7 +252,7 @@ export const readMergedSettingsSync = ({ fs, path, settingsFilePath }: {
   const settingsText = readSettingsFileBoundedSync(settingsFilePath, MERGED_SETTINGS_MAX_BYTES);
   if (settingsText !== null) {
     try {
-      const parsed = JSON.parse(settingsText);
+      const parsed: unknown = parseJsonFileText(settingsText);
       if (isPlainObject(parsed)) settings = parsed;
     } catch {
       settings = {};

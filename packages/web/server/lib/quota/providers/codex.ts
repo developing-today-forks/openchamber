@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import { readConfigLayers } from '../../opencode/config-files.js';
@@ -17,6 +18,7 @@ import {
   formatCredits,
   formatMoney
 } from '../utils/index.js';
+import { codexUnauthorizedMessage } from './codex-unauthorized.js';
 import { readCodexCliLogin, signInEmailOf } from './codex-cli.js';
 import { codexCredentialEntry } from './codex-credential.js';
 
@@ -77,7 +79,7 @@ const requestUsage = ({ accessToken, accountId }: UsageCredential) => {
     'Content-Type': 'application/json'
   };
   if (accountId) headers['ChatGPT-Account-Id'] = `${accountId}`;
-  return fetch(USAGE_URL, {
+  return fetchWithOutboundProxy(USAGE_URL, {
     method: 'GET',
     redirect: 'error',
     headers,
@@ -188,7 +190,7 @@ const fetchQuotaForEntry = async (entry: CodexFields | null) => {
 
     const body = asFields(await readQuotaJson(response).catch(unlessTimedOut));
     if (asNonEmptyString(asFields(body?.error)?.type) !== 'rejected_by_access_enforcement') {
-      return failure('Session expired — please re-authenticate with OpenAI');
+      return failure(codexUnauthorizedMessage(entry));
     }
     return await usageFromCodexCli()
       ?? failure('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');

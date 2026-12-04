@@ -41,6 +41,7 @@ import { continueWithModelI18n } from './continue-with-model.i18n';
 import { sessionCostI18n } from './session-cost.i18n';
 import { connectionHeartbeatI18n } from './connection-heartbeat.i18n';
 import { facadeVoiceCaptureI18n } from './facade-voice-capture.i18n';
+import { openCodeProxyI18n } from './opencode-proxy.i18n';
 import { compactionSettingsI18n } from './compaction-settings.i18n';
 import { heapSnapshotI18n } from './heap-snapshot.i18n';
 import { consoleBudgetsI18n } from './console-budgets.i18n';
@@ -90,6 +91,8 @@ import { autocompleteScopeI18n } from './autocomplete-scope.i18n';
 import { chatExchangeI18n } from './chat-exchange.i18n';
 import { integrateConflictI18n } from './integrate-conflict.i18n';
 import { workflowsI18n } from './workflows.i18n';
+import { workflowsPanelI18n } from './workflows-panel.i18n';
+import { workflowWebhooksI18n } from './workflow-webhooks.i18n';
 import { subagentsI18n } from './subagents.i18n';
 import { sessionReferencesI18n } from './session-references.i18n';
 import { guestStatusViewI18n } from './guest-status-view.i18n';
@@ -1071,11 +1074,13 @@ export const dict = {
   'sessions.sidebar.sessionDialogs.worktree.label': 'worktree',
   'sessions.sidebar.sessionDialogs.worktree.pathUnavailable': 'worktree 路徑無法使用。',
   'sessions.sidebar.sessionDialogs.worktree.uncommittedWarning': '未提交的變更將被捨棄。',
+  'sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning': '無法檢查未提交的變更。這些變更將會遺失。',
   'sessions.sidebar.sessionDialogs.actions.deleteRemoteBranch': '刪除遠端分支',
   'sessions.sidebar.sessionDialogs.actions.remoteBranchInfoUnavailable': '遠端分支資訊無法使用',
   'sessions.sidebar.sessionDialogs.actions.deleteLocalBranch': '刪除本地分支',
   'sessions.sidebar.sessionDialogs.actions.deleting': '刪除中…',
   'sessions.sidebar.sessionDialogs.actions.deleteWorktree': '刪除 worktree',
+  'sessions.sidebar.sessionDialogs.actions.deleteAnyway': '仍要刪除',
   'gitView.branch.branchToMergeInto': '要合併到 {branch} 的分支',
   'gitView.branch.branchToRebaseOnto': '要 Rebase 到其上的分支',
   'gitView.branch.create': '建立新分支...',
@@ -1745,6 +1750,7 @@ export const dict = {
   'contextPanel.browser.annotate.commentPlaceholder': '描述所需變更...',
   'contextPanel.browser.annotate.submit': '附加',
   'contextPanel.tab.closeTabAria': '關閉 {label} 分頁',
+  'contextPanel.tab.menu.openInMainChat': '在主對話中開啟',
   'contextPanel.tab.menu.close': '關閉',
   'contextPanel.tab.menu.closeOthers': '關閉其他',
   'contextPanel.tab.menu.closeToLeft': '關閉左側分頁',
@@ -2592,6 +2598,7 @@ export const dict = {
   'chat.revert.toast.redo': '已重做',
   'chat.revert.toast.restored': '已恢復全部訊息',
   'chat.revert.toast.filesUnchanged': '已收回對話。檔案未變更。',
+  'chat.revert.toast.failed': '無法還原至該訊息',
   'chat.toast.opencodeRestartInterrupted.title': '聊天已中斷',
   'chat.toast.opencodeRestartInterrupted.description': 'OpenCode 在回覆仍在產生時重新啟動。傳送訊息以繼續。',
   'chat.toast.opencodeRestartInterrupted.autoResumeDescription': 'OpenCode 在回覆仍在產生時重新啟動。聊天將自動恢復；如果未恢復，請傳送一條訊息。',
@@ -3584,6 +3591,7 @@ export const dict = {
   'updateDialog.actions.openMobileUpdate': '開啟更新',
   'updateDialog.status.updating': '更新中...',
   'updateDialog.error.updateFailed': '更新失敗',
+  'updateDialog.error.installFailed': '更新失敗。OpenChamber {version} 仍在執行。',
   'updateDialog.error.takingLonger': '更新耗時超出預期。請稍等後重新整理，或執行：openchamber update',
   'updateDialog.error.signatureRejected': '下載的更新遭到拒絕：其程式碼簽章與目前的安裝不符。這通常表示執行中的副本不是從官方簽章版本安裝的。請從官方版本安裝 OpenChamber，再重新更新。',
   'updateDialog.error.updaterDisabled': '一次安裝失敗後，更新程式已停止。請結束 OpenChamber，重新開啟後再試一次更新。',
@@ -3600,6 +3608,7 @@ export const dict = {
   ...secretRequestI18n['zh-TW'],
   ...questionsInChatI18n['zh-TW'],
   ...connectionHeartbeatI18n['zh-TW'],
+  ...openCodeProxyI18n['zh-TW'],
   ...facadeVoiceCaptureI18n['zh-TW'],
   ...compactionSettingsI18n['zh-TW'],
   ...heapSnapshotI18n['zh-TW'],
@@ -3627,6 +3636,8 @@ export const dict = {
   ...markdownGithubI18n['zh-TW'],
   ...autocompleteScopeI18n['zh-TW'],
   ...workflowsI18n['zh-TW'],
+  ...workflowsPanelI18n['zh-TW'],
+  ...workflowWebhooksI18n['zh-TW'],
   ...subagentsI18n['zh-TW'],
   ...sessionReferencesI18n['zh-TW'],
   ...guestStatusViewI18n['zh-TW'],
@@ -3996,6 +4007,7 @@ export const dict = {
   'chat.formDock.linkInfo': '開啟連結後再繼續。',
   'chat.permissionCard.title': '需要權限',
   'chat.permissionCard.summary.externalDirectory': "存取專案外的檔案",
+  'chat.permissionCard.summary.anyFolderOutsideProject': "專案外的任何資料夾",
   'chat.permissionCard.summary.read': "讀取檔案",
   'chat.permissionCard.summary.edit': "編輯檔案",
   'chat.permissionCard.summary.shell': "執行命令",
@@ -4092,6 +4104,8 @@ export const dict = {
   'multirun.overview.keep.confirmSingle': '保留 {name}？另一次執行將被封存，其 worktree 將被移除。它的工作仍可復原。',
   'multirun.overview.keep.done': '已保留 {name}',
   'multirun.overview.keep.failed': '無法清理其他執行。',
+  'multirun.overview.keep.inUsePlural': '已保留 {name}。{count} 個 worktree 中仍有開啟的對話，因此保留。',
+  'multirun.overview.keep.inUseSingle': '已保留 {name}。{other} 的 worktree 中仍有開啟的對話，因此保留。',
   'multirun.overview.keep.partialPlural': '已保留 {name}。{count} 次執行無法清理，已保持原樣。',
   'multirun.overview.keep.partialSingle': '已保留 {name}。有一次執行無法清理，已保持原樣。',
   'multirun.overview.keep.working': '正在清理…',
@@ -4184,6 +4198,8 @@ export const dict = {
   'sessions.scheduledTasks.editor.useDefaults.hint': '每次執行在開始時都會使用「設定 → 工作階段」（或專案自身預設值）中的預設模型、思考等級與代理。',
   'sessions.scheduledTasks.editor.worktree.label': '在全新 worktree 中執行每次執行',
   'sessions.scheduledTasks.editor.worktree.hint': '每次執行都會建立自己的 worktree 與分支。',
+  'sessions.scheduledTasks.editor.check.label': '僅在以下條件下執行',
+  'sessions.scheduledTasks.editor.check.hint': '每次執行前先在專案資料夾中執行此命令。如果它沒有任何輸出或以結束代碼 1 結束，就略過本次執行；否則會將其輸出附加到提示詞中。',
   'sessions.scheduledTasks.editor.worktree.baseBranch.label': '來源分支',
   'sessions.scheduledTasks.editor.worktree.cleanup.label': '執行結束後清理 worktree',
   'sessions.scheduledTasks.editor.worktree.cleanup.hint': '執行結束後會移除 worktree 及其分支。',

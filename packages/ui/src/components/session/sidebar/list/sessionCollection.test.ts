@@ -200,6 +200,12 @@ describe('projectSidebarCollection', () => {
     expect(partitionSidebarSessions([promoted], false).chatSessions.map((entry) => entry.id)).toEqual(['fork']);
   });
 
+  test('leaves out the agents of a run that has no session, which open from the run instead', () => {
+    const runAgent = { ...session('run-agent', '/workspace/a'), metadata: { openchamber: { kind: 'workflow-agent', parentID: 'wf_run1', parentKind: 'run' } } };
+    const project = session('project', '/workspace/a');
+    expect(partitionSidebarSessions([runAgent, project], false).projectSessions.map((entry) => entry.id)).toEqual(['project']);
+  });
+
   test('keeps a ranked managed root and its active child in the Chats hierarchy', () => {
     const managedRoot = { ...session('managed-root', '/home/.config/openchamber/chats/2026-08-24/session-root'), time: { created: 1, updated: 1 } };
     const managedChild = {

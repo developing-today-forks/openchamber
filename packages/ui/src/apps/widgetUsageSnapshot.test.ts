@@ -98,23 +98,23 @@ describe('Android Usage widgets from built-in quota state', () => {
   });
 
   test('honors hidden providers and selected models for model-scoped windows', () => {
-    const claude = provider('claude', 'Claude', {});
-    claude.usage = {
+    const google = provider('google', 'Google', {});
+    google.usage = {
       windows: {},
       models: {
-        'claude-sonnet': { windows: { '5h': quotaWindow(4, 96) } },
-        'claude-opus': { windows: { weekly: quotaWindow(5, 95) } },
+        'gemini/flash': { windows: { '5h': quotaWindow(4, 96) } },
+        'gemini/pro': { windows: { weekly: quotaWindow(5, 95) } },
       },
     };
     const snapshot = snapshotOf({
       ...data,
-      dropdownProviderIds: ['claude'],
-      selectedModels: { claude: ['claude-opus'] },
-      results: [claude],
+      dropdownProviderIds: ['google'],
+      selectedModels: { google: ['gemini/pro'] },
+      results: [google],
     });
     expect(snapshot.providers).toHaveLength(1);
     expect(snapshot.providers[0]?.windows).toHaveLength(1);
-    expect(snapshot.providers[0]?.windows[0]?.label).toContain('claude-opus');
+    expect(snapshot.providers[0]?.windows[0]?.label).toContain('gemini/pro');
   });
 
   test('a monthly spending total keeps its money with no percent or warning tone', () => {

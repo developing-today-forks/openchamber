@@ -446,7 +446,9 @@ describe('per-credential quota — OpenCode Go workspaces', () => {
     expect(results[0].ok).toBe(true);
     expect(results[1].ok).toBe(false);
     expect(results[1].credentialId).toBe('cred_broken');
-    expect(results[1].error).toMatch(/subscription/i);
+    // Upstream #6663: a workspace without Go (product "free") is not configured.
+    expect(results[1].configured).toBe(false);
+    expect(results[1].error).toBe('Not configured');
   });
 
   it('falls back to the single combined row when the store holds no usable rows', async () => {

@@ -220,6 +220,35 @@ describe('Google plugin credentials', () => {
     }] });
     assert.equal((await listConfiguredQuotaProviders()).includes('google'), true);
   });
+
+  test('keeps a legacy Google login without a method ID', async () => {
+    // Credentials saved before OpenCode recorded login methods carry no method ID.
+    const legacy: CredentialEntry = {
+      id: 'cred_google', integrationID: 'google', label: 'legacy', active: true,
+      value: { type: 'oauth', methodID: 'oauth', access: 'test-token', refresh: 'test-refresh', expires: Date.now() + 3_600_000 },
+    };
+    Reflect.deleteProperty(legacy.value, 'methodID');
+    configureOpenCodeCredentials({ list: async () => [legacy] });
+    const requests: string[] = [];
+    stubFetchReturning(async (url) => { requests.push(url); return Response.json({ buckets: [] }); });
+    assert.equal((await listConfiguredQuotaProviders()).includes('google'), true);
+    assert.equal((await fetchQuotaForProvider('google')).configured, true);
+    assert.equal(requests.some((url) => url.includes('googleapis.com')), true);
+  });
+
+  for (const expires of [1, Date.now() + 3_600_000]) {
+    test(`does not discover or request plugin credentials with expiry ${expires}`, async () => {
+      configureOpenCodeCredentials({ list: async () => [{
+        id: 'cred_google', integrationID: 'google', label: 'plugin', active: true,
+        value: { type: 'oauth', methodID: 'antigravity', access: 'placeholder', refresh: 'placeholder', expires },
+      }] });
+      let requests = 0;
+      stubFetchReturning(async () => { requests++; throw new Error('Unexpected request'); });
+      assert.equal((await listConfiguredQuotaProviders()).includes('google'), false);
+      assert.equal((await fetchQuotaForProvider('google')).configured, false);
+      assert.equal(requests, 0);
+    });
+  }
 });
 
 test('dispatches Charm Hyper through the generic quota API', async () => {
@@ -1545,6 +1574,33 @@ describe('Codex quota provider (VS Code parity)', () => {
     globalThis.fetch = async () => new Response('unauthorized', { status: 401 });
     const expired = await fetchQuotaForProvider('codex');
     assert.equal(expired.error, 'Session expired \u2014 please re-authenticate with OpenAI');
+  });
+
+  // Usage is read-only: renewing here would race OpenCode's own refresh for the rotating refresh token.
+  test('reports an expired stored login without trying to renew it', async () => {
+    const expiredLogin: CredentialEntry = {
+      id: 'cred_openai',
+      integrationID: 'openai',
+      label: 'default',
+      active: true,
+      value: { type: 'oauth', methodID: 'chatgpt', access: 'test-token', refresh: 'test-refresh', expires: Date.now() - 60_000 },
+    };
+    configureOpenCodeCredentials({ list: async () => [expiredLogin] });
+    const requested: string[] = [];
+    globalThis.fetch = async (url) => {
+      requested.push(String(url));
+      return new Response('unauthorized', { status: 401 });
+    };
+
+    try {
+      const result = await fetchQuotaForProvider('codex');
+
+      assert.equal(result.ok, false);
+      assert.equal(result.error, 'OpenAI access token expired. Send a Codex message to renew it, or sign in again.');
+      assert.deepEqual(requested, ['https://chatgpt.com/backend-api/wham/usage']);
+    } finally {
+      configureOpenCodeCredentials({ list: async () => baseCredentialList() });
+    }
   });
 
   describe('through the Codex CLI sign-in', () => {

@@ -15,11 +15,13 @@ import {
   readStoredProviderEntry,
   toProviderPackage,
 } from './config-v2.js';
+import { withUnprojectedProviderFields } from './provider-unprojected-fields.js';
 import { isBoolean, isRecord, isString } from '../shared/object-guards.js';
 import type { OpenCodeConfigLayer, OpenCodeConfigLayers } from './config-files.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { canonicalSourceConnectionError, readInheritedProviderCanonical, type ProviderConfigLayers } from './inherited-canonical.js';
 import type { ProviderEntity, ProviderModelEntity } from './config-v2.js';
+import type { SectionLookup } from './config-v2-contracts.js';
 import { isModelModality, toModelModalities } from './model-modalities.js';
 
 export interface CustomProviderConfig {
@@ -46,6 +48,7 @@ interface ClientCertificate {
 interface ProviderValidationOptions {
   hasStoredAuth?: boolean;
   layers?: ProviderConfigLayers<object>;
+  storedPackage?: string | undefined;
 }
 
 const MODEL_TYPE_SCHEMA = z.string().trim().min(1);
@@ -65,6 +68,8 @@ const CUSTOM_PROVIDER_PACKAGES = new Set([
   '@opencode/ai/providers/anthropic',
   '@opencode/ai/providers/anthropic-compatible',
 ]);
+const isKeptStoredPackage = (packageName: string, storedPackage: string | undefined) =>
+  packageName === storedPackage && !packageName.startsWith('aisdk:@opencode/');
 const CANONICAL_PROVIDER_SCHEMA = z.string().trim().regex(/^\S+$/);
 const PRICE_SCHEMA = z.number().nonnegative();
 const MODEL_PRICE_SCHEMA = z.strictObject({
@@ -121,7 +126,7 @@ function validateCustomProviderConfig<Config>(providerId: string, config: Config
   }
 
   const packageName = toProviderPackage(config.package ?? config.npm) || OPENAI_COMPATIBLE_PACKAGE;
-  if (!CUSTOM_PROVIDER_PACKAGES.has(packageName)) {
+  if (!CUSTOM_PROVIDER_PACKAGES.has(packageName) && !isKeptStoredPackage(packageName, options.storedPackage)) {
     return { ok: false, error: 'Custom providers must use @ai-sdk/openai-compatible, @ai-sdk/openai, @ai-sdk/anthropic, or a supported built-in OpenCode adapter' };
   }
 
@@ -299,8 +304,8 @@ function assertStoredOrKnownModalities(
   }
 }
 
-function mergeCustomProviderConfig(existingValue: Parameters<typeof toProviderEntity>[0], normalizedConfig: CustomProviderConfig): ProviderEntity {
-  const existing = toProviderEntity(existingValue);
+function mergeCustomProviderConfig(stored: Pick<SectionLookup, 'value' | 'legacy'>, normalizedConfig: CustomProviderConfig): ProviderEntity {
+  const existing = toProviderEntity(stored.value);
   const mergedSettings = { ...(existing.settings ?? {}), ...(normalizedConfig.settings ?? {}) } satisfies ProviderEntity['settings'];
   if (mergedSettings.tls === null) delete mergedSettings.tls;
 
@@ -346,18 +351,12 @@ function mergeCustomProviderConfig(existingValue: Parameters<typeof toProviderEn
   if (!Object.prototype.hasOwnProperty.call(normalizedConfig, 'env')) {
     delete merged.env;
   }
-  return toProviderEntity(merged);
+  return withUnprojectedProviderFields(stored, toProviderEntity(merged));
 }
 
 function upsertProviderConfig<Config>(providerId: string, config: Config, workingDirectory: string | null, scope: string = 'user', options: ProviderValidationOptions = {}) {
   const layers = readConfigLayers(workingDirectory);
-  const validated = validateCustomProviderConfig(providerId, config, { ...options, layers });
-  if (!validated.ok) {
-    const error = Object.assign(new Error(validated.error), { statusCode: 400 });
-    throw error;
-  }
-
-  let targetPath = getUserProviderPath(layers, validated.value.providerId);
+  let targetPath = getUserProviderPath(layers, providerId);
 
   if (scope === 'project') {
     if (!workingDirectory) {
@@ -374,8 +373,13 @@ function upsertProviderConfig<Config>(providerId: string, config: Config, workin
   }
 
   const targetConfig = getConfigForPath(layers, targetPath);
-  const existing = readSectionEntry(targetConfig, 'providers', validated.value.providerId).value;
-  const mergedConfig = mergeCustomProviderConfig(existing, validated.value.config);
+  const stored = readSectionEntry(targetConfig, 'providers', providerId);
+  const validated = validateCustomProviderConfig(providerId, config, { ...options, layers, storedPackage: toProviderEntity(stored.value).package });
+  if (!validated.ok) {
+    const error = Object.assign(new Error(validated.error), { statusCode: 400 });
+    throw error;
+  }
+  const mergedConfig = mergeCustomProviderConfig(stored, validated.value.config);
   writeSectionEntry(targetConfig, 'providers', validated.value.providerId, mergedConfig);
 
   if (Array.isArray(targetConfig.disabled_providers)) {

@@ -773,12 +773,13 @@ describe('OpenCode Go quota provider — per-credential (per-workspace)', () => 
     expect(result.usage.windows['5h'].usedPercent).toBe(25);
   });
 
-  it('keeps the absent-subscription meaning for a 403 on a key stored on opencode', async () => {
+  // Upstream #6663: a Zen-only key has no Go to report, so the row is not configured.
+  it('reports a 403 on a key stored on opencode as not configured', async () => {
     const result = await fetchQuotaForCredential(
       { id: 'cred_console_key', integrationID: 'opencode', active: true, value: { type: 'api', key: 'console-key' } },
       { fetchImpl: async () => new Response('', { status: 403 }) },
     );
-    expect(result).toMatchObject({ ok: false, configured: true, error: 'No active OpenCode Go subscription on the selected Console account' });
+    expect(result).toMatchObject({ ok: false, configured: false, error: 'Not configured' });
   });
 
   it('returns its own error row instead of throwing when the workspace read fails', async () => {

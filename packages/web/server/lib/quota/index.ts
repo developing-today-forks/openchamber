@@ -9,6 +9,7 @@ export {
   fetchQuotaForProviderInstances,
   fetchClaudeQuota,
   fetchOpenaiQuota,
+  fetchGoogleQuota,
   fetchCodexQuota,
   fetchCursorQuota,
   fetchDeepseekQuota,

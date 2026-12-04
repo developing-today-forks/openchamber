@@ -34,6 +34,7 @@ import {
 } from '../cli-output.js';
 import type { CliOptions } from './cli-args.js';
 import type { CliNotice } from './cli-process.js';
+import { captureLaunchEnv } from './cli-launch-env.js';
 import { isString } from '../../server/lib/shared/object-guards.js';
 import { HandoffProbeAbort } from '../../server/lib/opencode/handoff-probe.js';
 
@@ -488,6 +489,7 @@ async function serveCommand(options: ServeOptions) {
       uiPassword: effectiveUiPassword,
       apiOnly: options.apiOnly === true,
       ...instanceIdentity,
+      launchEnv: captureLaunchEnv(childBaseEnv),
     }, emitNotice);
 
     const serveResult = {
