@@ -17,8 +17,9 @@ export type TrackerItemSummary = {
   labels?: { id: string; name: string; color: string | null }[];
   /** The labels are the first page only; more exist on the tracker. */
   labelsMore?: boolean;
+  fields?: { id: string; label: string; value: string }[];
   assignee?: TrackerPerson | null;
-  container?: { id: string; key: string | null; name: string } | null;
+  container?: { id: string; key: string | null; name: string; kind?: 'project' | 'board' | 'sprint'; parent?: { id: string; key: string | null; name: string } | null } | null;
   parent?: TrackerItemSummary | null;
   progress?: { total: number; done: number; more: boolean } | null;
   updatedAt?: string | null;
@@ -89,6 +90,7 @@ export type TrackerDescriptor = {
     children: boolean;
     labels: boolean;
     priority: boolean;
+    fields: boolean;
     filters: { people: boolean; priority: boolean };
     projectMapping: boolean;
     sessionComments: boolean;
@@ -101,7 +103,7 @@ export type TrackerDescriptor = {
 
 export type TrackerMappingView = {
   defaultProjectPath: string | null | undefined;
-  containers: { id: string; key: string | null; name: string; projectPath: string | object | null }[];
+  containers: { id: string; key: string | null; name: string; kind?: 'project' | 'board' | 'sprint'; parent?: { id: string; key: string | null; name: string } | null; projectPath: string | object | null }[];
   containersMore?: boolean;
 };
 export type TrackerMappingRequest = { defaultProjectPath: unknown; containerProjectPaths: object };

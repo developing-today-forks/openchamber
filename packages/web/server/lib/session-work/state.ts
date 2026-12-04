@@ -43,6 +43,10 @@ interface PatchTime {
   now: number;
 }
 
+interface OpenRule {
+  pinnedInWork: boolean;
+}
+
 const metadataSchema = z.object({ openchamber: z.object({ work: workSchema }) });
 const pinnedSchema = z.object({ openchamber: z.object({ pinned: z.object({ at: z.number() }) }) });
 
@@ -54,17 +58,17 @@ export const readWork = (metadata: SessionMetadata | null | undefined) => metada
 const patchOf = (work: WorkPatch): WorkMetadataPatch => ({ openchamber: { work } });
 
 /** The user sent a message at `requestAt`; `by` is `jev` when Jev judged it. */
-export const openPatch = (metadata: SessionMetadata | null | undefined, { requestAt, now, by = 'auto' }: PatchTime & { requestAt: number; by?: NonNullable<Work['openedBy']> }) => {
-  if (isPinnedMetadata(metadata)) return null;
+export const openPatch = (metadata: SessionMetadata | null | undefined, { requestAt, now, by = 'auto', pinnedInWork }: PatchTime & OpenRule & { requestAt: number; by?: NonNullable<Work['openedBy']> }) => {
+  if (!pinnedInWork && isPinnedMetadata(metadata)) return null;
   const work = readWork(metadata);
   if (work?.state === 'open') return null;
   if (work?.state === 'done' && Number.isFinite(requestAt) && (work.doneAt ?? 0) >= requestAt) return null;
   return patchOf({ state: 'open', openedAt: now, openedBy: by, doneAt: null, suggestDoneAt: null });
 };
 
-export const userStatePatch = (metadata: SessionMetadata | null | undefined, { state, now }: PatchTime & { state: Work['state'] }) => {
+export const userStatePatch = (metadata: SessionMetadata | null | undefined, { state, now, pinnedInWork }: PatchTime & OpenRule & { state: Work['state'] }) => {
   if (readWork(metadata)?.state === state) return null;
-  if (state === 'open' && isPinnedMetadata(metadata)) return null;
+  if (state === 'open' && !pinnedInWork && isPinnedMetadata(metadata)) return null;
   return patchOf(state === 'open'
     ? { state: 'open', openedAt: now, openedBy: 'user', doneAt: null, suggestDoneAt: null }
     : { state: 'done', doneAt: now, suggestDoneAt: null });

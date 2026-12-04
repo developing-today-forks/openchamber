@@ -103,6 +103,13 @@ Run a prompt once, daily, weekly, or on a cron schedule. Scheduled tasks can use
 
 Download the latest release from [GitHub Releases](https://github.com/openchamber/openchamber/releases/latest). Desktop bundles the matching OpenCode CLI, so no separate OpenCode installation is required.
 
+Or install it from a package manager:
+
+```bash
+brew install --cask openchamber          # macOS
+winget install OpenChamber.OpenChamber   # Windows
+```
+
 The nightly build of `main` is in the [Canary release](https://github.com/openchamber/openchamber/releases/tag/canary). Tomorrow's release, available tonight.
 
 Linux releases come for x86_64 and ARM64 as a `.deb` (Debian, Ubuntu), an `.rpm` (Fedora, openSUSE) and an AppImage. The packages install OpenChamber into the app menu, and in-app updates ask for your password to install the new package:
@@ -151,6 +158,22 @@ openchamber update
 ```
 
 OpenChamber binds to localhost by default. Use `--lan` only on a trusted network and protect browser access with `--ui-password`.
+
+### Docker
+
+Each release publishes `ghcr.io/openchamber/openchamber` for Linux x86_64 and ARM64, with OpenCode included. The container listens beyond itself, so it needs a UI password:
+
+```bash
+docker run -d --name openchamber -p 127.0.0.1:3000:3000 \
+  -e OPENCHAMBER_UI_PASSWORD=be-creative-here \
+  -v openchamber-config:/home/openchamber/.config \
+  -v openchamber-data:/home/openchamber/.local \
+  -v openchamber-ssh:/home/openchamber/.ssh \
+  -v openchamber-workspaces:/home/openchamber/workspaces \
+  ghcr.io/openchamber/openchamber:latest
+```
+
+Open `http://localhost:3000`. The volumes keep settings, sessions, the SSH key and your projects when you replace the container. To pin a release, use its version as the tag, for example `:2.8.0`.
 
 ## Guides
 

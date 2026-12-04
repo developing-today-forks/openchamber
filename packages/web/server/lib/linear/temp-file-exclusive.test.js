@@ -118,10 +118,10 @@ describe('Linear writers never follow a planted temp-path symlink', () => {
     expectStoreLanded(storeFile, planted, 'access-1');
   });
 
-  it('settings writer ignores a symlink planted at its old temp path', () => {
+  it('settings writer ignores a symlink planted at its old temp path', async () => {
     const storeFile = path.join(path.dirname(getLinearAuthFilePath()), 'settings.json');
     const planted = plantAtPredictableTempPath(storeFile);
-    setLinearSessionCommentsEnabled(true);
+    await setLinearSessionCommentsEnabled(true);
     expectStoreLanded(storeFile, planted, 'true');
   });
 
@@ -143,7 +143,7 @@ describe('Linear writers never follow a planted temp-path symlink', () => {
       expiresAt: Date.now() + 86_400_000,
       scope: 'read,write,comments:create',
     });
-    setLinearSessionCommentsEnabled(true);
+    await setLinearSessionCommentsEnabled(true);
     const storeFile = path.join(path.dirname(getLinearAuthFilePath()), 'linear-session-status.json');
     const planted = plantAtPredictableTempPath(storeFile);
     vi.stubGlobal('fetch', stubLinearGraphql());

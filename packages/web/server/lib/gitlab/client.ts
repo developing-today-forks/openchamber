@@ -1,4 +1,5 @@
-import { Gitlab } from '@gitbeaker/rest';
+import { createRequire } from 'node:module';
+import type { Gitlab } from '@gitbeaker/rest';
 import { readBoundedResponseBytes, readBoundedResponseText } from '../shared/response-body.js';
 import { isPlainObject, isString } from './validation.js';
 import type { SourceControlJson } from '@openchamber/sdk';
@@ -229,9 +230,19 @@ export function createGitLabDownloader({ origin, token, tokenType = 'token', fet
   };
 }
 
+const require = createRequire(import.meta.url);
+let gitbeaker: typeof import('@gitbeaker/rest') | null = null;
+const loadGitbeaker = () => {
+  if (gitbeaker) return gitbeaker;
+  const loaded: typeof import('@gitbeaker/rest') = require('@gitbeaker/rest');
+  gitbeaker = loaded;
+  return loaded;
+};
+
 export function createGitLabClient({ origin, token, tokenType = 'token', fetch: fetchImpl = (request) => fetch(request) }: GitLabClientOptions): Gitlab {
   const requesterFn = createRequesterFn(fetchImpl);
+  const { Gitlab: GitlabClient } = loadGitbeaker();
   return tokenType === 'oauth'
-    ? new Gitlab({ host: origin, oauthToken: token, requesterFn })
-    : new Gitlab({ host: origin, token, requesterFn });
+    ? new GitlabClient({ host: origin, oauthToken: token, requesterFn })
+    : new GitlabClient({ host: origin, token, requesterFn });
 }

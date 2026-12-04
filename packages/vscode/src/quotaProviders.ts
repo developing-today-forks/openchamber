@@ -3,7 +3,7 @@ import { OPENCODE_CONFIG_DIR, OPENCODE_DATA_DIR } from './opencodeConfigPaths';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { fetchOpenCodeGoUsage, isOpenCodeGoKeyRefusal, OPENCODE_GO_KEY_EXPIRED, type OpenCodeGoApiKeyCredential, type OpenCodeGoConsoleCredential } from './opencodeGoQuota';
+import { fetchOpenCodeGoUsage, isOpenCodeGoKeyRefusal, isOpenCodeGoUnsubscribed, OPENCODE_GO_KEY_EXPIRED, type OpenCodeGoApiKeyCredential, type OpenCodeGoConsoleCredential } from './opencodeGoQuota';
 import { fetchOpenCodeZenUsage, type OpenCodeZenCredential } from '../../web/server/lib/quota/providers/opencode-zen.js';
 import { fetchMistralUsage } from '../../web/server/lib/quota/providers/mistral-billing.js';
 import { deleteLegacyOllamaCloudCredential, deleteLegacyOpenCodeGoCredential, readCredential } from './quotaCredentials';
@@ -16,6 +16,7 @@ import { refreshGoogleAccessToken } from '../../web/server/lib/quota/providers/g
 import { readConsoleBudgets, withConsoleBudgets, type ConsoleBudgets } from '../../web/server/lib/quota/console-budgets.js';
 import { antigravityHeaders, warnIfGeminiGroupMissing } from '../../web/server/lib/quota/providers/antigravity/client.js';
 import { miniMaxStatusError } from '../../web/server/lib/quota/providers/minimax-status.js';
+import { codexUnauthorizedMessage } from '../../web/server/lib/quota/providers/codex-unauthorized.js';
 import { readCodexCliLogin, signInEmailOf } from '../../web/server/lib/quota/providers/codex-cli.js';
 import { isUsageTimeout, requestCodexUsage, requestUsageWithDeadline, type UsageResponse } from './usageRequest';
 import { formatCredits } from '../../web/server/lib/quota/utils/formatters.js';
@@ -47,6 +48,7 @@ type UsageWindow = {
   valueLabel?: string | null;
   value?: { kind: 'requests'; count: number } | { kind: 'spend'; spent: number | null; limit: number | null };
   creditsUsed?: number;
+  credits?: { used: number; limit: number; remaining?: number };
   giftReset?: UsageWindowGiftReset | null;
 };
 
@@ -118,7 +120,7 @@ const formatZaiCreditAmount = (value: number): string => {
   return `${Math.round(value / 100) / 10}k`;
 };
 
-const formatZaiCreditValueLabel = (limit: ZaiLimit): string | null => {
+const formatZaiCreditValueLabel = (limit: ZaiLimit | ZhipuaiLimit): string | null => {
   const used = toNumber(limit.currentValue);
   const total = toNumber(limit.usage);
   if (used === null || total === null) return null;
@@ -175,16 +177,12 @@ type ZhipuaiPayload = {
   };
 };
 
-const formatZhipuaiCreditAmount = (value: number): string => {
-  if (value < 1000) return value.toLocaleString('en-US');
-  return `${Math.round(value / 100) / 10}k`;
-};
-
-const formatZhipuaiCreditValueLabel = (limit: ZhipuaiLimit): string | null => {
+const zaiCreditAmounts = (limit: ZaiLimit | ZhipuaiLimit): UsageWindow['credits'] => {
   const used = toNumber(limit.currentValue);
   const total = toNumber(limit.usage);
-  if (used === null || total === null) return null;
-  return `${formatZhipuaiCreditAmount(used)} / ${formatZhipuaiCreditAmount(total)} credits`;
+  const remaining = toNumber(limit.remaining);
+  if (used === null || total === null || used < 0 || total <= 0) return undefined;
+  return remaining === null || remaining < 0 ? { used, limit: total } : { used, limit: total, remaining };
 };
 
 const clampPercent = (value: number): number | null => (Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null);
@@ -569,7 +567,7 @@ const calculateResetAfterSeconds = (resetAt: number | null) => {
   return delta < 0 ? 0 : delta;
 };
 
-const toUsageWindow = (data: { usedPercent: number | null; windowSeconds: number | null; resetAt: number | null; valueLabel?: string | null; value?: UsageWindow['value']; creditsUsed?: number }) => {
+const toUsageWindow = (data: { usedPercent: number | null; windowSeconds: number | null; resetAt: number | null; valueLabel?: string | null; value?: UsageWindow['value']; creditsUsed?: number; credits?: UsageWindow['credits'] }) => {
   const resetAfterSeconds = calculateResetAfterSeconds(data.resetAt);
   const resetFormatted = data.resetAt ? formatResetTime(data.resetAt) : null;
   const window: UsageWindow = {
@@ -584,6 +582,7 @@ const toUsageWindow = (data: { usedPercent: number | null; windowSeconds: number
   if (data.valueLabel) window.valueLabel = data.valueLabel;
   if (data.creditsUsed !== undefined) window.creditsUsed = data.creditsUsed;
   if (data.value) window.value = data.value;
+  if (data.credits) window.credits = data.credits;
   return window;
 };
 
@@ -961,8 +960,12 @@ const codexEntryWithToken = (auth: AuthFile, aliases: string[]) => {
  * sync per the quota DOCUMENTATION.md parity note).
  */
 const resolveCodexEntry = (auth: AuthFile) => {
-  const direct = codexEntryWithToken(auth, CODEX_AUTH_ALIASES);
-  if (direct) return direct;
+  // Each alias on its own: an `openai` API key must not hide a Codex sign-in
+  // stored under `codex` or `chatgpt` (same rule as codexCredentialEntry on web).
+  for (const alias of CODEX_AUTH_ALIASES) {
+    const direct = codexEntryWithToken(auth, [alias]);
+    if (direct) return direct;
+  }
   for (const instanceId of readCodexInstanceIds()) {
     const entry = codexEntryWithToken(auth, [instanceId]);
     if (entry) return entry;
@@ -1178,10 +1181,9 @@ export const fetchCodexQuota = async ({ readAuth = readOpenCodeCredentials }: Co
     const response = await requestCodexUsage(accessToken, accountId);
     if (response.ok) return codexUsageResult(await codexUsagePayloadOf(response));
     if (response.status !== 401) return codexFailure(`API error: ${response.status}`);
-
     const body = codexErrorBodySchema.safeParse(await readQuotaJson(response).catch(unlessTimedOut));
     if (!body.success || body.data.error.type !== 'rejected_by_access_enforcement') {
-      return codexFailure('Session expired \u2014 please re-authenticate with OpenAI');
+      return codexFailure(codexUnauthorizedMessage(entry));
     }
     return await codexUsageFromCli()
       ?? codexFailure('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');
@@ -2103,10 +2105,8 @@ const buildCopilotWindows = (payload: CopilotUserPayload) => {
       ? null
       : `${formatCopilotCredits(used)} / ${formatCopilotCredits(entitlement)} used`;
     windows[label] = toUsageWindow({
-      usedPercent,
-      windowSeconds: null,
-      resetAt,
-      valueLabel,
+      usedPercent, windowSeconds: null, resetAt, valueLabel,
+      credits: used === null || entitlement === null ? undefined : { used, limit: entitlement },
     });
   };
 
@@ -3120,6 +3120,7 @@ export const fetchZaiQuota = async ({ readAuth = readOpenCodeCredentials }: ZaiQ
         windowSeconds,
         resetAt,
         valueLabel: formatZaiCreditValueLabel(limit),
+        credits: zaiCreditAmounts(limit),
       });
     }
 
@@ -3272,7 +3273,8 @@ export const fetchZhipuaiCodingPlanQuota = async ({ readAuth = readOpenCodeCrede
         usedPercent: resolveZhipuaiUsedPercent(limit),
         windowSeconds,
         resetAt,
-        valueLabel: formatZhipuaiCreditValueLabel(limit),
+        valueLabel: formatZaiCreditValueLabel(limit),
+        credits: zaiCreditAmounts(limit),
       });
     }
 
@@ -4720,7 +4722,7 @@ const fetchOpenCodeGoQuota = async (): Promise<ProviderResult> => {
         return buildResult({ providerId, providerName: 'OpenCode Go', ok: true, configured: true, ...openCodeGoUsageFields(await fetchOpenCodeGoUsage(consoleCredential)), accountLabel: consoleCredential.label });
       } catch (consoleError) {
         const consoleKey = 'apiKey' in consoleCredential;
-        if (!apiKey || (consoleKey && !isOpenCodeGoKeyRefusal(consoleError))) throw consoleError;
+        if (apiKey ? consoleKey && !isOpenCodeGoKeyRefusal(consoleError) : !isOpenCodeGoUnsubscribed(consoleError)) throw consoleError;
         if (!consoleKey) consoleFailure = consoleError instanceof Error ? consoleError : new Error('Request failed');
       }
     }

@@ -272,13 +272,13 @@ describe('Linear auth storage', () => {
     expect(fs.statSync(getLinearAuthFilePath()).isDirectory()).toBe(true);
   });
 
-  it('refuses a session-comments toggle on a malformed settings file, leaving it untouched', () => {
+  it('refuses a session-comments toggle on a malformed settings file, leaving it untouched', async () => {
     const settingsPath = path.join(dataDir, 'settings.json');
     const torn = '{"theme":"dark","linearClientId":"x';
     fs.writeFileSync(settingsPath, torn);
     expect(getLinearSessionCommentsEnabled()).toBe(false);
     expect(getLinearStorageState().settingsFile).toBe('malformed');
-    expect(() => setLinearSessionCommentsEnabled(true)).toThrow(/not valid JSON/);
+    await expect(setLinearSessionCommentsEnabled(true)).rejects.toThrow(/not valid JSON/);
     expect(fs.readFileSync(settingsPath, 'utf8')).toBe(torn);
   });
 
@@ -313,7 +313,7 @@ describe('Linear auth storage', () => {
     expect(getLinearStorageState().settingsFile).toBe('valid');
   });
 
-  it('refuses an oversized settings file as MALFORMED, leaving it untouched', () => {
+  it('refuses an oversized settings file as MALFORMED, leaving it untouched', async () => {
     const settingsPath = path.join(dataDir, 'settings.json');
     const oversized = JSON.stringify({ pad: 'y'.repeat(8 * 1024 * 1024) });
     fs.writeFileSync(settingsPath, oversized, 'utf8');
@@ -321,7 +321,7 @@ describe('Linear auth storage', () => {
 
     expect(getLinearSessionCommentsEnabled()).toBe(false);
     expect(getLinearStorageState().settingsFile).toBe('malformed');
-    expect(() => setLinearSessionCommentsEnabled(true)).toThrow(/not valid JSON/);
+    await expect(setLinearSessionCommentsEnabled(true)).rejects.toThrow(/not valid JSON/);
     expect(fs.readFileSync(settingsPath, 'utf8')).toBe(oversized);
   });
 
@@ -332,18 +332,18 @@ describe('Linear auth storage', () => {
     expect(() => setLinearAuth({ accessToken: 'access-1' })).toThrow(/not valid JSON/);
   });
 
-  it.skipIf(process.platform === 'win32')('refuses a FIFO at the settings path as MALFORMED without blocking', () => {
+  it.skipIf(process.platform === 'win32')('refuses a FIFO at the settings path as MALFORMED without blocking', async () => {
     const settingsPath = path.join(dataDir, 'settings.json');
     execFileSync('mkfifo', [settingsPath]);
     expect(getLinearStorageState().settingsFile).toBe('malformed');
     expect(getLinearSessionCommentsEnabled()).toBe(false);
-    expect(() => setLinearSessionCommentsEnabled(true)).toThrow(/not valid JSON/);
+    await expect(setLinearSessionCommentsEnabled(true)).rejects.toThrow(/not valid JSON/);
   });
 
-  it('changes only its own key when toggling session comments on a healthy settings file', () => {
+  it('changes only its own key when toggling session comments on a healthy settings file', async () => {
     const settingsPath = path.join(dataDir, 'settings.json');
     fs.writeFileSync(settingsPath, JSON.stringify({ theme: 'dark', linearClientId: 'x' }), 'utf8');
-    expect(setLinearSessionCommentsEnabled(true)).toBe(true);
+    expect(await setLinearSessionCommentsEnabled(true)).toBe(true);
     expect(JSON.parse(fs.readFileSync(settingsPath, 'utf8'))).toEqual({
       theme: 'dark',
       linearClientId: 'x',
@@ -352,11 +352,23 @@ describe('Linear auth storage', () => {
     expect(getLinearSessionCommentsEnabled()).toBe(true);
   });
 
-  it('still toggles session comments when no settings file exists yet', () => {
-    expect(setLinearSessionCommentsEnabled(true)).toBe(true);
+  it('still toggles session comments when no settings file exists yet', async () => {
+    expect(await setLinearSessionCommentsEnabled(true)).toBe(true);
     expect(JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8'))).toEqual({
       linearSessionComments: true,
     });
+  });
+
+  it('leaves an unreadable settings.json alone when session comments change', async () => {
+    const settingsFile = path.join(dataDir, 'settings.json');
+    const unreadable = '{"projects":[{"id":"p1","path":"/work/a"}],"linearSess';
+    fs.writeFileSync(settingsFile, unreadable);
+    await expect(setLinearSessionCommentsEnabled(true)).rejects.toThrow(/not valid JSON|Could not read settings\.json/);
+    expect(fs.readFileSync(settingsFile, 'utf8')).toBe(unreadable);
+
+    fs.rmSync(settingsFile);
+    expect(await setLinearSessionCommentsEnabled(true)).toBe(true);
+    expect(getLinearSessionCommentsEnabled()).toBe(true);
   });
 
   it('does not bump authorizedAt when a later write opts out of activate', () => {

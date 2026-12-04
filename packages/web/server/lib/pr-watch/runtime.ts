@@ -4,11 +4,13 @@ import path from 'path';
 import { z } from 'zod';
 import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
-import { createSessionActivityProbe } from '../opencode/session-activity.js';
 import { createMessageId, escapeAttribute } from '../dispatch-results/runtime.js';
 import { readBoundedResponseJson, readBoundedResponseText } from '../shared/response-body.js';
 import { isTrackedItemInput, parseTrackedItem, threadInstance, trackedItemKey } from '../tracked-items/items.js';
 import type { createTrackedItemReaders } from '../tracked-items/readers.js';
+import type { SettingsDocument } from '../settings/settings-helpers.js';
+import { armQueueRemoval, cleanQueueRemovalReason, latestQueueRemovalSchema, observeQueueRemoval, queueRemovalStateSchema } from './queue-removal.js';
+import { CLEANUP_GRACE_MS, cleanupMayArchive, type ReadProviderRemote } from './worktree.js';
 
 const FILE_NAME = 'pr-watch.json';
 const FILE_VERSION = 1;
@@ -30,10 +32,11 @@ const EVENT_TEXT = {
   'checks-passed': 'every check passed',
   conflict: 'it conflicts with its base branch',
   behind: 'its branch is behind the base branch',
+  'queue-removed': 'it was removed from the merge queue',
   activity: 'someone commented or reviewed',
 };
 export type PrWatchEvent = keyof typeof EVENT_TEXT;
-const EVENTS: PrWatchEvent[] = ['merged', 'closed', 'checks-failed', 'checks-passed', 'conflict', 'behind', 'activity'];
+const EVENTS: PrWatchEvent[] = ['merged', 'closed', 'checks-failed', 'checks-passed', 'conflict', 'behind', 'queue-removed', 'activity'];
 
 const sessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,128}$/);
 const snapshotSchema = z.object({
@@ -52,11 +55,14 @@ const watchSchema = z.object({
   startedAt: z.number().finite().nonnegative(),
   baselineAt: z.number().finite().nonnegative().catch(0),
   last: snapshotSchema.nullable(),
+  queueRemoval: queueRemovalStateSchema,
   wake: z.object({
     events: z.array(z.enum(EVENTS)).min(1),
     messageID: z.string().nullable(),
     failedChecks: z.array(z.string()).catch([]),
     authors: z.array(z.string()).catch([]),
+    queueRemovalReason: z.string().optional().transform(cleanQueueRemovalReason).catch(undefined),
+    notBefore: z.number().finite().nonnegative().optional().catch(undefined),
   }).nullable(),
 });
 const detailsSchema = z.object({
@@ -75,9 +81,12 @@ const pullStateSchema = z.object({
   state: z.enum(['open', 'closed', 'merged']),
   title: z.string().optional(),
   headSha: z.string().optional(),
+  head: z.string().optional(),
+  headRepository: z.string().optional(),
   mergeableState: z.string().nullable().optional(),
   checks: z.object({ state: z.enum(['success', 'failure', 'pending', 'unknown']) }).nullable().optional(),
   activity: z.number().int().nonnegative().optional(),
+  latestQueueRemoval: latestQueueRemovalSchema,
 });
 const statusEventSchema = z.object({
   type: z.literal('session.status'),
@@ -121,7 +130,7 @@ export interface TrackedWatchState {
 }
 
 export interface PrWatchTrackedItems {
-  setServerInterest: (owner: string, items: Map<string, ThreadItem>) => void;
+  setServerInterest: (owner: string, items: Map<string, ThreadItem>, options?: { queueRemovals?: boolean }) => void;
   subscribe: (listener: (states: TrackedWatchState[]) => void) => () => void;
 }
 
@@ -133,12 +142,14 @@ export interface PrWatchOptions {
     properties: { revision: number; sessionID: string; watches: PublicPrWatch[]; watch: PublicPrWatch | null };
   }) => void;
   dataDir: string;
-  readCleanupOnMerge?: () => Promise<boolean>;
-  isSessionArchived?: (sessionID: string) => boolean | Promise<boolean>;
+  readSettings?: () => Promise<SettingsDocument | null>;
+  readArchiveState?: (sessionID: string) => Promise<'active' | 'archived' | 'unknown'>;
+  routeWake?: (sessionID: string, wake: ReturnType<typeof buildWakeMessage>, deliveryKey: string) => Promise<boolean>;
   insideSpace?: boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
   quietMs?: number;
+  cleanupGraceMs?: number;
   retryDelayMs?: (failures: number) => number;
 }
 
@@ -210,14 +221,20 @@ const snapshotOf = (value: TrackedWatchState['state']) => {
   const state = parsed.success ? parsed.data : null;
   if (!state) return null;
   return {
-    state: state.state,
-    headSha: state.headSha ?? null,
-    checks: state.checks?.state ?? null,
-    merge: state.mergeableState ?? null,
-    activity: state.activity ?? null,
-    title: state.title ?? '',
+    snapshot: {
+      state: state.state,
+      headSha: state.headSha ?? null,
+      checks: state.checks?.state ?? null,
+      merge: state.mergeableState ?? null,
+      activity: state.activity ?? null,
+      title: state.title ?? '',
+    },
+    latestQueueRemoval: state.latestQueueRemoval,
+    head: state.head && state.headRepository ? { branch: state.head, repository: state.headRepository } : undefined,
   };
 };
+
+type PullRead = NonNullable<ReturnType<typeof snapshotOf>>;
 
 export const changesBetween = (previous: PrWatchSnapshot | null, next: PrWatchSnapshot | null): PrWatchEvent[] => {
   if (!next) return [];
@@ -248,6 +265,7 @@ const nameList = (names: string[]) => {
 };
 
 const describeEvent = (event: PrWatchEvent, wake: Wake) => {
+  if (event === 'queue-removed' && wake.queueRemovalReason) return `${EVENT_TEXT[event]} (${wake.queueRemovalReason})`;
   const names = event === 'checks-failed' ? nameList(wake.failedChecks) : event === 'activity' ? nameList(wake.authors) : '';
   return names ? `${EVENT_TEXT[event]} (${names})` : EVENT_TEXT[event];
 };
@@ -268,6 +286,7 @@ const buildWakeMessage = (watch: WakingWatch) => {
       events: watch.wake.events,
       failedChecks: cleanNames(watch.wake.failedChecks),
       authors: cleanNames(watch.wake.authors),
+      queueRemovalReason: watch.wake.queueRemovalReason,
     },
   };
 };
@@ -296,7 +315,7 @@ const PR_WAIT = {
   source: PR_WAIT_SOURCE,
   extension: 'OpenChamber',
   title: 'Pull request',
-  description: 'Wakes the session when a check fails or every check passes, someone comments or reviews, the branch conflicts or falls behind, or it is merged or closed. Each pull request is its own wait; starting one again starts it over',
+  description: 'Wakes the session when a check fails or every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or it is merged or closed. Each pull request is its own wait; starting one again starts it over',
   params: { url: { type: 'string', description: 'Address of a GitHub pull request or GitLab merge request', required: true } },
 };
 
@@ -320,12 +339,14 @@ export function createPrWatchRuntime({
   getOpenCodeAuthHeaders,
   broadcastUiEvent,
   dataDir,
-  readCleanupOnMerge = async () => false,
-  isSessionArchived = () => false,
+  readSettings = async () => null,
+  readArchiveState = async () => 'active',
+  routeWake = async () => false,
   insideSpace = false,
   fetchImpl = fetch,
   now = Date.now,
   quietMs = QUIET_MS,
+  cleanupGraceMs = CLEANUP_GRACE_MS,
   retryDelayMs = retryDelay,
 }: PrWatchOptions) {
   const filePath = path.join(dataDir, FILE_NAME);
@@ -336,12 +357,14 @@ export function createPrWatchRuntime({
   let stopped = false;
   let trackedItems: PrWatchTrackedItems | null = null;
   let readers: Readers;
+  let readProviderRemote: ReadProviderRemote | undefined;
   let unsubscribeTracked: (() => void) | null = null;
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const delivering = new Set<string>();
   const deferred = new Set<string>();
   const failures = new Map<string, number>();
   const enriching = new Set<Watch>();
+  const appliedReadAt = new WeakMap<Watch, number>();
 
   const watchesOf = (sessionID: string) => Array.from(watches.values()).filter((watch) => watch.sessionID === sessionID);
   const hasWake = (sessionID: string) => watchesOf(sessionID).some((watch) => watch.wake);
@@ -448,7 +471,7 @@ export function createPrWatchRuntime({
     for (const watch of watches.values()) {
       if (!watch.wake) items.set(trackedItemKey(watch.item), watch.item);
     }
-    trackedItems.setServerInterest(INTEREST_OWNER, items);
+    trackedItems.setServerInterest(INTEREST_OWNER, items, { queueRemovals: true });
   };
 
   const openCodeRequest = async (fetchPath: string, { method = 'GET', body }: { method?: 'GET' | 'POST'; body?: ReturnType<typeof buildWakeMessage> & { id: string; delivery: 'steer'; resume: true } } = {}) => {
@@ -469,7 +492,6 @@ export function createPrWatchRuntime({
     return unwrapOpenCodeResponse(await readBoundedResponseJson(response, PR_WATCH_RESPONSE_MAX_BYTES));
   };
 
-  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
 
   const clearTimer = (sessionID: string) => {
     const timer = timers.get(sessionID);
@@ -477,8 +499,12 @@ export function createPrWatchRuntime({
     timers.delete(sessionID);
   };
 
-  const arm = (sessionID: string, delayMs = quietMs) => {
+  const readyAt = (watch: Watch) => watch.wake?.notBefore ?? 0;
+
+  const arm = (sessionID: string, minimumDelayMs = quietMs) => {
     if (stopped || !hasWake(sessionID)) return;
+    const due = Math.min(...watchesOf(sessionID).filter((watch) => watch.wake).map(readyAt));
+    const delayMs = Math.max(minimumDelayMs, due - now());
     clearTimer(sessionID);
     const timer = setTimeout(() => {
       timers.delete(sessionID);
@@ -522,8 +548,13 @@ export function createPrWatchRuntime({
       deferred.add(sessionID);
       return;
     }
-    const watch = watchesOf(sessionID).find((entry): entry is WakingWatch => Boolean(entry.wake && !enriching.has(entry)));
-    if (stopped || !watch) return;
+    const waking = watchesOf(sessionID).filter((entry): entry is WakingWatch => Boolean(entry.wake && !enriching.has(entry)));
+    const watch = waking.find((entry) => readyAt(entry) <= now());
+    if (stopped) return;
+    if (!watch) {
+      if (waking.length > 0) arm(sessionID);
+      return;
+    }
     delivering.add(sessionID);
     try {
       await attemptWake(watch);
@@ -535,13 +566,14 @@ export function createPrWatchRuntime({
 
   async function attemptWake(watch: WakingWatch) {
     const { sessionID } = watch;
-    const statuses = await activityProbe.fetchActiveSessionStatuses();
+    const archive = await readArchiveState(sessionID).catch(() => 'unknown');
     if (!isCurrent(watch)) return undefined;
-    if (!statuses) return retry(watch, 'OpenCode could not be asked');
-    if (statuses[sessionID]) return undefined;
-    const archived = await Promise.resolve(isSessionArchived(sessionID)).catch(() => false) === true;
-    if (!isCurrent(watch)) return undefined;
-    if (archived) return drop(...watchesOf(sessionID));
+    if (archive !== 'active') return archive === 'archived' ? drop(...watchesOf(sessionID)) : retry(watch, 'could not read whether the session is archived');
+    try {
+      if (await routeWake(sessionID, buildWakeMessage(watch), `${keyOf(watch)}@${watch.startedAt}`)) return drop(watch);
+    } catch (error) {
+      return retry(watch, failureMessage(error) ?? String(error));
+    }
     if (!watch.wake.messageID) {
       watch.wake.messageID = createMessageId(now());
       await persist();
@@ -579,40 +611,50 @@ export function createPrWatchRuntime({
     await persist().catch(() => undefined);
   }
 
+  const applySnapshot = async (watch: Watch, { snapshot: next, latestQueueRemoval, head }: PullRead, requestedAt: number) => {
+    if (watch.wake || !isCurrent(watch)) return;
+    if (requestedAt < (appliedReadAt.get(watch) ?? watch.baselineAt)) return;
+    appliedReadAt.set(watch, requestedAt);
+    const events = changesBetween(watch.last, next);
+    const removal = watch.item.provider === 'github' && next.state === 'open' && latestQueueRemoval !== undefined
+      ? observeQueueRemoval(watch.queueRemoval, latestQueueRemoval, watch.baselineAt || watch.startedAt)
+      : null;
+    if (removal?.removed) events.push('queue-removed');
+    if (removal?.degraded) {
+      console.warn(`[pr-watch] pull request #${watch.item.number}: a merge queue removal stamped within a second of the watch start, with no timeline read before it, is taken as history and does not wake the session`);
+    }
+    if (events.length === 0 && !removal && JSON.stringify(next) === JSON.stringify(watch.last)) return;
+    const newActivity = (next.activity ?? 0) - (watch.last?.activity ?? 0);
+    watch.last = next;
+    if (removal) watch.queueRemoval = removal.state;
+    if (events.length === 0) return commit(watch.sessionID);
+    let notBefore: number | undefined;
+    if (events.includes('merged')) {
+      const mayArchive = await cleanupMayArchive({ readSettings, head, directory: watch.directory, provider: watch.item.provider, instance: threadInstance(watch.item), readProviderRemote });
+      if (!isCurrent(watch)) return;
+      if (mayArchive) notBefore = now() + cleanupGraceMs;
+    }
+    watch.wake = { events, messageID: null, failedChecks: [], authors: [], queueRemovalReason: removal?.reason, notBefore };
+    const withDetails = events.includes('checks-failed') || events.includes('activity');
+    if (withDetails) enriching.add(watch);
+    try {
+      syncInterest();
+      await commit(watch.sessionID);
+      if (withDetails) await addDetails(watch, newActivity);
+    } finally {
+      enriching.delete(watch);
+    }
+    arm(watch.sessionID, 0);
+  };
+
   const onStatesChanged = (states: TrackedWatchState[]) => {
     void (async () => {
       for (const { key, state, requestedAt = 0 } of states) {
-        const next = snapshotOf(state);
-        if (!next) continue;
+        const read = snapshotOf(state);
+        if (!read) continue;
         for (const watch of Array.from(watches.values())) {
-          if (watch.wake || trackedItemKey(watch.item) !== key || !isCurrent(watch)) continue;
-          if (requestedAt < watch.baselineAt) continue;
-          const events = changesBetween(watch.last, next);
-          const newActivity = (next.activity ?? 0) - (watch.last?.activity ?? 0);
-          watch.last = next;
-          if (events.length === 0) {
-            await commit(watch.sessionID);
-            continue;
-          }
-          if (events.includes('merged')) {
-            const cleanup = await readCleanupOnMerge().catch(() => false) === true;
-            if (!isCurrent(watch)) continue;
-            if (cleanup) {
-              await drop(watch);
-              continue;
-            }
-          }
-          watch.wake = { events, messageID: null, failedChecks: [], authors: [] };
-          const withDetails = events.includes('checks-failed') || events.includes('activity');
-          if (withDetails) enriching.add(watch);
-          try {
-            syncInterest();
-            await commit(watch.sessionID);
-            if (withDetails) await addDetails(watch, newActivity);
-          } finally {
-            enriching.delete(watch);
-          }
-          arm(watch.sessionID, 0);
+          if (trackedItemKey(watch.item) !== key) continue;
+          await applySnapshot(watch, read, requestedAt);
         }
       }
     })().catch((error) => console.warn('[pr-watch] could not apply a change:', failureMessage(error) ?? error));
@@ -630,13 +672,14 @@ export function createPrWatchRuntime({
     await load();
 
     let last: PrWatchSnapshot | null = null;
+    let latestQueueRemoval: z.infer<typeof latestQueueRemovalSchema>;
     const baselineAt = now();
     try {
       const result = await readers.sourceControl({
         provider: item.provider,
         instance: threadInstance(item),
         accountId: null,
-        pulls: [{ owner: item.owner, repo: item.repo, number: item.number }],
+        pulls: [{ owner: item.owner, repo: item.repo, number: item.number, queueRemoval: true }],
         issues: [],
       });
       if (result?.status === 'disconnected') {
@@ -645,7 +688,9 @@ export function createPrWatchRuntime({
       if (result?.status === 'ok') {
         const summary = (result.pulls ?? []).find((pull: PullSummaryReference | null) => pull?.number === item.number);
         if (!summary) throw httpError('The pull request could not be read: it does not exist, or the connected account cannot see it', 404);
-        last = snapshotOf(summary);
+        const read = snapshotOf(summary);
+        last = read?.snapshot ?? null;
+        if (item.provider === 'github') latestQueueRemoval = read?.latestQueueRemoval;
       }
     } catch (error) {
       if (hasHttpStatus(error)) throw error;
@@ -655,9 +700,13 @@ export function createPrWatchRuntime({
     }
 
     const record: Watch = { sessionID, directory, url: String(url).trim(), item, startedAt: now(), baselineAt, last, wake: null };
-    watches.delete(keyOf(record));
-    failures.delete(keyOf(record));
-    watches.set(keyOf(record), record);
+    const key = keyOf(record);
+    if (item.provider === 'github') {
+      record.queueRemoval = armQueueRemoval(watches.get(key)?.queueRemoval, latestQueueRemoval, baselineAt);
+    }
+    watches.delete(key);
+    failures.delete(key);
+    watches.set(key, record);
     if (!hasWake(sessionID)) clearTimer(sessionID);
     if (watches.size > MAX_WATCHES) {
       const oldest = Array.from(watches.values()).sort((left, right) => left.startedAt - right.startedAt)[0];
@@ -667,7 +716,7 @@ export function createPrWatchRuntime({
     await commit(sessionID);
     return {
       watching: toPublicWatch(record),
-      next: 'A message arrives in this session when a check fails, every check passes, someone comments or reviews, the branch conflicts or falls behind, or the pull request is merged or closed.',
+      next: 'A message arrives in this session when a check fails, every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or the pull request is merged or closed.',
     };
   };
 
@@ -702,9 +751,10 @@ export function createPrWatchRuntime({
     if (hasWake(status.properties.sessionID)) arm(status.properties.sessionID);
   };
 
-  const attach = ({ trackedItems: service, readers: itemReaders }: { trackedItems: PrWatchTrackedItems; readers: Readers }) => {
+  const attach = ({ trackedItems: service, readers: itemReaders, readProviderRemote: remoteReader }: { trackedItems: PrWatchTrackedItems; readers: Readers; readProviderRemote?: ReadProviderRemote | undefined }) => {
     trackedItems = service;
     readers = itemReaders;
+    readProviderRemote = remoteReader;
     unsubscribeTracked?.();
     unsubscribeTracked = service.subscribe(onStatesChanged);
     void load().then(syncInterest).catch(() => undefined);
@@ -750,40 +800,4 @@ export function createPrWatchRuntime({
     stop,
     flush: () => writePromise,
   };
-}
-
-type PrWatchRuntime = ReturnType<typeof createPrWatchRuntime>;
-type PrWatchRouteBody = PublicPrWatchSnapshot | PrWatchStopResult | { error: unknown };
-
-export interface PrWatchRouteResponse {
-  status: (status: number) => PrWatchRouteResponse;
-  json: (body: PrWatchRouteBody) => void;
-}
-
-export interface PrWatchRouteApp {
-  get: (route: string, handler: (req: { params: { sessionID?: string }; query: { url?: unknown } }, res: PrWatchRouteResponse) => Promise<void>) => void;
-  delete: PrWatchRouteApp['get'];
-}
-
-export function registerPrWatchRoutes(app: PrWatchRouteApp, runtime: PrWatchRuntime) {
-  const respondError = (res: PrWatchRouteResponse, cause: unknown, fallback: string) => {
-    res.status(hasHttpStatus(cause) ? cause.status : 500).json({ error: failureMessage(cause) ?? fallback });
-  };
-
-  app.get('/api/pr-watch', async (_req, res) => {
-    try {
-      await runtime.load();
-      res.json(runtime.snapshot());
-    } catch (error) {
-      respondError(res, error, 'Failed to load pull request watches');
-    }
-  });
-
-  app.delete('/api/pr-watch/sessions/:sessionID', async (req, res) => {
-    try {
-      res.json(await runtime.unwatch(req.params.sessionID, req.query.url));
-    } catch (error) {
-      respondError(res, error, 'Failed to stop watching the pull request');
-    }
-  });
 }

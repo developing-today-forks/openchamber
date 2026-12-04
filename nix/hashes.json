@@ -2,6 +2,6 @@
   "nodeModules": {
     "x86_64-linux": "sha256-VUTc+r908/tHsqgP877Yuw2YwQcLKv8SdwmuNgkK02M=",
     "aarch64-linux": "sha256-ZBU2gqqFyJNjtIBzk4h0Lodv30MpOsbK9Pb/LQgVbM8=",
-    "aarch64-darwin": "sha256-xYgTNivgkes2L+990gR3jc5xz7HtQXwj9yqRF0v3RdE="
+    "aarch64-darwin": "sha256-JKcLztWk6zd0k1TfZWt2Xp9XD6i+E7LxEHEgz6hkSo0="
   }
 }

@@ -9,6 +9,11 @@ import { promisify } from 'util';
 import { execGit as executeGit } from './bridge-git-process-runtime';
 import { spawnOwnedProcess } from './owned-process';
 import { readWorktreeDirectorySetting } from '../../web/server/lib/opencode/config-files.js';
+import { listWorktreeRows } from './gitWorktreeRows';
+import { createWorktreeRegistry } from '../../web/server/lib/git/worktree-registry.js';
+import { readIsLinkedWorktree } from '../../web/server/lib/git/worktree-type.js';
+import { directoryReachability } from '../../web/server/lib/directory-reachability/index.js';
+import { assertPathReachable, directoryExists, realpathOf } from '../../web/server/lib/git/reachable-disk.js';
 import { isContributorForkGitDirectory } from '../../web/server/lib/git/contributor-provenance-storage.js';
 import { readProjectStartCommand } from '../../web/server/lib/opencode/project-start-command.js';
 import { readSubmoduleState, resolveGitPathTarget, type GitPathUnavailable, type GitSubmoduleState } from './gitPathDiff';
@@ -339,17 +344,15 @@ export async function checkIsGitRepository(directory: string): Promise<boolean> 
 }
 
 export async function isLinkedWorktree(directory: string): Promise<boolean> {
-  const gitDir = await execGit(['rev-parse', '--git-dir'], directory);
-  const commonDir = await execGit(['rev-parse', '--git-common-dir'], directory);
-  
-  if (gitDir.exitCode !== 0 || commonDir.exitCode !== 0) {
+  try {
+    return await readIsLinkedWorktree(normalizePath(directory), async (args) => {
+      const result = await execGit(args, directory);
+      if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'Git could not read this directory.');
+      return result.stdout;
+    });
+  } catch {
     return false;
   }
-  
-  const gitDirPath = path.resolve(directory, gitDir.stdout.trim());
-  const commonDirPath = path.resolve(directory, commonDir.stdout.trim());
-  
-  return gitDirPath !== commonDirPath;
 }
 
 
@@ -754,6 +757,7 @@ export interface GitWorktreeInfo {
   name: string;
   branch: string;
   path: string;
+  integrateCheckout?: true;
   directoryCreated?: true;
   bootstrapStatus?: WorktreeBootstrapStatus;
   sourceFetchFailed?: true;
@@ -844,64 +848,9 @@ const slugWorktreeName = (value: string) => {
     .slice(0, 80);
 };
 
-const parseWorktreePorcelain = (raw: string): WorktreeListEntry[] => {
-  const lines = String(raw || '').split('\n').map((line) => line.trim());
-  const entries: WorktreeListEntry[] = [];
-  let current: WorktreeListEntry | null = null;
-
-  for (const line of lines) {
-    if (!line) {
-      if (current?.worktree) {
-        entries.push(current);
-      }
-      current = null;
-      continue;
-    }
-
-    if (line.startsWith('worktree ')) {
-      if (current?.worktree) {
-        entries.push(current);
-      }
-      current = { worktree: line.substring('worktree '.length).trim() };
-      continue;
-    }
-
-    if (!current) {
-      continue;
-    }
-
-    if (line.startsWith('HEAD ')) {
-      current.head = line.substring('HEAD '.length).trim();
-      continue;
-    }
-
-    if (line.startsWith('branch ')) {
-      const branchRef = line.substring('branch '.length).trim();
-      current.branchRef = branchRef;
-      current.branch = cleanBranchName(branchRef);
-      continue;
-    }
-
-    if (line === 'bare') {
-      current.bare = true;
-      continue;
-    }
-
-    if (line === 'locked' || line.startsWith('locked ')) {
-      current.locked = true;
-    }
-  }
-
-  if (current?.worktree) {
-    entries.push(current);
-  }
-
-  return entries;
-};
-
 const canonicalPath = async (input: string): Promise<string> => {
   const absolutePath = path.resolve(input);
-  const realPath = await fs.promises.realpath(absolutePath).catch(() => absolutePath);
+  const realPath = await realpathOf(absolutePath).catch(() => absolutePath);
   const normalized = path.normalize(realPath);
   return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
 };
@@ -1015,6 +964,8 @@ const runGitCommandOrThrow = async (cwd: string, args: string[], fallbackMessage
   }
   return result;
 };
+
+const worktreeRegistry = createWorktreeRegistry(runGitCommandOrThrow);
 
 const wait = (milliseconds: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -1253,10 +1204,7 @@ const resolveWorktreeProjectContext = async (
   return { projectID, requestedDirectory: directoryPath, sandbox, primaryWorktree, worktreeRoot, legacyWorktreeRoot };
 };
 
-const listWorktreeEntries = async (directory: string): Promise<WorktreeListEntry[]> => {
-  const rawResult = await runGitCommandOrThrow(directory, ['worktree', 'list', '--porcelain'], 'Failed to list git worktrees');
-  return parseWorktreePorcelain(rawResult.stdout);
-};
+const listWorktreeEntries = worktreeRegistry.list;
 
 const resolveWorktreeNameCandidates = (baseName: string): string[] => {
   const normalizedBase = slugWorktreeName(baseName || '');
@@ -1302,15 +1250,15 @@ const resolveCandidateDirectory = async (
   throw new Error('Failed to generate a unique worktree name');
 };
 
+const SOURCE_BRANCH_FETCH_TIMEOUT_MS = 30_000;
 const fetchRemoteBranchRef = async (primaryWorktree: string, remoteName: string, branchName: string) => {
   const remote = String(remoteName || '').trim();
   const branch = String(branchName || '').trim();
-  if (!remote || !branch) {
-    return;
-  }
+  if (!remote || !branch) return;
 
   const refspec = `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
-  await runGitCommandOrThrow(primaryWorktree, ['fetch', '--', remote, refspec], `Failed to fetch ${remote}/${branch}`);
+  const result = await executeGit(['fetch', '--', remote, refspec], normalizePath(primaryWorktree), { binary: gitApi?.git.path || 'git', timeoutMs: SOURCE_BRANCH_FETCH_TIMEOUT_MS });
+  if (result.exitCode !== 0) throw new Error(result.stderr.trim() || `Failed to fetch ${remote}/${branch}`);
 };
 
 const resolveBranchForExistingMode = async (primaryWorktree: string, existingBranch: string, preferredBranchName: string) => {
@@ -1800,11 +1748,8 @@ const applyUpstreamConfiguration = async (args: {
     return;
   }
 
-  try {
-    await fetchRemoteBranchRef(primaryWorktree, upstream.remote, upstream.branch);
-  } catch {
-    return;
-  }
+  const upstreamRef = await runGitCommand(primaryWorktree, ['show-ref', '--verify', '--quiet', `refs/remotes/${upstream.remote}/${upstream.branch}`]);
+  if (!upstreamRef.success) return;
 
   await runGitCommandOrThrow(
     worktreeDirectory,
@@ -1815,29 +1760,20 @@ const applyUpstreamConfiguration = async (args: {
 
 export async function listGitWorktrees(directory: string): Promise<GitWorktreeInfo[]> {
   const directoryPath = normalizeDirectoryPath(directory);
-  if (!directoryPath || !fs.existsSync(directoryPath)) {
+  if (!directoryPath || !(await directoryExists(directoryPath))) {
+    if (directoryPath) await assertPathReachable(directoryPath);
     return [];
   }
 
   try {
-    const result = await runGitCommandOrThrow(directoryPath, ['worktree', 'list', '--porcelain'], 'Failed to list git worktrees');
-    return parseWorktreePorcelain(result.stdout)
-      .filter((entry) => entry.bare !== true)
-      .map((entry) => ({
-        head: entry.head || '',
-        name: path.basename(entry.worktree || ''),
-        branch: entry.branch || '',
-        path: entry.worktree,
-      }));
+    return await listWorktreeRows(directoryPath, await listWorktreeEntries(directoryPath), runGitCommandOrThrow);
   } catch (error) {
     // Only a directory that is not a repository authoritatively has no
     // worktrees - the same distinction the web getWorktrees and this
     // module's getRemotes make. Any other failure (corrupt config,
     // dubious ownership) must surface with git's stderr instead of
     // reading as a repository with no worktrees.
-    if (/not a git repository/i.test(error instanceof Error ? error.message : String(error))) {
-      return [];
-    }
+    if (!(await checkIsGitRepository(directoryPath))) return [];
     throw error;
   }
 }
@@ -1916,10 +1852,9 @@ export async function validateWorktreeCreate(directory: string, input: CreateGit
             errors.push({ code: 'start_ref_not_found', message: `Remote branch not found: ${parsedRemoteRef.remoteRef}` });
           }
         } else if (parsedRemoteRef) {
-          const remoteCheck = await checkRemoteBranchExists(context.primaryWorktree, parsedRemoteRef.remote, parsedRemoteRef.branch);
-          if (!remoteCheck.success) {
-            errors.push({ code: 'remote_unreachable', message: `Unable to query remote ${parsedRemoteRef.remote}` });
-          } else if (!remoteCheck.found) {
+          const hasLocalRef = async () => (await runGitCommand(context.primaryWorktree, ['show-ref', '--verify', '--quiet', parsedRemoteRef.fullRef])).success;
+          if (!(await hasLocalRef())) await fetchRemoteBranchRef(context.primaryWorktree, parsedRemoteRef.remote, parsedRemoteRef.branch).catch(() => undefined);
+          if (!(await hasLocalRef())) {
             errors.push({ code: 'start_ref_not_found', message: `Remote branch not found: ${parsedRemoteRef.remoteRef}` });
           }
         } else {
@@ -2127,7 +2062,7 @@ async function attachGitWorktreeToCandidate(
       });
       candidate = { ...candidate, directory };
     } else {
-      await runGitCommandOrThrow(context.primaryWorktree, worktreeAddArgs, 'Failed to create git worktree');
+      await worktreeRegistry.add(context.primaryWorktree, worktreeAddArgs, candidate.directory, 'Failed to create git worktree');
     }
   } catch (error) {
     if (branchNameConflict && !(error instanceof WorktreeCreateCommandError)) {
@@ -2446,6 +2381,8 @@ const removeGitWorktreeWhenFree = async (
 ): Promise<boolean> => {
   const removeArgs = ['worktree', 'remove', '--force', ...(overrideLock ? ['--force'] : []), worktreePath];
   for (let attempt = 0; ; attempt += 1) {
+    await directoryReachability.assertReachable(worktreePath);
+    await worktreeRegistry.assertEnumerable(primaryWorktree);
     const result = await runGitCommand(primaryWorktree, removeArgs);
     if (result.success) return true;
     if (!isWorktreeBusyError(result.message)) {
@@ -2502,6 +2439,7 @@ export async function teardownWorktree(directory: string, input: { directory: st
   if (!targetDirectory) {
     throw new Error('Worktree directory is required');
   }
+  await directoryReachability.assertReachable(targetDirectory);
   await waitForActiveWorktreeBootstrap(targetDirectory);
   const context = await resolveWorktreeProjectContext(directory, { tolerateWorktreeRootConfigError: true });
   const targetCanonical = await canonicalPath(targetDirectory);
@@ -2522,6 +2460,8 @@ export async function removeWorktree(directory: string, input: RemoveGitWorktree
   if (!targetDirectory) {
     throw new Error('Worktree directory is required');
   }
+  await directoryReachability.assertReachable(targetDirectory);
+  await worktreeRegistry.assertEnumerable(directory);
 
   await waitForActiveWorktreeBootstrap(targetDirectory);
 
@@ -2563,7 +2503,7 @@ export async function removeWorktree(directory: string, input: RemoveGitWorktree
     if (targetExists && isManagedOrphan) {
       await removeBusyDirectory(targetDirectory);
     }
-    await runGitCommand(context.primaryWorktree, ['worktree', 'prune']);
+    await worktreeRegistry.forget(context.primaryWorktree, targetDirectory).catch((error) => console.warn('[GitService] Failed to forget the worktree:', error));
   };
 
   if (!matchedEntry?.worktree) {

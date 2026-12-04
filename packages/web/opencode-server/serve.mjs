@@ -1,5 +1,9 @@
 import tls from 'node:tls';
+import { applySystemCertificates } from '../server/lib/system-ca.js';
 import { parseArgs, usage } from './args.mjs';
+import { useHttp1ForFetch } from './http1-fetch.mjs';
+import { installChatMcpPoolCwd } from './mcp-pool-cwd.mjs';
+import { fixWindowsFolderWatches } from './windows-folder-watch.mjs';
 
 // eslint-disable-next-line no-undef
 const OPENCODE_VERSION = __OPENCODE_SERVER_VERSION__;
@@ -58,6 +62,10 @@ const main = async () => {
     process.exit(2);
   }
 
+  applySystemCertificates();
+  await useHttp1ForFetch();
+  fixWindowsFolderWatches();
+  installChatMcpPoolCwd();
   const { configureAssets } = await import('./assets.mjs');
   configureAssets(new URL('./assets/', import.meta.url));
   const { run } = await import('./server.mjs');

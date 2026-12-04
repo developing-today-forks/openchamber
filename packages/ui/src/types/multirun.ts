@@ -44,6 +44,7 @@ export interface CreateMultiRunParams {
   isolateRuns?: boolean;
   /** Where lanes work when they share a directory: the draft's checkout. The project directory when absent. */
   sharedDirectory?: string;
+  spaceDirectory?: string;
   files?: MultiRunFileAttachment[];
   setupCommands?: string[];
   autoFusion?: MultiRunAutoFusion;

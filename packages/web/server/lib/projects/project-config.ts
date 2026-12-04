@@ -1,4 +1,6 @@
-import { DateTime, IANAZone } from 'luxon';
+import { MAX_BRANCH_LENGTH, clampLength, hasStateFields, normalizeState } from './scheduled-task-state.js';
+import { whileReachable } from '../directory-reachability/while-reachable.js';
+import { DateTime, IANAZone } from '../shared/luxon.js';
 import { CronExpressionParser } from 'cron-parser';
 import { z } from 'zod';
 import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
@@ -8,14 +10,15 @@ import type { FileHandle } from 'node:fs/promises';
 import type { PlatformPath } from 'node:path';
 import type { JsonObject, JsonValue } from '../magic-prompts/runtime.js';
 import type { StorageSwitch } from '../project-context/contracts.js';
-import type { DiscoveredLoop, LoopDefinition } from '../scheduled-tasks/loops.js';
-import type { ProjectAction, ScheduledTask, ScheduledTaskExecution, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskStatePatch, ScheduledTaskStatus, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
+import { isLoopCheckApproved, type DiscoveredLoop, type LoopDefinition } from '../scheduled-tasks/loops.js';
+import type { ProjectAction, ScheduledTask, ScheduledTaskInput, ScheduledTaskSchedule, ScheduledTaskState, ScheduledTaskStatePatch, ScheduledWorktreeCleanup, SharedProjectDocument, SharedProjectRead } from './contracts.js';
 
+import { resolvePlansDirectory } from './plans-directory.js';
 import { projectConfigFileStemOf, projectPathFromId } from './project-id.js';
 import { renameWithRetry } from '../shared/atomic-rename.js';
-import { MAX_TASK_NAME_LENGTH, MAX_TASK_PROMPT_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
+import { MAX_TASK_NAME_LENGTH, assertTaskTextWithinLimits } from './task-text-limits.js';
+import { normalizeExecution } from './scheduled-task-execution.js';
 import {
-  DEFAULT_PLANS_DIR,
   EMPTY_SHARED_PROJECT_CONFIG,
   NOTES_TODOS_RELATIVE_PATH,
   SHARED_CONFIG_RELATIVE_PATH,
@@ -30,14 +33,13 @@ import {
   projectSetupViewOf,
   sanitizeProjectActions,
   serializeSharedProjectConfig,
+  sharedPlansDirOf,
   sharedTrustHashOf,
 } from './project-setup.js';
 
 const PROJECT_CONFIG_VERSION = 1;
 const PERSONAL_PROJECT_CONFIG_MAX_BYTES = SHARED_PROJECT_CONFIG_MAX_BYTES;
 const MAX_CRON_LENGTH = 200;
-const MAX_BRANCH_LENGTH = 200;
-const MAX_LAST_ERROR_LENGTH = 2_000;
 const worktreeCleanupSchema = z.object({
   projectID: z.string().regex(/^[a-zA-Z0-9._:-]+$/),
   projectDirectory: z.string().min(1),
@@ -52,7 +54,7 @@ const worktreeCleanupSchema = z.object({
 });
 
 export interface ProjectConfigDependencies {
-  fsPromises: Pick<typeof fsPromises, 'mkdir' | 'open' | 'readFile' | 'readdir' | 'rename' | 'rm' | 'rmdir' | 'stat' | 'unlink' | 'writeFile'> & { constants?: typeof import('node:fs').constants };
+  fsPromises: Pick<typeof fsPromises, 'lstat' | 'mkdir' | 'open' | 'readFile' | 'readdir' | 'realpath' | 'rename' | 'rm' | 'rmdir' | 'stat' | 'unlink' | 'writeFile'> & { constants?: typeof import('node:fs').constants };
   path: PlatformPath;
   projectsDirPath: string;
   createTaskID?: () => string;
@@ -89,13 +91,9 @@ type ProjectActionsMutation = (current: ProjectAction[]) => ProjectAction[] | Pr
 
 const hasScheduleFields = (value: unknown): value is TaskScheduleSource & { kind?: unknown; weekdays?: unknown; date?: unknown; cron?: unknown } =>
   Boolean(value) && typeof value === 'object';
-const hasExecutionFields = (value: unknown): value is { prompt?: unknown; providerID?: unknown; modelID?: unknown; variant?: unknown; agent?: unknown; goalEnabled?: unknown; permissionAutoAccept?: unknown; useDefaults?: unknown; goalTokenBudget?: unknown } =>
-  Boolean(value) && typeof value === 'object';
 const hasTaskFields = (value: unknown): value is ScheduledTaskInput => Boolean(value) && typeof value === 'object';
-const hasStateFields = (value: unknown): value is ScheduledTaskStatePatch => Boolean(value) && typeof value === 'object';
 const hasObjectErrorFields = (value: unknown): value is { code?: unknown } => Boolean(value) && typeof value === 'object';
 const hasReadableErrorFields = (value: unknown): value is { code?: unknown; message?: unknown } => value !== null && value !== undefined;
-const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const isInputArray = (value: unknown): value is unknown[] => Array.isArray(value);
 const isJsonArray = (value: JsonValue | undefined): value is JsonValue[] => Array.isArray(value);
@@ -107,18 +105,6 @@ const hasRandomUUID = (value: Crypto | undefined): value is Crypto =>
 const hasLoopDefinition = (loop: DiscoveredLoop): loop is ResolvedLoop =>
   Boolean(loop.definition) && typeof loop.definition === 'object';
 const cleanupSessionIDOf = (value: JsonValue) => isJsonObject(value) ? value.sessionID : undefined;
-
-const clampLength = (value: string, maxLength: number) => {
-  if (value.length <= maxLength) {
-    return value;
-  }
-  const cut = value.slice(0, maxLength);
-  const last = cut.charCodeAt(cut.length - 1);
-  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
-};
-
-const isTaskStatus = (value: unknown): value is ScheduledTaskStatus =>
-  value === 'running' || value === 'success' || value === 'error' || value === 'idle' || value === 'queued' || value === 'sent' || value === 'skipped' || value === 'failed' || value === 'cancelled' || value === 'timeout';
 
 const normalizeTimeValue = (time: string | null) => {
   if (!time) {
@@ -285,90 +271,6 @@ const normalizeSchedule = (value: ScheduledTaskInput['schedule'], existingSchedu
   }
 
   return { kind, cron, timezone };
-};
-
-const normalizeExecution = (value: ScheduledTaskInput['execution'], targetSessionId: string | null): ScheduledTaskExecution => {
-  if (!hasExecutionFields(value)) {
-    throw new Error('execution is required');
-  }
-
-  const prompt = clampLength(asNonEmptyString(value.prompt) || '', MAX_TASK_PROMPT_LENGTH);
-  const providerID = asNonEmptyString(value.providerID);
-  const modelID = asNonEmptyString(value.modelID);
-  const variant = asNonEmptyString(value.variant);
-  const agent = asNonEmptyString(value.agent);
-  const goalEnabled = value.goalEnabled === true;
-  const permissionAutoAccept = value.permissionAutoAccept === true;
-  const useDefaults = value.useDefaults === true;
-  const goalTokenBudget = isFiniteNumber(value.goalTokenBudget)
-    && value.goalTokenBudget > 0
-    ? Math.floor(value.goalTokenBudget)
-    : undefined;
-
-  if (!prompt) {
-    throw new Error('execution.prompt is required');
-  }
-  if (!useDefaults && !targetSessionId && !providerID) {
-    throw new Error('execution.providerID is required');
-  }
-  if (!useDefaults && !targetSessionId && !modelID) {
-    throw new Error('execution.modelID is required');
-  }
-  if (targetSessionId && Boolean(providerID) !== Boolean(modelID)) throw new Error('execution providerID and modelID are required together');
-
-  const execution: ScheduledTaskExecution = { prompt };
-  if (providerID && modelID) {
-    execution.providerID = providerID;
-    execution.modelID = modelID;
-  }
-  if (useDefaults) execution.useDefaults = true;
-  if (variant) execution.variant = variant;
-  if (agent) execution.agent = agent;
-  if (goalEnabled) execution.goalEnabled = true;
-  if (goalEnabled && goalTokenBudget) execution.goalTokenBudget = goalTokenBudget;
-  if (permissionAutoAccept) execution.permissionAutoAccept = true;
-  return execution;
-};
-
-const normalizeState = (value: ScheduledTaskInput['state'], fallback: ScheduledTaskState | undefined): ScheduledTaskState => {
-  const source = hasStateFields(value) ? value : fallback || {};
-  const lastRunAt = isFiniteNumber(source.lastRunAt)
-    ? Math.max(0, Math.round(source.lastRunAt))
-    : undefined;
-  const lastDurationMs = isFiniteNumber(source.lastDurationMs)
-    ? Math.max(0, Math.round(source.lastDurationMs))
-    : undefined;
-  const nextRunAt = isFiniteNumber(source.nextRunAt)
-    ? Math.max(0, Math.round(source.nextRunAt))
-    : undefined;
-  const lastScheduledFor = isFiniteNumber(source.lastScheduledFor)
-    ? Math.max(0, Math.round(source.lastScheduledFor))
-    : undefined;
-  const lastSessionId = asNonEmptyString(source.lastSessionId);
-  const lastErrorRaw = asNonEmptyString(source.lastError);
-  const lastError = lastErrorRaw ? clampLength(lastErrorRaw, MAX_LAST_ERROR_LENGTH) : undefined;
-  const lastRunIsolated = source.lastRunIsolated === true;
-  const lastRunBranchRaw = asNonEmptyString(source.lastRunBranch);
-  const lastRunBranch = lastRunBranchRaw ? clampLength(lastRunBranchRaw, MAX_BRANCH_LENGTH) : undefined;
-
-  const state: ScheduledTaskState = {
-    createdAt: isFiniteNumber(source.createdAt)
-      ? Math.max(0, Math.round(source.createdAt))
-      : Date.now(),
-    updatedAt: isFiniteNumber(source.updatedAt)
-      ? Math.max(0, Math.round(source.updatedAt))
-      : Date.now(),
-    lastStatus: isTaskStatus(source.lastStatus) ? source.lastStatus : 'idle',
-  };
-  if (lastRunAt !== undefined) state.lastRunAt = lastRunAt;
-  if (lastDurationMs !== undefined) state.lastDurationMs = lastDurationMs;
-  if (nextRunAt !== undefined) state.nextRunAt = nextRunAt;
-  if (lastScheduledFor !== undefined) state.lastScheduledFor = lastScheduledFor;
-  if (lastSessionId) state.lastSessionId = lastSessionId;
-  if (lastError) state.lastError = lastError;
-  state.lastRunIsolated = lastRunIsolated || undefined;
-  state.lastRunBranch = lastRunBranch;
-  return state;
 };
 
 const normalizeTaskForStorage = (value: JsonValue | ScheduledTaskInput, options: NormalizeTaskOptions): ScheduledTask => {
@@ -784,6 +686,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
         existingTask,
         allowCreate: true,
       });
+      normalizedTask.state.waitingForFolder = existingTask?.state.waitingForFolder;
 
       const nextTasks = current.scheduledTasks.slice();
       const created = !existingTask;
@@ -975,7 +878,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
               {
                 ...task,
                 ...loop.definition,
-                execution: { ...task.execution, ...loop.definition.execution },
+                execution: { ...task.execution, ...loop.definition.execution, check: loop.definition.execution.check },
                 loopFile: loop.filePath,
               },
               {
@@ -1093,24 +996,22 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
   const readSharedProjectFile = async (projectPath: string): Promise<SharedProjectRead<JsonObject>> => {
     let raw;
     try {
-      raw = await readSharedConfigRaw(sharedConfigPathOf(projectPath));
+      raw = await whileReachable(projectPath, () => readSharedConfigRaw(sharedConfigPathOf(projectPath)));
     } catch (error) {
       if (hasObjectErrorFields(error) && error.code === 'ENOENT') return { status: 'missing' };
-      return { status: 'invalid', reason: error instanceof Error ? error.message : String(error) };
+      return { status: 'invalid', unread: true, reason: error instanceof Error ? error.message : String(error) };
     }
     return parseSharedProjectConfig(raw);
   };
 
   const readSharedProjectConfig = async (projectID: string | undefined, personalRaw: SharedProjectDocument): Promise<SharedProjectRead<JsonObject>> => {
     const projectPath = projectPathOf(projectID, personalRaw);
-    if (!projectPath) return { status: 'missing' };
-    return readSharedProjectFile(projectPath);
+    return projectPath ? readSharedProjectFile(projectPath) : { status: 'missing' };
   };
 
   const assertProjectCheckout = async (projectPath: string) => {
-    if (!projectPath) throw new Error('project checkout not found');
     try {
-      if (!(await fsPromises.stat(projectPath)).isDirectory()) throw new Error('project checkout not found');
+      if (!projectPath || !(await whileReachable(projectPath, () => fsPromises.stat(projectPath))).isDirectory()) throw new Error('project checkout not found');
     } catch {
       throw new Error('project checkout not found');
     }
@@ -1269,6 +1170,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
       const projectPath = projectPathOf(projectID, personalRaw);
       await assertProjectCheckout(projectPath);
       const currentRead = await readSharedProjectConfig(projectID, personalRaw);
+      if (currentRead.status === 'invalid' && currentRead.unread) throw new Error(currentRead.reason);
       // A size-limit refusal is not a broken file: treating the existing
       // config as empty here would let a patch overwrite settings the gate
       // refused to read (or delete the file on an empty result). Reject and
@@ -1385,9 +1287,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     const personalRaw = await readRawProjectConfigFromDisk(projectID);
     const projectPath = projectPathOf(projectID, personalRaw);
     if (!projectPath) return null;
-    const shared = await readSharedProjectConfig(projectID, personalRaw);
-    const relative = shared.status === 'ok' && shared.config.plansDir ? shared.config.plansDir : DEFAULT_PLANS_DIR;
-    return path.join(projectPath, ...relative.split('/'));
+    return resolvePlansDirectory(fsPromises, path, projectPath, sharedPlansDirOf(await readSharedProjectConfig(projectID, personalRaw)));
   };
 
   const notesTodosFileOf = (projectID: string | undefined, personalRaw: SharedProjectDocument) => {
@@ -1423,6 +1323,9 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     updateScheduledTaskStateIf,
     reconcileLoopTasks,
     setLoopApproval,
+    isLoopCheckApproved: async (projectID: string, loopFile: string, check: string) => (
+      isLoopCheckApproved(loopFile, check, readLoopApprovals(await readRawProjectConfigFromDisk(projectID)))
+    ),
     resolveProjectConfigPath,
   };
 };

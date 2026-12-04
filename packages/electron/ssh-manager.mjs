@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 
-import { replaceFileWithRetry } from './windows-file-replace.mjs';
+import { mutateDesktopSettings, parseJsonFileText } from './settings-writer.mjs';
 
 const asBuffer = (chunk) => (Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
 
@@ -17,6 +17,7 @@ const REMOTE_USER_PREFIX = '$HOME/.openchamber/npm-global';
 const REMOTE_BUN_CANDIDATE = '"${BUN_INSTALL:-$HOME/.bun}/bin/bun"';
 const REMOTE_NVM_BIN = '${NVM_DIR:-$HOME/.nvm}/versions/node/v$(ls -1 "${NVM_DIR:-$HOME/.nvm}/versions/node" 2>/dev/null | sed "s/^v//" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)/bin';
 const REMOTE_OPENCODE_CANDIDATES = [
+  '"${OPENCODE_BINARY:-}"',
   '"$HOME/.opencode/bin/opencode"',
   '"${BUN_INSTALL:-$HOME/.bun}/bin/opencode"',
   '"${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin/opencode"',
@@ -98,59 +99,10 @@ const expandSshIncludeToken = (token, baseDir) => {
 
 const readJsonRoot = (settingsFilePath) => {
   try {
-    const parsed = JSON.parse(fs.readFileSync(settingsFilePath, 'utf8'));
+    const parsed = parseJsonFileText(fs.readFileSync(settingsFilePath, 'utf8'));
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
-  }
-};
-
-// Write paths must never rebuild the shared settings file from the empty
-// base readJsonRoot returns for a malformed file: that silently erases
-// every other setting (#2410). The strict reader keeps the lenient answer
-// only where nothing can be lost — a missing file (fresh install) or an
-// empty one — and throws for anything else, before any write, leaving the
-// original bytes untouched. The error never quotes the file's contents:
-// settings.json can hold credentials.
-const readJsonRootForWrite = (settingsFilePath) => {
-  let raw;
-  try {
-    raw = fs.readFileSync(settingsFilePath, 'utf8');
-  } catch (error) {
-    if (error && error.code === 'ENOENT') return {};
-    throw error;
-  }
-  if (!raw.trim()) return {};
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    parsed = undefined;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw Object.assign(
-      new Error(
-        `Refusing to rewrite the settings file at ${settingsFilePath}: its existing contents are not a valid JSON object. Fix or remove the file and retry; no settings were changed.`,
-      ),
-      { code: 'SETTINGS_FILE_MALFORMED' },
-    );
-  }
-  return parsed;
-};
-
-const writeJsonRoot = async (settingsFilePath, root) => {
-  await fsp.mkdir(path.dirname(settingsFilePath), { recursive: true });
-  const tmp = `${settingsFilePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  let tmpCreated = false;
-  try {
-    // Exclusive create, owner-only: never follow a pre-planted symlink at the tmp path (#2681).
-    await fsp.writeFile(tmp, JSON.stringify(root, null, 2), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    tmpCreated = true;
-    await replaceFileWithRetry(tmp, settingsFilePath);
-  } catch (error) {
-    // Only remove a tmp this write created; a pre-existing path is not ours to delete.
-    if (tmpCreated) await fsp.rm(tmp, { force: true }).catch(() => {});
-    throw error;
   }
 };
 
@@ -955,42 +907,41 @@ export class ElectronSshManager {
   }
 
   async setInstances(config) {
-    const root = readJsonRootForWrite(this.settingsFilePath);
-    const previousSshIds = new Set(
-      (Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [])
-        .map((entry) => String(entry?.id || '').trim())
-        .filter((id) => id && id !== LOCAL_HOST_ID)
-    );
-    const instances = Array.isArray(config?.instances) ? config.instances.map((instance) => this.sanitizeInstance(instance)) : [];
-    root.desktopSshInstances = instances;
+    await mutateDesktopSettings(this.settingsFilePath, (root) => {
+      const previousSshIds = new Set(
+        (Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [])
+          .map((entry) => String(entry?.id || '').trim())
+          .filter((id) => id && id !== LOCAL_HOST_ID)
+      );
+      const instances = Array.isArray(config?.instances) ? config.instances.map((instance) => this.sanitizeInstance(instance)) : [];
+      root.desktopSshInstances = instances;
 
-    const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts.filter(Boolean) : [];
-    const nextIds = new Set(instances.map((instance) => instance.id));
+      const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts.filter(Boolean) : [];
+      const nextIds = new Set(instances.map((instance) => instance.id));
 
-    const filteredHosts = hosts.filter((entry) => {
-      const id = String(entry?.id || '').trim();
-      return id && id !== LOCAL_HOST_ID && !(previousSshIds.has(id) && !nextIds.has(id));
-    });
+      const filteredHosts = hosts.filter((entry) => {
+        const id = String(entry?.id || '').trim();
+        return id && id !== LOCAL_HOST_ID && !(previousSshIds.has(id) && !nextIds.has(id));
+      });
 
-    for (const instance of instances) {
-      const label = instance.nickname?.trim() || instance.sshParsed?.destination || instance.id;
-      const existing = filteredHosts.find((entry) => entry?.id === instance.id);
-      if (existing) {
-        existing.label = label;
-        if (!existing.url || !String(existing.url).trim()) {
-          existing.url = 'http://127.0.0.1/';
+      for (const instance of instances) {
+        const label = instance.nickname?.trim() || instance.sshParsed?.destination || instance.id;
+        const existing = filteredHosts.find((entry) => entry?.id === instance.id);
+        if (existing) {
+          existing.label = label;
+          if (!existing.url || !String(existing.url).trim()) {
+            existing.url = 'http://127.0.0.1/';
+          }
+        } else {
+          filteredHosts.push({ id: instance.id, label, url: 'http://127.0.0.1/' });
         }
-      } else {
-        filteredHosts.push({ id: instance.id, label, url: 'http://127.0.0.1/' });
       }
-    }
 
-    root.desktopHosts = filteredHosts;
-    if (typeof root.desktopDefaultHostId === 'string' && previousSshIds.has(root.desktopDefaultHostId) && !nextIds.has(root.desktopDefaultHostId)) {
-      root.desktopDefaultHostId = LOCAL_HOST_ID;
-    }
-
-    await writeJsonRoot(this.settingsFilePath, root);
+      root.desktopHosts = filteredHosts;
+      if (typeof root.desktopDefaultHostId === 'string' && previousSshIds.has(root.desktopDefaultHostId) && !nextIds.has(root.desktopDefaultHostId)) {
+        root.desktopDefaultHostId = LOCAL_HOST_ID;
+      }
+    });
   }
 
   sanitizeStoredSecret(secret) {
@@ -1077,22 +1028,22 @@ export class ElectronSshManager {
   }
 
   async updateHostRuntime(instanceId, label, localUrl, clientToken = '') {
-    const root = readJsonRootForWrite(this.settingsFilePath);
-    const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts : [];
-    const existing = hosts.find((entry) => entry?.id === instanceId);
-    const token = typeof clientToken === 'string' ? clientToken.trim() : '';
-    if (existing) {
-      existing.label = label;
-      existing.url = localUrl;
-      existing.apiUrl = localUrl;
-      if (token) existing.clientToken = token;
-    } else {
-      const host = { id: instanceId, label, url: localUrl, apiUrl: localUrl };
-      if (token) host.clientToken = token;
-      hosts.push(host);
-    }
-    root.desktopHosts = hosts;
-    await writeJsonRoot(this.settingsFilePath, root);
+    await mutateDesktopSettings(this.settingsFilePath, (root) => {
+      const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts : [];
+      const existing = hosts.find((entry) => entry?.id === instanceId);
+      const token = typeof clientToken === 'string' ? clientToken.trim() : '';
+      if (existing) {
+        existing.label = label;
+        existing.url = localUrl;
+        existing.apiUrl = localUrl;
+        if (token) existing.clientToken = token;
+      } else {
+        const host = { id: instanceId, label, url: localUrl, apiUrl: localUrl };
+        if (token) host.clientToken = token;
+        hosts.push(host);
+      }
+      root.desktopHosts = hosts;
+    });
   }
 
   async issueClientToken(localUrl, openchamberPassword) {
@@ -1154,31 +1105,27 @@ export class ElectronSshManager {
   }
 
   async persistLocalPort(instanceId, localPort) {
-    const root = readJsonRootForWrite(this.settingsFilePath);
-    const instances = Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [];
-    for (const instance of instances) {
-      if (instance?.id !== instanceId) continue;
-      instance.localForward = instance.localForward && typeof instance.localForward === 'object' ? instance.localForward : {};
-      instance.localForward.preferredLocalPort = localPort;
-    }
-    root.desktopSshInstances = instances;
-    await writeJsonRoot(this.settingsFilePath, root);
+    await mutateDesktopSettings(this.settingsFilePath, (root) => {
+      const instances = Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [];
+      for (const instance of instances) {
+        if (instance?.id !== instanceId) continue;
+        instance.localForward = instance.localForward && typeof instance.localForward === 'object' ? instance.localForward : {};
+        instance.localForward.preferredLocalPort = localPort;
+      }
+      root.desktopSshInstances = instances;
+    });
   }
 
-  async resolveSshConfig(parsed) {
-    const { code, stdout, stderr } = await this.runSshOutput(parsed, ['-G']);
+  async dumpSshConfig(destination, args) {
+    const { code, stdout, stderr } = await this.runSshOutput({ destination, args }, ['-G']);
     if (code !== 0) {
       throw new Error(stderr.trim() || 'Failed to resolve SSH config');
     }
-    const map = new Map();
-    for (const line of stdout.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      const [key, ...rest] = trimmed.split(' ');
-      if (!key || rest.length === 0) continue;
-      map.set(key.toLowerCase(), rest.join(' ').trim());
-    }
-    return map;
+    return stdout;
+  }
+
+  connectedSshParsed(id) {
+    return this.sessions.get(id)?.parsed ?? null;
   }
 
   ensureSessionDir(id) {
@@ -1236,11 +1183,11 @@ export class ElectronSshManager {
 
   async resolveRemoteTool(parsed, controlPath, commandName, extraCandidates = []) {
     const candidateList = [...extraCandidates, `"$(command -v ${commandName} 2>/dev/null)"`].join(' ');
+    const marker = '__OPENCHAMBER_TOOL__=';
     const script = [
       `for candidate in ${candidateList}; do`,
-      '  [ -n "$candidate" ] || continue;',
-      '  [ -x "$candidate" ] || continue;',
-      `  printf '%s' "$candidate";`,
+      '  [ -f "$candidate" ] && [ -x "$candidate" ] || continue;',
+      `  printf '${marker}%s' "$candidate";`,
       '  exit 0;',
       'done',
     ].join(' ');
@@ -1250,15 +1197,17 @@ export class ElectronSshManager {
       // The script prints its one answer last, with no trailing newline, and
       // login-shell banner output can only precede it. Banner lines are
       // newline-terminated, so banner-only output is empty or ends with a
-      // newline and its final segment is empty. Take the final segment
-      // as-is: the answer is that segment, and only when it is an absolute
-      // path to the named tool. The script only ever prints one of the
-      // probed candidates, and every candidate is a path ending in the
-      // tool's name. Skipping empty segments instead would promote the
-      // last banner line, which can itself start with '/' and read as a
-      // path with spaces.
+      // newline and its final segment is empty. Tagged output carries the
+      // script's marker so an explicit OPENCODE_BINARY override with a custom
+      // basename (e.g. opencode-cli) is accepted without admitting banner lines;
+      // untagged output (used by stubbed callers) still requires ending in
+      // `/<commandName>`.
       const lines = output.split(/\r?\n/);
       const last = (lines[lines.length - 1] || '').trim();
+      if (last.startsWith(marker)) {
+        const tagged = last.slice(marker.length);
+        return isRemotePathLine(tagged) ? tagged : null;
+      }
       return isRemotePathLine(last) && last.endsWith(`/${commandName}`) ? last : null;
     } catch {
       return null;
@@ -1400,7 +1349,7 @@ export class ElectronSshManager {
       `node -e 'const fs=require("node:fs"),path=require("node:path");`,
       `if(process.versions.bun)process.exit(1);`,
       `const[maj,min]=(process.versions.node||"").split(".").map(Number);`,
-      `if(!(maj>22||(maj===22&&min>=15)))process.exit(1);`,
+      `if(!(maj>=24||(maj===22&&min>=16)))process.exit(1);`,
       `if(process.platform==="linux"&&!process.report?.getReport?.()?.header?.glibcVersionRuntime)process.exit(1);`,
       `const real=fs.realpathSync(process.argv[1]);`,
       `const dir=path.resolve(path.dirname(real),"..","opencode-server");`,
@@ -1693,7 +1642,7 @@ export class ElectronSshManager {
     const id = instance.id;
     this.setStatus(id, 'config_resolved', 'Resolving SSH command');
     const parsed = instance.sshParsed || parseSshCommand(instance.sshCommand);
-    await this.resolveSshConfig(parsed);
+    await this.dumpSshConfig(parsed.destination, parsed.args);
 
     this.setStatus(id, 'auth_check', 'Checking SSH connectivity');
     const sessionDir = this.ensureSessionDir(id);

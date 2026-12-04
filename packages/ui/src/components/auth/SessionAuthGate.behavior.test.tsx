@@ -51,6 +51,7 @@ const resetHarness = () => {
   pendingEffects = [];
   runtimeApiBaseUrl = '';
   runtimeKey = 'local';
+  runtimeBearerToken = '';
   runtimeEndpointChangedListener = null;
   desktopInvoke = async () => null;
   desktopHostsGetCalls = 0;
@@ -77,6 +78,7 @@ const resetHarness = () => {
         return 0;
       },
       clearTimeout: () => undefined,
+      addEventListener: () => undefined,
     },
   });
 };
@@ -242,6 +244,7 @@ let homeResolutionHangs = false;
 let finishHomeResolution: () => void = () => undefined;
 let runtimeApiBaseUrl = '';
 let runtimeKey = 'local';
+let runtimeBearerToken = '';
 let runtimeEndpointChangedListener: (() => void) | null = null;
 /** The desktop bridge login outcome this harness models: a token on success,
  *  null when no login completed. */
@@ -302,6 +305,7 @@ mock.module('@/lib/i18n', () => ({
 
 mock.module('@/lib/desktop', () => ({
   invokeDesktop: () => desktopInvoke(),
+  isDesktopLocalOriginActive: () => desktopShell && runtimeKey === 'local',
   isDesktopShell: mock(() => desktopShell),
   isVSCodeRuntime: mock(() => false),
 }));
@@ -350,6 +354,7 @@ mock.module('@/stores/useDirectoryStore', () => ({
 }));
 
 mock.module('@/lib/runtime-auth', () => ({
+  getRuntimeBearerTokenSync: () => runtimeBearerToken,
   getRuntimeExtraHeadersSync: mock(() => ({})),
 }));
 
@@ -489,6 +494,17 @@ describe('SessionAuthGate status-check failure behavior', () => {
     // A network failure says nothing about the server, so the desktop error
     // screen keeps its real escape hatches: retry and the host switcher.
     expect(text).toContain('host-switcher');
+  });
+
+  test('keeps a trusted local desktop window mounted when the status check fails', async () => {
+    resetHarness();
+    desktopShell = true;
+    runtimeBearerToken = 'test-local-token';
+    runtimeFetchRejects = true;
+
+    const text = collectText(await renderGate());
+    expect(text).toContain('child');
+    expect(text).not.toContain('sessionAuth.error.networkTitle');
   });
 
   test('a login that finds the session alive releases the expired state', async () => {

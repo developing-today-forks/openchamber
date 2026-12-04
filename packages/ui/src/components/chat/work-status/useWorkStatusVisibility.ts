@@ -28,7 +28,7 @@ const WORK_STATUS_PANEL_MAX_WIDTH = 450;
 
 const WORK_STATUS_MIN_CHAT_WIDTH = 560;
 
-const WORK_STATUS_PANEL_GUTTER = 8 + 16;
+const WORK_STATUS_PANEL_GUTTER = 4 + 6;
 
 /** The column at 100% interface size, for layouts that do not follow the interface size. */
 export const WORK_STATUS_COLUMN_WIDTH = WORK_STATUS_PANEL_BASE_WIDTH + WORK_STATUS_PANEL_GUTTER;

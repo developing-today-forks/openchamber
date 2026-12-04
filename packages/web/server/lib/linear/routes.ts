@@ -545,7 +545,7 @@ export function registerLinearRoutes(app: Application) {
       return { status: 400, body: { error: 'sessionComments must be a boolean' } };
     }
     const { setLinearSessionCommentsEnabled } = await getLinearLibraries();
-    return { status: 200, body: { sessionComments: setLinearSessionCommentsEnabled(sessionComments) } };
+    return { status: 200, body: { sessionComments: await setLinearSessionCommentsEnabled(sessionComments) } };
   };
 
   app.put<RouteBody>('/api/linear/preferences', parseJsonBody, async (req, res) => {

@@ -40,7 +40,7 @@ type LegacyContextPanelDirectory = {
 const uiStorePersistOptions = {
   name: 'ui-store',
   storage: createDeferredSafeJSONStorage(),
-  version: 30,
+  version: 33,
   migrate: (persistedState, version) => {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
@@ -63,9 +63,17 @@ const uiStorePersistOptions = {
       state.contextEditorTreeWidth = DEFAULT_CONTEXT_EDITOR_TREE_WIDTH;
     }
 
+    if (version < 31) delete state.activityRenderMode;
+
+    if (version < 33) state.keepEarlierReplies = true;
+
     if (version < 30) {
-      state.chatWidth = state.wideChatLayoutEnabled === true ? 'full' : 'default';
+      state.chatWidth = state.wideChatLayoutEnabled === true ? 'wider' : 'default';
       delete state.wideChatLayoutEnabled;
+    }
+
+    if (version < 32 && state.chatWidth === 'full') {
+      state.chatWidth = 'wider';
     }
 
     if (version < 21 && state.workStatusHiddenSectionsExplicit !== true) {
@@ -249,6 +257,15 @@ const uiStorePersistOptions = {
       if (state.gitChangesViewMode !== 'flat' && state.gitChangesViewMode !== 'tree') {
         state.gitChangesViewMode = 'flat';
       }
+      if (
+        state.lastGitPanelScope !== 'working'
+        && state.lastGitPanelScope !== 'branch'
+        && state.lastGitPanelScope !== 'commit'
+        && state.lastGitPanelScope !== 'pr'
+        && state.lastGitPanelScope !== 'turn'
+      ) {
+        state.lastGitPanelScope = 'working';
+      }
     }
 
     delete state.linearIssueListStatus;
@@ -305,6 +322,8 @@ const uiStorePersistOptions = {
     fileTreeSide: state.fileTreeSide,
     contextEditorVisible: state.contextEditorVisible,
     contextEditorTreeWidth: state.contextEditorTreeWidth,
+    gitSidebarWidth: state.gitSidebarWidth,
+    workflowsSidebarWidth: state.workflowsSidebarWidth,
     contextZoneSizes: state.contextZoneSizes,
     contextZoneExpandedChatSizes: state.contextZoneExpandedChatSizes,
     workStatusExpandedSections: state.workStatusExpandedSections,
@@ -323,7 +342,6 @@ const uiStorePersistOptions = {
     settingsRemoteInstancesSelectedId: state.settingsRemoteInstancesSelectedId,
     isSessionCreateDialogOpen: state.isSessionCreateDialogOpen,
     showReasoningTraces: state.showReasoningTraces,
-    streamingAutoFollowEnabled: state.streamingAutoFollowEnabled,
     sessionRecapEnabled: state.sessionRecapEnabled,
     sessionSuggestionEnabled: state.sessionSuggestionEnabled,
     sessionWorkEnabled: state.sessionWorkEnabled,
@@ -346,7 +364,6 @@ const uiStorePersistOptions = {
     sessionGoalWriterRememberChoice: state.sessionGoalWriterRememberChoice,
     collapsibleThinkingBlocks: state.collapsibleThinkingBlocks,
     expandReasoningWhileStreaming: state.expandReasoningWhileStreaming,
-    activityRenderMode: state.activityRenderMode,
     showDeletionDialog: state.showDeletionDialog,
     autoDeleteEnabled: state.autoDeleteEnabled,
     autoSaveEnabled: state.autoSaveEnabled,
@@ -404,6 +421,7 @@ const uiStorePersistOptions = {
     diffFileTreeWidth: state.diffFileTreeWidth,
     walkthroughTocWidth: state.walkthroughTocWidth,
     gitChangesViewMode: state.gitChangesViewMode,
+    lastGitPanelScope: state.lastGitPanelScope,
     toolJsonViewMode: state.toolJsonViewMode,
     nativeNotificationsEnabled: state.nativeNotificationsEnabled,
     notificationMode: state.notificationMode,
@@ -429,7 +447,6 @@ const uiStorePersistOptions = {
     agentScheduleToolEnabled: state.agentScheduleToolEnabled,
     agentWebToolEnabled: state.agentWebToolEnabled,
     messageSearchEnabled: state.messageSearchEnabled,
-    messageSearchReasoningEnabled: state.messageSearchReasoningEnabled,
     modelChoiceRecordingEnabled: state.modelChoiceRecordingEnabled,
     browserProvider: state.browserProvider,
     agentMemoryToolEnabled: state.agentMemoryToolEnabled,
@@ -464,6 +481,7 @@ const uiStorePersistOptions = {
     selectionApprovalText: state.selectionApprovalText,
     showToolFileIcons: state.showToolFileIcons,
     showTurnChangedFiles: state.showTurnChangedFiles,
+    keepEarlierReplies: state.keepEarlierReplies,
     timeFormatPreference: state.timeFormatPreference,
     weekStartPreference: state.weekStartPreference,
     desktopWindowControlsPosition: state.desktopWindowControlsPosition,
@@ -477,6 +495,7 @@ const uiStorePersistOptions = {
     showSplitAssistantMessageActions: state.showSplitAssistantMessageActions,
     allowPromptingSubagentSessions: state.allowPromptingSubagentSessions,
     savePastedImagesAsFiles: state.savePastedImagesAsFiles,
+    keepModelOnAgentSwitch: state.keepModelOnAgentSwitch,
     draftStartersVisible: state.draftStartersVisible,
     shortcutOverrides: state.shortcutOverrides,
     fileEditorKeymap: state.fileEditorKeymap,

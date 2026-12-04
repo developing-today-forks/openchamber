@@ -66,6 +66,7 @@ type DesktopHostsConfigInput = {
   defaultHostId: string | null;
   initialHostChoiceCompleted?: boolean;
   localClientToken?: string | null;
+  renewedClientTokenServer?: string;
 };
 
 const desktopPlatformName = (): string | undefined => {
@@ -430,6 +431,7 @@ type DesktopHostsSetArgs = {
     defaultHostId: string | null;
     initialHostChoiceCompleted?: boolean;
     localClientToken?: string | null;
+    renewedClientTokenServer?: string;
   };
 };
 
@@ -445,6 +447,9 @@ export const desktopHostsSet = async (config: DesktopHostsConfigInput): Promise<
   };
   if (config.localClientToken !== undefined) {
     args.input.localClientToken = config.localClientToken;
+  }
+  if (config.renewedClientTokenServer) {
+    args.input.renewedClientTokenServer = config.renewedClientTokenServer;
   }
   await invoke('desktop_hosts_set', args);
 };

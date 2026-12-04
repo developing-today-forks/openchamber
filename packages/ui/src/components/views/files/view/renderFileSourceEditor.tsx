@@ -7,14 +7,15 @@ import { type useFileComments } from './useFileComments';
 import { type useFileKinds } from './useFileKinds';
 import { type useFileEditorExtensions, type useFileEditor } from './useFileEditorExtensions';
 import { type useFilePreviewRendering } from './useFilePreviewRendering';
-import { type useFileDraft } from './useFileSaving';
+import { type useFileDraft, type useFileSaving } from './useFileSaving';
 import { type useFileDocument } from './useFileDocument';
 import { type useFileMobileKeyboard } from './useFileMobileKeyboard';
 import { type useFileNavigationMask } from './useFileNavigation';
 import { useI18n } from '@/lib/i18n';
 
-export function renderFileSourceEditor({ draft, editor, fileComments, fileDocument, fileEditorExtensions, fileKinds, filePreviewRendering, mobileKeyboard, navigationMask, isMobile, t, visible }: {
-  draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent' | 'setDraftContent'>;
+export function renderFileSourceEditor({ draft, fileSaving, editor, fileComments, fileDocument, fileEditorExtensions, fileKinds, filePreviewRendering, mobileKeyboard, navigationMask, isMobile, t, visible }: {
+  draft: Pick<ReturnType<typeof useFileDraft>, 'draftContent'>;
+  fileSaving: Pick<ReturnType<typeof useFileSaving>, 'editDraft'>;
   editor: Pick<ReturnType<typeof useFileEditor>, 'editorViewRef' | 'editorWrapperRef' | 'fileEditorKeymap' | 'isSearchOpen' | 'isSymbolsOpen' | 'setEditorViewReadyNonce' | 'setIsSearchOpen' | 'setIsSymbolsOpen'>;
   fileComments: Pick<ReturnType<typeof useFileComments>, 'lineNumbersConfig' | 'lineSelection'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'filePositionKey'>;
@@ -27,7 +28,8 @@ export function renderFileSourceEditor({ draft, editor, fileComments, fileDocume
   t: ReturnType<typeof useI18n>['t'];
   visible: boolean;
 }) {
-  const { draftContent, setDraftContent } = draft;
+  const { draftContent } = draft;
+  const { editDraft } = fileSaving;
   const { editorViewRef, editorWrapperRef, fileEditorKeymap, isSearchOpen, isSymbolsOpen, setEditorViewReadyNonce, setIsSearchOpen, setIsSymbolsOpen } = editor;
   const { lineNumbersConfig, lineSelection } = fileComments;
   const { filePositionKey } = fileDocument;
@@ -49,8 +51,8 @@ export function renderFileSourceEditor({ draft, editor, fileComments, fileDocume
                   positionKey={filePositionKey}
                   detached={!visible}
                   value={draftContent}
-                  onChange={setDraftContent}
-                readOnly={!canEdit || binaryCanvasStatPending}
+                  onChange={editDraft}
+                  readOnly={!canEdit || binaryCanvasStatPending}
                   vimMode={fileEditorKeymap === 'vim'}
                   extensions={editorExtensions}
                   className={cn('h-full', isMobile && 'oc-compact-search')}

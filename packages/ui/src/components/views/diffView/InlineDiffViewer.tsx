@@ -82,6 +82,7 @@ const InlineImageDiffViewer = React.memo<InlineImageDiffViewerProps>(({
 interface InlineDiffViewerProps {
   filePath: string;
   diff: DiffData;
+  commentLabel?: string;
   commentOrigin?: DiffCommentOrigin;
   staged: boolean;
   renderSideBySide: boolean;
@@ -93,11 +94,13 @@ interface InlineDiffViewerProps {
   contextLoading?: boolean;
   viewerRef?: React.Ref<PierreDiffViewerHandle>;
   onFindWordRequest?: (request: DiffFindWordRequest) => void;
+  onUnsavedCommentChange?: (unsaved: boolean) => void;
 }
 
 export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<InlineDiffViewerProps>(({
   filePath,
   diff,
+  commentLabel,
   commentOrigin,
   staged,
   renderSideBySide,
@@ -109,6 +112,7 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
   contextLoading,
   viewerRef,
   onFindWordRequest,
+  onUnsavedCommentChange,
 }) => {
   const language = React.useMemo(
     () => getLanguageFromExtension(filePath) || 'text',
@@ -163,6 +167,7 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
         fileDiff={diff.fileDiff}
         language={language}
         fileName={filePath}
+        commentLabel={commentLabel}
         commentOrigin={commentOrigin}
         renderSideBySide={renderSideBySide}
         wrapLines={wrapLines}
@@ -173,6 +178,7 @@ export const InlineDiffViewer: React.FC<InlineDiffViewerProps> = React.memo<Inli
         pendingContextExpansion={pendingContextExpansion}
         contextLoading={contextLoading}
         onFindWordRequest={onFindWordRequest}
+        onUnsavedCommentChange={onUnsavedCommentChange}
       />
     </div>
   );

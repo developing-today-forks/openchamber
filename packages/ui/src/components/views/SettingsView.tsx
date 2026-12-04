@@ -54,6 +54,7 @@ import { RoutingPage } from '@/components/sections/routing/RoutingPage';
 import { ExtensionsPage } from '@/components/sections/extensions/ExtensionsPage';
 import type { OpenChamberSection } from '@/components/sections/openchamber/types';
 import { OpenChamberPage } from '@/components/sections/openchamber/OpenChamberPage';
+import { useOutboundProxyAvailability } from '@/hooks/useOutboundProxySetting';
 import { AboutSettings } from '@/components/sections/openchamber/AboutSettings';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsScrollbarTopClearanceContext } from '@/components/sections/shared/settingsScrollbarClearance';
@@ -192,7 +193,6 @@ function getCurrentHistoryState(): SettingsHistoryState {
   return state ?? {};
 }
 
-
 export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile, isWindowed, visiblePageSlugs, initialMobileStage = 'nav', registerBackHandler }) => {
   const { t } = useI18n();
   const deviceInfo = useDeviceInfo();
@@ -239,10 +239,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'linux';
   }, []);
 
-
   const routingAvailable = useUIStore((state) => state.routingFeatureAvailable);
   const messagingSupported = useMessagingStore((state) => state.support.kind === 'supported');
   const checkMessagingSupport = useMessagingStore((state) => state.checkSupport);
+  const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const enterpriseMode = useEnterpriseMode();
   const jevBlockedByEnterprise = useJevBlockedByEnterprise();
   const runtimeCtx = React.useMemo(
@@ -279,13 +279,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     dictationEnabled: state.dictationEnabled,
     sttProvider: state.sttProvider,
   })));
+  const outboundProxySupported = useOutboundProxyAvailability();
   const searchAvailabilityCtx = React.useMemo(
-    () => ({ ...runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, messagingSupported, voiceSettings }),
-    [runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, messagingSupported, voiceSettings],
+    () => ({ ...runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, messagingSupported, voiceSettings, overviewFeatureAvailable, outboundProxySupported }),
+    [runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, messagingSupported, voiceSettings, overviewFeatureAvailable, outboundProxySupported],
   );
   const newSettingPages = getNewSettingPages(searchAvailabilityCtx);
   const hasNewSettings = newSettingPages.some((page) => visiblePages.some((visible) => visible.slug === page));
-
   React.useEffect(() => {
     if (isMobile && mobileStage === 'nav') return;
     if (!newSettingPages.includes(settingsSlug)) return;
@@ -414,7 +414,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
         oauthRedirectUri: '',
         oauthCallbackPort: '',
         oauthAuthServerMetadataUrl: '',
-        protocol: 'legacy',
+        protocol: 'auto',
         timeoutStartup: '',
         timeoutCatalog: '',
         timeoutExecution: '',

@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readQuotaJson } from '../utils/response-body.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
@@ -238,9 +239,10 @@ export const fetchConsoleGoUsage = async ({ access, orgID, expires }: ConsoleGoC
   const payload = asPayload(await readQuotaJson(response).catch(() => null));
   if (!payload) throw new Error('OpenCode Console Go status returned an unreadable response');
   const product = payload.product;
-  if (!isString(product) || !CONSOLE_PRODUCTS.has(product) || !asObject(payload.access)) {
+  if (!isString(product) || !CONSOLE_PRODUCTS.has(product) || payload.access == null) {
     throw new Error(NO_CONSOLE_SUBSCRIPTION);
   }
+  if (!asObject(payload.access)) throw new Error('OpenCode Console Go status returned an unreadable response');
   const windows = parseConsoleGoUsage(payload);
   if (Object.keys(windows).length === 0) throw new Error('OpenCode Go usage data could not be parsed');
   return { windows, planLabel: product };
@@ -312,7 +314,7 @@ export const isCredentialUsable = (credential: Pick<StoredCredentialRow, 'value'
   return value.type === 'api' && Boolean(asNonEmptyString(value.key));
 };
 
-const fetchGoQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch }: OpenCodeGoQuotaDependencies = {}) => {
+const fetchGoQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy }: OpenCodeGoQuotaDependencies = {}) => {
   try {
     deleteLegacyOpenCodeGoCredential();
     const auth = await readAuth();
@@ -340,7 +342,7 @@ const fetchGoQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fe
             };
         return buildResult({ providerId, providerName, ok: true, configured: true, usage: { windows: usageWindows }, planLabel, accountLabel: consoleCredential.label });
       } catch (consoleError) {
-        if (!apiKey) throw consoleError;
+        if (!apiKey && !(consoleError instanceof Error && consoleError.message === NO_CONSOLE_SUBSCRIPTION)) throw consoleError;
         consoleFailure.error = consoleError;
       }
     } else if (consoleKey) {
@@ -348,7 +350,7 @@ const fetchGoQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fe
         const windows = await fetchKeyUsage(consoleKey, fetchImpl);
         return buildResult({ providerId, providerName, ok: true, configured: true, usage: { windows }, accountLabel: consoleKey.label });
       } catch (consoleError) {
-        if (!apiKey || !(consoleError instanceof Error) || !KEY_REFUSALS.has(consoleError.message)) throw consoleError;
+        if (!(consoleError instanceof Error) || !(apiKey ? KEY_REFUSALS.has(consoleError.message) : consoleError.message === NO_CONSOLE_SUBSCRIPTION)) throw consoleError;
       }
     }
     if (!apiKey) return buildResult({ providerId, providerName, ok: false, configured: false, error: 'Not configured' });
@@ -373,9 +375,8 @@ const fetchGoQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fe
  *
  * The row re-enters the single fetch with a credential read limited to
  * that row, which preserves the within-row order the combined fetch
- * uses: a Console sign-in serves Go, an API key is the fallback, and a
- * 403 for a key stored on the shared `opencode` integration still
- * means an absent subscription. A provider-instance row lives under
+ * uses: a Console sign-in serves Go and an API key is the fallback; a
+ * key or sign-in with no Go (upstream #6663) answers not configured. A provider-instance row lives under
  * its instance id; its value is a base `opencode` credential, so it is
  * read under that id. The dispatcher adds credentialId/label/active;
  * a Console row also carries its organization id as `accountLabel`, so
@@ -383,7 +384,7 @@ const fetchGoQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fe
  * A failing row returns its own error result (fetchQuota never
  * throws), so one workspace cannot take down the others.
  */
-export const fetchQuotaForCredential = async (credential: Pick<StoredCredentialRow, 'integrationID' | 'value'> | null | undefined, { fetchImpl = fetch }: { fetchImpl?: typeof fetch } = {}) => {
+export const fetchQuotaForCredential = async (credential: Pick<StoredCredentialRow, 'integrationID' | 'value'> | null | undefined, { fetchImpl = fetchWithOutboundProxy }: { fetchImpl?: typeof fetch } = {}) => {
   const integrationID = asNonEmptyString(credential?.integrationID);
   if (!integrationID || !credential?.value) {
     return buildResult({ providerId, providerName, ok: false, configured: false, error: 'Not configured' });

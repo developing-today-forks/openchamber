@@ -35,8 +35,8 @@ type Dependencies = {
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'setMessage' | 'confirmedMentionsRef' | 'composerText' | 'currentChatDraftIdentityRef'>;
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'getCurrentInputSnapshot' | 'pendingFirstSend' | 'composerQueuedMessages' | 'hasQueuedMessages'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'currentSessionId' | 'inputMode' | 'sendHeldByMissingFolderRef' | 'consumePendingSyntheticParts' | 'projectActionsRef' | 'clearAttachedFiles' | 'chatDraftIdentity' | 'isBtwActive' | 'btwPanel' | 'newSessionDraftOpen' | 'newSessionDraft' | 'btwDirectory' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'btwSessionId' | 'activeRuntimeKey' | 'immediateBtwSubmitRef' | 'sendHeldByMissingFolder' | 'setReviewDialogOpen' | 'isPromotedBtwSession' | 'btwComposerSessionId' | 'sessionFolder'>;
-    queueState: Pick<ReturnType<typeof useComposerQueueState>, 'messageQueueTarget' | 'addToQueue' | 'popQueuedToInput' | 'takeForSend'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'currentSessionId' | 'inputMode' | 'sendHeldByMissingFolderRef' | 'consumePendingSyntheticParts' | 'projectActionsRef' | 'clearAttachedFiles' | 'chatDraftIdentity' | 'isBtwActive' | 'btwPanel' | 'newSessionDraftOpen' | 'newSessionDraft' | 'btwDirectory' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'attachedFiles' | 'btwSessionId' | 'activeRuntimeKey' | 'immediateBtwSubmitRef' | 'sendHeldByMissingFolder' | 'setReviewDialogOpen' | 'isPromotedBtwSession' | 'btwComposerSessionId' | 'sessionFolder' | 'spaceTarget'>;
+    queueState: Pick<ReturnType<typeof useComposerQueueState>, 'messageQueueTarget' | 'queueActionScope' | 'addToQueue' | 'popQueuedToInput' | 'takeForSend'>;
     language: Pick<ReturnType<typeof useComposerLanguage>, 'guestCommands' | 'readSessionMentionsBeforeSend' | 'linkedReferences' | 'availableSkills' | 'referenceLinksIn' | 'sessionMentionsIn' | 'rememberSessionMentions'>;
     selection: Pick<ReturnType<typeof useComposerSelection>, 'currentProviderId' | 'currentModelId' | 'mailboxTarget' | 'currentAgentName' | 'currentVariant' | 'effectiveBtwSelection'>;
     mentionAttachments: Pick<ReturnType<typeof useComposerMentionAttachments>, 'sanitizeAttachmentsForSend' | 'prepareReadOnSendMentions' | 'mentionableAgents' | 'extractInlineFileMentions'>;
@@ -57,7 +57,7 @@ type Dependencies = {
 
 export function useComposerSending(dependencies: Dependencies) {
     const handleSubmitRef = React.useRef<(options?: SubmitOptions) => Promise<void>>(async () => {});
-    const handleQueueMessageRef = React.useRef<(presetText?: string) => Promise<void>>(async () => {});
+    const handleQueueMessageRef = React.useRef<(startedInDraft?: string | null, presetText?: string) => Promise<void>>(async () => {});
     const sendHandlers = { handleSubmitRef, handleQueueMessageRef };
     const sendMessage = React.useRef<ReturnType<typeof useSessionUIStore.getState>['sendMessage']>((...args) =>
         Promise.resolve(useSessionUIStore.getState().sendMessage(...args)),
@@ -65,7 +65,7 @@ export function useComposerSending(dependencies: Dependencies) {
     const queueActions = useComposerQueueActions({ ...dependencies, sendHandlers });
     handleQueueMessageRef.current = queueActions.handleQueueMessage;
     const goalWriter = useComposerGoalWriter({ ...dependencies, sendHandlers, queueActions });
-    const submission = useComposerSubmission({ ...dependencies, sendHandlers, queueActions, goalWriter, sending: { sendMessage } });
+    const submission = useComposerSubmission({ ...dependencies, sendHandlers, goalWriter, sending: { sendMessage } });
     handleSubmitRef.current = submission.handleSubmit;
     return { ...queueActions, ...goalWriter, ...submission, ...sendHandlers, sendMessage };
 }

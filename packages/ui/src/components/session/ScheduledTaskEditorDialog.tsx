@@ -30,6 +30,7 @@ import {
   type ScheduledTaskDraft,
 } from './scheduledTaskEditorDraft';
 import { ScheduledTaskTargetPicker } from './ScheduledTaskTargetPicker';
+import { FieldLabel, ScheduledTaskCheckField } from './ScheduledTaskEditorFields';
 import { useScheduledTaskTargets } from './useScheduledTaskTargets';
 import { useI18n } from '@/lib/i18n';
 import { isValidCronExpression, getNextRuns, CRON_EXAMPLES } from '@/lib/cron';
@@ -56,19 +57,6 @@ const TIMEZONE_OPTIONS = (() => {
     'Asia/Tokyo',
   ];
 })();
-
-const FieldLabel: React.FC<{
-  htmlFor?: string;
-  required?: boolean;
-  children: React.ReactNode;
-}> = ({ htmlFor, required, children }) => (
-  <div className="flex items-center gap-1.5">
-    <label htmlFor={htmlFor} className="typography-meta font-medium text-foreground">
-      {children}
-      {required && <span className="ms-0.5 text-destructive">*</span>}
-    </label>
-  </div>
-);
 
 const CronScheduleSection: React.FC<{
   draft: ScheduledTaskDraft;
@@ -931,6 +919,8 @@ export function ScheduledTaskEditorDialog(props: {
           </div>
           </>
           )}
+
+          <ScheduledTaskCheckField value={draft.execution.check} onChange={(check) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, check } }))} />
 
           <div className="flex flex-col gap-1">
             <FieldLabel htmlFor="sched-prompt" required>{t('sessions.scheduledTasks.editor.prompt.label')}</FieldLabel>

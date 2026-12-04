@@ -7,9 +7,16 @@ export type TrackerPerson = { name: string | null; avatarUrl: string | null };
 
 export type TrackerItemState = { id: string | null; name: string; category: TrackerStateCategory | null };
 
-export type TrackerContainer = { id: string; key: string | null; name: string };
+export type TrackerContainer = {
+  id: string;
+  key: string | null;
+  name: string;
+  kind?: 'project' | 'board' | 'sprint';
+  parent?: { id: string; key: string | null; name: string } | null;
+};
 
 export type TrackerLabel = { id: string; name: string; color: string | null };
+export type TrackerField = { id: string; label: string; value: string };
 
 export type TrackerProgress = { total: number; done: number; more: boolean };
 
@@ -24,6 +31,7 @@ export type TrackerItemSummary = {
   labels?: TrackerLabel[];
   // The labels are the first page only; more exist on the tracker.
   labelsMore?: boolean;
+  fields?: TrackerField[];
   assignee?: TrackerPerson | null;
   container?: TrackerContainer | null;
   parent?: TrackerItemSummary | null;
@@ -122,6 +130,7 @@ export type TrackerDescriptor = {
     children: boolean;
     labels: boolean;
     priority: boolean;
+    fields: boolean;
     filters: { people: boolean; priority: boolean };
     projectMapping: boolean;
     sessionComments: boolean;
@@ -170,6 +179,7 @@ export interface TrackerAPI {
   authVault?(provider: TrackerProviderId, tokenReference: string): Promise<TrackerAuthStatus>;
   list(provider: TrackerProviderId, options?: TrackerListOptions): Promise<TrackerListResult>;
   refreshListReads(provider: TrackerProviderId): Promise<void>;
+  refreshItemReads(provider: TrackerProviderId, identifier: string): Promise<void>;
   get(provider: TrackerProviderId, id: string): Promise<TrackerItemResult>;
   states(provider: TrackerProviderId, containerId: string): Promise<TrackerStatesResult>;
   updateState(provider: TrackerProviderId, input: TrackerStateUpdateInput): Promise<TrackerItemResult>;

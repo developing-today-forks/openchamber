@@ -31,7 +31,8 @@ export const useMessageModelAttribution = (
         fetchMessageModelAttribution(sessionID)
             .then((response) => {
                 if (cancelled) return;
-                setMap(response.available && response.messages ? response.messages : EMPTY_MAP);
+                const next = response.available && response.messages ? response.messages : EMPTY_MAP;
+                setMap((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
             })
             .catch(() => {
                 if (!cancelled) setMap(EMPTY_MAP);

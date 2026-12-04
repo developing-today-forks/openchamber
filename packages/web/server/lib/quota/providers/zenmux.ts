@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readQuotaJson } from '../utils/response-body.js';
 import { z } from 'zod';
 import { readManagedCredential } from '../credentials/providers.js';
@@ -40,7 +41,7 @@ export const isConfigured = (readCredential = readStoredCredential) => Boolean(g
 
 export const fetchQuota = async ({
   readCredential = readStoredCredential,
-  fetchImpl = fetch
+  fetchImpl = fetchWithOutboundProxy
 }: ZenmuxDependencies = {}) => {
   const apiKey = getPlatformApiKey(readCredential());
 

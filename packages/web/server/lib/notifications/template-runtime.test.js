@@ -55,6 +55,14 @@ describe('notification template message extraction', () => {
     })).toBe('final answer');
   });
 
+  // See issue #7651: a cut before formatting left a long code block open, so the notification showed code.
+  it('reads the whole reply so a notification cuts only its plain text', () => {
+    const runtime = createRuntime();
+    const reply = `Intro.\n\n\`\`\`py\n${'value_x = 1\n'.repeat(200)}\`\`\`\n\nAll tests pass.`;
+
+    expect(runtime.extractLastMessageText({ properties: { info: { parts: [{ type: 'text', text: reply }] } } })).toBe(reply);
+  });
+
   it('ignores untyped parts even when they contain text', () => {
     const runtime = createRuntime();
 
@@ -460,6 +468,8 @@ describe('notification template session caches stay bounded', () => {
   });
 });
 
+// Extraction keeps the whole reply by default (#7651); a caller that asks for
+// a length cut still gets one that never splits a surrogate pair.
 describe('notification extraction surrogate-pair boundary (#1948)', () => {
   const EMOJI = '\u{1F600}';
   const runtime = createRuntime();
@@ -467,7 +477,7 @@ describe('notification extraction surrogate-pair boundary (#1948)', () => {
   it('parts path: a pair straddling the 1,000-char cut is dropped whole', () => {
     const out = runtime.extractLastMessageText({
       properties: { info: { parts: [{ type: 'text', text: `${'a'.repeat(999)}${EMOJI}${'b'.repeat(100)}` }] } },
-    });
+    }, 1000);
     expect(out).toBe('a'.repeat(999));
     expect(Buffer.from(out, 'utf8').toString('utf8')).toBe(out);
   });
@@ -475,7 +485,7 @@ describe('notification extraction surrogate-pair boundary (#1948)', () => {
   it('content-array path: a pair straddling the cut is dropped whole', () => {
     const out = runtime.extractLastMessageText({
       properties: { info: { content: [{ type: 'text', text: `${'a'.repeat(999)}${EMOJI}${'b'.repeat(100)}` }] } },
-    });
+    }, 1000);
     expect(out).toBe('a'.repeat(999));
     expect(Buffer.from(out, 'utf8').toString('utf8')).toBe(out);
   });
@@ -483,7 +493,7 @@ describe('notification extraction surrogate-pair boundary (#1948)', () => {
   it('a pair fitting whole inside the cut survives intact', () => {
     const out = runtime.extractLastMessageText({
       properties: { info: { parts: [{ type: 'text', text: `${'a'.repeat(998)}${EMOJI}${'b'.repeat(100)}` }] } },
-    });
+    }, 1000);
     expect(out).toBe(`${'a'.repeat(998)}${EMOJI}`);
   });
 

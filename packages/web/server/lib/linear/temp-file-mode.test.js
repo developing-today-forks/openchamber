@@ -123,7 +123,7 @@ describe('Linear writers create temp files with mode 0600', () => {
       expiresAt: Date.now() + 86_400_000,
       scope: 'read,write,comments:create',
     });
-    setLinearSessionCommentsEnabled(true);
+    await setLinearSessionCommentsEnabled(true);
     vi.stubGlobal('fetch', stubLinearGraphql());
     const calls = await captureTmpWrites(async () => {
       await postLinearSessionStatus({
@@ -231,7 +231,7 @@ describe('Linear writers never write through a planted symlink', () => {
       expiresAt: 1_700_086_400_000,
       scope: 'read,write,comments:create',
     });
-    setLinearSessionCommentsEnabled(true);
+    await setLinearSessionCommentsEnabled(true);
     vi.stubGlobal('fetch', stubLinearGraphql());
     const storeFile = path.join(path.dirname(getLinearAuthFilePath()), 'linear-session-status.json');
     await expectPlantedSymlinkUntouched(storeFile, async () => {

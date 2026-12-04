@@ -5,28 +5,35 @@ export interface InstanceDirDependencies {
   path: Pick<typeof import('node:path'), 'join' | 'dirname' | 'basename'>;
   dataDir: string;
   pid?: number;
+  instanceId?: string;
   isPidAlive?: (pid: number) => boolean;
   // The folder the saved managed state names, taken over when its owner is
   // this process, the server handing off to it, or gone.
   claimDir?: string | null;
   handoffFrom?: number | null;
+  getProtectedIds?: () => Promise<Set<string>>;
 }
 
 const hasCode = (error: unknown): error is { code?: unknown } => error != null;
+export const isManagedInstanceId = (value: unknown): value is string => typeof value === 'string'
+  && /^\d+(?:-[a-f0-9-]{36})?$/.test(value);
 
 export const prepareInstanceDir = async ({
   fsPromises,
   path,
   dataDir,
   pid = process.pid,
+  instanceId = String(pid),
   isPidAlive = isProcessAlive,
   claimDir = null,
   handoffFrom = null,
+  getProtectedIds,
 }: InstanceDirDependencies) => {
   const instancesDir = path.join(dataDir, 'run', 'instances');
+  const ownDir = path.join(instancesDir, instanceId);
   const entries = await fsPromises.readdir(instancesDir).catch(() => []);
-  const folders = entries.filter((name) => /^\d+$/.test(name));
-  const owners = new Map<string, number>(await Promise.all(folders.map(async (name): Promise<[string, number]> => [name, await readOwner(fsPromises, path.join(instancesDir, name, OWNER_FILE), Number(name))])));
+  const folders = entries.filter(isManagedInstanceId);
+  const owners = new Map<string, number>(await Promise.all(folders.map(async (name): Promise<[string, number]> => [name, await readOwner(fsPromises, path.join(instancesDir, name, OWNER_FILE), Number.parseInt(name, 10))])));
 
   // Only a folder directly under instancesDir is claimed, never a path the state file names elsewhere.
   const claimName = isString(claimDir) && path.dirname(claimDir) === instancesDir ? path.basename(claimDir) : null;
@@ -35,18 +42,18 @@ export const prepareInstanceDir = async ({
     && (claimOwner === pid || claimOwner === handoffFrom || !isPidAlive(claimOwner));
 
   const abandoned = folders.filter((name) => {
-    if (claimed && name === claimName) return false;
-    const owner = owners.get(name) ?? Number(name);
+    if (name === instanceId || (claimed && name === claimName)) return false;
+    const owner = owners.get(name) ?? Number.parseInt(name, 10);
     return owner !== pid && !isPidAlive(owner);
   });
-  await Promise.all(abandoned.map((name) => fsPromises.rm(path.join(instancesDir, name), { recursive: true, force: true }).catch(() => {})));
+  const protectedIds = abandoned.length ? await getProtectedIds?.() : undefined;
+  await Promise.all(abandoned.filter((name) => !protectedIds?.has(name)).map((name) => fsPromises.rm(path.join(instancesDir, name), { recursive: true, force: true }).catch(() => {})));
 
   if (claimed && claimName !== null) {
     const dir = path.join(instancesDir, claimName);
     await fsPromises.writeFile(path.join(dir, OWNER_FILE), `${pid}\n`, { mode: 0o600 });
     return dir;
   }
-  const ownDir = path.join(instancesDir, String(pid));
   await fsPromises.mkdir(ownDir, { recursive: true, mode: 0o700 });
   return ownDir;
 };

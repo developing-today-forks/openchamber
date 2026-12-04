@@ -94,7 +94,7 @@ worktree setup commands and `/api/fs/exec`. There are two layers:
   the launch itself; the launch fingerprint keeps the unresolved
   `forOpenCode()`, so no secret is hashed or stored and a changed reference
   still restarts OpenCode. `vaultStatus()` answers each reference's last read.
-- `vault.js`: vault references. A value matching `op://<vault>/<item>/<field>`
+- `vault.ts`: vault references. A value matching `op://<vault>/<item>/<field>`
   (optionally with a section) is read with `op read --no-newline` when a
   process needs it (`createVaultResolver().resolve(variables, { refresh })`).
   The secret stays in memory only. `refresh: true` re-reads every reference

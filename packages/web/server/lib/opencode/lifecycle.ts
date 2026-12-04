@@ -1,8 +1,9 @@
 import { readOpenCodeInfo, readExternalOpenCodeVersion, isSupportedOpenCodeVersion, requireOpenCodeV2, UnsupportedOpenCodeVersionError } from './compatibility.js';
 import { execFile, spawn, spawnSync } from 'node:child_process';
-import { accessSync, closeSync, constants as fsConstants, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import net from 'node:net';
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { createDefaultDirectory } from './default-directory.js';
+import { createStartRetrySchedule } from './start-retry.js';
 import { stripAppImageArgv0Leak, stripAppImageLauncherEnv, stripHostInjectedEnv } from '../inherited-env.js';
 import { assignInjectedEnv } from '../injected-env.js';
 import { registerManagedProcess, unregisterManagedProcess, reapOrphanedProcesses, readManagedProcessOwner, claimManagedProcess, readManagedProcessEntries, commandIdentifiesOurServer } from './managed-process-registry.js';
@@ -29,7 +30,10 @@ import {
 import { createDrainingOpenCodeRegistry, resolveOpenCodeDrainGraceMs } from './draining-opencode.js';
 import { buildManagedServersResponse } from './managed-servers.js';
 import { countUpstreamRequests } from './upstream-requests.js';
-import { hasChildProcessExited, stopOpenCodeByClosingStdin, waitForChildProcessClose } from './managed-process-stop.js';
+import type { ManagedProcessRegistry } from './managed-process-registry.js';
+import { managedLaunchFingerprint, managedLaunchEnvironmentKeys, managedUserEnvironmentKeyList, recoverManagedOpenCode, type ManagedOpenCodeAdoptionOptions } from './managed-process-adoption.js';
+import { resolveManagedOpenCodePort, waitForManagedPortRelease } from './network-runtime.js';
+import { hasChildProcessExited, isManagedOpenCodeProcessAlive, stopOpenCodeByClosingStdin, waitForChildProcessClose } from './managed-process-stop.js';
 import { prepareManagedOpenCodeEnv } from './managed-opencode-env.js';
 import { overlayEnvironment } from '../environment/variables.js';
 import { recordStartupPerformance } from '../diagnostics/startup-performance.js';
@@ -80,9 +84,21 @@ const OPENCODE_INFO_MAX_BYTES = 64 * 1024;
 // Agent catalogs can carry plugin descriptions; match the 16 MiB session-list cap.
 const OPENCODE_AGENT_MAX_BYTES = 16 * 1024 * 1024;
 import type { ChildProcess, ExecFileOptionsWithStringEncoding } from 'node:child_process';
+import { stopWindowsProcessesListeningOnPort } from './windows-port-processes.js';
+import type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { DiagnosticJournal } from '../diagnostics/contracts.js';
 import type { EnvironmentVariables, ProcessEnvironment } from '../environment/variables.js';
+import type { ManagedOpenCodeLaunchSpec, OpenCodeLaunchDiagnostics as OpenCodeLaunchContractDiagnostics } from './launch-contract.js';
+import { dropOverriddenProxyVariables, managedOpenCodeSpawnEnv, setActiveOpenCodeProxy } from './managed-proxy-env.js';
+
+export type { OpenCodeHealthFailure, OpenCodeHealthResult, OpenCodeHealthProbeResult } from './health-contract.js';
+export type { ManagedOpenCodeLaunchSpec } from './launch-contract.js';
+
+// The launch contract's diagnostics plus the database this launch opens (#2501).
+export interface OpenCodeLaunchDiagnostics extends OpenCodeLaunchContractDiagnostics {
+  databasePath: string;
+}
 
 export interface ManagedOpenCodeProcess {
   url: string | null | undefined;
@@ -91,6 +107,7 @@ export interface ManagedOpenCodeProcess {
   signalCode: NodeJS.Signals | null;
   stderrTail: string;
   close: () => Promise<void>;
+  verifyAlive?: () => Promise<boolean>;
 }
 
 export interface ManagedOpenCodeProcessSnapshot {
@@ -98,35 +115,6 @@ export interface ManagedOpenCodeProcessSnapshot {
   exitCode: number | null;
   signalCode: NodeJS.Signals | null;
   stderrTail: string;
-}
-
-export interface OpenCodeHealthFailure {
-  class: string;
-  detail: string;
-}
-
-export interface OpenCodeHealthResult {
-  healthy: boolean;
-  failure: OpenCodeHealthFailure | null;
-}
-
-export interface OpenCodeHealthProbeResult extends OpenCodeHealthResult {
-  at: number;
-}
-
-export interface OpenCodeLaunchDiagnostics {
-  launchedAt: string;
-  sourceBinary: string;
-  binary: string;
-  args: string[];
-  cwd: string;
-  hostname: string;
-  port: number;
-  wrapperType: string | null;
-  pathEntryCount: number;
-  hasShellEnv: boolean;
-  shellEnvKeysCount: number;
-  databasePath: string;
 }
 
 export interface OpenCodeHealthFailureSnapshot extends OpenCodeHealthFailure {
@@ -147,7 +135,7 @@ export interface OpenCodeLifecycleState {
   openCodePort: number | null;
   openCodeBaseUrl: string | null;
   openCodeWorkingDirectory: string;
-  currentRestartPromise: Promise<void> | null;
+  currentRestartPromise: Promise<boolean> | null;
   isRestartingOpenCode: boolean;
   openCodeApiPrefix: string;
   openCodeApiPrefixDetected: boolean;
@@ -164,13 +152,6 @@ export interface OpenCodeLifecycleState {
   healthCheckInterval: ReturnType<typeof setInterval> | null;
   expressApp: Application | null;
   useWslForOpencode: boolean;
-}
-
-export interface ManagedOpenCodeLaunchSpec {
-  binary: string;
-  args: string[];
-  wrapperType?: string | null;
-  env?: ProcessEnvironment;
 }
 
 export interface OpenCodeLifecycleDependencies {
@@ -203,7 +184,9 @@ export interface OpenCodeLifecycleDependencies {
   getManagedOpenCodeEnv?: (options?: { agentToolToken?: string | null; listenerPort?: number | null }) => Promise<ProcessEnvironment>;
   getUserEnvironment?: () => EnvironmentVariables;
   getActiveSessionCount?: () => number;
-  reapManagedOrphanedProcesses?: typeof reapOrphanedProcesses;
+  managedProcessRegistry?: ManagedProcessRegistry;
+  reapManagedOrphanedProcesses?: ManagedProcessRegistry['reapOrphanedProcesses'];
+  managedAdoption?: ManagedOpenCodeAdoptionOptions;
   getWarmupDirectories?: () => Promise<Array<string | null>>;
   noProjectDirectory?: string | null;
   onOpenCodeRestarted?: (() => void) | null;
@@ -298,7 +281,6 @@ interface AgentPresenceHeaders extends Record<string, string> {
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string';
-const isObject = (value: unknown): value is object => value !== null && typeof value === 'object';
 const hasErrorFields = (cause: unknown): cause is { name?: unknown; code?: unknown; message?: unknown } => cause != null;
 const errorFields = <Cause>(cause: Cause) => {
   if (hasErrorFields(cause)) return cause;
@@ -315,7 +297,6 @@ const HEALTH_CHECK_MAX_CONSECUTIVE_FAILURES = parsePositiveInt(
 );
 const HEALTH_CHECK_INTERVAL_OVERRIDE_MS = resolveHealthCheckIntervalOverrideMs();
 const HEALTH_CHECK_RESULT_CACHE_MS = parsePositiveInt(process.env.OPENCHAMBER_OPENCODE_HEALTH_CACHE_MS, 750);
-const BOOTSTRAP_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000];
 const EXTERNAL_READINESS_RECHECK_MS = 5_000;
 const OPENCODE_HEALTH_PATH = '/api/info';
 const OPENCODE_REQUIRED_MAJOR_VERSION = 2;
@@ -417,6 +398,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     state,
     env,
     dataDir,
+    // Declared first: the owner, claim and entry readers below default to its directory.
+    managedProcessRegistry,
     syncToHmrState,
     syncFromHmrState,
     getOpenCodeAuthHeaders,
@@ -446,25 +429,28 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     // Whose OpenCode a recorded pid is (managed-process-registry.js), and the
     // server handing off to this one, if any. Two OpenChamber servers on one
     // data dir share the managed store; without this each took the
-    // other's OpenCode for its own and retired it.
-    readProcessOwner = readManagedProcessOwner,
-    claimProcess = claimManagedProcess,
+    // other's OpenCode for its own and retired it. They read the directory
+    // the injected registry writes, so an owner it records is the one read.
+    readProcessOwner = managedProcessRegistry
+      ? (pid: number) => readManagedProcessOwner(pid, managedProcessRegistry.directory)
+      : readManagedProcessOwner,
+    claimProcess = managedProcessRegistry
+      ? (pid: number, fromOwner: number, claimant: number = process.pid) => claimManagedProcess(pid, fromOwner, claimant, managedProcessRegistry.directory)
+      : claimManagedProcess,
     getHandoffPredecessorPid = () => null,
     getUserEnvironment = () => ({}),
     // The same variables with vault references read; only the launch sees them.
     resolveUserEnvironment = async () => getUserEnvironment(),
     getActiveSessionCount = () => 0,
-    // Defaults to the global count for runtimes that do not split out
-    // space sessions; index.js wires the session runtime's host-only
-    // count so the managed-servers read can use it.
     getActiveHostSessionCount = getActiveSessionCount,
     listBusySessionIds = () => [],
     spawnProcess = spawn,
     spawnSyncProcess = spawnSync,
     recordStartupPerformanceEvent = recordStartupPerformance,
     execFileProcess = execFileAsync,
-    reapManagedOrphanedProcesses = reapOrphanedProcesses,
-    readRegistryEntries = readManagedProcessEntries,
+    reapManagedOrphanedProcesses = managedProcessRegistry?.reapOrphanedProcesses ?? reapOrphanedProcesses,
+    managedAdoption,
+    readRegistryEntries = managedProcessRegistry?.readAllEntries ?? readManagedProcessEntries,
     getWarmupDirectories = async () => [],
     noProjectDirectory = null,
     onOpenCodeRestarted = null,
@@ -492,44 +478,17 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   // takes from environment variables are never stored in it, so this is the
   // only place their values can be read back (see auth.js).
   let managedProcessEnv: ProcessEnvironment | null = null;
-  let connectedViaSharedService = false, sharedServiceReplaced = false;
+  let connectedViaSharedService = false;
   const managedPaths = resolveManagedOpenCodeStorePaths(dataDir);
+  const registerManaged = (entry: Parameters<typeof registerManagedProcess>[0]) =>
+    (managedProcessRegistry ? managedProcessRegistry.registerManagedProcess(entry) : registerManagedProcess(entry));
+  const unregisterManaged = (pid: number | undefined) =>
+    (managedProcessRegistry ? managedProcessRegistry.unregisterManagedProcess(pid) : unregisterManagedProcess(pid));
 
-  const killProcessOnPortWin32 = (port: number) => {
-    try {
-      const result = spawnSync(
-        'powershell',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `Get-NetTCPConnection -State Listen -LocalPort ${Number.parseInt(String(port), 10)} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess`,
-        ],
-        { encoding: 'utf8', timeout: 5000, windowsHide: true }
-      );
-      const output = result.stdout || '';
-      const myPid = process.pid;
-      const pids = new Set<number>();
-      for (const line of output.split(/\r?\n/)) {
-        const pid = Number.parseInt(line.trim(), 10);
-        if (pid && pid !== myPid) pids.add(pid);
-      }
-      for (const pid of pids) {
-        try {
-          spawnSync('taskkill', ['/PID', String(pid), '/F'], { stdio: 'ignore', timeout: 3000, windowsHide: true });
-        } catch {
-          void 0;
-        }
-      }
-    } catch {
-      void 0;
-    }
-  };
-
-  const killProcessOnPort = (port: number | null) => {
-    if (!port) return;
+  const killProcessOnPort = async (port: number | null) => {
+    if (!port || managedProcessRegistry?.supportsRecovery) return;
     if (process.platform === 'win32') {
-      killProcessOnPortWin32(port);
+      await stopWindowsProcessesListeningOnPort(port);
       return;
     }
     try {
@@ -540,6 +499,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         const pid = parseInt(pidStr.trim(), 10);
         if (pid && pid !== myPid) {
           try {
+            console.warn('[lifecycle] force-stopping process on OpenCode port', { port, pid, ownerPid: myPid });
             spawnSync('kill', ['-9', String(pid)], { stdio: 'ignore', timeout: 2000 });
           } catch {
             void 0;
@@ -548,18 +508,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       }
     } catch {
       void 0;
-    }
-  };
-
-  const isManagedOpenCodeProcessAlive = () => {
-    const child = state.openCodeProcess;
-    if (!child || hasChildProcessExited(child)) return false;
-    if (!child.pid) return true;
-    try {
-      process.kill(child.pid, 0);
-      return true;
-    } catch {
-      return false;
     }
   };
 
@@ -584,7 +532,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       reason: sanitizeDiagnosticText(String(reason || 'managed-restart')).slice(0, HEALTH_FAILURE_DETAIL_MAX_LENGTH),
       healthFailure: state.lastOpenCodeHealthFailure ? { ...state.lastOpenCodeHealthFailure } : null,
       process: processSnapshot
-        ? { ...processSnapshot, alive: isManagedOpenCodeProcessAlive() }
+        ? { ...processSnapshot, alive: isManagedOpenCodeProcessAlive(state.openCodeProcess) }
         : null,
       busySessionCount: getActiveSessionCount(),
       at: new Date(now()).toISOString(),
@@ -593,48 +541,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     console.warn('[lifecycle] managed OpenCode restart diagnostics', diagnostics);
   };
 
-  const waitForPortRelease = (port: number | null, timeoutMs: number, hostname = env.ENV_CONFIGURED_OPENCODE_HOSTNAME) => {
-    if (!port) {
-      return Promise.resolve(true);
-    }
-
-    const probeHost = !hostname || hostname === '0.0.0.0' || hostname === '::' || hostname === '[::]'
-      ? '127.0.0.1'
-      : hostname;
-    const deadline = Date.now() + timeoutMs;
-
-    return new Promise<boolean>((resolve) => {
-      const attempt = () => {
-        const socket = net.connect({ port, host: probeHost });
-        let settled = false;
-
-        const finish = (released: boolean) => {
-          if (settled) return;
-          settled = true;
-          socket.removeAllListeners();
-          socket.destroy();
-          if (released || Date.now() >= deadline) {
-            resolve(released);
-            return;
-          }
-          setTimeout(attempt, 150);
-        };
-
-        socket.once('connect', () => finish(false));
-        socket.once('timeout', () => finish(true));
-        socket.once('error', (error) => {
-          if (error && (errorFields(error).code === 'ECONNREFUSED' || errorFields(error).code === 'EHOSTUNREACH')) {
-            finish(true);
-            return;
-          }
-          finish(false);
-        });
-        socket.setTimeout(500);
-      };
-
-      attempt();
-    });
-  };
+  const waitForPortRelease = (port: number | null, timeoutMs: number, hostname = env.ENV_CONFIGURED_OPENCODE_HOSTNAME) => waitForManagedPortRelease(port, timeoutMs, hostname);
 
   const terminateChildProcess = async (child: ChildProcess | null) => {
     if (!child) {
@@ -689,11 +596,14 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const closeManagedOpenCodeChild = async (child: ChildProcess) => {
     const pid = child?.pid;
+    setActiveOpenCodeProxy(null);
     try {
       await terminateChildProcess(child);
     } finally {
       if (Number.isInteger(pid) && hasChildProcessExited(child)) {
-        await unregisterManagedProcess(pid);
+        await unregisterManaged(pid).catch(() => {
+          console.warn(`[lifecycle] could not clear the stopped OpenCode registry record for pid ${pid}`);
+        });
       }
     }
   };
@@ -1016,7 +926,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   const closeRecordedOpenCodeProcess = async (record: ManagedOpenCodeRecord) => {
     const { pid } = record;
     if (await isOwnedOpenCodeProcessForClose(record)) await terminateRecordedOpenCodeProcess(pid, record);
-    if (!isPidAlive(pid)) await unregisterManagedProcess(pid);
+    if (!isPidAlive(pid)) await unregisterManaged(pid);
     closeGenerationForPid(pid);
   };
 
@@ -1074,7 +984,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   // This server takes over an OpenCode it manages from now on (adopted, or
   // draining after a handoff): the registry names it, so another server never
   // sees the old, gone owner and claims the process.
-  const registerAsOwner = (record: ManagedOpenCodeRecord) => registerManagedProcess({
+  const registerAsOwner = (record: ManagedOpenCodeRecord) => registerManaged({
     pid: record.pid,
     ownerPid: process.pid,
     port: record.port,
@@ -1131,7 +1041,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     async close() {
       if (await isOwnedOpenCodeProcessForClose(saved)) await terminateRecordedOpenCodeProcess(saved.pid, saved);
       if (!isPidAlive(saved.pid)) {
-        await unregisterManagedProcess(saved.pid);
+        await unregisterManaged(saved.pid);
         clearManagedStateIfOwned(saved.pid);
       }
     },
@@ -1156,35 +1066,33 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     }
   };
 
+  const managedServeArgs = (hostname: string, port: number) => ['serve', ...(process.platform === 'win32' ? ['--stdio'] : []), '--hostname', hostname, '--port', String(port)];
+
   const createManagedOpenCodeServerProcess = async ({ resolvedBinary, hostname, port, timeout, cwd, env: processEnv, shellEnvKeysCount = 0, attempt }: ManagedOpenCodeServerOptions) => {
-    let binary = (resolvedBinary || process.env.OPENCODE_BINARY || 'opencode').trim() || 'opencode';
-    const sourceBinary = binary;
+    const sourceBinary = (resolvedBinary || process.env.OPENCODE_BINARY || 'opencode').trim() || 'opencode';
     const stdinLease = process.platform === 'win32';
-    let args = ['serve', ...(stdinLease ? ['--stdio'] : []), '--hostname', hostname, '--port', String(port)];
-    let launchWrapperType: string | null = null;
 
     if (process.platform === 'win32' && state.useWslForOpencode) {
       throw new Error('Launching OpenCode through WSL is no longer supported. Install OpenCode natively on Windows and configure opencode.cmd or opencode.exe.');
     }
 
-    const launchSpec = resolveManagedOpenCodeLaunchSpec(binary);
-    if (launchSpec?.binary) {
-      if (launchSpec.wrapperType) {
-        console.log(`Launching OpenCode via ${launchSpec.wrapperType}: ${launchSpec.binary}`);
-      }
-      launchWrapperType = launchSpec.wrapperType || null;
-      binary = launchSpec.binary;
-      args = [...(Array.isArray(launchSpec.args) ? launchSpec.args : []), ...args];
-    }
+    const launchSpec = resolveManagedOpenCodeLaunchSpec(sourceBinary);
+    const spawnEnv = managedOpenCodeSpawnEnv(processEnv, launchSpec);
+    managedProcessEnv = spawnEnv.env;
+    setActiveOpenCodeProxy(spawnEnv.proxy);
+    const binary = launchSpec?.binary || sourceBinary;
+    const launchWrapperType = launchSpec?.binary && launchSpec.wrapperType || null;
+    const prefixArgs = launchSpec?.binary && Array.isArray(launchSpec.args) ? launchSpec.args : [];
+    const args = [...prefixArgs, ...managedServeArgs(hostname, port)];
+    if (launchWrapperType) console.log(`Launching OpenCode via ${launchWrapperType}: ${binary}`);
 
     const pathValue = processEnv?.PATH ?? '';
     const pathEntryCount = pathValue ? pathValue.split(process.platform === 'win32' ? ';' : ':').filter(Boolean).length : 0;
-    const spawnEnv = launchSpec?.env ? { ...processEnv, ...launchSpec.env } : processEnv;
     // Name the database this launch will open before the process starts,
     // so a launch pointed at the wrong database is visible in the log
     // instead of silently migrating it (#2501).
-    const configuredDb = (spawnEnv.OPENCODE_DB ?? '').trim();
-    const databasePath = configuredDb === ':memory:' ? ':memory:' : resolveOpenCodeDbPath(spawnEnv);
+    const configuredDb = (spawnEnv.env.OPENCODE_DB ?? '').trim();
+    const databasePath = configuredDb === ':memory:' ? ':memory:' : resolveOpenCodeDbPath(spawnEnv.env);
     state.lastOpenCodeLaunchDiagnostics = {
       launchedAt: new Date().toISOString(),
       sourceBinary,
@@ -1198,10 +1106,13 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       hasShellEnv: shellEnvKeysCount > 0,
       shellEnvKeysCount,
       databasePath,
+      proxy: spawnEnv.proxy,
     };
     console.log(`[OpenCode] database: ${databasePath}`);
     console.log('[OpenCode] Launching managed server', state.lastOpenCodeLaunchDiagnostics);
 
+    const launchFingerprint = managedProcessRegistry?.supportsRecovery ? await managedLaunchFingerprint(binary, args).catch(() => null) : null;
+    if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');
     mkdirSync(managedPaths.dir, { recursive: true, mode: 0o700 });
     // Rotate before opening so logOffset below is the fresh file's size, never a
     // stale offset past the end of a rotated log.
@@ -1219,7 +1130,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       const launch = withoutInheritedListenFds(binary, args);
       child = spawnProcess(launch.command, launch.args, {
       cwd,
-      env: spawnEnv,
+      env: spawnEnv.env,
       detached: process.platform !== 'win32',
       windowsHide: true,
         stdio: [stdinLease ? 'pipe' : 'ignore', logFd, logFd],
@@ -1254,12 +1165,18 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     child.on('exit', recordManagedProcessExit);
     child.on('close', recordManagedProcessExit);
 
-    const registration = registerManagedProcess({
+    const registration = registerManaged({
       pid: child.pid,
       ownerPid: process.pid,
       port,
       binary,
       runtime: process.env.OPENCHAMBER_RUNTIME || 'web',
+      launchFingerprint,
+      appVersion: managedAdoption?.appVersion,
+      instanceId: managedAdoption?.instanceId,
+      callbackUrl: processEnv.OPENCHAMBER_AGENT_TOOL_URL,
+    }).catch(() => {
+      console.warn('[lifecycle] Could not register the managed OpenCode process');
     });
 
     let closePromise: Promise<void> | null = null;
@@ -1271,7 +1188,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       get stderrTail() { return getManagedProcessSnapshot().stderrTail; },
       close() {
         if (!closePromise) {
-          closePromise = registration.then(async () => {
+          closePromise = Promise.resolve(registration).then(async () => {
             await closeManagedOpenCodeChild(child);
             if (hasChildProcessExited(child) && child.pid !== undefined) clearManagedStateIfOwned(child.pid);
           });
@@ -1376,42 +1293,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     return serverProcess;
   };
 
-  const resolveManagedOpenCodePort = async (requestedPort: number, hostname = '127.0.0.1') => {
-    if (Number.isFinite(requestedPort) && requestedPort > 0) {
-      return requestedPort;
-    }
-
-    return await new Promise<number>((resolve, reject) => {
-      const server = net.createServer();
-      const cleanup = () => {
-        server.removeAllListeners('error');
-        server.removeAllListeners('listening');
-      };
-
-      server.once('error', (error) => {
-        cleanup();
-        reject(error);
-      });
-
-      server.once('listening', () => {
-        const address = server.address();
-        const port = address && isObject(address) ? address.port : 0;
-        server.close(() => {
-          cleanup();
-          if (port > 0) {
-            resolve(port);
-            return;
-          }
-          reject(new Error('Failed to allocate OpenCode port'));
-        });
-      });
-
-      server.listen(0, hostname);
-    });
-  };
-
   const probeOpenCodeHealthDetailed = async (): Promise<OpenCodeHealthResult> => {
-    if (!state.openCodeProcess || !state.openCodePort) {
+    if (hasChildProcessExited(state.openCodeProcess) || !state.openCodePort || await state.openCodeProcess?.verifyAlive?.() === false) {
       return {
         healthy: false,
         failure: {
@@ -1543,8 +1426,9 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   const START_OPEN_CODE_MAX_ATTEMPTS = 2;
 
   const lastBootstrapError: LifecycleFailure = { cause: null };
-  let bootstrapRetryCount = 0;
+  const startRetry = createStartRetrySchedule({ canRestart: (cause) => !isBinaryRejected(cause) && !bootstrapRetryRun && !state.openCodeProcess && !state.isExternalOpenCode && !state.isShuttingDown, restart: () => void restartOpenCode('start-retry').catch(() => {}) });
   let bootstrapRetryRun: Promise<void> | null = null;
+  let bootstrapRun: Promise<void> | null = null;
   let externalReadinessTimer: ReturnType<typeof setInterval> | null = null;
   let externalReadinessProbe: AbortController | null = null;
 
@@ -1552,7 +1436,53 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const isBinaryRejected = (cause: unknown) => cause instanceof UnsupportedOpenCodeVersionError || optionalErrorFields(cause)?.code === 'OPENCODE_BINARY_INVALID';
 
-  const startOpenCodeOnce = async (attempt: number, handoffContext: { busySessionIds?: string[] | null; force?: boolean } | null = null) => {
+  const prepareManagedLaunch = async () => {
+    await applyOpencodeBinaryFromSettings({ strict: true });
+    const resolvedBinary = resolveEffectiveManagedOpenCodeBinary();
+    const binaryIdentity = resolveBinaryIdentity(resolvedBinary);
+    const launch = resolveManagedOpenCodeLaunchSpec(resolvedBinary);
+    const preflight = checkOpenCodeBinary(launch);
+    managedPreflight = preflight.then(() => true, () => false);
+    return { resolvedBinary, binaryIdentity, launch, version: await preflight };
+  };
+
+  const prepareManagedEnvironment = async (password?: string | null, options: { agentToolToken?: string | null } = {}) => {
+    let envPath = process.env.PATH;
+    if (buildManagedOpenCodePath) {
+      envPath = buildManagedOpenCodePath();
+    } else if (buildAugmentedPath) {
+      envPath = buildAugmentedPath();
+    }
+    const shellEnv = getManagedOpenCodeShellEnvSnapshot
+      ? getManagedOpenCodeShellEnvSnapshot() || {}
+      : {};
+    const managedOpenCodeEnv = await getManagedOpenCodeEnv({ agentToolToken: options.agentToolToken ?? null });
+    const userEnvironment = await resolveUserEnvironment();
+    // The user's variables go over the inherited environment (a PATH entry
+    // in front of the managed PATH) and under everything OpenChamber itself
+    // sets for OpenCode. A proxy variable the user set replaces both cases
+    // of the inherited one, so the managed outbound proxy reads only theirs.
+    const inheritedEnv = overlayEnvironment(dropOverriddenProxyVariables({ ...shellEnv, ...process.env, PATH: envPath }, userEnvironment), userEnvironment);
+    // The host process (Desktop's Electron main, or `serve --foreground`)
+    // records its own private variables as injected; OpenCode does not need
+    // Desktop's identity, dist dir or bind host, and nothing it spawns should
+    // see them either. Strip them before OpenChamber's own deliberate
+    // additions for OpenCode (its server password, OPENCODE_CONFIG) go on top.
+    stripHostInjectedEnv(process.env, inheritedEnv);
+    const processEnv = stripAppImageLauncherEnv(stripAppImageArgv0Leak(prepareManagedOpenCodeEnv(assignInjectedEnv(
+      { ...inheritedEnv },
+      {
+        ...managedOpenCodeEnv,
+        PATH: inheritedEnv.PATH,
+        OPENCODE_PASSWORD: password ?? undefined,
+        OPENCODE_SERVER_PASSWORD: password ?? undefined,
+      },
+    ))));
+    if (managedProcessRegistry?.supportsRecovery) assignInjectedEnv(processEnv, { [managedUserEnvironmentKeyList]: managedLaunchEnvironmentKeys(processEnv, userEnvironment) });
+    return { processEnv, inheritedEnv, managedOpenCodeEnv, shellEnvKeysCount: Object.keys(shellEnv).length };
+  };
+
+  const startOpenCodeOnce = async (attempt: number, handoffContext: HandoffContext | null = null) => {
     const previousOpenCodeProcess = state.openCodeProcess;
     const previousOpenCodeBaseUrl = state.openCodeBaseUrl;
     const attemptStartedAt = performance.now();
@@ -1585,13 +1515,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         : `Starting OpenCode on allocated port ${spawnPort}...`
     );
 
-    await applyOpencodeBinaryFromSettings({ strict: true });
-    const resolvedBinary = resolveEffectiveManagedOpenCodeBinary();
-    const binaryIdentity = resolveBinaryIdentity(resolvedBinary);
-    const launchSpec = resolveManagedOpenCodeLaunchSpec(resolvedBinary);
-    const preflight = checkOpenCodeBinary(launchSpec);
-    managedPreflight = preflight.then(() => true, () => false);
-    await preflight;
+    const { resolvedBinary, binaryIdentity } = await prepareManagedLaunch();
     recordStartupPerformanceEvent('opencode.binary.ready', {
       attempt,
       durationMs: performance.now() - phaseStartedAt,
@@ -1609,33 +1533,15 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       console.log('[OpenCode] Rotating managed credentials for this start; the saved password and agent tool token will not be reused');
     }
     const openCodePassword = await ensureLocalOpenCodeServerPassword({ rotateManaged: true, reusePassword: rotateCredentials ? null : (savedState?.password ?? null) });
-    let envPath = process.env.PATH;
-    if (buildManagedOpenCodePath) {
-      envPath = buildManagedOpenCodePath();
-    } else if (buildAugmentedPath) {
-      envPath = buildAugmentedPath();
-    }
-    const shellEnv = getManagedOpenCodeShellEnvSnapshot
-      ? getManagedOpenCodeShellEnvSnapshot() || {}
-      : {};
-    const managedOpenCodeEnv = await getManagedOpenCodeEnv({ agentToolToken: rotateCredentials ? null : (savedState?.agentToolToken ?? null) });
+    const { processEnv, inheritedEnv, managedOpenCodeEnv, shellEnvKeysCount } = await prepareManagedEnvironment(openCodePassword, {
+      agentToolToken: rotateCredentials ? null : (savedState?.agentToolToken ?? null),
+    });
     recordStartupPerformanceEvent('opencode.environment.ready', {
       attempt,
       durationMs: performance.now() - phaseStartedAt,
       totalDurationMs: performance.now() - attemptStartedAt,
     });
     phaseStartedAt = performance.now();
-
-    // The user's variables go over the inherited environment (a PATH entry
-    // in front of the managed PATH) and under everything OpenChamber itself
-    // sets for OpenCode.
-    const inheritedEnv = overlayEnvironment({ ...shellEnv, ...process.env, PATH: envPath }, await resolveUserEnvironment());
-    // The host process (Desktop's Electron main, or `serve --foreground`)
-    // records its own private variables as injected; OpenCode does not need
-    // Desktop's identity, dist dir or bind host, and nothing it spawns should
-    // see them either. Strip them before OpenChamber's own deliberate
-    // additions for OpenCode (its server password, OPENCODE_CONFIG) go on top.
-    stripHostInjectedEnv(process.env, inheritedEnv);
 
     try {
       const topUp = topUpV1SessionMigration({ env: inheritedEnv });
@@ -1646,15 +1552,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       console.warn('[OpenCode] V1 session migration top-up failed:', error instanceof Error ? error.message : error);
     }
 
-    const processEnv = stripAppImageLauncherEnv(stripAppImageArgv0Leak(prepareManagedOpenCodeEnv(assignInjectedEnv(
-      { ...inheritedEnv },
-      {
-        ...managedOpenCodeEnv,
-        PATH: inheritedEnv.PATH,
-        OPENCODE_PASSWORD: openCodePassword ?? undefined,
-        OPENCODE_SERVER_PASSWORD: openCodePassword ?? undefined,
-      },
-    ))));
     managedProcessEnv = processEnv;
 
     let serverInstance;
@@ -1691,7 +1588,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
           port: spawnPort,
           timeout: managedStartupTimeoutMs,
           cwd,
-          shellEnvKeysCount: Object.keys(shellEnv).length,
+          shellEnvKeysCount,
           env: processEnv,
         });
         writeOwnState({
@@ -1726,7 +1623,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
           port: spawnPort,
           timeout: managedStartupTimeoutMs,
           cwd,
-          shellEnvKeysCount: Object.keys(shellEnv).length,
+          shellEnvKeysCount,
           env: processEnv,
         });
         writeOwnState({
@@ -1764,6 +1661,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
           recordHandoffAdvance(handoffPredecessor.pid, requireSpawnedPid(serverInstance), 'confirmed', 'predecessor-draining');
         }
         credentialRotationPending = false;
+        state.openCodeBaseUrl = null;
         setOpenCodePort(port);
         if (lastReadyOwnServer?.pid !== serverInstance.pid) {
           // The cached version was reported by the predecessor process.
@@ -1860,6 +1758,33 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     }
   };
 
+  let adoptedProxy: ReturnType<typeof managedOpenCodeSpawnEnv>['proxy'] | null = null;
+  const recoverOpenCodeAtStartup = async (allowAdoption: boolean) => {
+    if (managedProcessRegistry?.supportsRecovery) return recoverManagedOpenCode({
+      registry: managedProcessRegistry, adoption: managedAdoption, env, state, allowAdoption, diagnosticJournal,
+      serveArgs: managedServeArgs, setOpenCodePort, setDetectedOpenCodeApiPrefix, syncToHmrState,
+      publishEnvironment: (childEnv) => { managedProcessEnv = childEnv; setActiveOpenCodeProxy(adoptedProxy); },
+      prepareTarget: async () => {
+        const { launch, version } = await prepareManagedLaunch();
+        const { processEnv } = await prepareManagedEnvironment();
+        const spawnEnv = managedOpenCodeSpawnEnv(processEnv, launch);
+        adoptedProxy = spawnEnv.proxy;
+        return { launch, version, env: spawnEnv.env };
+      },
+    });
+    try {
+      const keepPids = loadManagedStore().generations
+        .filter((generation: ManagedStoreGeneration) => generation.state !== 'closed')
+        .map((generation: ManagedStoreGeneration) => generation.pid)
+        .filter((pid): pid is number => Number.isInteger(pid));
+      const result = await reapManagedOrphanedProcesses?.({ log: (msg: string) => console.log(msg), keepPids });
+      if (result && result.reaped > 0) console.log(`[lifecycle] startup reaped ${result.reaped} orphaned OpenCode process(es)`);
+    } catch (error) {
+      console.warn('[lifecycle] orphan reap failed:', optionalErrorFields(error)?.message ?? error);
+    }
+    return false;
+  };
+
   const startOpenCode = async (handoffContext: HandoffContext | null = null) => {
     managedPreflight = null;
     const lastError: LifecycleFailure = { cause: null };
@@ -1910,21 +1835,24 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
   const sharedServiceTarget = () => ({ state, setOpenCodePort, recordDiagnostic: (event: string) => diagnosticJournal.record(event), syncToHmrState, killProcessOnPort, waitForPortRelease, setupProxy: () => state.expressApp && setupProxy(state.expressApp), ensureOpenCodeApiPrefix, onOpenCodeRestarted });
 
-  const restartOpenCode = async (reason = 'managed-restart', { handoff = false, busySessionIds = null, force = false, whileStopped }: { handoff?: boolean; busySessionIds?: string[] | null; force?: boolean; whileStopped?: () => Promise<void> } = {}) => {
-    if (state.isShuttingDown) return;
-    if (whileStopped && state.isExternalOpenCode) throw new Error('An external OpenCode server cannot be stopped by OpenChamber.');
-    if (state.currentRestartPromise) {
-      if (!whileStopped) {
-        await state.currentRestartPromise;
-        return;
-      }
-      await state.currentRestartPromise.catch(() => {});
-      if (state.isShuttingDown) return;
-    }
-    while (bootstrapRetryRun) await bootstrapRetryRun;
-    if (state.isShuttingDown) return;
+  const skipStartWithoutTarget = env.ENV_SKIP_OPENCODE_START && !env.ENV_EFFECTIVE_PORT;
+  const missingSkipStartTarget = 'Skip-start mode requires OPENCODE_HOST or OPENCODE_PORT to identify the external OpenCode server.';
 
+  const restartOpenCode = async (reason = 'managed-restart', { handoff = false, busySessionIds = null, force = false, whileStopped }: { handoff?: boolean; busySessionIds?: string[] | null; force?: boolean; whileStopped?: () => Promise<void> } = {}): Promise<boolean> => {
+    if (state.isShuttingDown) return false;
+    if (skipStartWithoutTarget) throw new Error(missingSkipStartTarget);
+    while (state.currentRestartPromise || bootstrapRetryRun || bootstrapRun) {
+      if (state.currentRestartPromise && !whileStopped) return state.currentRestartPromise;
+      await (state.currentRestartPromise ?? bootstrapRetryRun ?? bootstrapRun)?.catch(() => {});
+    }
+    if (state.isShuttingDown) return false;
+    if (whileStopped && state.isExternalOpenCode) throw new Error('An external OpenCode server cannot be stopped by OpenChamber.');
+
+    const { openCodeProcess: previousProcess, isOpenCodeReady: wasReady, openCodeNotReadySince: previousNotReadySince } = state;
     const whileStoppedError: LifecycleFailure = { cause: null };
+    const runWhileStopped = async () => {
+      try { await whileStopped?.(); } catch (error) { whileStoppedError.cause = error; }
+    };
     state.currentRestartPromise = (async () => {
       managedPreflight = null;
       if (!state.isExternalOpenCode) diagnosticJournal.record('managed restart started');
@@ -1935,9 +1863,13 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       }
       console.log(handoff ? 'Handing off OpenCode process...' : 'Restarting OpenCode process...');
 
+      if (managedProcessRegistry?.supportsRecovery && !state.openCodeProcess && !state.isExternalOpenCode) {
+        await recoverOpenCodeAtStartup(false);
+      }
+
       const canUseSharedService = !env.ENV_SKIP_OPENCODE_START && !env.ENV_CONFIGURED_OPENCODE_HOST && !env.ENV_EFFECTIVE_PORT;
       const wantSharedService = canUseSharedService && Boolean(await sharedService?.isEnabled());
-      if (wantSharedService && sharedService) { sharedServiceReplaced = await attachSharedService(sharedService, sharedServiceTarget(), { stopManaged: !state.isExternalOpenCode }); connectedViaSharedService = true; return; }
+      if (wantSharedService && sharedService) { const replaced = await attachSharedService(sharedService, sharedServiceTarget(), { stopManaged: !state.isExternalOpenCode }); connectedViaSharedService = true; await runWhileStopped(); return replaced; }
 
       const leavingShared = connectedViaSharedService && !wantSharedService;
       if (state.isExternalOpenCode && !leavingShared) {
@@ -1955,7 +1887,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         state.openCodeBaseUrl = probeOrigin ?? null; setOpenCodePort(probePort); state.isOpenCodeReady = true;
         diagnosticJournal.record('external connected'); state.lastOpenCodeError = null; state.openCodeNotReadySince = 0; syncToHmrState();
         if (state.expressApp) { setupProxy(state.expressApp); ensureOpenCodeApiPrefix(); }
-        return;
+        return false;
       }
       const prevShared = leavingShared ? { origin: state.openCodeBaseUrl, port: state.openCodePort } : null;
       if (leavingShared) {
@@ -1971,20 +1903,14 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         if (!leavingShared) {
           if (state.openCodeProcess) {
             console.log('Stopping existing OpenCode process...');
-            await state.openCodeProcess.close().catch((error) => console.warn('Error closing OpenCode process:', error));
+            await state.openCodeProcess.close();
             state.openCodeProcess = null; syncToHmrState();
           }
-          killProcessOnPort(portToKill);
+          await killProcessOnPort(portToKill);
           if (!(await waitForPortRelease(portToKill, 5000))) console.warn(`Timed out waiting for OpenCode port ${portToKill} to be released`);
         }
 
-        if (whileStopped) {
-          try {
-            await whileStopped();
-          } catch (error) {
-            whileStoppedError.cause = error;
-          }
-        }
+        await runWhileStopped();
 
         if (env.ENV_CONFIGURED_OPENCODE_PORT) {
           console.log(`Using OpenCode port from environment: ${env.ENV_CONFIGURED_OPENCODE_PORT}`);
@@ -2011,7 +1937,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       syncToHmrState();
 
       // A handoff keeps the proxy and the event stream on the old port until the new one is ready.
-      if (handoff) return;
+      if (handoff) return false;
 
       if (state.expressApp) {
         setupProxy(state.expressApp);
@@ -2023,28 +1949,38 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       } catch (error) {
         console.warn('Failed to rebind event stream after OpenCode restart:', optionalErrorFields(error)?.message ?? error);
       }
+      return false;
     })();
 
+    let result: boolean;
     try {
-      await state.currentRestartPromise;
+      result = await state.currentRestartPromise;
     } catch (error) {
       if (!state.isExternalOpenCode) diagnosticJournal.record('managed restart failed');
       console.error(`Failed to ${handoff ? 'hand off' : 'restart'} OpenCode: ${errorFields(error).message}`);
       state.lastOpenCodeError = errorFields(error).message;
       if (!handoff) {
-        if (!env.ENV_EFFECTIVE_PORT) {
+        if (previousProcess && state.openCodeProcess === previousProcess) {
+          state.isOpenCodeReady = wasReady;
+          state.openCodeNotReadySince = previousNotReadySince;
+        } else if (!env.ENV_EFFECTIVE_PORT) {
           state.openCodePort = null;
-          syncToHmrState();
         }
+        syncToHmrState();
         state.openCodeApiPrefixDetected = true;
         state.openCodeApiPrefix = '';
+        // A failed handoff leaves the old OpenCode serving; only a failed
+        // restart schedules the start retry.
+        startRetry.restartFailed(error);
       }
       throw error;
     } finally {
       state.currentRestartPromise = null;
       state.isRestartingOpenCode = false;
     }
+    startRetry.reset();
     if (whileStoppedError.cause) throw whileStoppedError.cause;
+    return result;
   };
 
   const waitForOpenCodeReady = async (timeoutMs = 20000, intervalMs = 400) => {
@@ -2112,7 +2048,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       let timeout = null;
       try {
         const headers: AgentPresenceHeaders = { Accept: 'application/json', ...getOpenCodeAuthHeaders() };
-        const scopedDirectory = getValidatedDefaultDirectory();
+        const scopedDirectory = await defaultDirectory.get();
         if (scopedDirectory) headers['x-opencode-directory'] = encodeURIComponent(scopedDirectory);
         // Bound each attempt the way waitForOpenCodeReady bounds its health
         // checks, so one stalled /api/agent request cannot defeat the overall
@@ -2158,9 +2094,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     clearResolvedOpenCodeBinary();
     await applyOpencodeBinaryFromSettings();
 
-    await restartOpenCode(reason || 'config-change', { handoff: true, busySessionIds: listBusySessionIds(), force: true });
-
-    const external = state.isExternalOpenCode === true, replacedShared = connectedViaSharedService && sharedServiceReplaced;
+    const replaced = await restartOpenCode(reason || 'config-change', { handoff: true, busySessionIds: listBusySessionIds(), force: true });
+    const external = state.isExternalOpenCode === true;
 
     try {
       await waitForOpenCodeReady();
@@ -2180,7 +2115,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       throw error;
     }
 
-    const manualRestart = external && wasExternal && !replacedShared;
+    const manualRestart = external && wasExternal && !replaced;
     return { reloaded: !manualRestart, external: manualRestart };
   };
 
@@ -2325,29 +2260,26 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     return true;
   };
 
-  const bootstrapOpenCodeAtStartup = async () => {
+  const runBootstrap = async () => {
+    while (state.currentRestartPromise) await state.currentRestartPromise.catch(() => {});
     const bootstrapStartedAt = performance.now();
     const bootstrapError: LifecycleFailure = { cause: null };
     let unsupportedExternalVersion = null;
     recordStartupPerformanceEvent('opencode.bootstrap.start');
     try {
-      try {
-        const orphanReapStartedAt = performance.now();
-        const keepPids = loadManagedStore().generations
-          .filter((generation: ManagedStoreGeneration) => generation.state !== 'closed')
-          .map((generation: ManagedStoreGeneration) => generation.pid)
-          .filter((pid): pid is number => Number.isInteger(pid));
-        const { reaped } = await reapManagedOrphanedProcesses({ log: (msg: string) => console.log(msg), keepPids });
-        recordStartupPerformanceEvent('opencode.orphan-reap.ready', {
-          durationMs: performance.now() - orphanReapStartedAt,
-          totalDurationMs: performance.now() - bootstrapStartedAt,
-        });
-        if (reaped > 0) console.log(`[lifecycle] startup reaped ${reaped} orphaned OpenCode process(es)`);
-      } catch (error) {
-        console.warn('[lifecycle] orphan reap failed:', optionalErrorFields(error)?.message ?? error);
-      }
-
       syncFromHmrState();
+      if (skipStartWithoutTarget) throw new Error(missingSkipStartTarget);
+
+      const alreadyHealthy = await isOpenCodeProcessHealthy();
+      const preferSharedService = !alreadyHealthy && !env.ENV_EFFECTIVE_PORT && Boolean(await sharedService?.isEnabled());
+      const recoveryStartedAt = performance.now();
+      const adopted = !alreadyHealthy && await recoverOpenCodeAtStartup(
+        !env.ENV_SKIP_OPENCODE_START && !env.ENV_CONFIGURED_OPENCODE_HOST && !preferSharedService,
+      );
+      recordStartupPerformanceEvent('opencode.orphan-reap.ready', {
+        durationMs: performance.now() - recoveryStartedAt,
+        totalDurationMs: performance.now() - bootstrapStartedAt,
+      });
       const markExternalConnected = (message: string) => {
         console.log(message);
         state.openCodeBaseUrl = env.ENV_CONFIGURED_OPENCODE_HOST?.origin ?? null;
@@ -2356,7 +2288,9 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         diagnosticJournal.record('external connected');
         state.lastOpenCodeError = null; state.openCodeNotReadySince = 0; syncToHmrState();
       };
-      if (await isOpenCodeProcessHealthy()) {
+      if (adopted) {
+        recordStartupPerformanceEvent('opencode.health.ready', { outcome: 'ready' });
+      } else if (alreadyHealthy) {
         console.log(`[HMR] Reusing existing OpenCode process on port ${state.openCodePort}`);
       } else if (env.ENV_SKIP_OPENCODE_START && env.ENV_EFFECTIVE_PORT) {
         markExternalConnected(`Using external OpenCode server at ${env.ENV_CONFIGURED_OPENCODE_HOST?.origin ?? `http://localhost:${env.ENV_EFFECTIVE_PORT}`} (skip-start mode)`);
@@ -2374,8 +2308,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         diagnosticJournal.record('external unavailable');
         syncToHmrState();
         throw new UnsupportedOpenCodeVersionError(unsupportedExternalVersion);
-      } else if (!env.ENV_EFFECTIVE_PORT && sharedService && await sharedService.isEnabled()) {
-        sharedServiceReplaced = await attachSharedService(sharedService, sharedServiceTarget()); connectedViaSharedService = true;
+      } else if (preferSharedService && sharedService) {
+        await attachSharedService(sharedService, sharedServiceTarget()); connectedViaSharedService = true;
       } else {
         if (env.ENV_EFFECTIVE_PORT) {
           console.log(`Using OpenCode port from environment: ${env.ENV_EFFECTIVE_PORT}`);
@@ -2388,15 +2322,17 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         state.openCodeProcess = await startOpenCode();
         syncToHmrState();
       }
-      await waitForOpenCodePort();
-      try {
-        await waitForOpenCodeReady();
-      } catch (error) {
-        bootstrapError.cause = error;
-        if (state.isExternalOpenCode) diagnosticJournal.record('external unavailable');
-        state.isOpenCodeReady = false;
-        console.error(`OpenCode readiness check failed: ${errorFields(error).message}`);
-        if (state.isExternalOpenCode) scheduleExternalReadinessRecheck();
+      if (!adopted) {
+        await waitForOpenCodePort();
+        try {
+          await waitForOpenCodeReady();
+        } catch (error) {
+          bootstrapError.cause = error;
+          if (state.isExternalOpenCode) diagnosticJournal.record('external unavailable');
+          state.isOpenCodeReady = false;
+          console.error(`OpenCode readiness check failed: ${errorFields(error).message}`);
+          if (state.isExternalOpenCode) scheduleExternalReadinessRecheck();
+        }
       }
     } catch (error) {
       bootstrapError.cause = error;
@@ -2414,13 +2350,19 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       },
     );
     if (!bootstrapError.cause) {
-      bootstrapRetryCount = 0;
+      startRetry.reset();
       void warmOpenCodeDirectories();
     }
   };
 
+  const bootstrapOpenCodeAtStartup = () => {
+    bootstrapRun ??= runBootstrap().finally(() => { bootstrapRun = null; });
+    return bootstrapRun;
+  };
+
   const runBootstrapRetry = async (bootstrap: () => Promise<void>, onAlreadyRunning: () => void) => {
     while (state.currentRestartPromise) await state.currentRestartPromise.catch(() => {});
+    startRetry.bootstrapRetryStarted();
     if (state.isShuttingDown) return;
     if (state.openCodeProcess) {
       lastBootstrapError.cause = null;
@@ -2437,6 +2379,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   const scheduleBootstrapRetry = (bootstrap: () => Promise<void>, onAlreadyRunning: () => void) => {
     if (
       !lastBootstrapError.cause
+      || skipStartWithoutTarget
       || isBinaryRejected(lastBootstrapError.cause)
       || state.openCodeProcess
       || state.isExternalOpenCode
@@ -2444,78 +2387,13 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     ) {
       return false;
     }
-    const delayMs = BOOTSTRAP_RETRY_DELAYS_MS[Math.min(bootstrapRetryCount, BOOTSTRAP_RETRY_DELAYS_MS.length - 1)];
-    bootstrapRetryCount += 1;
-    console.log(`Retrying OpenCode startup in ${Number(delayMs) / 1000}s...`);
-    setTimeout(() => void runBootstrapRetry(bootstrap, onAlreadyRunning), delayMs).unref?.();
-    return true;
+    return startRetry.bootstrapFailed(() => void runBootstrapRetry(bootstrap, onAlreadyRunning));
   };
 
-  let defaultOpenCodeDirectory: string | null = null;
-  let warmedOpenCodeDirectories: string[] = [];
-  let defaultDirectoryRefresh: Promise<void> | null = null;
-  let defaultDirectoryRefreshAt = 0;
-  const DEFAULT_DIRECTORY_REFRESH_COOLDOWN_MS = 5000;
-
-  const isUsableDirectory = (directory: string | null): directory is string => {
-    if (!directory) return false;
-    try {
-      if (!statSync(directory).isDirectory()) return false;
-      accessSync(directory, fsConstants.R_OK | fsConstants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
-  const usableDirectories = (directories: Array<string | null>) => (
-    Array.isArray(directories) ? directories.filter((directory) => isUsableDirectory(directory)) : []
-  );
-
-  const selectUsableDirectory = (directories: Array<string | null>) => usableDirectories(directories)[0] || null;
-
-  const refreshDefaultDirectories = () => {
-    if (defaultDirectoryRefresh) return defaultDirectoryRefresh;
-    defaultDirectoryRefresh = (async () => {
-      try {
-        const directories = await getWarmupDirectories();
-        warmedOpenCodeDirectories = usableDirectories(directories);
-        const usable = selectUsableDirectory(warmedOpenCodeDirectories);
-        if (usable) defaultOpenCodeDirectory = usable;
-      } catch {
-        void 0;
-      } finally {
-        defaultDirectoryRefresh = null;
-      }
-    })();
-    return defaultDirectoryRefresh;
-  };
-
-  const getValidatedDefaultDirectory = () => {
-    if (isUsableDirectory(defaultOpenCodeDirectory)) return defaultOpenCodeDirectory;
-    const alternate = selectUsableDirectory(warmedOpenCodeDirectories);
-    if (alternate) {
-      defaultOpenCodeDirectory = alternate;
-      return alternate;
-    }
-    const checkedAt = now();
-    if (!defaultDirectoryRefresh && checkedAt - defaultDirectoryRefreshAt >= DEFAULT_DIRECTORY_REFRESH_COOLDOWN_MS) {
-      defaultDirectoryRefreshAt = checkedAt;
-      void refreshDefaultDirectories();
-    }
-    return isUsableDirectory(noProjectDirectory) ? noProjectDirectory : null;
-  };
+  const defaultDirectory = createDefaultDirectory({ getWarmupDirectories: () => getWarmupDirectories(), noProjectDirectory, now });
 
   const warmOpenCodeDirectories = async () => {
-    let directories: Array<string | null> = [];
-    try {
-      directories = await getWarmupDirectories();
-    } catch {
-      return;
-    }
-    if (!Array.isArray(directories) || directories.length === 0) return;
-    warmedOpenCodeDirectories = usableDirectories(directories);
-    defaultOpenCodeDirectory = warmedOpenCodeDirectories[0] || null;
+    const directories = await defaultDirectory.warm();
 
     const warmedPort = state.openCodePort;
     for (const directory of directories.slice(0, WARMUP_DIRECTORY_LIMIT)) {
@@ -2644,7 +2522,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
       const healthResult = await probeOpenCodeHealth();
       if (!healthResult.healthy) {
-        if (!isManagedOpenCodeProcessAlive()) {
+        if (!isManagedOpenCodeProcessAlive(state.openCodeProcess)) {
           console.log(`[lifecycle] ${source} health check: OpenCode process exited, restarting...`);
           consecutiveHealthFailures = 0;
           lastHealthProbeResult = null;
@@ -2753,7 +2631,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         ? {
             pid: readyOwn.pid,
             port: readyOwn.port,
-            directory: getValidatedDefaultDirectory(),
+            directory: await defaultDirectory.get(),
             version: lastKnownOpenCodeVersion,
             ready: true,
             startedAt: ownRecord?.pid === readyOwn.pid ? (ownRecord?.startedAt ?? null) : null,
@@ -2768,7 +2646,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
               // process's values.
               pid: startingPid,
               port: null,
-              directory: getValidatedDefaultDirectory(),
+              directory: await defaultDirectory.get(),
               version: null,
               ready: false,
               startedAt: ownRecord?.pid === startingPid ? (ownRecord?.startedAt ?? null) : null,
@@ -2817,15 +2695,12 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   return {
     isConnectedViaSharedService: () => connectedViaSharedService,
     getManagedOpenCodeProcessEnv: () => (state.isExternalOpenCode ? null : managedProcessEnv),
-    getDefaultOpenCodeDirectory: () => getValidatedDefaultDirectory(),
-    noteCurrentDirectory: (directory: string | null) => {
-      if (!isUsableDirectory(directory)) return;
-      defaultOpenCodeDirectory = directory;
-      warmedOpenCodeDirectories = [directory, ...warmedOpenCodeDirectories.filter((entry) => entry !== directory)];
-    },
+    getDefaultOpenCodeDirectory: defaultDirectory.get,
+    noteCurrentDirectory: defaultDirectory.note,
     getManagedServersSnapshot,
     /** A replaced OpenCode still runs the turns that were busy at the handoff. */
     hasDrainingOpenCode: () => drainingOpenCode.snapshot().length > 0,
+    killProcessOnPort,
     getManagedOpenCodePreflight: async () => {
       const preflight = managedPreflight;
       if (!preflight || state.isExternalOpenCode || state.isShuttingDown) return false;

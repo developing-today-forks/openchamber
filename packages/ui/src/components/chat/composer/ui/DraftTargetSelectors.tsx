@@ -45,6 +45,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useKeybind } from '@/hooks/useKeybind';
 import type { Theme } from '@/types/theme';
 import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { findIntegrateCheckout } from '@/lib/worktrees/integrateCheckouts';
 import { normalizePath } from '../attachments/filePaths';
 import { getProjectDisplayLabel, type DraftTargetProject } from '../state/useDraftTarget';
 import { AutoWorktreeSourcePicker } from './AutoWorktreeSourcePicker';
@@ -523,7 +524,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                                 </SelectItem>
                             ))}
                         </SelectGroup> : null}
-                        {selectedDirectory && !selectedBranchIsKnown ? (
+                        {selectedDirectory && !selectedBranchIsKnown && !findIntegrateCheckout(selectedDirectory) ? (
                             <SelectItem value={selectedDirectory} className="max-w-[24rem] truncate">
                                 {selectedBranchLabel}
                             </SelectItem>
@@ -720,7 +721,7 @@ export function MobileDraftTargetSheets(
                                 <AutoWorktreeControl projectId={selectedProject.id} projectPath={selectedProject.path} isMobile className="px-2 py-1.5" />
                                 {rankByQuery(worktreeBranchOptions, branchQuery, (option) => [option.label])
                                     .map((option) => renderRow(option.value, `${option.pending ? '⏳ ' : ''}${option.label}`))}
-                                {selectedDirectory && !selectedBranchIsKnown && matches(selectedBranchLabel ?? '')
+                                {selectedDirectory && !selectedBranchIsKnown && !findIntegrateCheckout(selectedDirectory) && matches(selectedBranchLabel ?? '')
                                     ? renderRow(selectedDirectory, selectedBranchLabel, 'unknown-current')
                                     : null}
                             </MobileSheetSection>

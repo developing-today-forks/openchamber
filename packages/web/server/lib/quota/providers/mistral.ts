@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import type { LegacyAuthFile } from '../../opencode/auth.js';
 import { asAuthFields } from './fields.js';
@@ -33,7 +34,7 @@ const errorMessage = <Failure>(error: Failure) => (error instanceof Error ? erro
 const fetchKeyValidity = async (apiKey: string) => {
   const signal = AbortSignal.timeout(15_000);
   try {
-    const response = await fetch(MISTRAL_MODELS_URL, {
+    const response = await fetchWithOutboundProxy(MISTRAL_MODELS_URL, {
       method: 'GET',
       headers: { Authorization: `Bearer ${apiKey}`, 'Accept-Encoding': 'identity' },
       signal
@@ -77,7 +78,7 @@ const fetchQuotaForKey = async (apiKey: string | null) => {
   }
 
   try {
-    const { windows, planLabel } = await fetchMistralUsage(apiKey);
+    const { windows, planLabel } = await fetchMistralUsage(apiKey, fetchWithOutboundProxy);
     return buildResult({ providerId, providerName, ok: true, configured: true, usage: { windows }, planLabel });
   } catch (error) {
     if (error instanceof Error && 'status' in error && error.status === 404) {

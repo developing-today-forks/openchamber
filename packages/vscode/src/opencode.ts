@@ -5,24 +5,24 @@ import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
-import * as net from 'net';
 import { spawnSync } from 'child_process';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { normalizeWindowsDriveLetter } from './pathUtils';
 import { resolveWorkingDirectoryChange } from './workingDirectoryChange';
-import { reapOrphanedProcesses } from './opencodeProcessRegistry';
-import { prepareManagedOpenCodeEnv } from '../../web/server/lib/opencode/managed-opencode-env.js';
+import { createManagedProcessRegistry, type ManagedProcessRegistry } from './opencodeProcessRegistry';
+import { prepareManagedOpenCodeEnv, withManagedOpenCodeProxy } from '../../web/server/lib/opencode/managed-opencode-env.js';
 import { assignInjectedEnv } from './injected-env';
 import { checkOpenCodeVersionOutput } from './opencodeVersion';
 import { isSameOpenCodeServer } from './opencodeServiceUrl';
 import { runOpenCodeCliUpgrade } from '../../web/server/lib/opencode/cli-upgrade.js';
-import { spawnManagedOpenCodeProcess } from './managed-opencode-process';
+import { allocateManagedOpenCodePort, spawnManagedOpenCodeProcess } from './managed-opencode-process';
 import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
 import { isExecutable, isKnownOpenCodeDesktopAppPath, isMacOpenCodeAppBundlePath, resolveDetectedOpencodeCliPath } from './opencodeCliDiscovery';
 import { readCappedFileSync } from './opencodeConfig';
 import type { JsonValue } from './openchamberSessionState';
 import { readMachineSetting } from './machine-settings';
 import { applyPluginSwitchPolicies } from './plugin-switches';
+import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
 
 const t = vscode.l10n.t;
 
@@ -130,7 +130,7 @@ function readOpenChamberSettings(): Record<string, JsonValue> {
       tooLarge: (target) => new Error(`OpenChamber settings at ${target} exceeds the ${MAX_OPENCHAMBER_SETTINGS_BYTES}-byte limit`),
       notRegular: (target) => new Error(`OpenChamber settings at ${target} is not a regular file`),
     });
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed: unknown = parseJsonFileText(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return parsed as Record<string, JsonValue>;
     }
@@ -372,137 +372,6 @@ function getCandidateBaseUrls(serverUrl: string): string[] {
   }
 }
 
-let cachedLoginShellEnvSnapshot: Record<string, string> | null | undefined;
-
-function parseNullSeparatedEnvSnapshot(raw: string): Record<string, string> | null {
-  if (typeof raw !== 'string' || raw.length === 0) {
-    return null;
-  }
-
-  const result: Record<string, string> = {};
-  const entries = raw.split('\0');
-  for (const entry of entries) {
-    if (!entry) {
-      continue;
-    }
-    const idx = entry.indexOf('=');
-    if (idx <= 0) {
-      continue;
-    }
-    const key = entry.slice(0, idx);
-    const value = entry.slice(idx + 1);
-    result[key] = value;
-  }
-
-  return Object.keys(result).length > 0 ? result : null;
-}
-
-function getWindowsShellEnvSnapshot(): Record<string, string> | null {
-  const parseResult = (stdout: string | null | undefined) => parseNullSeparatedEnvSnapshot(typeof stdout === 'string' ? stdout : '');
-
-  const psScript =
-    "Get-ChildItem Env: | ForEach-Object { [Console]::Out.Write($_.Name); [Console]::Out.Write('='); [Console]::Out.Write($_.Value); [Console]::Out.Write([char]0) }";
-
-  const powershellCandidates = [
-    'pwsh.exe',
-    'powershell.exe',
-    path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-  ];
-
-  for (const shellPath of powershellCandidates) {
-    try {
-      const result = spawnSync(shellPath, ['-NoLogo', '-NoProfile', '-Command', psScript], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-        maxBuffer: 10 * 1024 * 1024,
-        windowsHide: true,
-        timeout: 10_000,
-      });
-      if (result.status !== 0) {
-        continue;
-      }
-      const parsed = parseResult(result.stdout);
-      if (parsed) {
-        return parsed;
-      }
-    } catch {
-      continue;
-    }
-  }
-
-  const comspec = process.env.ComSpec || 'cmd.exe';
-  try {
-    const result = spawnSync(comspec, ['/d', '/s', '/c', 'set'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 10 * 1024 * 1024,
-      windowsHide: true,
-      timeout: 10_000,
-    });
-    if (result.status === 0 && typeof result.stdout === 'string' && result.stdout.length > 0) {
-      return parseNullSeparatedEnvSnapshot(result.stdout.replace(/\r?\n/g, '\0'));
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-}
-
-function getLoginShellEnvSnapshot(): Record<string, string> | null {
-  if (cachedLoginShellEnvSnapshot !== undefined) {
-    return cachedLoginShellEnvSnapshot;
-  }
-
-  if (process.platform !== 'win32') {
-    cachedLoginShellEnvSnapshot = null;
-    return null;
-  }
-
-  const windowsSnapshot = getWindowsShellEnvSnapshot();
-  cachedLoginShellEnvSnapshot = windowsSnapshot;
-  return windowsSnapshot;
-}
-
-function mergePathValues(preferred: string, fallback: string): string {
-  const merged = new Set<string>();
-  const addSegments = (value: string) => {
-    if (typeof value !== 'string' || !value) {
-      return;
-    }
-    for (const segment of value.split(path.delimiter)) {
-      if (segment) {
-        merged.add(segment);
-      }
-    }
-  };
-
-  addSegments(preferred);
-  addSegments(fallback);
-  return Array.from(merged).join(path.delimiter);
-}
-
-function applyLoginShellEnvSnapshot() {
-  const snapshot = getLoginShellEnvSnapshot();
-  if (!snapshot) {
-    return;
-  }
-
-  const skipKeys = new Set(['PWD', 'OLDPWD', 'SHLVL', '_']);
-  for (const [key, value] of Object.entries(snapshot)) {
-    if (skipKeys.has(key)) {
-      continue;
-    }
-    const existing = process.env[key];
-    if (typeof existing === 'string' && existing.length > 0) {
-      continue;
-    }
-    process.env[key] = value;
-  }
-
-  process.env.PATH = mergePathValues(snapshot.PATH || '', process.env.PATH || '');
-}
-
 async function waitForReady(
   serverUrl: string,
   timeoutMs = 15000,
@@ -588,6 +457,7 @@ function readOpenCodeServicePassword(apiUrl: string): string | null {
 }
 
 function spawnManagedOpenCodeServer(
+  registry: ManagedProcessRegistry,
   workingDirectory: string,
   port: number,
   timeoutMs: number,
@@ -599,6 +469,7 @@ function spawnManagedOpenCodeServer(
   const stdinLease = process.platform === 'win32';
   const launch = resolveWindowsLaunchSpec(binary, ['serve', ...(stdinLease ? ['--stdio'] : []), '--hostname', '127.0.0.1', '--port', String(port)]);
   return spawnManagedOpenCodeProcess(launch.binary, launch.args, {
+    registry,
     cwd: workingDirectory,
     env,
     port, timeoutMs, signal, sourceBinary: binary,
@@ -606,30 +477,6 @@ function spawnManagedOpenCodeServer(
     appBundleHint: isMacOpenCodeAppBundlePath(binary)
       ? ' The configured binary points at the macOS desktop app bundle; OpenChamber needs the standalone opencode CLI.'
       : '',
-  });
-}
-
-async function allocateManagedOpenCodePort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const server = net.createServer();
-
-    server.once('error', (error) => {
-      reject(error);
-    });
-
-    server.once('listening', () => {
-      const address = server.address();
-      const port = address && typeof address === 'object' ? address.port : 0;
-      server.close(() => {
-        if (port > 0) {
-          resolve(port);
-          return;
-        }
-        reject(new Error('Failed to allocate OpenCode port'));
-      });
-    });
-
-    server.listen(0, '127.0.0.1');
   });
 }
 
@@ -654,6 +501,12 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
   const workspaceDirectory = (): string =>
     normalizeWindowsDriveLetter(vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir());
   const serverWorkingDirectory = (): string => normalizeWindowsDriveLetter(context.globalStorageUri.fsPath);
+  const registryScope = vscode.ExtensionMode && context.extensionMode === vscode.ExtensionMode.Development
+    ? `vscode-dev-${createHash('sha256').update(context.extensionPath).digest('hex')}`
+    : 'vscode';
+  const registry = createManagedProcessRegistry({
+    directory: path.join(process.env.OPENCHAMBER_DATA_DIR?.trim() || serverWorkingDirectory(), 'managed-opencode', registryScope),
+  });
   let workingDirectory: string = workspaceDirectory();
   let startCount = 0;
   let restartCount = 0;
@@ -773,7 +626,6 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     if (useConfiguredUrl && configuredApiUrl) {
       setStatus('connecting');
       if (!userProvidedEnvPassword && !readEnvOpenCodePassword()) {
-        applyLoginShellEnvSnapshot();
         servicePassword = readOpenCodeServicePassword(configuredApiUrl);
       }
       setStatus('connected');
@@ -793,7 +645,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     if (!reapedOrphansOnce) {
       reapedOrphansOnce = true;
       try {
-        const { reaped } = await reapOrphanedProcesses({ log: (msg) => console.log(msg) });
+        const { reaped } = await registry.reapOrphanedProcesses({ log: (msg) => console.log(msg) });
         if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
       } catch (error) {
         console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
@@ -809,8 +661,6 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     managedApiUrlOverride = null;
 
     try {
-      applyLoginShellEnvSnapshot();
-
       const configuredCli = validateConfiguredOpencodeBinaryForManagedStart();
       if (configuredCli) {
         cliPath = configuredCli;
@@ -835,9 +685,9 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
       const port = await allocateManagedOpenCodePort();
       startup.signal.throwIfAborted();
       userOwnsOpenCodeConfig = (process.env.OPENCODE_CONFIG ?? '').trim().length > 0;
-      serverEnv = prepareManagedOpenCodeEnv({ ...process.env });
+      serverEnv = withManagedOpenCodeProxy(prepareManagedOpenCodeEnv({ ...process.env }));
       applyPluginSwitchPolicies(serverEnv, serverWorkingDirectory(), { userOwnsConfig: userOwnsOpenCodeConfig });
-      server = spawnManagedOpenCodeServer(serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
+      server = spawnManagedOpenCodeServer(registry, serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
       await server.ready;
 
       if (server && server.url) {

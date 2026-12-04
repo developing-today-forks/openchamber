@@ -8,6 +8,7 @@ import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore'
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { removeSessionActivityTimestamps } from './session-activity-timestamps';
 import { useSessionTabsStore } from '@/stores/useSessionTabsStore';
+import { forgetCachedTranscript } from './transcript-cache';
 
 export const cleanupPersistedSessionState = (identity: {
   runtimeKey: string;
@@ -31,4 +32,5 @@ export const cleanupPersistedSessionState = (identity: {
   if (chatDraftIdentity) clearChatDraft(chatDraftIdentity, true);
   MessageFreshnessDetector.getInstance().clearSession(identity.sessionId);
   removeSessionActivityTimestamps(identity.sessionId);
+  void forgetCachedTranscript(identity.runtimeKey, identity.sessionId);
 };

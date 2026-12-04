@@ -49,14 +49,17 @@ import type { useSessionProjectViewState } from '../projects/useSessionProjectVi
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import type { SidebarViewMode } from '@/stores/useSessionDisplayStore';
 import { holdOrder, rankByLatestActivity } from './projectSort';
-import type { DeleteSessionConfirmState } from '../sessions/useSessionActions';
+import type { DeleteSessionConfirmState } from '../shell/ConfirmDialogs';
 import { useExpandedParents } from '../sessions/useExpandedParents';
 import { getChatsRootFromDirectory, isChatDirectoryPath } from '@/lib/chatDirectories';
 import { useChatsRoot } from '@/hooks/useChatsRoot';
 import { isCapacitorApp } from '@/lib/platform';
 import { deriveTimelineActivityItems, matchZoneSessionsForSidebarQuery, pruneSessionTreeForSidebarQuery } from '../recent/activitySections';
 import { resolveSidebarSessionLocations } from '../recent/sessionLocation';
-import { buildSessionSidebarRowModel, timelineProjectContainerKey } from '../sessionSidebarRowModel';
+import { buildSessionSidebarRowModel, collectSidebarSessionDemand, timelineProjectContainerKey } from '../sessionSidebarRowModel';
+import { requestSidebarChildren } from '@/sync/session-children-window';
+import { setSidebarRetainedSessionIds } from '@/lib/sidebarRetainedSessions';
+import { persistSidebarProjection } from '@/sync/sidebar-snapshot';
 import { useSidebarGroupStatus } from './useSidebarGroupStatus';
 import { getSessionFolderOwnerKey, getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
 import { SessionRowOrderProvider } from '../sessions/sessionRowOrder';
@@ -85,6 +88,8 @@ const EMPTY_STANDALONE_GROUPS: SessionGroup[] = [];
 
 const EMPTY_TIMELINE_ITEMS: ReturnType<typeof deriveTimelineActivityItems> = [];
 const EMPTY_SESSIONS: readonly Session[] = [];
+// The fork's sidebar lists every child session it holds.
+const LISTS_EVERY_CHILD = (): boolean => true;
 
 const isRootSession = (session: Session): boolean => {
   // SAFETY: OpenCode attaches parentID to hierarchical session records,
@@ -207,8 +212,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     return byProject;
   }, [spaceList]);
   const ownership = React.useMemo(
-    () => createSessionOwnershipIndex(collection.sessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, collection.archivedSessions, authoritativeProjects, spaceList),
-    [authoritativeProjects, collection.archivedSessions, collection.sessions, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects],
+    () => createSessionOwnershipIndex(collection.sessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, collection.archivedSessions, authoritativeProjects, spaceList, collection.nestedSessionOwners),
+    [authoritativeProjects, collection.archivedSessions, collection.nestedSessionOwners, collection.sessions, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects],
   );
   const [visibleSessionCountByGroup, setVisibleSessionCountByGroup] = React.useState<Map<string, number>>(new Map());
   // A project hidden from a view takes its own sessions out of that view only.
@@ -1032,6 +1037,15 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   React.useEffect(() => {
     onSearchMatchCountChange(sidebarRowModel.searchMatchCount);
   }, [onSearchMatchCountChange, sidebarRowModel.searchMatchCount]);
+  // With child sessions windowed (`api.session-roots-only.v1`) the window
+  // holds only the children these rows need; search lists matches the window
+  // already holds, so it changes neither the demand nor the startup snapshot.
+  React.useEffect(() => {
+    if (view.hasSessionSearchQuery) return;
+    const demand = collectSidebarSessionDemand(sidebarRowModel, expandedParents);
+    requestSidebarChildren({ expanded: demand.expanded, collapsed: demand.collapsed, listed: LISTS_EVERY_CHILD, filterKey: 'all' });
+    if (setSidebarRetainedSessionIds(demand.retainedIds)) persistSidebarProjection();
+  }, [expandedParents, sidebarRowModel, view.hasSessionSearchQuery]);
   const projectIdOfSession = React.useCallback(
     (sessionId: string) => ownership.bySessionId.get(sessionId)?.projectId ?? null,
     [ownership.bySessionId],

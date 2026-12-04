@@ -8,7 +8,7 @@ import { failedModelsForPrompt, getModelPoolTargets, modelForRecoveryAnchor, nex
 import { useConfigStore, selectProvidersForDirectory } from '@/stores/useConfigStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSession, useSessionMessages, useSessionStatus, useSessionStatusSnapshotReady } from '@/sync/sync-context';
+import { useSession, useSessionMessages, useSessionStatus, useSessionStatusSnapshotReady, useSyncRuntime } from '@/sync/sync-context';
 
 interface MessageRecoveryActionsProps {
   sessionId: string;
@@ -17,8 +17,19 @@ interface MessageRecoveryActionsProps {
   anchorMessageId?: string;
 }
 
+/**
+ * Without a directory (none passed and none open) there is no session store to
+ * retry in, and the sync hooks below refuse to open one for an empty directory.
+ */
+export const MessageRecoveryActions: React.FC<MessageRecoveryActionsProps> = (props) => {
+  const runtime = useSyncRuntime();
+  const openDirectory = React.useSyncExternalStore(runtime.currentDirectory.subscribe, () => runtime.currentDirectory.get());
+  if (!(props.directory ?? openDirectory)) return null;
+  return <RecoveryActions {...props} />;
+};
+
 /** Retry the latest failed prompt, optionally changing models without losing its context. */
-export const MessageRecoveryActions: React.FC<MessageRecoveryActionsProps> = ({ sessionId, directory, anchorMessageId }) => {
+const RecoveryActions: React.FC<MessageRecoveryActionsProps> = ({ sessionId, directory, anchorMessageId }) => {
   const { t } = useI18n();
   const messages = useSessionMessages(sessionId, directory);
   const session = useSession(sessionId, directory);

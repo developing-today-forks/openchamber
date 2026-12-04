@@ -13,6 +13,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { createMultiRunSession } from './createSession';
 import { resolveRunMemberLocation, runSnapshotRef } from './keep';
 import { loadLaneFirstPrompt } from './laneData';
+import { readHistoryImage } from '@/lib/opencode/history-image';
 import { multiRunMembershipPatch, type MultiRunMembership } from './identity';
 import { multiRunVariantLabel, readMultiRunIdentity, type MultiRunSummary } from './runs';
 import { clampMultiRunTitle } from './title';
@@ -128,6 +129,10 @@ export async function addLaneToRun(input: {
   const prompt = await loadLaneFirstPrompt(templateSession.id, templateSession.directory);
   assertCurrent();
   if (!prompt?.text) throw new Error('The run prompt could not be read');
+  const files = await Promise.all(prompt.files.map(async (file) => ({
+    type: 'file' as const, mime: file.mime, url: file.inlineImage ? await readHistoryImage(file.inlineImage) : file.url, filename: file.filename ?? 'attachment',
+  })));
+  assertCurrent();
   const location = await resolveRunMemberLocation(templateSession, run);
   assertCurrent();
 
@@ -195,7 +200,7 @@ export async function addLaneToRun(input: {
     modelID: model.modelID,
     variant: model.variant,
     agent: templateSession.agent,
-    files: prompt.files.map((file) => ({ type: 'file' as const, mime: file.mime, url: file.url, filename: file.filename ?? 'attachment' })),
+    files,
   });
   return session.id;
 }

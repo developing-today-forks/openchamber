@@ -1,3 +1,4 @@
+import { recordRuntimeRequestDirectory } from './directoryRequests';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
 import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync } from './runtime-auth';
@@ -298,6 +299,7 @@ const coalesceReadKey = async (method: string, url: string, hasSignal: boolean, 
   if (hasSignal) return null;
   if (method !== 'GET') return null;
   if (url.includes('/event')) return null;
+  if (url.includes('/api/config/settings')) return null;
   if (!COALESCE_READ_PATH.test(url)) return null;
   const authorization = headers.get('authorization');
   const authorizationScope = authorization === null ? '' : await hashAuthorization(authorization);
@@ -353,6 +355,7 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
     ).toUpperCase();
   }
 
+  recordRuntimeRequestDirectory(scopeHeaders);
   const rawFetch = doFetch;
   const observer = runtimeRequestObserver;
   doFetch = async () => {
@@ -391,6 +394,12 @@ let fetchBypassingRuntimeBridgeImpl: typeof fetch | null = null;
 export const fetchBypassingRuntimeBridge = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => (
   (fetchBypassingRuntimeBridgeImpl ?? globalThis.fetch.bind(globalThis))(input, init)
 );
+
+export const readBundledTextAsset = async (url: string): Promise<string> => {
+  const response = await fetchBypassingRuntimeBridge(url);
+  if (!response.ok) throw new Error(`bundled asset answered ${response.status}`);
+  return response.text();
+};
 
 export const installRuntimeFetchBridge = (): void => {
   if (runtimeFetchBridgeInstalled || typeof window === 'undefined') return;

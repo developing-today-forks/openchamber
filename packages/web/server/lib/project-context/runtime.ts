@@ -2,15 +2,17 @@ import { renameWithRetry } from '../shared/atomic-rename.js';
 import { readBoundedFile } from '../shared/bounded-file-read.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { projectConfigFileStemOf } from '../projects/project-id.js';
-import { createPlanSummaryCache, readBoundedUtf8, PLAN_FILE_READ_MAX_BYTES } from './plan-progress.js';
+import { createPlanSummaryCache } from './plan-progress.js';
+import { PLAN_FILE_MAX_BYTES, readPlanHandle, withPlanFile } from './plan-file.js';
+import { constants as fsConstants } from 'node:fs';
 import { z } from 'zod';
-import type { NoteOrigin, NotesTodos, PlanInput, PlanLinks, PlanSessions, ProjectContext, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, StorageSwitch, StoredContext, StoredContextInput, StoredPlan, TodoInput, NoteInput } from './contracts.js';
+import type { NoteOrigin, NotesTodos, PlanInput, PlanLinks, PlanSessions, ProjectContext, ProjectContextDependencies, ProjectNote, ProjectTodo, PublicPlan, ReadPlan, SharedPlansListing, StorageSwitch, StoredContext, StoredContextInput, StoredPlan, TodoInput, NoteInput } from './contracts.js';
 import {
   isContextInput, isNoteInput, isTodoInput, isPlanInput, isOriginInput, isSessionInput, isSessionMapInput,
   isText, isBoolean, isTimestamp, hasErrorCode, isNoteSource, hasRandomUuid, PROJECT_CONTEXT_VERSION,
   PROJECT_NOTE_BODY_MAX_LENGTH, PROJECT_NOTE_MAX_ITEMS, PROJECT_TODO_TEXT_MAX_LENGTH, PROJECT_PLAN_TITLE_MAX_LENGTH,
   PROJECT_PLAN_BODY_MAX_LENGTH, PROJECT_TODO_MAX_ITEMS, PROJECT_PLAN_MAX_ITEMS, NOTES_TODOS_STORE_LOCAL,
-  NOTES_TODOS_STORE_REPOSITORY, MALFORMED_NOTES_TODOS_FILE, PROJECT_ID_PATTERN, PLAN_FILE_PATTERN,
+  NOTES_TODOS_STORE_REPOSITORY, MALFORMED_NOTES_TODOS_FILE, PROJECT_ID_PATTERN, PLAN_FILE_PATTERN, sharedPlansUnavailable,
 } from './contracts.js';
 import type { PlanProgress } from './plan-progress.js';
 import { isString, errorStatusOf } from '../shared/object-guards.js';
@@ -611,7 +613,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
   const readContext = async (projectId: string): Promise<ProjectContext> => {
     const { planSessions, ...stored } = await readStoredContext(projectId);
     const claimed = new Set(stored.plans.filter((plan) => plan.shared).map((plan) => plan.file));
-    const shared = await listSharedPlans(projectId, claimed);
+    const shared: SharedPlansListing = await listSharedPlans(projectId, claimed).catch(sharedPlansUnavailable);
     const own = await Promise.all(stored.plans
       .filter((plan) => !plan.shared || shared.dir)
       .map(async ({ shared: isShared, ...plan }) => {
@@ -643,7 +645,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
     return {
       ...stored,
       plans: withMetrics,
-      sharedPlansDir: shared.dir,
+      sharedPlansDir: shared.dir, sharedPlansError: shared.error,
     };
   };
 
@@ -685,7 +687,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
     const sharedFile = sharedPlanFileOf(planId);
     if (!sharedFile) return current.plans.some((entry) => entry.id === planId);
     const dir = await sharedPlansDirFor(projectId);
-    return dir ? fsPromises.access(path.join(dir, sharedFile)).then(() => true, () => false) : false;
+    return dir ? fsPromises.lstat(path.join(dir, sharedFile)).then((stat) => stat.isFile(), () => false) : false;
   };
 
   const assertNewPlanLinksExist = async (projectId: string, current: StoredContext, previous: (PlanLinks & { id: string })[], next: (PlanLinks & { id: string })[]) => {
@@ -899,36 +901,20 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
   };
 
   /**
-   * Read a plan file whole, gated on its size: a plan over
-   * PLAN_FILE_READ_MAX_BYTES is refused (413) from its stat alone, so an
-   * oversized file other tools wrote is never buffered whole. A missing
-   * file returns null, the answer readPlan has always given for a plan
-   * that is gone.
+   * Read a plan file whole, capped: a plan over PLAN_FILE_MAX_BYTES
+   * is refused (413) once the cap is crossed, so an oversized file other
+   * tools wrote is never buffered whole. The file is opened without
+   * following a link (plan-file.ts); a missing file, or one that is a link
+   * or not a regular file, returns null, the answer readPlan has always
+   * given for a plan that is gone.
    */
-  const readPlanFile = async (planPath: string) => {
-    let stat;
-    try {
-      stat = await fsPromises.stat(planPath);
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
-      throw error;
+  const readPlanFile = (planPath: string) => withPlanFile(fsPromises, planPath, 'read', async (handle) => {
+    const { text, complete } = await readPlanHandle(handle);
+    if (!complete) {
+      throw mutationError(`Plan file is too large to read (larger than ${PLAN_FILE_MAX_BYTES / 1000} kB)`, 413);
     }
-    if (stat.size > PLAN_FILE_READ_MAX_BYTES) {
-      throw mutationError(`Plan file is too large to read (${stat.size} bytes; limit is ${PLAN_FILE_READ_MAX_BYTES} bytes)`, 413);
-    }
-    let raw;
-    try {
-      raw = await readBoundedUtf8(fsPromises, planPath, PLAN_FILE_READ_MAX_BYTES);
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null;
-      throw error;
-    }
-    if (raw === null) {
-      // Grew past the cap between the stat above and this read.
-      throw mutationError(`Plan file is too large to read (limit is ${PLAN_FILE_READ_MAX_BYTES} bytes)`, 413);
-    }
-    return raw;
-  };
+    return text;
+  });
 
   const readPlan = async (projectId: string, planId: string): Promise<ReadPlan | null> => {
     const id = asNonEmptyString(planId);
@@ -974,14 +960,24 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
       throw mutationError('expectedRaw must be a string', 400);
     }
     const raw = clampLength(value.raw, PROJECT_PLAN_BODY_MAX_LENGTH);
-    const checkExpectedRaw = async (filePath: string) => {
-      if (expectedRaw.data === undefined) return;
-      // Compare through the capped read: an over-cap current file is
-      // refused (413) instead of being buffered whole for the compare.
-      const currentRaw = await readPlanFile(filePath);
-      if (currentRaw !== expectedRaw.data) {
-        throw mutationError('Plan changed; reload before saving', 409);
+    // Plan files are opened without following a link (plan-file.ts), so a
+    // plan replaced by a link is treated as gone rather than read or
+    // overwritten through it. The compare goes through the capped read: an
+    // over-cap current file is refused (413) instead of being buffered
+    // whole. The write itself is the temp-plus-rename one, so readers only
+    // ever see the whole old or whole new body.
+    const writePlan = async (filePath: string) => {
+      if (expectedRaw.data === undefined) {
+        if (!await withPlanFile(fsPromises, filePath, 'read', async () => true)) return false;
+      } else {
+        const currentRaw = await readPlanFile(filePath);
+        if (currentRaw === null) return false;
+        if (currentRaw !== expectedRaw.data) {
+          throw mutationError('Plan changed; reload before saving', 409);
+        }
       }
+      await writeTextAtomic(filePath, raw);
+      return true;
     };
 
     const sharedFile = sharedPlanFileOf(id);
@@ -989,15 +985,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
       return withWriteLock(projectId, async () => {
         const dir = await sharedPlansDirFor(projectId);
         if (!dir) return null;
-        const filePath = path.join(dir, sharedFile);
-        try {
-          await fsPromises.access(filePath);
-        } catch (error) {
-          if (hasErrorCode(error) && error.code === 'ENOENT') return null;
-          throw error;
-        }
-        await checkExpectedRaw(filePath);
-        await writeTextAtomic(filePath, raw);
+        if (!await writePlan(path.join(dir, sharedFile))) return null;
         onChanged?.(sanitizeProjectId(projectId));
         const parsed = parsePlanMarkdown(raw);
         const context = await readContext(projectId);
@@ -1015,16 +1003,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
 
       const folder = await folderOfLink(projectId, link);
       if (!folder) return null;
-      const filePath = path.join(folder, link.file);
-      try {
-        await fsPromises.access(filePath);
-      } catch (error) {
-        if (hasErrorCode(error) && error.code === 'ENOENT') return null;
-        throw error;
-      }
-
-      await checkExpectedRaw(filePath);
-      await writeTextAtomic(filePath, raw);
+      if (!await writePlan(path.join(folder, link.file))) return null;
 
       const parsed = parsePlanMarkdown(raw);
       const nextLink = { ...link, title: parsed.title };
@@ -1103,7 +1082,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
       return withWriteLock(projectId, async () => {
         const dir = await sharedPlansDirFor(projectId);
         const filePath = dir ? path.join(dir, sharedFile) : null;
-        const exists = filePath ? await fsPromises.access(filePath).then(() => true, () => false) : false;
+        const exists = filePath ? await fsPromises.lstat(filePath).then(() => true, () => false) : false;
         if (!exists || filePath === null) return { deleted: false, context: await readContext(projectId) };
         const current = await readStoredContext(projectId);
         await fsPromises.rm(filePath, { force: true });
@@ -1123,6 +1102,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
       if (!link) {
         return { deleted: false, context: await readContext(projectId) };
       }
+      const folder = await folderOfLink(projectId, link);
       const unlinked = withPlanUnlinked(current, id);
       if (unlinked !== current && await notesTodosFileFor(projectId)) {
         await writeContext(projectId, unlinked);
@@ -1133,7 +1113,6 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
         planSessions: withoutKey(current.planSessions, id),
       };
       await writeContext(projectId, next);
-      const folder = await folderOfLink(projectId, link);
       if (folder) await fsPromises.rm(path.join(folder, link.file), { force: true });
       return { deleted: true, context: await readContext(projectId) };
     });
@@ -1143,7 +1122,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
     const base = wanted.replace(/\.md$/, '');
     let file = wanted;
     let attempt = 1;
-    while (taken.has(file) || await fsPromises.access(path.join(dir, file)).then(() => true, () => false)) {
+    while (taken.has(file) || await fsPromises.lstat(path.join(dir, file)).then(() => true, () => false)) {
       file = `${base}-${attempt}.md`;
       attempt += 1;
     }
@@ -1155,7 +1134,7 @@ export const createProjectContextRuntime = (deps: ProjectContextDependencies & {
       await fsPromises.rename(from, to);
     } catch (error) {
       if (!hasErrorCode(error) || error.code !== 'EXDEV') throw error;
-      await fsPromises.copyFile(from, to);
+      await fsPromises.copyFile(from, to, fsConstants.COPYFILE_EXCL);
       await fsPromises.rm(from, { force: true });
     }
   };

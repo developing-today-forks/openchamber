@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
 import { readConfigLayers } from '../../opencode/config-files.js';
@@ -17,7 +18,9 @@ import {
   formatCredits,
   formatMoney
 } from '../utils/index.js';
+import { codexUnauthorizedMessage } from './codex-unauthorized.js';
 import { readCodexCliLogin, signInEmailOf } from './codex-cli.js';
+import { codexCredentialEntry } from './codex-credential.js';
 
 interface CodexFields {
   access?: unknown;
@@ -68,10 +71,7 @@ const getAccessToken = (entry: CodexFields | null) => asNonEmptyString(entry?.ac
 const USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
 const REQUEST_TIMEOUT_MS = 15_000;
 
-export const isConfigured = (auth: LegacyAuthFile) => {
-  const entry = asFields(normalizeAuthEntry(getAuthEntry(auth, aliases)));
-  return Boolean(getAccessToken(entry));
-};
+export const isConfigured = (auth: LegacyAuthFile) => Boolean(codexCredentialEntry(auth));
 
 const requestUsage = ({ accessToken, accountId }: UsageCredential) => {
   const headers: UsageHeaders = {
@@ -79,7 +79,7 @@ const requestUsage = ({ accessToken, accountId }: UsageCredential) => {
     'Content-Type': 'application/json'
   };
   if (accountId) headers['ChatGPT-Account-Id'] = `${accountId}`;
-  return fetch(USAGE_URL, {
+  return fetchWithOutboundProxy(USAGE_URL, {
     method: 'GET',
     redirect: 'error',
     headers,
@@ -190,7 +190,7 @@ const fetchQuotaForEntry = async (entry: CodexFields | null) => {
 
     const body = asFields(await readQuotaJson(response).catch(unlessTimedOut));
     if (asNonEmptyString(asFields(body?.error)?.type) !== 'rejected_by_access_enforcement') {
-      return failure('Session expired — please re-authenticate with OpenAI');
+      return failure(codexUnauthorizedMessage(entry));
     }
     return await usageFromCodexCli()
       ?? failure('OpenAI shows usage for Sign in with ChatGPT only at chatgpt.com/settings/usage. The legacy Codex sign-ins show it here.');
@@ -239,7 +239,7 @@ const entryWithToken = <Entry>(entry: Entry) => {
  * the base row instead (see providers/index.ts).
  */
 const resolveCodexEntry = (auth: LegacyAuthFile) => {
-  const direct = entryWithToken(getAuthEntry(auth, aliases));
+  const direct = entryWithToken(codexCredentialEntry(auth));
   if (direct) return direct;
   for (const instanceId of readCodexInstanceIds()) {
     const entry = entryWithToken(getAuthEntry(auth, [instanceId]));

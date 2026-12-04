@@ -4,6 +4,7 @@ import os from 'os';
 import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { isVaultReference } from '../environment/vault.js';
+import { updateRawSettingsFile } from '../settings/settings-update-read.js';
 import { isPlainObject, readEnv, readFiniteNumber, readTrimmedString } from './parse.js';
 
 export interface LinearUser {
@@ -395,10 +396,6 @@ function readSettingsForUpdate() {
   return readJsonFileStrict(settingsFile(), SETTINGS_FILE_MAX_BYTES) || {};
 }
 
-function writeSettings(settings: LinearSettings) {
-  writeJsonFile(settingsFile(), settings);
-}
-
 function readSettingString(key: keyof LinearSettings) {
   const stored = readSettings()[key];
   return readTrimmedString(stored);
@@ -641,11 +638,14 @@ export function getLinearSessionCommentsEnabled() {
   return readSettings()[SESSION_COMMENTS_SETTING_KEY] === true;
 }
 
-export function setLinearSessionCommentsEnabled(enabled: boolean) {
+export async function setLinearSessionCommentsEnabled(enabled: boolean) {
   const next = enabled === true;
-  const settings = readSettingsForUpdate();
-  settings[SESSION_COMMENTS_SETTING_KEY] = next;
-  writeSettings(settings);
+  // The fork's strict read refuses a malformed, oversized or non-regular
+  // settings.json before the shared update reads it.
+  readSettingsForUpdate();
+  await updateRawSettingsFile(settingsFile(), (settings) => {
+    settings[SESSION_COMMENTS_SETTING_KEY] = next;
+  });
   return next;
 }
 

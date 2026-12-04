@@ -1,5 +1,6 @@
 
 
+import type { OpenchamberNotification } from "@/lib/notifications/notificationShapes"
 import type { OpenCodeEvent, PersistentPtyInfo } from "@opencode/client"
 import type { WorkflowRun } from "@/lib/workflows/model"
 import {
@@ -23,6 +24,7 @@ import {
 import { projectInboxMessage, sessionParentID, structuredErrorText, toolAttachments, toolOutputText } from "./projection"
 import { runningShellFromWire, type RunningShell, type ShellEnd } from "./background-shell"
 import type { MessagingCreated } from "./messaging"
+import { imageJobUpdate, type ImageJobUpdate } from "./background-image"
 
 
 export type SessionPatch = {
@@ -97,7 +99,7 @@ type SyncEventPayload =
   | { type: "message.part.updated"; properties: { sessionID: string; part: Part } }
   | { type: "message.part.delta"; properties: { sessionID: string; messageID: string; partID: string; field: "text" | "raw"; delta: string } }
   | { type: "message.tool.transition"; properties: { sessionID: string; messageID: string; partID: string; transition: ToolTransition } }
-  | { type: "message.parts.replaced"; properties: { sessionID: string; messageID: string; parts: Part[] } }
+  | { type: "message.parts.replaced"; properties: { sessionID: string; messageID: string; parts: Part[]; whilePending?: true } }
   | { type: "message.compaction.delta"; properties: { sessionID: string; delta: string } }
   | { type: "permission.asked"; properties: PermissionRequest }
   | { type: "permission.replied"; properties: { sessionID: string; requestID: string } }
@@ -115,35 +117,22 @@ type SyncEventPayload =
   /** A terminal the agent started with the pty tool. */
   | { type: "persistent-pty.added"; properties: { sessionID: string; terminal: PersistentPtyInfo } }
   | { type: "persistent-pty.removed"; properties: { sessionID: string; ptyID: string } }
+  | { type: "image.job.updated"; properties: ImageJobUpdate }
   | { type: "vcs.branch.updated"; properties: { branch?: string } }
   | { type: "filesystem.changed"; properties: { file: string } }
   | { type: "mcp.status.changed"; properties: { server: string } }
   | { type: "catalog.updated"; properties: { kind: CatalogKind } }
   | { type: "location.shutdown"; properties: Record<never, never> }
   | { type: "openchamber.notification"; properties: OpenchamberNotification }
-  | { type: "openchamber.permission-auto-accept"; properties: { sessions: Record<string, boolean>; modes?: Record<string, "ask" | "safety" | "auto">; revision?: number; spaceId?: string } }
-  | { type: "openchamber.permission-left-for-user"; properties: { permissionId: string; sessionId: string; directory: string | null; spaceId?: string } }
   | { type: "openchamber.page-waiting"; properties: { sessionID: string; directory: string | null; page: { id: string; title: string } } }
   | { type: "openchamber.page-settled"; properties: { sessionID: string; pageID: string } }
   /** A message was written to a messaging topic (OpenCode builds with messaging; global, no directory). */
   | { type: "messaging.message.created"; properties: MessagingCreated }
   | { type: "openchamber.session-assist"; properties: { sessionID: string; directory: string | null; pending: boolean } }
   | { type: "openchamber.workflow-run"; properties: { run: WorkflowRun } }
-  | { type: "openchamber.workflow-run-removed"; properties: { runId: string; parentSessionId: string } }
+  | { type: "openchamber.workflow-run-removed"; properties: { runId: string; parentSessionId: string | null } }
 
-export type OpenchamberNotification = {
-  kind?: string
-  sessionId?: string
-  directory?: string
-  title?: string
-  body?: string
-  tag?: string
-  requireHidden?: boolean
-  showWhenFocused?: boolean
-  toastOnly?: boolean
-  desktopNotificationDelivered?: boolean
-  desktopStdoutActive?: boolean
-}
+export type { OpenchamberNotification }
 
 export type RoutedSyncEvent = {
   directory: string
@@ -337,7 +326,7 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
         updated,
         {
           type: "message.parts.replaced",
-          properties: { sessionID: event.data.sessionID, messageID: event.data.inboxID, parts: projected.parts },
+          properties: { sessionID: event.data.sessionID, messageID: event.data.inboxID, parts: projected.parts, whilePending: true },
         },
       ]
     }
@@ -409,7 +398,7 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
               id: event.data.assistantMessageID,
               sessionID: event.data.sessionID,
               role: "assistant",
-              time: { created: event.created },
+              time: { created: event.data.started },
               agent: event.data.agent,
               providerID: event.data.model.providerID,
               modelID: event.data.model.id,
@@ -746,19 +735,13 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
     case "websearch.updated":
       return [{ type: "catalog.updated", properties: { kind: "websearch" } }]
 
-
     // external: https://github.com/anomalyco/opencode/tree/v2.3.0/packages/core/src Integration changes also publish provider.updated and model.updated; handling both doubles catalog reads.
     case "integration.updated":
-      return []
     case "session.inbox.delivery.changed":
-      return []
     case "installation.updated":
-      return []
     case "models-dev.refreshed":
     case "reference.updated":
-      return []
     case "mcp.resources.changed":
-      return []
     case "experimental.mcp.event":
       return []
     case "filesystem.changed":
@@ -792,6 +775,10 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
       return [{ type: "persistent-pty.removed", properties: { sessionID: event.data.sessionID, ptyID: event.data.ptyID } }]
     case "artifact.updated":
       return []
+    case "experimental.job.updated": {
+      const update = imageJobUpdate(event.data?.info)
+      return update ? [{ type: "image.job.updated", properties: update }] : []
+    }
 
     case "tui.command.execute":
     case "tui.prompt.append":
@@ -800,7 +787,7 @@ export function translateWireEvent(event: OpenCodeEvent): SyncEvent[] {
       return []
 
     default: {
-      const remaining: `rpc.${string}` = event.type
+      const remaining: `rpc.${string}` | `experimental.space.${string}` | "experimental.push.updated" = event.type
       void remaining
       return []
     }

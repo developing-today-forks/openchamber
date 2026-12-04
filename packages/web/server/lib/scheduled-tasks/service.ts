@@ -2,6 +2,7 @@ import { asNonEmptyString, isBoolean, isString } from '../shared/guards.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
+import { directoryReachability } from '../directory-reachability/index.js';
 import { discoverLoopFiles, loopFingerprint, parseLoopDefinition, setLoopFileEnabled } from './loops.js';
 import type { resolvePrimaryWorktreeRoot as resolveGitWorktreeRoot } from '../git/service.js';
 import type { ScheduledTask, ScheduledTaskInput, ScheduledTaskStore, SessionProject } from '../projects/contracts.js';
@@ -38,6 +39,7 @@ export interface ScheduledTaskRunResponse {
   sessionId: ScheduledTaskRunResult['sessionID'];
   persistError?: string;
   directory?: string;
+  skipped?: string;
 }
 
 interface ProjectSelector {
@@ -198,6 +200,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     const task = tasks.find((entry) => entry?.id === normalizedTaskID) || null;
     if (!task) throw new OpenChamberControlError('Task not found', 404);
     if (!hasLoopFile(task)) throw new OpenChamberControlError('Task is not managed by a loop file', 400);
+    await directoryReachability.assertReachable(path.dirname(task.loopFile));
     if (!fs.existsSync(task.loopFile)) throw new OpenChamberControlError('Loop file not found', 404);
     return { id, task };
   };
@@ -276,6 +279,7 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
     if (!normalizedTaskID) throw new OpenChamberControlError('taskId is required', 400);
     const current = await projectConfigRuntime.listScheduledTasks(id);
     const existing = current.find((task) => task.id === normalizedTaskID) || null;
+    if (existing?.loopFile) await directoryReachability.assertReachable(path.dirname(existing.loopFile));
     if (existing?.loopFile && fs.existsSync(existing.loopFile)) {
       throw new OpenChamberControlError(
         'Loop task is managed by its .agents/loops markdown file; delete the file to remove the task',
@@ -298,6 +302,9 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
       throw new OpenChamberControlError(result.error || 'Task already running', 409, { busy: result.queued ? 'queued' : 'running' });
     }
     if (result.skipped) throw new OpenChamberControlError('Task not found or disabled', 404);
+    if (result.status === 'skipped') {
+      return { task: result.task, sessionId: undefined, skipped: isString(result.error) ? result.error : 'The check found nothing to do' } satisfies ScheduledTaskRunResponse;
+    }
     if (!result.ok) {
       throw new OpenChamberControlError(result.error || 'Task run failed', result.statusCode || 500, { task: result.task });
     }
@@ -320,6 +327,8 @@ export const createScheduledTaskService = (dependencies: ScheduledTaskServiceDep
       return result.task;
     }
     if (enabled === task.enabled) return task;
+    await directoryReachability.assertReachable(path.dirname(task.loopFile));
+    if (enabled) await directoryReachability.assertReachable(project.path);
     if (enabled && isRepositoryLoop(project.path, task.loopFile)) {
       throw new OpenChamberControlError(`"${task.name}" comes from this repository. Enable it in Scheduled tasks.`, 409);
     }

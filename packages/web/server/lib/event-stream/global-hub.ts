@@ -31,6 +31,7 @@ interface HubOptions extends UpstreamConnection {
   resumeIdleTimeoutMs?: number | undefined;
   replayStore?: ReplayStore | null | undefined;
   now?: () => number;
+  admitPayload?: (payload: JsonValue) => JsonValue[];
 }
 
 export interface ReplayEntry {
@@ -79,7 +80,7 @@ export interface UpstreamReadHandlers {
 const payloadType = (payload: JsonValue | undefined) => (isJsonObject(payload) ? payload.type : undefined);
 
 export type GlobalStreamStatus =
-  | { type: 'connect'; wasReady: boolean }
+  | { type: 'connect' }
   | { type: 'disconnect'; reason: UpstreamDisconnect['reason'] }
   | { type: 'error' | 'initial-error'; error: UpstreamError; buildUrlFailed: boolean };
 
@@ -168,6 +169,7 @@ export function createGlobalMessageStreamHub({
   replayStore,
   now = () => Date.now(),
   isHiddenPayload = () => false,
+  admitPayload = (payload) => [payload],
 }: HubOptions) {
   if (
     !Number.isSafeInteger(replayLimit) || replayLimit < 0
@@ -223,6 +225,7 @@ export function createGlobalMessageStreamHub({
   let reader: ReturnType<typeof createUpstreamSseReader> | null = null;
   let connected = false;
   let everConnected = false;
+  let readerGeneration = 0;
   let buildUrlFailed = false;
 
   const cursorAt = (entryPosition: number, upstream: string | null | undefined): string => encodeOpenChamberCursor({
@@ -520,6 +523,8 @@ export function createGlobalMessageStreamHub({
       return;
     }
 
+    const generation = ++readerGeneration;
+    const isCurrentReader = () => generation === readerGeneration;
     controller = new AbortController();
     const greetings = createResumedGreetingGate();
     reader = createUpstreamSseReader({
@@ -540,22 +545,28 @@ export function createGlobalMessageStreamHub({
       },
       getHeaders: getOpenCodeAuthHeaders,
       onConnect({ lastEventId }) {
+        if (!isCurrentReader()) return;
         greetings.connected(lastEventId);
         connected = true;
-        const wasReady = everConnected;
         everConnected = true;
-        notifyStatus({ type: 'connect', wasReady });
+        notifyStatus({ type: 'connect' });
       },
       onDisconnect({ reason }) {
+        if (!isCurrentReader()) return;
         connected = false;
         notifyStatus({ type: 'disconnect', reason });
       },
       onEvent(event) {
+        if (!isCurrentReader()) return;
         if (isHiddenPayload(event?.payload) || isStaleTurnBoundary(event.payload)) return;
-        for (const admitted of greetings.admit(event)) coalescer.push(admitted);
+        for (const admitted of greetings.admit(event)) {
+          for (const payload of admitPayload(admitted.payload)) {
+            coalescer.push(payload === admitted.payload ? admitted : { envelope: { directory: admitted.envelope.directory, spaceId: admitted.envelope.spaceId ?? null }, payload });
+          }
+        }
       },
       onError(error) {
-        if (controller?.signal.aborted) {
+        if (!isCurrentReader() || controller?.signal.aborted) {
           return;
         }
 
@@ -571,6 +582,7 @@ export function createGlobalMessageStreamHub({
   };
 
   const stop = () => {
+    readerGeneration += 1;
     connected = false;
     coalescer.flush();
     if (reader) {

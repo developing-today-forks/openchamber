@@ -1,6 +1,8 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { SETTINGS_REGISTRY_FIELDS } from './settings-registry-gate';
 import type { JsonObject, JsonValue } from './project-setup';
+import { stripByteOrderMark } from '../../web/server/lib/shared/json-values.js';
 
 const PREFERENCES_FILE_NAME = 'preferences.json';
 const PREFERENCES_DOCUMENT_VERSION = 1;
@@ -25,6 +27,30 @@ type ParsedPreferencesDocument =
 const getSettingsScope = (key: string): string | null =>
   Object.prototype.hasOwnProperty.call(SETTINGS_REGISTRY_FIELDS, key) ? SETTINGS_REGISTRY_FIELDS[key].scope : null;
 
+const isBlankSettingsText = (text: string): boolean => /^[\s\0]*$/.test(text);
+
+export const readSettingsFileTextSync = (
+  filePath: string,
+  onSetAside?: (backupName: string) => void,
+  onBlank?: () => void,
+  readFile: (filePath: string) => string = (target) => fs.readFileSync(target, 'utf8'),
+): string => {
+  const text = readFile(filePath);
+  if (!isBlankSettingsText(text)) return text;
+  onBlank?.();
+  if (onSetAside) {
+    const backupPath = `${filePath}.damaged-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    try {
+      fs.renameSync(filePath, backupPath);
+      onSetAside(path.basename(backupPath));
+      console.warn(`[OpenChamber] ${path.basename(filePath)} held no settings; moved it to ${path.basename(backupPath)} and starting it fresh.`);
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    }
+  }
+  throw Object.assign(new Error(`${path.basename(filePath)} held no settings`), { code: 'ENOENT' });
+};
+
 export const isProfileSettingsKey = (key: string): boolean => getSettingsScope(key) === 'profile';
 export const isDeviceSettingsKey = (key: string): boolean => getSettingsScope(key) === 'device';
 export const isPerSurfaceSettingsKey = (key: string): boolean =>
@@ -47,7 +73,7 @@ const sameValue = (left: JsonValue | undefined, right: JsonValue | undefined): b
 export const parsePreferencesDocument = (raw: string): ParsedPreferencesDocument => {
   let parsed: JsonValue;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(stripByteOrderMark(raw));
   } catch (error) {
     return { ok: false, reason: `invalid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
@@ -79,9 +105,18 @@ export const parsePreferencesDocument = (raw: string): ParsedPreferencesDocument
 export const serializePreferencesDocument = (fields: PreferenceFields): string =>
   JSON.stringify({ version: PREFERENCES_DOCUMENT_VERSION, fields }, null, 2);
 
+const RETIRED_SETTINGS_KEYS = ['streamingSmoothFollowEnabled'];
+
+export const withoutRetiredSettings = (source: SettingsDocument) => {
+  const next = { ...source };
+  for (const key of RETIRED_SETTINGS_KEYS) delete next[key];
+  return next;
+};
+
 export const flattenPreferences = (fields: PreferenceFields, surface: SettingsSurface | null = null) => {
   const values: SettingsDocument = {};
   for (const [key, entry] of Object.entries(fields)) {
+    if (!isProfileSettingsKey(key)) continue;
     const own = surface ? entry.surfaces?.[surface] : undefined;
     if (own) {
       values[key] = own.value;

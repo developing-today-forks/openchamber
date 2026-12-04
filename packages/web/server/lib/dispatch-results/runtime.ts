@@ -10,6 +10,10 @@ import {
 import { readBoundedResponseJson, readBoundedResponseText } from '../shared/response-body.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { createSessionActivityProbe } from '../opencode/session-activity.js';
+import { createDispatchResultStore } from './store.js';
+import { combinedOutcome, DELETED_OUTCOME, joinBodies, NOTHING_LEFT_NOTICE, NEXT_TURN_NOTICE, outcomeBody, stillRunningNotice, WAIT_LIMIT_MS } from './result-text.js';
+import { createOwnWork } from './own-work.js';
+import type { OwnWorkSources } from './own-work.js';
 
 const FILE_NAME = 'dispatch-results.json';
 const FILE_VERSION = 1;
@@ -25,8 +29,9 @@ const OPEN_CODE_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 // Error answers are only shown as a 200-char excerpt; cap the body read to match.
 const ERROR_DETAIL_MAX_BYTES = 1_024;
 const MESSAGE_PAGE_LIMIT = 50;
-const ANSWER_CHAR_LIMIT = 50_000;
 const MAX_FOLLOWED_DELIVERIES = 5;
+const WAIT_CHECK_MS = 60_000;
+const WAIT_GRACE_MS = 30_000;
 
 const DISPATCH_RESULT_SOURCE = 'openchamber-session';
 
@@ -47,6 +52,13 @@ const entrySchema = z.object({
   messageId: messageIdSchema.optional(),
   follow: z.literal(true).optional(),
   targetIdleId: z.string().min(1).optional(),
+  held: z.object({ since: timeSchema, bodies: z.array(z.string()).min(1) }).optional(),
+  watching: z.literal(true).optional(),
+  outgoing: z.object({
+    text: z.string(),
+    description: z.string(),
+    metadata: z.object({ source: z.literal(DISPATCH_RESULT_SOURCE), sessionID: z.string(), state: z.enum(['completed', 'error', 'cancelled']), title: z.string().optional() }),
+  }).optional(),
 });
 
 const storedFileSchema = z.object({ entries: z.array(z.unknown()) });
@@ -103,8 +115,8 @@ export interface DispatchResultMessage {
     source: typeof DISPATCH_RESULT_SOURCE;
     sessionID: string;
     state: DispatchOutcome['state'];
-    title?: string;
-};
+    title?: string | undefined;
+  };
 }
 
 export interface DispatchRegistration {
@@ -129,12 +141,15 @@ export interface DispatchResultsOptions {
   quietMs?: number;
   retryDelayMs?: (failures: number) => number;
   settleRecheckMs?: number;
+  waitCheckMs?: number;
+  waitGraceMs?: number;
+  ownWorkSources?: () => OwnWorkSources;
 }
 
 type WatchedSession =
-  | { kind: 'running'; ownerId: string | null }
+  | { kind: 'running'; title: string; ownerId: string | null; active: ReadonlySet<string> }
   | { kind: 'deleted' }
-  | { kind: 'ended'; title: string; records: unknown[]; ownerId: string | null };
+  | { kind: 'ended'; title: string; records: unknown[]; ownerId: string | null; active: ReadonlySet<string> };
 
 interface ReadyResult {
   entry: DispatchEntry;
@@ -205,43 +220,20 @@ export const readDispatchOutcome = (records: unknown[], dispatchedAt: number, af
   };
 };
 
-// A fixed-offset cut can land between the halves of a surrogate pair,
-// leaving a lone surrogate that encodes as U+FFFD when the dispatch-result
-// message is encoded for the parent session; move a cut that lands inside
-// a pair back to the pair boundary.
-const dropSplitHead = (text: string) => {
-  const last = text.charCodeAt(text.length - 1);
-  return last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
-};
-
-const outcomeBody = ({ state, text, errorMessage }: DispatchOutcome, sessionId: string) => {
-  const answer = text.length > ANSWER_CHAR_LIMIT
-    ? `${dropSplitHead(text.slice(0, ANSWER_CHAR_LIMIT))}\n\n[Cut at ${ANSWER_CHAR_LIMIT} characters; read the rest with session.messages for ${sessionId}.]`
-    : text;
-  if (state === 'completed') return answer || 'The session finished without a text reply.';
-  if (state === 'error') {
-    const failure = errorMessage ? `The session failed: ${errorMessage}` : 'The session failed.';
-    return answer ? `${failure}\n\nIts last reply:\n${answer}` : failure;
-  }
-  const stopped = 'The session was stopped before it finished.';
-  return answer ? `${stopped}\n\nIts last reply:\n${answer}` : stopped;
-};
-
-export const buildDispatchResultMessage = ({ sessionId, title, outcome }: { sessionId: string; title: string; outcome: DispatchOutcome }): DispatchResultMessage => {
+export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = outcomeBody(outcome, sessionId) }: { sessionId: string; title: string; outcome: DispatchOutcome; body?: string }): DispatchResultMessage => {
   const label = title || 'Dispatched session';
   const attributes = `sessionID="${escapeAttribute(sessionId)}" state="${outcome.state}" title="${escapeAttribute(label)}"`;
   const metadata: DispatchResultMessage['metadata'] = { source: DISPATCH_RESULT_SOURCE, sessionID: sessionId, state: outcome.state };
   if (title) metadata.title = title;
   return {
-    text: `<openchamber-session ${attributes}>\n${outcomeBody(outcome, sessionId)}\n</openchamber-session>`,
+    text: `<openchamber-session ${attributes}>\n${body}\n</openchamber-session>`,
     description: label,
     metadata,
   };
 };
 
-const DELETED_OUTCOME: DispatchOutcome = { state: 'cancelled', text: '', errorMessage: '' };
 
-interface FollowedTurn {
+export interface FollowedTurn {
   idleId: string;
   outcome: DispatchOutcome;
 }
@@ -269,12 +261,6 @@ const turnsAfter = (records: unknown[], entry: Pick<DispatchEntry, 'afterIdleId'
   });
 };
 
-const combinedOutcome = (turns: FollowedTurn[], sessionId: string): DispatchOutcome => {
-  const last = turns.at(-1)?.outcome ?? DELETED_OUTCOME;
-  if (turns.length < 2) return last;
-  return { ...last, state: 'completed', text: turns.map((turn) => outcomeBody(turn.outcome, sessionId)).join('\n\n') };
-};
-
 export function createDispatchResultsRuntime({
   globalEventHub,
   buildOpenCodeUrl,
@@ -287,12 +273,13 @@ export function createDispatchResultsRuntime({
   quietMs = QUIET_MS,
   retryDelayMs = retryDelay,
   settleRecheckMs = SETTLE_RECHECK_MS,
+  waitCheckMs = WAIT_CHECK_MS,
+  waitGraceMs = WAIT_GRACE_MS,
+  ownWorkSources,
 }: DispatchResultsOptions) {
   const filePath = path.join(dataDir, FILE_NAME);
 
   const entries = new Map<string, DispatchEntry>();
-  let loadPromise: Promise<void> | null = null;
-  let writePromise = Promise.resolve();
   let stopped = false;
 
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -344,60 +331,16 @@ export function createDispatchResultsRuntime({
     throw new Error('the dispatch-results file kept being replaced while it was read; refusing to treat it as empty');
   };
 
-  const load = () => {
-    if (!loadPromise) {
-      loadPromise = readFile()
-        .then((stored) => {
-          for (const entry of stored) if (!entries.has(entry.id)) entries.set(entry.id, entry);
-        })
-        .catch((error) => {
-          loadPromise = null;
-          throw error;
-        });
-    }
-    return loadPromise;
-  };
-
-  // One write to the store. The returned promise rejects when the write
-  // is refused or fails, for callers that must know whether their write
-  // landed (register, #1503); the shared chain in writePromise never
-  // rejects — its catch warns and keeps later writes and flush() usable,
-  // which is the contract persist() below has always offered.
-  const persistWrite = () => {
-    const write = writePromise.then(async () => {
-      // Preserve before replacing, fail-closed (the primitive's
-      // contract): the load gate has normally judged the file already,
-      // but the write refuses on its own rather than trust that — a
-      // file that turned malformed since the load keeps its bytes.
-      // The thrown error lands in the chain's catch below, so the write
-      // is skipped and warned about, never forced through.
-      const preservation = await preserveMalformedJsonFile(filePath, durableOptions());
-      if (preservation.outcome === 'failed') {
-        throw new Error('failed to preserve the unreadable dispatch-results file; refusing to overwrite it');
-      }
-      if (preservation.preserved) {
-        console.warn(`[dispatch-results] file was unreadable and moved to ${preservation.preservedPath}`);
-      }
-      // The snapshot is taken here, when the write runs — not when it was
-      // queued. A registration whose queued write fails rolls its entry
-      // back before the next write in the chain runs, and a payload
-      // captured at queue time would still carry that rejected entry:
-      // the next write to succeed would put it back on disk, and a
-      // restart would restore a registration its caller was told had
-      // been refused (#1503, Codex review of #1511).
-      const payload = JSON.stringify({ version: FILE_VERSION, entries: Array.from(entries.values()) });
-      await writeDurableJsonFile(filePath, payload, { fs: fsPromises, mode: 0o600 });
-    });
-    writePromise = write.catch((error) => {
-      console.warn('[dispatch-results] failed to persist pending results:', error?.message ?? error);
-    });
-    return write;
-  };
-
-  const persist = () => {
-    persistWrite();
-    return writePromise;
-  };
+  const { load, register: saveRegistration, persist, flush } = createDispatchResultStore({
+    filePath,
+    entries,
+    readFile,
+    // The read in the same locked update has already judged and preserved
+    // malformed bytes, so this write only replaces a file it just read.
+    writeFile: (contents) => writeDurableJsonFile(filePath, contents, { fs: fsPromises, mode: 0o600 }),
+    version: FILE_VERSION,
+    maxEntries: MAX_ENTRIES,
+  });
 
   const openCodeRequest = async <Schema extends z.ZodType>(fetchPath: string, schema: Schema, { method = 'GET', body, query }: {
     method?: string;
@@ -432,12 +375,14 @@ export function createDispatchResultsRuntime({
       const session = await openCodeRequest(`/api/session/${encoded}`, sessionRecordSchema);
       if (!session) return null;
       const ownerId = session.time?.archived ? null : ownerLinkSchema.safeParse(session.metadata).data?.openchamber.parentID ?? null;
-      if (Object.hasOwn(statuses, sessionId) && statuses[sessionId]) return { kind: 'running', ownerId };
+      const title = session.title?.trim() ?? '';
+      const active = new Set(Object.keys(statuses));
+      if (Object.hasOwn(statuses, sessionId) && statuses[sessionId]) return { kind: 'running', title, ownerId, active };
       const page = await openCodeRequest(`/api/session/${encoded}/message`, messagePageSchema, {
         query: { limit: String(MESSAGE_PAGE_LIMIT), order: 'desc' },
       });
       if (!page) return null;
-      return { kind: 'ended', title: session.title?.trim() ?? '', records: page.data, ownerId };
+      return { kind: 'ended', title, records: page.data, ownerId, active };
     } catch (error) {
       if (hasStatus(error) && error.status === 404) return { kind: 'deleted' };
       return null;
@@ -461,6 +406,56 @@ export function createDispatchResultsRuntime({
       }
       throw error;
     }
+  };
+
+  const nothingRunsSince = new Map<string, number>();
+  const ownWork = createOwnWork({
+    jobs: activityProbe,
+    sources: ownWorkSources,
+    dispatched: (sessionId, active) => Array.from(entries.values())
+      .filter((entry) => entry.follow && entry.parentSessionId === sessionId && (active.has(entry.sessionId) || entry.held || entry.watching))
+      .map((entry) => entry.sessionId),
+  });
+
+  const holdOrNotice = async (entry: DispatchEntry, hasNewTurn: boolean, active: ReadonlySet<string>): Promise<{ hold: number } | { notice: string; watch?: true }> => {
+    const work = await ownWork.read(entry.sessionId, active);
+    const onlyWatching = !hasNewTurn && !entry.held;
+    if (onlyWatching && (work === null || work.running.length > 0)) {
+      nothingRunsSince.delete(entry.id);
+      return { hold: waitCheckMs };
+    }
+    if (work === null || (work.waitsOnAnswer && !onlyWatching)) return { notice: '' };
+    if (work.running.length === 0) {
+      if (hasNewTurn) return { notice: '' };
+      const since = nothingRunsSince.get(entry.id) ?? now();
+      nothingRunsSince.set(entry.id, since);
+      const left = since + waitGraceMs - now();
+      return left > 0 ? { hold: left } : { notice: NOTHING_LEFT_NOTICE };
+    }
+    nothingRunsSince.delete(entry.id);
+    const left = (entry.held?.since ?? now()) + WAIT_LIMIT_MS - now();
+    if (left > 0) return { hold: Math.min(left, waitCheckMs) };
+    return { notice: stillRunningNotice(work.running), watch: true };
+  };
+
+  const holdTurns = async (entry: DispatchEntry, turns: FollowedTurn[], cursor: string) => {
+    entry.held = {
+      since: entry.held?.since ?? now(),
+      bodies: [...(entry.held?.bodies ?? []), ...turns.map((turn) => outcomeBody(turn.outcome, entry.sessionId))],
+    };
+    entry.afterIdleId = cursor;
+    delete entry.watching;
+    await persist([entry.id]);
+  };
+
+  const mint = async (entry: DispatchEntry, title: string, turns: FollowedTurn[], notice: string, watch = false) => {
+    const target = turns.at(-1)?.idleId ?? entry.afterIdleId;
+    entry.messageId = createMessageId(now());
+    if (target) entry.targetIdleId = target;
+    delete entry.watching;
+    if (watch) entry.watching = true;
+    entry.outgoing = buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turns, entry, notice) });
+    await persist([entry.id]);
   };
 
   const pendingFor = (sessionId: string) => Array.from(entries.values()).filter((entry) => entry.sessionId === sessionId);
@@ -493,61 +488,91 @@ export function createDispatchResultsRuntime({
   };
 
   const reconcileFollowers = (sessionId: string, ownerId: string | null) => {
-    let changed = false;
+    const changed: string[] = [];
     const kept = new Map<string, DispatchEntry>();
-    const ordered = pendingFor(sessionId).sort((left, right) => Number(Boolean(right.messageId)) - Number(Boolean(left.messageId)) || left.dispatchedAt - right.dispatchedAt);
+    const ordered = pendingFor(sessionId).sort((left, right) =>
+      Number(Boolean(right.follow)) - Number(Boolean(left.follow)) ||
+      Number(Boolean(right.messageId)) - Number(Boolean(left.messageId)) ||
+      left.dispatchedAt - right.dispatchedAt);
     for (const entry of ordered) {
       const owned = ownerId === entry.parentSessionId;
       if (!owned) {
         if (!entry.follow) continue;
         entries.delete(entry.id);
-        changed = true;
+        changed.push(entry.id);
         console.log(`[dispatch-results] ${sessionId} no longer reports to ${entry.parentSessionId}`);
         continue;
       }
       const follower = kept.get(entry.parentSessionId);
       if (follower) {
         entries.delete(entry.id);
-        changed = true;
+        changed.push(entry.id);
         continue;
       }
       if (!entry.follow) {
         entry.follow = true;
-        changed = true;
+        changed.push(entry.id);
       }
       kept.set(entry.parentSessionId, entry);
     }
     return changed;
   };
 
-  const deliverFollowedTurns = async (entry: DispatchEntry, watched: Extract<WatchedSession, { kind: 'ended' }>) => {
-    if (!entry.messageId) {
-      const turns = turnsAfter(watched.records, entry);
-      const target = turns.at(-1);
-      if (!target) return false;
-      entry.messageId = createMessageId(now());
-      entry.targetIdleId = target.idleId;
-      try {
-        await persist();
-      } catch (error) {
-        delete entry.messageId;
-        delete entry.targetIdleId;
-        throw error;
-      }
-    }
-    const outcome = combinedOutcome(turnsAfter(watched.records, entry, entry.targetIdleId), entry.sessionId);
-    const result = await deliver(entry, buildDispatchResultMessage({ sessionId: entry.sessionId, title: watched.title, outcome }));
-    const cursor = entry.targetIdleId ?? turnsAfter(watched.records, entry).at(-1)?.idleId;
+  const sendFollowed = async (entry: DispatchEntry, title: string, records: unknown[]) => {
+    const message = entry.outgoing
+      ?? buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turnsAfter(records, entry, entry.targetIdleId), entry, '') });
+    const result = await deliver(entry, message);
+    nothingRunsSince.delete(entry.id);
+    const cursor = entry.targetIdleId ?? turnsAfter(records, entry).at(-1)?.idleId;
     if (result === 'parent-gone' || !cursor) {
       entries.delete(entry.id);
     } else {
       entry.afterIdleId = cursor;
       delete entry.messageId;
       delete entry.targetIdleId;
+      delete entry.held;
+      delete entry.outgoing;
     }
-    await persist();
-    console.log(`[dispatch-results] delivered the ${outcome.state} result of ${entry.sessionId} to ${entry.parentSessionId}`);
-    return true;
+    await persist([entry.id]);
+    console.log(`[dispatch-results] delivered the ${message.metadata.state} result of ${entry.sessionId} to ${entry.parentSessionId}`);
+    return 'sent' as const;
+  };
+
+  const deliverFollowedTurns = async (entry: DispatchEntry, watched: Extract<WatchedSession, { kind: 'ended' }>): Promise<'sent' | 'nothing' | { hold: number; newTurn: boolean }> => {
+    if (!entry.messageId) {
+      const turns = turnsAfter(watched.records, entry);
+      const target = turns.at(-1);
+      if (!target && !entry.held && !entry.watching) return 'nothing';
+      const verdict = turns.every(({ outcome }) => outcome.state === 'completed')
+        ? await holdOrNotice(entry, target !== undefined, watched.active)
+        : { notice: '' };
+      if ('hold' in verdict) {
+        if (target) await holdTurns(entry, turns, target.idleId);
+        return { ...verdict, newTurn: target !== undefined };
+      }
+      await mint(entry, watched.title, turns, verdict.notice, 'watch' in verdict);
+    }
+    return sendFollowed(entry, watched.title, watched.records);
+  };
+
+  const releaseWhileRunning = async (entry: DispatchEntry, { title, active }: Extract<WatchedSession, { kind: 'running' }>) => {
+    if (!entry.held) return undefined;
+    if (!entry.messageId) {
+      const left = entry.held.since + WAIT_LIMIT_MS - now();
+      const asks = (await ownWork.read(entry.sessionId, active))?.waitsOnAnswer === true;
+      if (left > 0 && !asks) return Math.min(left, waitCheckMs);
+      await mint(entry, title, [], left > 0 ? '' : NEXT_TURN_NOTICE);
+    }
+    if (entry.outgoing) await sendFollowed(entry, title, []);
+    return undefined;
+  };
+
+  const releaseBeforeDropping = async (sessionId: string, { ownerId, title }: Extract<WatchedSession, { kind: 'running' | 'ended' }>) => {
+    for (const entry of pendingFor(sessionId)) {
+      if (!entry.held || entry.parentSessionId === ownerId) continue;
+      if (!entry.messageId) await mint(entry, title, [], '');
+      if (entry.outgoing) await sendFollowed(entry, title, []);
+    }
   };
 
   async function tick(sessionId: string): Promise<void> {
@@ -555,17 +580,38 @@ export function createDispatchResultsRuntime({
     if (ticking.has(sessionId)) return arm(sessionId);
     ticking.add(sessionId);
     try {
+      for (const entry of pendingFor(sessionId)) if (entry.outgoing) await sendFollowed(entry, '', []);
       const watched = await readWatchedSession(sessionId);
       if (watched === null) return retryLater(sessionId);
-      if (watched.kind !== 'deleted' && reconcileFollowers(sessionId, watched.ownerId)) await persist();
-      if (watched.kind === 'running') return;
+      if (watched.kind !== 'deleted') await releaseBeforeDropping(sessionId, watched);
+      if (watched.kind !== 'deleted') await persist(reconcileFollowers(sessionId, watched.ownerId));
+      let holdMs: number | undefined;
+      if (watched.kind === 'running') {
+        for (const entry of pendingFor(sessionId)) {
+          const left = await releaseWhileRunning(entry, watched);
+          if (left !== undefined) holdMs = Math.min(holdMs ?? left, left);
+        }
+        if (holdMs !== undefined) arm(sessionId, holdMs);
+        return;
+      }
 
       let waiting = false;
       if (watched.kind === 'ended') {
         for (const entry of pendingFor(sessionId).filter((candidate) => candidate.follow)) {
           let deliveries = 0;
-          while (deliveries < MAX_FOLLOWED_DELIVERIES && entries.has(entry.id) && await deliverFollowedTurns(entry, watched)) deliveries += 1;
-          if (deliveries === 0) waiting = true;
+          while (deliveries < MAX_FOLLOWED_DELIVERIES && entries.has(entry.id)) {
+            const result = await deliverFollowedTurns(entry, watched);
+            if (result === 'sent') {
+              deliveries += 1;
+              continue;
+            }
+            if (result === 'nothing') waiting ||= deliveries === 0;
+            else {
+              holdMs = Math.min(holdMs ?? result.hold, result.hold);
+              waiting ||= !result.newTurn;
+            }
+            break;
+          }
         }
       }
 
@@ -589,30 +635,28 @@ export function createDispatchResultsRuntime({
           }
           entry.messageId = messageId;
         }
-        try {
-          await persist();
-        } catch (error) {
-          for (const { entry } of unsent) delete entry.messageId;
-          throw error;
-        }
+        await persist(unsent.map(({ entry }) => entry.id));
       }
 
       const deliveries = new Map<string | undefined, [ReadyResult, ...ReadyResult[]]>();
       for (const item of ready) deliveries.set(item.entry.messageId, [...(deliveries.get(item.entry.messageId) ?? []), item]);
       for (const group of deliveries.values()) {
         const { entry, outcome } = group.find((item) => item.outcome.text) ?? group[0];
+        const held = group.flatMap((item) => item.entry.held?.bodies ?? []);
         const message = buildDispatchResultMessage({
           sessionId,
           title: watched.kind === 'ended' ? watched.title : '',
           outcome,
+          body: held.length > 0 ? joinBodies([...held, outcomeBody(outcome, sessionId)], sessionId) : outcomeBody(outcome, sessionId),
         });
         await deliver(entry, message);
         for (const item of group) entries.delete(item.entry.id);
-        await persist();
+        await persist(group.map(({ entry }) => entry.id));
         console.log(`[dispatch-results] delivered the ${outcome.state} result of ${sessionId} to ${entry.parentSessionId}`);
       }
       failures.delete(sessionId);
 
+      if (holdMs !== undefined) arm(sessionId, holdMs);
       if (!waiting) {
         settleChecks.delete(sessionId);
         return;
@@ -620,7 +664,7 @@ export function createDispatchResultsRuntime({
       const spent = settleChecks.get(sessionId) ?? 0;
       if (spent < SETTLE_RECHECKS) {
         settleChecks.set(sessionId, spent + 1);
-        arm(sessionId, settleRecheckMs);
+        arm(sessionId, Math.min(settleRecheckMs, holdMs ?? settleRecheckMs));
       }
     } catch (error) {
       console.warn(`[dispatch-results] delivering the result of ${sessionId} failed:`, (hasMessage(error) ? error.message : undefined) ?? error);
@@ -638,21 +682,6 @@ export function createDispatchResultsRuntime({
 
   // --- public --------------------------------------------------------------
 
-  // Registrations are serialized with their writes and rollbacks. Two
-  // overlapping registrations otherwise interleave badly in both
-  // directions: a queued snapshot can carry an entry whose own write
-  // later fails and rolls back (leaving it on disk), and an earlier write
-  // executing late can commit an entry before its own write fails (same
-  // leak, mirrored). With one registration in flight at a time, the only
-  // write that can contain a new entry is its own, so a failed write plus
-  // the in-memory rollback fully undoes the registration (#1503).
-  let registrationChain: Promise<unknown> = Promise.resolve();
-  const serializeRegistration = <Result>(task: () => Promise<Result>) => {
-    const run = registrationChain.then(task);
-    registrationChain = run.catch(() => {});
-    return run;
-  };
-
   /**
    * Watches `sessionId` for the end of the turn dispatched at `dispatchedAt`
    * and delivers its result to `parentSessionId`. Resolves once the entry is
@@ -666,48 +695,12 @@ export function createDispatchResultsRuntime({
     const at = parsedData(timeSchema.safeParse(dispatchedAt));
     if (at === null) throw new TypeError('dispatchedAt must be a timestamp');
     await load();
-    return serializeRegistration(async () => {
-    const following = Array.from(entries.values()).find((candidate) => candidate.follow && candidate.parentSessionId === parent && candidate.sessionId === watched);
-    if (following) {
-      arm(watched);
-      return { id: following.id };
-    }
     const entry: DispatchEntry = { id: `dispatch-${now()}-${Math.random().toString(36).slice(2, 9)}`, parentSessionId: parent, sessionId: watched, dispatchedAt: at };
     const baseline = afterIdleSchema.safeParse(afterIdleId);
     if (afterIdleId !== undefined && baseline.success) entry.afterIdleId = baseline.data;
-    entries.set(entry.id, entry);
-    if (entries.size > MAX_ENTRIES) {
-      const oldest = Array.from(entries.values())
-        .sort((left, right) => Number(Boolean(left.follow)) - Number(Boolean(right.follow)) || left.dispatchedAt - right.dispatchedAt)
-        .slice(0, entries.size - MAX_ENTRIES);
-      for (const stale of oldest) {
-        entries.delete(stale.id);
-        console.warn(`[dispatch-results] too many pending results; no longer waiting on ${stale.sessionId} for ${stale.parentSessionId}`);
-      }
-    }
-    if (!entries.has(entry.id)) throw new Error('too many sessions are reporting back already');
-    try {
-    try {
-      await persistWrite();
-    } catch (error) {
-      // The write was refused or failed, so the entry exists only in
-      // memory and a restart would drop it: reporting it as pending
-      // would strand the caller waiting for a result that can never
-      // arrive (#1503). Drop it and let the caller see the failure.
-      entries.delete(entry.id);
-      // A write outside this registration (a delivery's persist, say)
-      // may already have committed the entry before this write failed;
-      // persist the rollback so the disk converges back to memory.
-      void persist();
-      throw error;
-    }
-    } catch (error) {
-      entries.delete(entry.id);
-      throw error;
-    }
+    const registration = await saveRegistration(entry);
     arm(watched);
-    return { id: entry.id };
-    });
+    return registration;
   };
 
   const processPayload = (payload: z.infer<typeof dispatchEventSchema>) => {
@@ -716,14 +709,14 @@ export function createDispatchResultsRuntime({
     const deleted = parsedData(deletedEventSchema.safeParse(payload));
     if (deleted) {
       const deletedSessionId = deleted.properties.sessionID;
-      let changed = false;
+      const changed: string[] = [];
       for (const entry of entries.values()) {
         if (entry.parentSessionId === deletedSessionId) {
           entries.delete(entry.id);
-          changed = true;
+          changed.push(entry.id);
         }
       }
-      if (changed) persist().catch(() => undefined);
+      persist(changed).catch(() => undefined);
       arm(deletedSessionId);
       return;
     }
@@ -737,6 +730,10 @@ export function createDispatchResultsRuntime({
       arm(sessionId);
     } else {
       clearTimer(sessionId);
+      const pending = pendingFor(sessionId);
+      for (const entry of pending) nothingRunsSince.delete(entry.id);
+      const deadlines = pending.flatMap((entry) => (entry.held ? [entry.held.since + WAIT_LIMIT_MS - now()] : []));
+      if (deadlines.length > 0) arm(sessionId, Math.min(waitCheckMs, ...deadlines));
     }
   };
 
@@ -778,6 +775,6 @@ export function createDispatchResultsRuntime({
     start,
     stop,
     pending: () => Array.from(entries.values()).sort((left, right) => left.dispatchedAt - right.dispatchedAt),
-    flush: () => writePromise,
+    flush,
   };
 }

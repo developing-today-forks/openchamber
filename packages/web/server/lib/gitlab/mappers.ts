@@ -40,7 +40,7 @@ export interface GitLabMappedIssue<Project = GitLabMappedProject> extends GitLab
   assignees?: Array<GitLabMappedUser | null>; labels?: GitLabMappedLabel[]; createdAt?: string; updatedAt?: string;
 }
 export interface GitLabMappedThread {
-  id: string; resolved: boolean; resolvable: boolean; first: boolean; canResolve?: boolean; canReply?: boolean;
+  id: string; resolved: boolean; resolvable: boolean; first: boolean; outdated?: boolean; canResolve?: boolean; canReply?: boolean;
 }
 export interface GitLabMappedNote extends GitLabIdentity {
   id: string; url: JsonValue; body: string; author?: GitLabMappedUser; createdAt?: string; updatedAt?: string;
@@ -207,6 +207,7 @@ export function mapGitLabNote(value: GitLabPayload | null | undefined, identity:
   const thread = value.discussionThread;
   if (isPlainObject(thread) && text(thread.id)) {
     note.thread = { id: thread.id, resolved: thread.resolved === true, resolvable: thread.resolvable === true, first: thread.first === true };
+    if (thread.outdated === true) note.thread.outdated = true;
     if (thread.canResolve === true || thread.canResolve === false) note.thread.canResolve = thread.canResolve;
     if (thread.canReply === true || thread.canReply === false) note.thread.canReply = thread.canReply;
   }
@@ -269,6 +270,7 @@ export function mapGitLabDiff(value: GitLabPayload | null | undefined) {
 const SUCCESS = new Set(['success', 'skipped']);
 const FAILURE = new Set(['failed', 'canceled']);
 const PENDING = new Set(['created', 'waiting_for_resource', 'preparing', 'pending', 'running', 'manual', 'scheduled']);
+const isOptionalManual = (job: GitLabPayload) => job.status === 'manual' && job.allow_failure === true;
 
 export function mapGitLabCI(pipeline: GitLabPayload | null | undefined, jobs: GitLabPayload[] | null | undefined, identity: GitLabIdentity) {
   if (!isPayload(pipeline) || !integer(pipeline.id)) return null;
@@ -277,7 +279,7 @@ export function mapGitLabCI(pipeline: GitLabPayload | null | undefined, jobs: Gi
   let failure = 0;
   let pending = 0;
   for (const job of list) {
-    if (containsStatus(SUCCESS, job.status) || (job.allow_failure === true && containsStatus(FAILURE, job.status))) success += 1;
+    if (containsStatus(SUCCESS, job.status) || (job.allow_failure === true && containsStatus(FAILURE, job.status)) || isOptionalManual(job)) success += 1;
     else if (containsStatus(FAILURE, job.status)) failure += 1;
     else if (containsStatus(PENDING, job.status)) pending += 1;
   }

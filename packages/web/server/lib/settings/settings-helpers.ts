@@ -13,23 +13,24 @@ import { isPermissionMode } from '../permission-auto-accept/modes.js';
 import { isSessionWorkEntry } from '../session-work/settings.js';
 import type { PermissionMode } from '../permission-auto-accept/modes.js';
 import { asNonEmptyString } from '../shared/guards.js';
-import { isBoolean, isString } from '../shared/object-guards.js';
+import { isBoolean, isInteger, isNumber, isRecord, isSafeInteger, isString } from '../shared/object-guards.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { createSettingsNormalizationRuntime } from './settings-normalization-runtime.js';
 import type { normalizeTunnelProvider, normalizeTunnelMode, normalizeOptionalPath } from '../tunnels/types.js';
 import { idleStopSchema } from '../spaces/idle-stop.js';
 import { sshHostSchema } from '../spaces/places/ssh-host.js';
 import { PROVIDER_LOGO_MIMES } from '../appearance/provider-logo-routes.js';
+import { sanitizeChatActivitySettings } from './settings-chat-activity.js';
+import { sanitizeOutboundProxySettings } from './settings-outbound-proxy.js';
 import { sanitizeDictationSettings } from './settings-dictation.js';
 import { keepOmittedBuiltinSections, sanitizeSidebarSections, sanitizeSidebarSettings, type SidebarSection } from './settings-sidebar.js';
+import { sanitizeSessionWorkSettings, sessionWorkResponseFields } from './settings-session-work.js';
+import { keepOrderedSessionCostAmounts, sanitizeSessionLimitSettings } from './settings-session-limits.js';
 
 const settingsDocumentSchema = z.looseObject({});
 export type SettingsDocument = z.infer<typeof settingsDocumentSchema>;
 const hasSettingsFields = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object');
-const isNumber = (value: unknown): value is number => typeof value === 'number';
 const isFiniteNumber = (value: unknown): value is number => Number.isFinite(value);
-const isInteger = (value: unknown): value is number => Number.isInteger(value);
-const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 const isSetMember = (values: ReadonlySet<string>, value: unknown): value is string => isString(value) && values.has(value);
 const hasIdleStopSetting = (value: unknown): value is z.infer<typeof idleStopSchema> => idleStopSchema.safeParse(value).success;
 type UsageModelGroupInput = {
@@ -147,39 +148,40 @@ const sanitizeCustomProviderLogos = (value: SettingsDocument[string]) => {
 type BooleanSettingsKey =
   | 'useSystemTheme' | 'workStatusPanelEnabled' | 'workStatusHiddenSectionsExplicit' | 'workStatusSectionOrderExplicit'
   | 'desktopLanAccessEnabled' | 'desktopKeepAwakeEnabled' | 'desktopMinimizeToTrayEnabled' | 'desktopMacMenuBarEnabled'
-  | 'desktopLinuxNativeFrame' | 'messageSearchEnabled' | 'messageSearchReasoningEnabled'
+  | 'desktopLinuxNativeFrame' | 'messageSearchEnabled'
   | 'sidebarKeepWorkInPlace' | 'sidebarKeepPinnedInPlace' | 'sidebarShowChatsSection' | 'sidebarShowWorkSection'
-  | 'sidebarShowPinnedSection' | 'sidebarDetailedZoneRows' | 'sidebarWorktreeNameByBranch' | 'sidebarHeaderless'
+  | 'sidebarShowPinnedSection' | 'sidebarDetailedZoneRows' | 'sidebarShowSubagentSessions' | 'sidebarWorktreeNameByBranch' | 'sidebarHeaderless'
   | 'modelChoiceRecordingEnabled' | 'questionsInBackground'
   | 'sessionGoalWriterEnabled' | 'sessionGoalWriterReview' | 'sessionGoalRewriteAll' | 'sessionGoalWriterRememberChoice'
   | 'draftStartersVisible' | 'draftStartersCraftGoalAdded' | 'draftStartersScheduleTaskAdded'
-  | 'showReasoningTraces' | 'streamingAutoFollowEnabled' | 'expandReasoningWhileStreaming'
+  | 'showReasoningTraces' | 'expandReasoningWhileStreaming'
   | 'codeBlockLineWrap' | 'tableCellWrap' | 'copyMessagesAsPlainText' | 'autoSaveEnabled' | 'fileEditorWrapLines'
   | 'confirmFileTreeMove' | 'layoutAnimations' | 'openLinksInBrowserPanel' | 'agentBrowserSharesLogins'
-  | 'openTrackerLinksOnBoard' | 'diffWrapLines' | 'diffHideWhitespace' | 'allowPromptingSubagentSessions'
-  | 'savePastedImagesAsFiles' | 'showOpenCodeRestartConfirm' | 'sessionTabsEnabled' | 'sessionTabsPerWorkspace'
+  | 'openTrackerLinksOnBoard' | 'diffWrapLines' | 'diffHideWhitespace' | 'allowPromptingSubagentSessions' | 'referencePreviewNewestFirst'
+  | 'referencePreviewCollapseDescription'
+  | 'savePastedImagesAsFiles' | 'keepModelOnAgentSwitch' | 'showOpenCodeRestartConfirm' | 'sessionTabsEnabled' | 'sessionTabsPerWorkspace'
   | 'terminalCloseOnExit' | 'terminalOpenOnProjectAction' | 'sessionRecapEnabled' | 'sessionSuggestionEnabled'
-  | 'sessionWorkEnabled' | 'sessionReviewOfferEnabled' | 'sessionGoalEnabled' | 'sessionGoalDefaultBudgetEnabled'
+  | 'sessionWorkEnabled' | 'sessionWorkIncludesPinned' | 'sessionReviewOfferEnabled' | 'sessionGoalEnabled' | 'sessionGoalDefaultBudgetEnabled' | 'sessionCostAlertsEnabled'
   | 'collapsibleThinkingBlocks' | 'showTextJustificationActivity' | 'showDeletionDialog' | 'nativeNotificationsEnabled'
   | 'notifyOnSubtasks' | 'notifyOnCompletion' | 'notifyOnPullRequests' | 'notifyOnError' | 'notifyOnQuestion'
   | 'summarizeLastMessage' | 'autoDeleteEnabled' | 'sessionRetentionOnlyArchived' | 'sessionRetentionIncludeInWork'
   | 'mergedWorktreeCleanupEnabled' | 'worktreeArchiveOnDoneEnabled' | 'smallModelUseDefault' | 'autoCreateWorktree'
   | 'gitmojiEnabled' | 'defaultFileViewerPreview' | 'inputSpellcheckEnabled' | 'enterToSend' | 'enterToSendConfigured'
   | 'mobileReturnKeySends' | 'showOpenCodeUpdateNotifications' | 'useGlobalOpenCodeService' | 'agentWebToolEnabled' | 'isolatedSpacesEnabled'
-  | 'showToolFileIcons' | 'showTurnChangedFiles' | 'collapsibleUserMessages' | 'stickyUserHeader'
+  | 'showToolFileIcons' | 'showTurnChangedFiles' | 'keepEarlierReplies' | 'collapsibleUserMessages' | 'stickyUserHeader'
   | 'promptNavigatorEnabled' | 'wideChatLayoutEnabled' | 'showSplitAssistantMessageActions' | 'directoryShowHidden'
   | 'filesViewShowGitignored' | 'reportUsage' | 'responseStyleEnabled' | 'dictationEnabled' | 'dictationAutoSend'
   | 'sttCorrectTranscript' | (typeof AGENT_TOOL_BOOLEAN_KEYS)[number];
 
 type StringSettingsKey =
   | 'themeId' | 'locale' | 'lightThemeId' | 'darkThemeId' | 'splashBgLight' | 'splashFgLight' | 'splashBgDark'
-  | 'splashFgDark' | 'lastDirectory' | 'homeDirectory' | 'opencodeBinary' | 'desktopUiPassword' | 'activeProjectId'
+  | 'splashFgDark' | 'lastDirectory' | 'homeDirectory' | 'opencodeBinary' | 'outboundProxyUrl' | 'desktopUiPassword' | 'activeProjectId'
   | 'uiFont' | 'monoFont' | 'customUiFont' | 'customMonoFont' | 'uiFontWeight' | 'githubClientId' | 'githubScopes'
   | 'gitlabClientId' | 'fileEditorVimMappings' | 'tunnelProvider' | 'tunnelMode' | 'lastSelectedModel'
   | 'pwaAppName' | 'pwaOrientation' | 'mobileKeyboardMode' | 'browserProvider' | 'agentMemoryDreamingModel'
   | 'agentMemoryDreamingVariant' | 'agentImageModel' | 'isolatedSpacesSshHost' | 'openCodeUpdateToastDismissedVersion'
   | 'terminalShell' | 'openInAppId' | 'globalBehaviorPrompt' | 'responseStylePreset' | 'responseStyleCustomInstructions'
-  | 'sttServerUrl' | 'sttModel' | 'sttEndpointPath' | 'sttLocalModel' | 'sttLanguage' | 'sttPrompt' | 'sidebarProjectDisplayMode'
+  | 'sttServerUrl' | 'sttModel' | 'sttEndpointPath' | 'sttKeyProvider' | 'sttLocalModel' | 'sttLanguage' | 'sttPrompt' | 'sidebarProjectDisplayMode'
   | 'sidebarViewMode' | 'sidebarListSessionGrouping' | 'sidebarGrouping' | 'sidebarProjectSortOrder' | 'sidebarWorktreeSortOrder'
   | 'selectionApprovalText';
 
@@ -191,7 +193,7 @@ type ClearableStringSettingsKey =
 
 type NumberSettingsKey =
   | 'inputHistoryLimit' | 'sidebarSessionBatchSize' | 'liveBrowserTabLimit' | 'sessionGoalMaxAutoTurns'
-  | 'sessionGoalDefaultBudget' | 'summaryThreshold' | 'summaryLength' | 'maxLastMessageLength' | 'autoDeleteAfterDays'
+  | 'sessionGoalDefaultBudget' | 'sessionCostWarnThreshold' | 'sessionCostCriticalThreshold' | 'sessionWorkAutoDoneDays' | 'summaryThreshold' | 'summaryLength' | 'maxLastMessageLength' | 'autoDeleteAfterDays'
   | 'tunnelSessionTtlMs' | 'tunnelHttpsPort' | 'fontSize' | 'chatFontSize' | 'terminalFontSize' | 'editorFontSize'
   | 'padding' | 'cornerRadius' | 'inputBarOffset' | 'questionTimeoutMinutes' | 'scheduledTasksMaxRunDurationMs'
   | 'sessionGoalObjectiveCharLimit' | 'sessionGoalCheckObjectiveCharLimit';
@@ -254,10 +256,10 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
     weekStartPreference?: 'auto' | 'sunday' | 'monday';
     chatRenderMode?: 'sorted' | 'live';
     messageStreamTransport?: 'auto' | 'ws' | 'sse';
-    activityRenderMode?: 'collapsed' | 'text' | 'summary';
+    activityRenderMode?: 'collapsed' | 'grouped' | 'summary';
     mermaidRenderingMode?: 'svg' | 'ascii';
     userMessageRenderingMode?: 'markdown' | 'plain';
-    chatWidth?: 'default' | 'wider' | 'full';
+    chatWidth?: 'default' | 'wider';
     shortcutOverrides?: Record<string, string>;
     favoriteModels?: NonNullable<ReturnType<Normalization['sanitizeModelRefs']>>;
     recentModels?: NonNullable<ReturnType<Normalization['sanitizeModelRefs']>>;
@@ -409,7 +411,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       count += 1;
       if (count >= RECENT_EFFORTS_MAX_KEYS) break;
     }
-    return count > 0 ? result : null;
+    return count > 0 || Object.keys(value).length === 0 ? result : null;
   };
 
   const sanitizeLastUsedEfforts = (value: SettingsDocument[string]) => {
@@ -427,7 +429,27 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       count += 1;
       if (count >= LAST_USED_EFFORTS_MAX_KEYS) break;
     }
-    return count > 0 ? result : null;
+    return count > 0 || Object.keys(parsed.data).length === 0 ? result : null;
+  };
+
+  const sanitizeUsageProviderLists = (value: SettingsDocument[string]): Record<string, string[]> | undefined => {
+    if (!isRecord(value)) {
+      return undefined;
+    }
+    const sanitized: Record<string, string[]> = {};
+    let hasValidEntry = false;
+    for (const [providerId, entries] of Object.entries(value)) {
+      if (Array.isArray(entries)) {
+        const validEntries = entries.filter((entry) => isString(entry) && entry.length > 0);
+        if (validEntries.length > 0) {
+          sanitized[providerId] = validEntries;
+          hasValidEntry = true;
+        } else if (entries.length === 0) {
+          hasValidEntry = true;
+        }
+      }
+    }
+    return hasValidEntry || Object.keys(value).length === 0 ? sanitized : undefined;
   };
 
   const normalizePwaAppName = (value: SettingsDocument[string], fallback = '') => {
@@ -539,6 +561,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       const normalized = normalizeDirectoryPath(candidate.opencodeBinary).trim();
       result.opencodeBinary = normalized;
     }
+    sanitizeOutboundProxySettings(candidate, result);
     if (isBoolean(candidate.workStatusPanelEnabled)) {
       result.workStatusPanelEnabled = candidate.workStatusPanelEnabled;
     }
@@ -611,9 +634,6 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     }
     if (isBoolean(candidate.messageSearchEnabled)) {
       result.messageSearchEnabled = candidate.messageSearchEnabled;
-    }
-    if (isBoolean(candidate.messageSearchReasoningEnabled)) {
-      result.messageSearchReasoningEnabled = candidate.messageSearchReasoningEnabled;
     }
     if (candidate.modelChoiceRecordingEnabled === true || candidate.modelChoiceRecordingEnabled === false) {
       result.modelChoiceRecordingEnabled = candidate.modelChoiceRecordingEnabled;
@@ -688,6 +708,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (sidebarLayout.success) {
       result.sidebarLayout = sidebarLayout.data;
     }
+    if (isBoolean(candidate.sidebarShowSubagentSessions)) result.sidebarShowSubagentSessions = candidate.sidebarShowSubagentSessions;
     if (candidate.sidebarWorktreeNameByBranch === true || candidate.sidebarWorktreeNameByBranch === false) {
       result.sidebarWorktreeNameByBranch = candidate.sidebarWorktreeNameByBranch;
     }
@@ -765,9 +786,6 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.showReasoningTraces)) {
       result.showReasoningTraces = candidate.showReasoningTraces;
     }
-    if (isBoolean(candidate.streamingAutoFollowEnabled)) {
-      result.streamingAutoFollowEnabled = candidate.streamingAutoFollowEnabled;
-    }
     if (isBoolean(candidate.expandReasoningWhileStreaming)) {
       result.expandReasoningWhileStreaming = candidate.expandReasoningWhileStreaming;
     }
@@ -817,12 +835,6 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (candidate.fileTreeSide === 'left' || candidate.fileTreeSide === 'right') {
       result.fileTreeSide = candidate.fileTreeSide;
     }
-    if (isBoolean(candidate.diffWrapLines)) {
-      result.diffWrapLines = candidate.diffWrapLines;
-    }
-    if (isBoolean(candidate.diffHideWhitespace)) {
-      result.diffHideWhitespace = candidate.diffHideWhitespace;
-    }
     if (isBoolean(candidate.allowPromptingSubagentSessions)) {
       result.allowPromptingSubagentSessions = candidate.allowPromptingSubagentSessions;
     }
@@ -868,9 +880,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.sessionSuggestionEnabled)) {
       result.sessionSuggestionEnabled = candidate.sessionSuggestionEnabled;
     }
-    if (isBoolean(candidate.sessionWorkEnabled)) {
-      result.sessionWorkEnabled = candidate.sessionWorkEnabled;
-    }
+    Object.assign(result, sanitizeSessionWorkSettings(candidate));
     if (candidate.continueWithModelMode === 'stop' || candidate.continueWithModelMode === 'keep') {
       result.continueWithModelMode = candidate.continueWithModelMode;
     }
@@ -880,21 +890,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.sessionReviewOfferEnabled)) {
       result.sessionReviewOfferEnabled = candidate.sessionReviewOfferEnabled;
     }
-    if (isBoolean(candidate.sessionGoalEnabled)) {
-      result.sessionGoalEnabled = candidate.sessionGoalEnabled;
-    }
-    if (candidate.sessionGoalChecker === 'classifier' || candidate.sessionGoalChecker === 'small-model') {
-      result.sessionGoalChecker = candidate.sessionGoalChecker;
-    }
-    if (isInteger(candidate.sessionGoalMaxAutoTurns) && candidate.sessionGoalMaxAutoTurns >= 1 && candidate.sessionGoalMaxAutoTurns <= 200) {
-      result.sessionGoalMaxAutoTurns = candidate.sessionGoalMaxAutoTurns;
-    }
-    if (isBoolean(candidate.sessionGoalDefaultBudgetEnabled)) {
-      result.sessionGoalDefaultBudgetEnabled = candidate.sessionGoalDefaultBudgetEnabled;
-    }
-    if (isNumber(candidate.sessionGoalDefaultBudget) && Number.isFinite(candidate.sessionGoalDefaultBudget) && candidate.sessionGoalDefaultBudget > 0) {
-      result.sessionGoalDefaultBudget = Math.floor(candidate.sessionGoalDefaultBudget);
-    }
+    sanitizeSessionLimitSettings(candidate, result);
     // The goal writer's settings, parsed rather than type-sniffed.
     for (const key of ['sessionGoalWriterEnabled', 'sessionGoalWriterReview', 'sessionGoalRewriteAll', 'sessionGoalWriterRememberChoice'] as const) {
       const flag = z.boolean().safeParse(candidate[key]);
@@ -1156,7 +1152,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (candidate.mobileReturnKeySends === true || candidate.mobileReturnKeySends === false) {
       result.mobileReturnKeySends = candidate.mobileReturnKeySends;
     }
-    for (const key of ['showOpenCodeUpdateNotifications', 'useGlobalOpenCodeService', 'agentWebToolEnabled'] as const) {
+    for (const key of ['showOpenCodeUpdateNotifications', 'keepModelOnAgentSwitch', 'useGlobalOpenCodeService', 'agentWebToolEnabled', 'diffWrapLines', 'diffHideWhitespace', 'referencePreviewNewestFirst', 'referencePreviewCollapseDescription'] as const) {
       if (isBoolean(candidate[key])) result[key] = candidate[key];
     }
     if (isString(candidate.browserProvider) && candidate.browserProvider.trim()) {
@@ -1215,12 +1211,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
         result.messageStreamTransport = mode;
       }
     }
-    if (isString(candidate.activityRenderMode)) {
-      const mode = candidate.activityRenderMode.trim();
-      if (mode === 'collapsed' || mode === 'text' || mode === 'summary') {
-        result.activityRenderMode = mode;
-      }
-    }
+    sanitizeChatActivitySettings(candidate, result);
     if (isString(candidate.mermaidRenderingMode)) {
       const mode = candidate.mermaidRenderingMode.trim();
       if (mode === 'svg' || mode === 'ascii') {
@@ -1242,8 +1233,10 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (isBoolean(candidate.promptNavigatorEnabled)) {
       result.promptNavigatorEnabled = candidate.promptNavigatorEnabled;
     }
-    if (candidate.chatWidth === 'default' || candidate.chatWidth === 'wider' || candidate.chatWidth === 'full') {
+    if (candidate.chatWidth === 'default' || candidate.chatWidth === 'wider') {
       result.chatWidth = candidate.chatWidth;
+    } else if (candidate.chatWidth === 'full') {
+      result.chatWidth = 'wider';
     }
     if (isBoolean(candidate.wideChatLayoutEnabled)) {
       result.wideChatLayoutEnabled = candidate.wideChatLayoutEnabled;
@@ -1376,58 +1369,29 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       result.skillCatalogs = skillCatalogs;
     }
 
-    if (hasSettingsFields(candidate.usageSelectedModels)) {
-      const sanitized: Record<string, string[]> = {};
-      for (const [providerId, models] of Object.entries(candidate.usageSelectedModels)) {
-        if (Array.isArray(models)) {
-          const validModels = models.filter((m) => isString(m) && m.length > 0);
-          if (validModels.length > 0) {
-            sanitized[providerId] = validModels;
-          }
-        }
-      }
-      if (Object.keys(sanitized).length > 0) {
-        result.usageSelectedModels = sanitized;
+    for (const key of ['usageSelectedModels', 'usageCollapsedFamilies', 'usageExpandedFamilies'] as const) {
+      const sanitized = sanitizeUsageProviderLists(candidate[key]);
+      if (sanitized) {
+        result[key] = sanitized;
       }
     }
 
-    if (hasSettingsFields(candidate.usageCollapsedFamilies)) {
-      const sanitized: Record<string, string[]> = {};
-      for (const [providerId, families] of Object.entries(candidate.usageCollapsedFamilies)) {
-        if (Array.isArray(families)) {
-          const validFamilies = families.filter((f) => isString(f) && f.length > 0);
-          if (validFamilies.length > 0) {
-            sanitized[providerId] = validFamilies;
-          }
-        }
-      }
-      if (Object.keys(sanitized).length > 0) {
-        result.usageCollapsedFamilies = sanitized;
-      }
-    }
-
-    if (hasSettingsFields(candidate.usageExpandedFamilies)) {
-      const sanitized: Record<string, string[]> = {};
-      for (const [providerId, families] of Object.entries(candidate.usageExpandedFamilies)) {
-        if (Array.isArray(families)) {
-          const validFamilies = families.filter((f) => isString(f) && f.length > 0);
-          if (validFamilies.length > 0) {
-            sanitized[providerId] = validFamilies;
-          }
-        }
-      }
-      if (Object.keys(sanitized).length > 0) {
-        result.usageExpandedFamilies = sanitized;
-      }
-    }
-
-    if (hasSettingsFields(candidate.usageModelGroups)) {
+    if (isRecord(candidate.usageModelGroups)) {
       const sanitized: Record<string, UsageModelGroups> = {};
+      let hasValidGroupConfig = false;
       for (const [providerId, rawConfig] of Object.entries(candidate.usageModelGroups)) {
         if (!hasUsageModelGroupFields(rawConfig)) {
           throw new TypeError(`Cannot read properties of ${rawConfig} (reading 'customGroups')`);
         }
         const config = rawConfig;
+        if (isRecord(config) && (
+          Object.keys(config).length === 0
+          || (Array.isArray(config.customGroups) && config.customGroups.length === 0)
+          || (isRecord(config.modelAssignments) && Object.keys(config.modelAssignments).length === 0)
+          || (isRecord(config.renamedGroups) && Object.keys(config.renamedGroups).length === 0)
+        )) {
+          hasValidGroupConfig = true;
+        }
 
         const providerConfig: UsageModelGroups = {};
 
@@ -1473,9 +1437,10 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
 
         if (Object.keys(providerConfig).length > 0) {
           sanitized[providerId] = providerConfig;
+          hasValidGroupConfig = true;
         }
       }
-      if (Object.keys(sanitized).length > 0) {
+      if (hasValidGroupConfig || Object.keys(candidate.usageModelGroups).length === 0) {
         result.usageModelGroups = sanitized;
       }
     }
@@ -1540,6 +1505,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
     if (Array.isArray(changes.sidebarSections) && Array.isArray(current.sidebarSections)) {
       next.sidebarSections = keepOmittedBuiltinSections(sanitizeSidebarSections(current.sidebarSections), changes.sidebarSections);
     }
+    keepOrderedSessionCostAmounts(current, next);
 
     return next;
   };
@@ -1588,6 +1554,7 @@ export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies)
       inputHistoryScope,
       inputHistoryLimit,
       messageSearchEnabled: isMessageSearchEnabled(sanitized),
+      ...sessionWorkResponseFields(sanitized),
       securityScopedBookmarks: bookmarks,
       pinnedDirectories: normalizeStringArray(settings.pinnedDirectories),
       ...desktopFields,

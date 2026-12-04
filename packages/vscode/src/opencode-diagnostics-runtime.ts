@@ -21,12 +21,13 @@ export const fetchOpenCodeDiagnosticsProbe = async (
   input: string,
   timeoutMs = 6000,
   headers: Record<string, string> = {},
+  fetchImpl: typeof fetch = fetch,
 ) => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   const startedAt = Date.now();
   try {
-    const response = await fetch(input, {
+    const response = await fetchImpl(input, {
       method: 'GET',
       headers: { Accept: 'application/json', ...headers },
       signal: controller.signal,

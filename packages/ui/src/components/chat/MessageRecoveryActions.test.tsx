@@ -64,6 +64,7 @@ mock.module('@/sync/sync-context', () => ({
   useSession: () => ({ id: 'session-1', model: { providerID: 'opencode-route', id: 'pool' } }),
   useSessionStatus: () => ({ type: 'idle' }),
   useSessionStatusSnapshotReady: () => true,
+  useSyncRuntime: () => ({ currentDirectory: { get: () => '/repo', subscribe: () => () => undefined } }),
 }));
 
 const { MessageRecoveryActions } = await import('./MessageRecoveryActions');

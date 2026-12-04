@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { asAuthFields } from './fields.js';
 import { readQuotaJson } from '../utils/response-body.js';
 import { z } from 'zod';
@@ -60,7 +61,7 @@ const getApiKey = (auth: LegacyAuthFile) => {
 
 export const isConfigured = (auth: LegacyAuthFile) => Boolean(getApiKey(auth));
 
-export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetch, timeoutMs = REQUEST_TIMEOUT_MS } = {}) => {
+export const fetchQuota = async ({ readAuth = readOpenCodeCredentials, fetchImpl = fetchWithOutboundProxy, timeoutMs = REQUEST_TIMEOUT_MS } = {}) => {
   const apiKey = getApiKey(await readAuth());
 
   if (!apiKey) {

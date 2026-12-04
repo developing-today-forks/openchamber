@@ -21,6 +21,8 @@ Small Model is worth waking.
   document without one (see "Settings").
 - `state.ts` — `metadata.openchamber.work` and the merge patches that change
   it. Every patch is decided against the record at write time.
+- `settings.ts` — the two In work settings, read the same way by this runtime
+  and the agent tool.
 - `membership.ts` — which sessions can be in work and which ones the block
   shows.
 - `runtime.ts` — `createSessionWorkRuntime`: `processPayload` (a sent message,
@@ -128,7 +130,7 @@ used for warning text.
   turn starts; the rule covers hints written by another process. It remembers
   those sessions in memory (`suggested`), so retiring a hint costs no metadata
   reads.
-- A pinned session is never in work, whether the session is pinned
+- Unless `sessionWorkIncludesPinned` is on, a pinned session is never in work, whether the session is pinned
   (`openchamber.pinned`, checked by `openPatch` against the record at write
   time) or its worktree is (`branch.<name>.openchamberPinned`,
   `isWorktreeDirectoryPinned` in `../git/service.js`, read before the write).
@@ -136,7 +138,9 @@ used for warning text.
   both; `isInWork` leaves out a session pinned itself (a worktree's pin needs
   git, and such a session is closed by the UI the moment it opens). The UI closes the work of a session when it
   pins it, and the sidebar closes what an older build left open
-  (`useClosePinnedWork`); Done stays allowed for that.
+  (`useClosePinnedWork`); Done stays allowed for that. With the setting on, a
+  pin changes nothing here: messages and Track open pinned sessions, and
+  nothing closes them but the user.
 - Only top-level, unarchived project sessions that are not review sessions,
   `/btw` side questions or scheduled task runs (`openchamber.kind` `review` /
   `btw` / `scheduled`) open or are asked about. A run's marker is set when
@@ -183,9 +187,11 @@ the session opened or was already open, the user closed it after the message,
 it can never be in work, OpenCode no longer has it, or In work is off. A failed
 metadata read, session read or write is tried again after 2s, 10s and 60s,
 then given up with a warning. A session archived when the message arrived
-waits for OpenCode's `session.unarchived` and is tried again then; sending to
-an archived session restores it right after the send, so this is the usual
-order there. A restore that lands while a try already read the session as
+waits for OpenCode's `session.unarchived` and is tried again then; a prompt,
+command or skill the user sends to an archived session makes OpenChamber
+restore it right after the send, so this is the usual order there. A shell
+command does not restore it (OpenCode stopped unarchiving on input in 2.4.4),
+so its open waits until the user restores the session. A restore that lands while a try already read the session as
 archived triggers the next try at once; a session OpenCode no longer has
 (`SessionNotFoundError`) is not retried. One open is pending per session, the
 newest message's, and a retry never moves the turn counter: the message id is
@@ -309,12 +315,18 @@ the URL, and rejects non-ASCII header values, so the runtime sends
   Session Assistance); not offered in VS Code, inert without a classification
   provider, independent of In work.
 
-All three are read at every use.
+- `sessionWorkIncludesPinned`: whether pinned sessions and worktrees can be in
+  work, default off ("Also in work" on Pinned in Customize sections). One value
+  for every surface, because the state it rules is shared: a device with its
+  own value would close what another opened. The settings response always
+  carries it, so a client switching instances does not keep the last one's.
+
+All four are read at every use.
 
 Migration (2026-10): from 2026-10-12 until `sessionWorkEntry` existed, every
 sent message opened a session while `sessionWorkEnabled` was on. A settings
 document without a valid `sessionWorkEntry` gets one on the first migrated
-read (`migrateSettingsSessionWorkEntry` in `../opencode/settings-runtime.js`):
+read (`migrateSettingsSessionWorkEntry` in `../settings/settings-runtime.js`):
 `every-message` when `sessionWorkEnabled` is stored as `true`, so someone who
 had switched In work on keeps what they had, and `off` otherwise (stored
 `false`, or never set). The value is written, so a later change of

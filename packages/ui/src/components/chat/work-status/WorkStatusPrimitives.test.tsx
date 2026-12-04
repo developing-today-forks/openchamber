@@ -169,7 +169,7 @@ test('text the panel cuts off shows in full in a tooltip, and text that fits sho
     await focus(toggle);
     expect(tooltipText()).toBeNull();
     await blur();
-    cutOff(byText(container, 'button[aria-expanded] span', 'Usage'));
+    cutOff(byText(container, 'button[aria-expanded] + div span', 'Usage'));
     await focus(toggle);
     expect(tooltipText()).toBe('UsageAI Credits');
   });
@@ -201,7 +201,7 @@ test('a section title keeps its width and its summary is cut first', async () =>
       </>,
     );
 
-    const usage = byText(container, 'button[aria-expanded] span', 'Usage');
+    const usage = byText(container, 'button[aria-expanded] + div span', 'Usage');
     const usageSummary = byText(container, '[data-work-status-heading] [dir="auto"]', 'Five-hour window 42%');
     // Positive control: the elements checked rendered.
     expect(usage).toBeDefined();
@@ -211,7 +211,7 @@ test('a section title keeps its width and its summary is cut first', async () =>
     expect(canBeCut(usageSummary)).toBe(true);
 
     // Without a summary there is nothing to cut first, so the title may be cut.
-    const alone = byText(container, 'button[aria-expanded] span', 'An extension with a long title');
+    const alone = byText(container, 'button[aria-expanded] + div span', 'An extension with a long title');
     expect(canBeCut(alone)).toBe(true);
     expect(classes(alone)).not.toContain('shrink-0');
 
@@ -291,4 +291,37 @@ test('the pull request pill paints its text in the readable colour', () => {
   expect(pills).toHaveLength(1);
   expect(/color=\{`var\(--pr-\$\{prSummary\.visualState\}-text\)`\}/.test(pills[0] ?? '')).toBe(true);
   expect(/background=\{`color-mix\(in srgb, var\(--pr-\$\{prSummary\.visualState\}\) \$\{PR_PILL_TINT \* 100\}%, transparent\)`\}/.test(pills[0] ?? '')).toBe(true);
+});
+
+test('titleAction sits between the title and summary without toggling the section on click', async () => {
+  await withDom(async (container, render) => {
+    const { WorkStatusCollapsibleSection } = primitives;
+    let clicks = 0;
+    await act(async () => useUIStore.setState({ workStatusExpandedSections: { usage: false } }));
+    await render(
+      <WorkStatusCollapsibleSection
+        id="usage"
+        title="Usage"
+        summary="20%"
+        titleAction={<button type="button" onClick={() => { clicks += 1; }}>Refresh</button>}
+      >
+        <span>Usage body</span>
+      </WorkStatusCollapsibleSection>,
+    );
+
+    const heading = container.querySelector('[data-work-status-heading]');
+    expect(heading?.textContent).toBe('UsageRefresh20%');
+
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
+    const describedBy = toggle?.getAttribute('aria-describedby');
+    expect(describedBy ? document.getElementById(describedBy)?.textContent : null).toBe('20%');
+
+    const refresh = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Refresh');
+    if (!refresh) throw new Error('Title action button did not render');
+    await act(async () => refresh.click());
+
+    expect(clicks).toBe(1);
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(container.textContent).not.toContain('Usage body');
+  });
 });

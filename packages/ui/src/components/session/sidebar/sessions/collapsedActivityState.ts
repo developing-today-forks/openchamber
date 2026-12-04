@@ -1,15 +1,18 @@
-import type { Session } from '@/lib/opencode/model';
 import React from 'react';
 import type { SessionNode } from '../types';
-import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
+import { collectOpenTurnSessionIds, useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { useBackgroundShellsStore } from '@/sync/background-shells';
-import { isSessionUnread } from '@/sync/session-unread';
+import { useBackgroundImagesStore } from '@/sync/background-images';
+import { useWorkflowActivityStore } from '@/sync/workflow-activity';
+import { usePrWatchStore } from '@/sync/pr-watch';
+import { useExtensionWaitsStore } from '@/sync/extension-waits';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { isSessionUnread } from '@/sync/session-unread';
 
-// Ordered by how much the user is needed: a blocked turn outranks a running
-// one, which outranks something merely unread.
-export type CollapsedActivityState = 'permission' | 'form' | 'active' | 'unread' | null;
+export type CollapsedActivityState = 'permission' | 'form' | 'failed' | 'active' | 'unread' | null;
+
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 const mergeCollapsedActivityStates = (
   current: CollapsedActivityState,
@@ -29,9 +32,7 @@ const getSessionNodeActivityState = (
   if (activeSessionIds.has(node.session.id)) return 'active';
 
   let state: CollapsedActivityState = null;
-  // SAFETY: SessionNode sessions are SDK Session records; parentID is the optional hierarchy field.
-  const isSubtask = Boolean((node.session as Session & { parentID?: string | null }).parentID);
-  if (unreadSessionIds.has(node.session.id) && (includeUnreadSubtasks || !isSubtask)) state = 'unread';
+  if (unreadSessionIds.has(node.session.id) && (includeUnreadSubtasks || !node.session.parentID)) state = 'unread';
 
   for (const child of node.children) {
     state = mergeCollapsedActivityStates(
@@ -81,6 +82,16 @@ const collectActivityIds = (nodes: readonly SessionNode[], includeUnreadSubtasks
   return { active, unread };
 };
 
+const splitOpenTurnKeys = (keys: readonly string[]): string[] => keys.flatMap((key) => (key ? key.split('\n') : []));
+
+const openTurnKeyWithin = (sessionIds: ReadonlySet<string>, candidates: Iterable<string>, earlierKeys: readonly string[]): string => {
+  const earlier = new Set(splitOpenTurnKeys(earlierKeys));
+  return [...collectOpenTurnSessionIds(EMPTY_IDS, [candidates])]
+    .filter((sessionId) => sessionIds.has(sessionId) && !earlier.has(sessionId))
+    .sort()
+    .join('\n');
+};
+
 export const useCollapsedSessionActivityState = ({
   nodes,
   blockingSessionIds,
@@ -92,33 +103,39 @@ export const useCollapsedSessionActivityState = ({
     () => (blockingSessionIds && blockingSessionIds.length > 0 ? new Set([...ids.active, ...blockingSessionIds]) : ids.active),
     [blockingSessionIds, ids.active],
   );
-  const active = useGlobalSessionStatusStore(React.useCallback((state): CollapsedActivityState => {
+  const activeOpen = useGlobalSessionStatusStore(React.useCallback((state) => (
+    enabled ? openTurnKeyWithin(ids.active, state.activeSessionIds, []) : ''
+  ), [enabled, ids.active]));
+  const workflowOpen = useWorkflowActivityStore(React.useCallback((state) => (
+    enabled ? openTurnKeyWithin(ids.active, state.runningSessionIds, [activeOpen]) : ''
+  ), [activeOpen, enabled, ids.active]));
+  const shellOpen = useBackgroundShellsStore(React.useCallback((state) => (
+    enabled ? openTurnKeyWithin(ids.active, state.sessionIds, [activeOpen, workflowOpen]) : ''
+  ), [activeOpen, enabled, ids.active, workflowOpen]));
+  const imageOpen = useBackgroundImagesStore(React.useCallback((state) => (
+    enabled ? openTurnKeyWithin(ids.active, state.sessionIds, [activeOpen, workflowOpen, shellOpen]) : ''
+  ), [activeOpen, enabled, ids.active, shellOpen, workflowOpen]));
+  const prWatchOpen = usePrWatchStore(React.useCallback((state) => (
+    enabled ? openTurnKeyWithin(ids.active, state.bySession.keys(), [activeOpen, workflowOpen, shellOpen, imageOpen]) : ''
+  ), [activeOpen, enabled, ids.active, imageOpen, shellOpen, workflowOpen]));
+  const extensionWaitOpen = useExtensionWaitsStore(React.useCallback((state) => (
+    enabled ? openTurnKeyWithin(ids.active, state.bySession.keys(), [activeOpen, workflowOpen, shellOpen, imageOpen, prWatchOpen]) : ''
+  ), [activeOpen, enabled, ids.active, imageOpen, prWatchOpen, shellOpen, workflowOpen]));
+  const openTurnIds = React.useMemo(
+    () => new Set(splitOpenTurnKeys([activeOpen, workflowOpen, shellOpen, imageOpen, prWatchOpen, extensionWaitOpen])),
+    [activeOpen, extensionWaitOpen, imageOpen, prWatchOpen, shellOpen, workflowOpen],
+  );
+  const running: CollapsedActivityState = openTurnIds.size > 0 ? 'active' : null;
+  const outcome = useGlobalSessionsStore(React.useCallback((state): CollapsedActivityState => {
     if (!enabled) return null;
-    for (const sessionId of ids.active) {
-      const status = state.statusById.get(sessionId)?.status.type;
-      if (status === 'busy' || status === 'retry') return 'active';
-    }
-    return null;
-  }, [enabled, ids.active]));
-  // A session idling while its background command runs is still at work.
-  const waitingOnShell = useBackgroundShellsStore(React.useCallback((state): CollapsedActivityState => {
-    if (!enabled) return null;
-    for (const sessionId of ids.active) {
-      if (state.sessionIds.has(sessionId)) return 'active';
-    }
-    return null;
-  }, [enabled, ids.active]));
-  const unread = useGlobalSessionsStore(React.useCallback((state): CollapsedActivityState => {
-    if (!enabled) return null;
+    let unread: CollapsedActivityState = null;
     for (const sessionId of ids.unread) {
-      if (isSessionUnread(state.entityById.get(sessionId))) return 'unread';
+      const session = state.entityById.get(sessionId);
+      if (session?.outcome === 'failed' && !openTurnIds.has(sessionId)) return 'failed';
+      if (isSessionUnread(session)) unread = 'unread';
     }
-    return null;
-  }, [enabled, ids.unread]));
-  // Pending requests come from the cross-directory index, which every
-  // directory feeds live and the host seeds, so a collapsed group in a project
-  // that was never opened still shows the request. Subtasks count too: a
-  // permission asked by a subagent blocks the whole family.
+    return unread;
+  }, [enabled, ids.unread, openTurnIds]));
   const blocked = useGlobalBlockingRequestsStore(React.useCallback((state): CollapsedActivityState => {
     if (!enabled) return null;
     let result: CollapsedActivityState = null;
@@ -131,5 +148,5 @@ export const useCollapsedSessionActivityState = ({
     }
     return result;
   }, [enabled, blockingIds]));
-  return blocked ?? active ?? waitingOnShell ?? unread;
+  return blocked ?? (outcome === 'failed' ? 'failed' : null) ?? running ?? outcome;
 };

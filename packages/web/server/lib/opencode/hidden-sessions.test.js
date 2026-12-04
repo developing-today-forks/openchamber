@@ -94,6 +94,7 @@ describe('hidden sessions', () => {
     expect(hidden.has('ses_anything')).toBe(false);
   });
 
+
   test('leaves registered sessions out of the running map', () => {
     const hidden = createHiddenSessionRegistry();
     hidden.add('ses_dream');

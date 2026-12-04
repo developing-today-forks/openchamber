@@ -536,13 +536,13 @@ describe('useWorkStatusVisibility', () => {
 
 describe('work status widths', () => {
   test('keep the 300px card at 100% and widen it with the interface size up to a cap', () => {
-    expect(getWorkStatusWidths(100)).toEqual({ panel: 300, column: 324, requiredRow: 884 });
+    expect(getWorkStatusWidths(100)).toEqual({ panel: 300, column: 310, requiredRow: 870 });
     // Smaller sizes keep the card; its rem margins shrink with the text.
     expect(getWorkStatusWidths(80).panel).toBe(300);
     expect(getWorkStatusWidths(125).panel).toBe(375);
     // Up to 150% the card grows with the text inside it, then stops.
-    expect(getWorkStatusWidths(150)).toEqual({ panel: 450, column: 486, requiredRow: 1046 });
-    expect(getWorkStatusWidths(200)).toEqual({ panel: 450, column: 498, requiredRow: 1058 });
+    expect(getWorkStatusWidths(150)).toEqual({ panel: 450, column: 465, requiredRow: 1025 });
+    expect(getWorkStatusWidths(200)).toEqual({ panel: 450, column: 470, requiredRow: 1030 });
   });
 
   test('hide the panel at a larger interface size where the wider card leaves the chat too little', () => {

@@ -130,7 +130,7 @@ import {
 } from './MobileSessionSwipe';
 import { isDoneSuggested, isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { setSessionWorkState } from '@/sync/session-actions';
-import { useUIStore } from '@/stores/useUIStore';
+import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
 import { SessionTreeGuides } from '@/components/session/sidebar/sessions/SessionTreeGuides';
 import type { SessionTreeGuide } from '@/components/session/sidebar/sessions/sessionTreeGeometry';
@@ -877,6 +877,8 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
+  const chatCovered = useUIStore(isChatCoveredByPage);
+  const selectedSessionId = chatCovered ? null : currentSessionId;
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
   const archiveSession = useSessionUIStore((state) => state.archiveSession);
   const archiveSessions = useSessionUIStore((state) => state.archiveSessions);
@@ -1552,7 +1554,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         <React.Fragment key={session.id}>
           {withTreeGuides(treeGuidesFor(rowDepth, lineage, isLast), <SessionRow
             session={session}
-            active={currentSessionId === session.id}
+            active={selectedSessionId === session.id}
             indent={TIMELINE_CHAT_INDENT}
             rowLines={rowLines}
             contextLabel={rowLines === 'two' ? buildSessionContextLabel(session) : undefined}
@@ -2542,7 +2544,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   };
 
   const timelineHandlers: TimelineRowHandlers = {
-    currentSessionId,
+    selectedSessionId,
     revealedSessionId,
     confirmingDeleteSessionId,
     renamingSessionId,
@@ -2766,7 +2768,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
                       <div key={session.id} className={cn(index > 0 && 'border-t border-border/70')}>
                         <SessionRow
                           session={session}
-                          active={currentSessionId === session.id}
+                          active={selectedSessionId === session.id}
                           indent={12}
                           contextLabel={buildSessionContextLabel(session)}
                           onSelect={() => handleSelectSession(session)}

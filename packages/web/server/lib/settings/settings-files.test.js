@@ -8,6 +8,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import {
   MERGED_PREFERENCES_MAX_BYTES,
   MERGED_SETTINGS_MAX_BYTES,
+  buildPreferencesFields,
+  flattenPreferences,
+  legacySettingsDocumentOf,
   readMergedSettingsSync,
 } from './settings-files.js';
 
@@ -113,5 +116,25 @@ describe('readMergedSettingsSync bounded reads (#1631)', () => {
     execFileSync('mkfifo', [path.join(path.dirname(settingsFilePath), 'preferences.json')]);
     expect(read(settingsFilePath)).toEqual({ instanceKey: 'a' });
     expect(spy).toHaveBeenCalledWith(expect.stringContaining('not a regular file'));
+  });
+});
+
+describe('retired profile settings', () => {
+  // A setting removed from the registry can still sit in preferences.json
+  // with a per-surface value.
+  const fields = {
+    themeId: { value: 'nord', updatedAt: 1 },
+    retiredSurfaceFlag: { updatedAt: 0, surfaces: { desktop: { value: true, updatedAt: 2 } } },
+  };
+
+  it('stay out of the settings a surface reads', () => {
+    expect(flattenPreferences(fields, 'desktop')).toEqual({ themeId: 'nord' });
+  });
+
+  it('are not written into the shared settings file by an unrelated save', () => {
+    const document = { ...flattenPreferences(fields, 'desktop'), themeId: 'dracula' };
+    const next = buildPreferencesFields(fields, document, 3, { surface: 'desktop', changedKeys: ['themeId'] });
+    expect(next.retiredSurfaceFlag).toBeUndefined();
+    expect(legacySettingsDocumentOf(document, next).retiredSurfaceFlag).toBeUndefined();
   });
 });

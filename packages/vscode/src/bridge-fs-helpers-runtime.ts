@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { execGit } from './bridge-git-process-runtime';
-import { normalizeWindowsDriveLetter } from './pathUtils';
+import { isPathInside } from './pathUtils';
 
 export const MAX_FILE_ATTACH_SIZE_BYTES = 20 * 1024 * 1024;
 
@@ -135,12 +135,6 @@ export const readUriAsAttachment = async (
   } catch (error) {
     return { skipped: { name, reason: error instanceof Error ? error.message : 'Failed to read file' } };
   }
-};
-
-const isPathInside = (candidatePath: string, parentPath: string): boolean => {
-  const normalizedCandidate = normalizeWindowsDriveLetter(path.resolve(candidatePath));
-  const normalizedParent = normalizeWindowsDriveLetter(path.resolve(parentPath));
-  return normalizedCandidate === normalizedParent || normalizedCandidate.startsWith(`${normalizedParent}${path.sep}`);
 };
 
 export const normalizeFsPath = (value: string) => value.replace(/\\/g, '/');

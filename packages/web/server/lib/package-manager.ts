@@ -1,4 +1,5 @@
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'child_process';
+import { fetchWithOutboundProxy } from './outbound-proxy.js';
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -7,9 +8,8 @@ import { pathToFileURL } from 'url';
 import { getWebPackagePaths } from './web-package-paths.js';
 import { compareVersions as compareVersionOrder } from './version-order.js';
 import { readBoundedResponseText } from './shared/response-body.js';
-import { isEnterpriseMode } from './enterprise-mode.js';
+import { isUsageReportingAllowed } from './usage-reporting.js';
 import { getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
-
 import { resolveNpmRegistryRequest } from './npm/npm-registry-config.js';
 import type { JsonObject, JsonValue } from './shared/json-values.js';
 import { isFunction, isString } from './shared/object-guards.js';
@@ -193,7 +193,7 @@ async function resolveAndroidApkUrl(version: string, candidateUrl: string | unde
   }
 
   try {
-    const response = await fetch(`${GITHUB_RELEASES_API_URL}/tags/v${version}`, {
+    const response = await fetchWithOutboundProxy(`${GITHUB_RELEASES_API_URL}/tags/v${version}`, {
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': 'openchamber-update-check',
@@ -225,7 +225,7 @@ type ForkReleaseUpdate = {
 };
 
 async function postUpdateCheck<Payload extends object>(payload: Payload) {
-  const response = await fetch(UPDATE_CHECK_URL, {
+  const response = await fetchWithOutboundProxy(UPDATE_CHECK_URL, {
     method: 'POST',
     headers: {
       Accept: 'application/json',
@@ -243,7 +243,7 @@ async function postUpdateCheck<Payload extends object>(payload: Payload) {
  * prereleases are skipped; the highest semver tag wins, not the most recently created one.
  */
 async function fetchLatestForkRelease(): Promise<JsonObject | null> {
-  const response = await fetch(`${GITHUB_RELEASES_API_URL}?per_page=30`, {
+  const response = await fetchWithOutboundProxy(`${GITHUB_RELEASES_API_URL}?per_page=30`, {
     headers: {
       Accept: 'application/vnd.github+json',
       'User-Agent': 'openchamber-update-check',
@@ -283,8 +283,8 @@ async function checkForUpdatesFromApi(currentVersion: VersionValue, options: Upd
     const platform = shouldTrustClientPlatform ? normalizePlatform(options.platform) : hostPlatform;
     const arch = shouldTrustClientPlatform ? normalizeArch(options.arch) : hostArch;
     // Enterprise mode keeps the update check (security fixes must reach the
-    // company) but never reports usage, whatever the client asked for.
-    const reportUsage = options.reportUsage !== false && !isEnterpriseMode();
+    // company) but never reports usage. The shared check also honours DO_NOT_TRACK.
+    const reportUsage = isUsageReportingAllowed(options.reportUsage);
     const payload = {
       appType,
       deviceClass: normalizeDeviceClass(options.deviceClass),
@@ -801,7 +801,7 @@ export async function fetchRequiredOpenCodeVersion(version: VersionValue) {
   if (!target) return null;
   try {
     const request = resolveNpmRegistryRequest(PACKAGE_NAME, target);
-    const response = await fetch(request.url, {
+    const response = await fetchWithOutboundProxy(request.url, {
       headers: { Accept: 'application/json', ...request.headers },
       signal: AbortSignal.timeout(10000),
     });

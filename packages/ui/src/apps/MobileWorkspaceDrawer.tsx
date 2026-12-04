@@ -7,11 +7,19 @@ import { isIMECompositionEvent } from '@/lib/ime';
 
 import { Icon } from '@/components/icon/Icon';
 import { ProjectContextPanel } from '@/components/layout/RightSidebarTabs';
+import { knowledgePanelKey } from '@/hooks/useKnowledgeDraft';
+import { useProjectContextOwner } from '@/hooks/useProjectContextOwner';
+import { useFieldPanelOpen } from '@/lib/dictation/fieldDictation';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import { PauseClock } from '@/components/ui/pause-clock';
 import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/sortable-tabs-strip';
 import { TerminalView } from '@/components/views/TerminalView';
 import { useI18n } from '@/lib/i18n';
-import { orderMobileWorkspaceTabs, stripMobileWorkspaceTabs, withReceivedPagesTab, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
+import { orderMobileWorkspaceTabs, stripMobileWorkspaceTabs, withReceivedPagesTab, withWorkflowsTab, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
+import { MobileWorkflowsPanel } from '@/components/chat/workflows/MobileWorkflowsPanel';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
+import { useWorkflowsSurfaceShown } from '@/lib/workflows/panel';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { usePhoneGuestPanelModes } from '@/hooks/useGuestSurfaces';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
@@ -34,6 +42,7 @@ import { isVimEditorEventTarget } from '@/lib/editorFocus';
 import { MessagingPanel } from '@/components/messaging/MessagingPanel';
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS } from '@/components/ui/mobileHeader';
 
+
 const MobileBrowserSurface = React.lazy(() => import('./MobileBrowserSurface').then((module) => ({ default: module.MobileBrowserSurface })));
 const GuestPanelContent = React.lazy(() => import('@/components/layout/GuestPanelContent').then((module) => ({ default: module.GuestPanelContent })));
 
@@ -44,6 +53,7 @@ const DRAWER_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 export const MobileWorkspaceDrawer: React.FC<{
   open: boolean;
+  closing?: boolean;
   onClose: () => void;
   tab: MobileWorkspaceTab;
   onTabChange: (tab: MobileWorkspaceTab) => void;
@@ -53,8 +63,11 @@ export const MobileWorkspaceDrawer: React.FC<{
   onOpenPlan: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
   onOpenReceivedPage: (page: { receivedId: string; title: string }) => void;
   variant?: 'drawer' | 'panel';
-}> = ({ open, onClose, tab, onTabChange, registerPreviewBackHandler, pendingChangesDiff, pendingChangesCommit, onOpenPlan, onOpenReceivedPage, variant = 'drawer' }) => {
+  covered?: boolean;
+}> = ({ open, closing, onClose, tab, onTabChange, registerPreviewBackHandler, pendingChangesDiff, pendingChangesCommit, onOpenPlan, onOpenReceivedPage, variant = 'drawer', covered = false }) => {
   const { t, direction } = useI18n();
+  const knowledgeProject = useProjectContextOwner(useSessionUIStore((state) => state.currentSessionDirectory));
+  useFieldPanelOpen(knowledgeProject ? knowledgePanelKey(knowledgeProject.path) : null, open && !closing);
   const rootRef = React.useRef<HTMLElement | null>(null);
   const drawerRef = React.useRef<HTMLElement>(null);
   const [entered, setEntered] = React.useState(false);
@@ -68,7 +81,12 @@ export const MobileWorkspaceDrawer: React.FC<{
   const setTabOrder = useUIStore((state) => state.setMobileWorkspaceTabOrder);
   const extensionTabs = usePhoneGuestPanelModes();
   const receivedPagesShown = hasReceivedPages(useReceivedPages());
+  const directory = useEffectiveDirectory() ?? null;
+  const workflowsShown = useWorkflowsSurfaceShown(directory);
   const guests = useGuestsStore((state) => state.guests);
+  const guestCatalogUnavailable = useGuestsStore(
+    (state) => state.status === 'error' || (state.status === 'loading' && state.failure !== null),
+  );
   const guestBadges = useGuestBadgeStore((state) => state.countByGuest);
   const [statusSectionsOpen, setStatusSectionsOpen] = React.useState(false);
   const tabRef = React.useRef(tab);
@@ -153,6 +171,7 @@ export const MobileWorkspaceDrawer: React.FC<{
     notes: { id: 'notes', label: t('contextRail.surface.notes'), icon: <Icon name="sticky-note" className="h-3.5 w-3.5" /> },
     messages: { id: 'messages', label: t('contextRail.surface.messages'), icon: <Icon name="mail" className="h-3.5 w-3.5" /> },
     pages: { id: 'pages', label: t('contextPanel.mode.pages'), icon: <Icon name="pages" className="h-3.5 w-3.5" /> },
+    workflows: { id: 'workflows', label: t('contextPanel.mode.workflows'), icon: <Icon name="flow-chart" className="h-3.5 w-3.5" /> },
   } satisfies Record<Exclude<MobileWorkspaceTab, PluginContextPanelMode>, SortableTabsStripItem>;
   const extensionTabItem = (mode: PluginContextPanelMode): SortableTabsStripItem => {
     const guestId = pluginIdFromMode(mode);
@@ -185,7 +204,8 @@ export const MobileWorkspaceDrawer: React.FC<{
     };
   };
   const orderedTabs = stripMobileWorkspaceTabs(tabOrder, hiddenTabs, tab, extensionTabs);
-  const stripTabs = receivedPagesShown || tab === 'pages' ? withReceivedPagesTab(orderedTabs) : orderedTabs;
+  const withPages = receivedPagesShown || tab === 'pages' ? withReceivedPagesTab(orderedTabs) : orderedTabs;
+  const stripTabs = workflowsShown || tab === 'workflows' ? withWorkflowsTab(withPages) : withPages;
   const tabItems = stripTabs.map((id) => (isPluginContextPanelMode(id) ? extensionTabItem(id) : tabDefinitions[id]));
   const soleTab = tabItems.length === 1 ? tabItems[0] : null;
   const reorderTabs = (activeId: string, overId: string) => {
@@ -243,6 +263,13 @@ export const MobileWorkspaceDrawer: React.FC<{
           <Icon name="close" className="size-5" />
         </button>
       </div>
+      <div role="status" className="shrink-0">
+        {guestCatalogUnavailable ? (
+          <p className="mx-3 mb-2 rounded-lg bg-[var(--status-error-background)] px-3 py-2 typography-meta text-[var(--status-error-text)]">
+            {t('settings.extensions.toast.loadFailed')}
+          </p>
+        ) : null}
+      </div>
       <div className="min-h-0 flex-1 overflow-hidden">
         {visitedTabs.has('status') ? (
           <div className={cn('h-full', tab !== 'status' && 'hidden')}>
@@ -264,6 +291,7 @@ export const MobileWorkspaceDrawer: React.FC<{
             <ErrorBoundary>
               <MobileChangesSurface
                 visible={open && tab === 'changes'}
+                closing={closing}
                 initialDiff={pendingChangesDiff}
                 initialCommit={pendingChangesCommit}
                 onNavigatedToChat={onClose}
@@ -289,7 +317,9 @@ export const MobileWorkspaceDrawer: React.FC<{
           <div className={cn('relative h-full min-h-0 overflow-hidden', tab !== 'preview' && 'hidden')}>
             <ErrorBoundary>
               <React.Suspense fallback={null}>
-                <MobileBrowserSurface visible={open && tab === 'preview'} registerBackHandler={registerPreviewBackHandler} />
+                <PauseClock paused={!open || tab !== 'preview'}>
+                  <MobileBrowserSurface visible={open && tab === 'preview'} registerBackHandler={registerPreviewBackHandler} />
+                </PauseClock>
               </React.Suspense>
             </ErrorBoundary>
           </div>
@@ -312,6 +342,13 @@ export const MobileWorkspaceDrawer: React.FC<{
           <div className={cn('h-full overflow-y-auto', tab !== 'pages' && 'hidden')}>
             <ErrorBoundary>
               <ReceivedPagesList onOpen={(page, title) => onOpenReceivedPage({ receivedId: page.receivedId, title })} />
+            </ErrorBoundary>
+          </div>
+        ) : null}
+        {(variant === 'panel' ? open : visible) && !covered && tab === 'workflows' ? (
+          <div className="h-full">
+            <ErrorBoundary>
+              <MobileWorkflowsPanel directory={directory} />
             </ErrorBoundary>
           </div>
         ) : null}

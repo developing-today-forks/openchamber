@@ -42,6 +42,7 @@ import {
   isLegacyCommandFrontmatter,
   toMcpEntity,
   readStoredProviderEntry,
+  toProviderEntity,
   toPluginEntity,
   fromPluginEntity,
   readPluginList,
@@ -1285,7 +1286,7 @@ const buildConfigFileContent = (
   return JSON.stringify(desired, null, 2);
 };
 
-const writeConfig = (config: JsonObject, filePath: string = CONFIG_FILE) => {
+export const writeConfig = (config: JsonObject, filePath: string = CONFIG_FILE) => {
   let existingRaw = '';
   let existingParse: ConfigParseResult | null = null;
   if (fs.existsSync(filePath)) {
@@ -2198,7 +2199,7 @@ const getJsonEntrySource = (
   return { section: null, config: null, path: null, exists: false, sectionKey: null, legacy: false };
 };
 
-const getJsonWriteTarget = (
+export const getJsonWriteTarget = (
   layers: ReturnType<typeof readConfigLayers>,
   preferredScope: AgentScope | CommandScope
 ) => {
@@ -2944,14 +2945,7 @@ export const upsertProviderConfig = <Config>(
   options: { hasStoredAuth?: boolean } = {},
 ) => {
   const layers = readConfigLayers(workingDirectory);
-  const validated = validateCustomProviderConfig(providerId, config, { ...options, layers });
-  if (!validated.ok) {
-    const error = new Error(validated.error) as Error & { statusCode?: number };
-    error.statusCode = 400;
-    throw error;
-  }
-
-  let targetPath: string | null | undefined = getUserProviderPath(layers, validated.value.providerId);
+  let targetPath: string | null | undefined = getUserProviderPath(layers, providerId);
 
   if (scope === 'project') {
     if (!workingDirectory) {
@@ -2968,8 +2962,12 @@ export const upsertProviderConfig = <Config>(
   }
 
   const targetConfig = getConfigForPath(layers, targetPath);
-  const existing = readSectionEntry(targetConfig, 'providers', validated.value.providerId).value;
-  const mergedConfig = mergeCustomProviderConfig(existing, validated.value.config);
+  const stored = readSectionEntry(targetConfig, 'providers', providerId);
+  const validated = validateCustomProviderConfig(providerId, config, { ...options, layers, storedPackage: toProviderEntity(stored.value).package });
+  if (!validated.ok) {
+    throw Object.assign(new Error(validated.error), { statusCode: 400 });
+  }
+  const mergedConfig = mergeCustomProviderConfig(stored, validated.value.config);
   writeSectionEntry(targetConfig, 'providers', validated.value.providerId, mergedConfig);
 
   if (Array.isArray(targetConfig.disabled_providers)) {
@@ -3745,31 +3743,36 @@ export const createSkill = (skillName: string, config: JsonObject, workingDirect
     applyModelInvocation(frontmatter, true);
   }
   
+  const supportingFiles = Array.isArray(supportingFilesData)
+    ? supportingFilesData.filter((file) => file.path && file.content !== undefined)
+    : [];
+
   // Refuse an over-cap supporting file before anything is written, so a
   // failed create leaves no partial skill behind (#1444, Codex review).
-  if (supportingFilesData && Array.isArray(supportingFilesData)) {
-    for (const file of supportingFilesData) {
-      if (file.path && file.content !== undefined) {
-        assertSkillSupportingFileWithinCap(file.path, file.content);
-      }
-    }
+  for (const file of supportingFiles) {
+    assertSkillSupportingFileWithinCap(file.path, file.content);
   }
 
   // Every refusal above (missing description, over-cap Markdown, over-cap
-  // supporting file) happens before the directory exists, so a failed create
-  // leaves nothing behind (CodeRabbit review, #1444).
+  // supporting file) happens before the directory exists; a refusal after it
+  // (an escaping or colliding supporting file) removes the directory again,
+  // so a failed create leaves nothing behind (CodeRabbit review, #1444; #7754).
   const instructionsText = typeof instructions === 'string' ? instructions : '';
   assertMdContentWithinCap(targetPath, serializeMdContent(frontmatter, instructionsText));
-  fs.mkdirSync(targetDir, { recursive: true });
-
-  writeMdFile(targetPath, frontmatter, instructionsText);
-  
-  if (supportingFilesData && Array.isArray(supportingFilesData)) {
-    for (const file of supportingFilesData) {
-      if (file.path && file.content !== undefined) {
-        writeSkillSupportingFile(targetDir, file.path, file.content);
-      }
+  const createdDir = fs.mkdirSync(targetDir, { recursive: true });
+  try {
+    for (const file of supportingFiles) {
+      assertPathWithinSkillDir(targetDir, file.path);
     }
+    writeMdFile(targetPath, frontmatter, instructionsText);
+    for (const file of supportingFiles) {
+      writeSkillSupportingFile(targetDir, file.path, file.content);
+    }
+  } catch (error) {
+    if (createdDir) {
+      fs.rmSync(createdDir, { recursive: true, force: true });
+    }
+    throw error;
   }
 };
 
@@ -3806,6 +3809,13 @@ export const updateSkill = (skillName: string, updates: JsonObject, workingDirec
   // anything on disk changes, so a refused Markdown cannot leave writes
   // or deletions behind (#1444, Codex review).
   const supportingOps: Array<() => void> = [];
+  const supportingFileChanges = (Array.isArray(updates.supportingFiles) ? updates.supportingFiles : [])
+    .filter(isJsonObject)
+    .map((file) => ({
+      delete: Boolean(file.delete),
+      path: isString(file.path) ? file.path : undefined,
+      content: isString(file.content) ? file.content : undefined,
+    }));
   
   for (const [field, value] of Object.entries(updates || {})) {
     if (field === 'scope' || field === 'source' || field === 'targetPath' || field === 'renameTo') continue;
@@ -3818,7 +3828,7 @@ export const updateSkill = (skillName: string, updates: JsonObject, workingDirec
     }
     
     if (field === 'supportingFiles' && Array.isArray(value)) {
-      for (const file of value as Array<{ delete?: boolean; path?: string; content?: string }>) {
+      for (const file of supportingFileChanges) {
         if (file.delete && file.path) {
           const target = file.path;
           supportingOps.push(() => deleteSkillSupportingFile(mdDir, target));

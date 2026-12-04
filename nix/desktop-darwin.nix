@@ -27,6 +27,8 @@ stdenv.mkDerivation {
     bun
     nodejs_24
     python3
+    # Compiles packages/electron/scripts/opencode-process-probe.c (installPhase).
+    stdenv.cc
   ];
 
   # Re-signing a whole bundle needs Apple's /usr/bin/codesign (sigtool only signs
@@ -96,7 +98,7 @@ stdenv.mkDerivation {
     # renamed executable makes app.isPackaged true. Dependencies stay in
     # libexec, outside the signed bundle.
     mkdir -p $resources/app/dist-bundle
-    cp $electronSrc/package.json $electronSrc/preload.mjs $resources/app/
+    cp $electronSrc/package.json $electronSrc/preload.cjs $resources/app/
     cp $electronSrc/dist-bundle/entry.mjs $electronSrc/dist-bundle/main.mjs \
       $electronSrc/dist-bundle/early-startup.mjs $resources/app/dist-bundle/
     ln -s $libexec/node_modules $resources/app/node_modules
@@ -122,6 +124,12 @@ stdenv.mkDerivation {
     cp $electronSrc/resources/icons/Assets.car $resources/Assets.car
     mkdir -p $resources/opencode-cli
     ln -s ${lib.getExe opencode} $resources/opencode-cli/opencode
+    # The packaged macOS desktop recovers surviving OpenCode workers through
+    # this probe (upstream 22a54820df, managed-process-registry.ts); it looks
+    # for it in Resources/opencode-server, as opencode-server-staging.mjs puts it.
+    mkdir -p $resources/opencode-server
+    cc -O2 $electronSrc/scripts/opencode-process-probe.c \
+      -o $resources/opencode-server/opencode-process-probe
 
     # Read by updater-capability.mjs: the Nix store is read-only, so the
     # in-app updater must report updates as unsupported.

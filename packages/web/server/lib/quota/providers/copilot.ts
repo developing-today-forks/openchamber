@@ -1,3 +1,4 @@
+import { fetchWithOutboundProxy } from '../../outbound-proxy.js';
 import { readQuotaJson } from '../utils/response-body.js';
 import { z } from 'zod';
 import { readOpenCodeCredentials } from '../../opencode/auth.js';
@@ -113,7 +114,8 @@ const buildCopilotWindows = (payload: CopilotPayload | null | undefined) => {
       usedPercent,
       windowSeconds: null,
       resetAt,
-      valueLabel
+      valueLabel,
+      credits: used === null || entitlement === null ? undefined : { used, limit: entitlement }
     });
   };
 
@@ -169,7 +171,7 @@ export const fetchQuota = async ({ readAuth = readOpenCodeCredentials } = {}) =>
   const timeoutSignal = AbortSignal.timeout(15_000);
 
   try {
-    const response = await fetch(copilotUserUrl(entry?.enterpriseUrl), {
+    const response = await fetchWithOutboundProxy(copilotUserUrl(entry?.enterpriseUrl), {
       method: 'GET',
       headers: {
         Authorization: `token ${accessToken}`,

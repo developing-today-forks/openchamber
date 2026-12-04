@@ -1,6 +1,6 @@
 import type fsPromisesModule from 'node:fs/promises';
 import fs from 'node:fs';
-import { hasErrorCode } from './contracts.js';
+import { PLAN_FILE_MAX_BYTES, readPlanHandle, withPlanFile, type PlanFiles } from './plan-file.js';
 
 export interface PlanProgress {
   done: number;
@@ -20,7 +20,7 @@ interface PlanSummary {
 type BoundedReadFs = Pick<typeof fsPromisesModule, 'stat' | 'readFile'> & Partial<Pick<typeof fsPromisesModule, 'open'>>;
 
 interface PlanSummaryCacheDependencies {
-  fsPromises: BoundedReadFs;
+  fsPromises: PlanFiles;
   parseTitle: (raw: string) => string;
 }
 
@@ -28,16 +28,8 @@ const STEPS_HEADING = /^##\s+steps\s*$/i;
 const SECTION_END = /^#{1,2}\s/;
 const CHECKLIST_ITEM = /^\s*[-*+]\s+\[([ xX])\]\s/;
 
-/**
- * Largest plan file the read paths will buffer whole, in bytes.
- *
- * Plans this app writes are clamped to 200,000 characters
- * (PROJECT_PLAN_BODY_MAX_LENGTH in runtime.js) - at most ~800,000 bytes of
- * UTF-8 - but shared plan files are also written by other tools with no
- * clamp. 1 MiB leaves headroom over every app-written plan while keeping
- * one oversized file from being loaded whole into the server.
- */
-export const PLAN_FILE_READ_MAX_BYTES = 1024 * 1024;
+/** The shared plan-file limit also bounds legacy read callers. */
+export const PLAN_FILE_READ_MAX_BYTES = PLAN_FILE_MAX_BYTES;
 
 /**
  * Read a file as UTF-8 reading at most `maxBytes + 1` bytes from one open
@@ -114,10 +106,11 @@ export const PLAN_SUMMARY_CACHE_MAX_ENTRIES = 500;
 
 
 export const createPlanSummaryCache = ({ fsPromises, parseTitle }: PlanSummaryCacheDependencies) => {
-  const entries = new Map<string, { mtimeMs: number; size: number; summary: PlanSummary }>();
+  type Entry = { mtimeNs: bigint; size: bigint; dev: bigint; ino: bigint; summary: PlanSummary };
+  const entries = new Map<string, Entry>();
 
   /** Remember one entry, evicting least recently used entries past the cap. */
-  const remember = (filePath: string, entry: { mtimeMs: number; size: number; summary: PlanSummary }) => {
+  const remember = (filePath: string, entry: Entry) => {
     entries.delete(filePath);
     while (entries.size >= PLAN_SUMMARY_CACHE_MAX_ENTRIES) {
       const oldest = entries.keys().next().value;
@@ -128,38 +121,21 @@ export const createPlanSummaryCache = ({ fsPromises, parseTitle }: PlanSummaryCa
   };
 
   const summaryOf = async (filePath: string): Promise<PlanSummary | null> => {
-    let stat;
-    try {
-      stat = await fsPromises.stat(filePath);
-    } catch (error) {
-      if (hasErrorCode(error) && error.code === 'ENOENT') {
+    const summary = await withPlanFile(fsPromises, filePath, 'read', async (handle, { mtimeNs, size, dev, ino }) => {
+      const cached = entries.get(filePath);
+      if (cached && cached.mtimeNs === mtimeNs && cached.size === size && cached.dev === dev && cached.ino === ino) {
+        // Re-listing a live plan refreshes its recency at the shared cache cap.
         entries.delete(filePath);
-        return null;
+        entries.set(filePath, cached);
+        return cached.summary;
       }
-      throw error;
-    }
-    const cached = entries.get(filePath);
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-      // A hit makes this the most recently used entry, so the entries the
-      // list flow has stopped querying age out first at the cap.
-      entries.delete(filePath);
-      entries.set(filePath, cached);
-      return cached.summary;
-    }
-    if (stat.size > PLAN_FILE_READ_MAX_BYTES) {
-      const summary = { title: 'Plan', progress: null, mtimeMs: stat.mtimeMs, tooLarge: true };
-      remember(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
-      return summary;
-    }
-    const raw = await readBoundedUtf8(fsPromises, filePath, PLAN_FILE_READ_MAX_BYTES);
-    if (raw === null) {
-      // Grew past the cap between the stat above and this read.
-      const summary = { title: 'Plan', progress: null, mtimeMs: stat.mtimeMs, tooLarge: true };
-      remember(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
-      return summary;
-    }
-    const summary = { title: parseTitle(raw), progress: parsePlanProgress(raw), mtimeMs: stat.mtimeMs };
-    remember(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
+      const mtimeMs = Number(mtimeNs / 1_000_000n);
+      const { text, complete } = await readPlanHandle(handle);
+      const read = { title: parseTitle(text), progress: complete ? parsePlanProgress(text) : null, mtimeMs, ...(!complete && { tooLarge: true }) };
+      remember(filePath, { mtimeNs, size, dev, ino, summary: read });
+      return read;
+    });
+    if (!summary) entries.delete(filePath);
     return summary;
   };
 

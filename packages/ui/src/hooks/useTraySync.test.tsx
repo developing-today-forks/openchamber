@@ -52,16 +52,18 @@ describe('Dock badge with the macOS menu bar disabled', () => {
   let root: Root;
   const counts: number[] = [];
   const unreadLists: { id: string; title: string; directory: string }[][] = [];
+  const trayLists: string[][] = [];
   let listenerCount = 0;
   let intervalCount = 0;
-  const invoke = async (command: string, args?: { dockBadgeCount?: number; dockUnreadSessions?: { id: string; title: string; directory: string }[] }) => {
+  const invoke = async (command: string, args?: { dockBadgeCount?: number; dockUnreadSessions?: { id: string; title: string; directory: string }[]; sessions?: { id: string }[] }) => {
     if (command === 'desktop_tray_actions_ready') return null;
     expect(command).toBe('desktop_tray_update');
     if (args?.dockBadgeCount !== undefined) counts.push(args.dockBadgeCount);
+    if (args?.sessions) trayLists.push(args.sessions.map((item) => item.id));
     if (args?.dockUnreadSessions) unreadLists.push(args.dockUnreadSessions);
     return null;
   };
-  const listen = async () => { listenerCount += 1; return () => {}; };
+  const listen = async (event: string) => { if (event === 'openchamber:tray-action') listenerCount += 1; return () => {}; };
   const intervals = () => { intervalCount += 1; return 1; };
   let clock = 1;
   const patchSession = (id: string, patch: (time: Session['time']) => Session['time']) => useGlobalSessionsStore.setState((state) => ({
@@ -91,6 +93,7 @@ describe('Dock badge with the macOS menu bar disabled', () => {
     useSessionDisplayStore.setState({ showChatsSection: true, showPinnedSection: true, showWorkSection: true });
     counts.length = 0;
     unreadLists.length = 0;
+    trayLists.length = 0;
     listenerCount = 0;
     intervalCount = 0;
     root = createRoot(document.createElement('div'));
@@ -124,14 +127,14 @@ describe('Dock badge with the macOS menu bar disabled', () => {
 
   test('counts a chat while the Chats section is shown', async () => {
     useProjectsStore.setState({ projects: [{ id: 'moved-chat', path: '/tmp/chats' }] });
-    // Pinned and in work, it still has no row elsewhere: those zones leave chats out.
+    // Pinned and in work: In work leaves chats out, and with Pinned hidden too it has no row.
     useGlobalSessionsStore.setState({
       activeSessions: [{
         ...session('chat', undefined, '/tmp/chats', CHAT_DRAFT_PROJECT_ID),
         metadata: { openchamber: { pinned: { at: 1 }, work: { state: 'open' } } },
       }],
     });
-    useSessionDisplayStore.setState({ showChatsSection: false });
+    useSessionDisplayStore.setState({ showChatsSection: false, showPinnedSection: false });
     finishTurn('chat');
     await act(async () => root.render(<Harness />));
     expect(counts).toEqual([0]);
@@ -223,6 +226,22 @@ describe('Dock badge with the macOS menu bar disabled', () => {
     replaceGlobalSessionStatusById(new Map());
     await flush();
     expect(counts).toEqual([0, 1, 0, 1]);
+
+    view('root');
+    await flush();
+    applyBackgroundShellEvents('/project', [{
+      type: 'shell.started',
+      properties: { shell: { id: 'sh_child', sessionID: 'child', command: 'sleep 300', file: '/tmp/sh_child.out', startedAt: 1 } },
+    }]);
+    finishTurn('root');
+    await flush();
+    expect(counts).toEqual([0, 1, 0, 1, 0]);
+    applyBackgroundShellEvents('/project', [{
+      type: 'shell.ended',
+      properties: { shellID: 'sh_child', end: { kind: 'exited', status: 'exited', exit: 0 }, endedAt: 2 },
+    }]);
+    await flush();
+    expect(counts).toEqual([0, 1, 0, 1, 0, 1]);
     setSessionParentResolver(() => undefined);
   });
 
@@ -253,6 +272,16 @@ describe('Dock badge with the macOS menu bar disabled', () => {
     expect(unreadLists.at(-1)?.map((item) => item.id)).toEqual(
       Array.from({ length: 10 }, (_, index) => `root-${24 - index}`),
     );
+  });
+
+  test('lists the most recent chats first in the tray menu, up to its limit', async () => {
+    Object.assign(dom, { __OPENCHAMBER_ELECTRON__: { runtime: 'electron', trayEnabled: true } });
+    const order = [7, 29, 3, 18, 0, 25, 11, 22, 14, 5, 27, 9, 20, 1, 16, 24, 6, 13, 28, 2, 19, 10, 26, 4, 15, 21, 8, 23, 12, 17];
+    useGlobalSessionsStore.setState({
+      activeSessions: order.map((rank) => ({ ...session(`root-${rank}`), time: { created: 1, updated: 100 + rank } })),
+    });
+    await act(async () => root.render(<Harness />));
+    expect(trayLists.at(-1)).toEqual(Array.from({ length: 20 }, (_, index) => `root-${29 - index}`));
   });
 
   test('keeps the dock unread list in snapshots with the tray enabled too', async () => {
