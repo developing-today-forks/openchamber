@@ -762,6 +762,15 @@ export const createWebManagedProcessRegistry = (dataDir: string, env: NodeJS.Pro
   });
 };
 
+const parseStoredEntry = (raw: string): StoredProcessEntry | null => {
+  try {
+    const parsed: StoredProcessEntry | null = JSON.parse(raw);
+    return isStoredEntry(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
 export const protectedManagedInstanceIds = async (dataDir: string) => {
   const root = path.join(dataDir, 'managed-opencode');
   const directories = await fsp.readdir(root, { withFileTypes: true }).catch(() => []);
@@ -772,13 +781,8 @@ export const protectedManagedInstanceIds = async (dataDir: string) => {
     for (const file of await fsp.readdir(dir).catch(() => [])) {
       if (!/^\d+\.json$/.test(file)) continue;
       const read = await readBoundedFile(path.join(dir, file), MANAGED_PROCESS_ENTRY_MAX_BYTES).catch(() => null);
-      let entry: unknown = null;
-      try {
-        entry = read?.ok ? JSON.parse(read.buffer.toString('utf8')) : null;
-      } catch {
-        entry = null;
-      }
-      if (!isStoredEntry(entry) || entry.scope !== dir || file !== `${entry.pid}.json` || !isPidAlive(entry.pid)) continue;
+      const entry = read?.ok ? parseStoredEntry(read.buffer.toString('utf8')) : null;
+      if (!entry || entry.scope !== dir || file !== `${entry.pid}.json` || !isPidAlive(entry.pid)) continue;
       if (isManagedInstanceId(entry.instanceId)) protectedIds.add(entry.instanceId);
       else if (isProcessPid(entry.ownerPid)) protectedIds.add(String(entry.ownerPid));
     }

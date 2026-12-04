@@ -20,7 +20,7 @@ import type { EnvironmentVariables } from './variables.js';
 // `op://<vault>/<item>/<field>` and the optional `<section>` level; names may contain spaces.
 const OP_REFERENCE = /^op:\/\/[^/\s][^/]*\/[^/]+\/[^/]+(\/[^/]+)?$/;
 
-export const isVaultReference = (value: unknown): boolean => OP_REFERENCE.test(String(value ?? '').trim());
+export const isVaultReference = (value: string | null | undefined): boolean => OP_REFERENCE.test(String(value ?? '').trim());
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_TTL_MS = 5 * 60_000;

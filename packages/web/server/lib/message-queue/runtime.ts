@@ -829,8 +829,8 @@ export function createMessageQueueRuntime({
    * that id already in the session's queue makes the call a no-op.
    */
   const enqueue = async (sessionIdInput: string | undefined, directoryInput: z.input<typeof textSchema>, itemInput: z.input<typeof queuedItemInputSchema>, clientKeyOrOptions?: string | { itemId?: string }) => {
-    const options = typeof clientKeyOrOptions === 'object' && clientKeyOrOptions !== null ? clientKeyOrOptions : {};
-    const clientKeyInput = typeof clientKeyOrOptions === 'string' ? clientKeyOrOptions : undefined;
+    const clientKeyInput = isString(clientKeyOrOptions) ? clientKeyOrOptions : undefined;
+    const options = clientKeyOrOptions && !isString(clientKeyOrOptions) ? clientKeyOrOptions : {};
     const sessionId = requireSessionId(sessionIdInput);
     const directory = asNonEmptyString(directoryInput);
     if (!directory) throw new TypeError('directory is required');

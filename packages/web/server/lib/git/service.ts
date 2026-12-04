@@ -4,7 +4,7 @@ import { simpleGit } from './simple-git-loader.js';
 import { createSerialRefresh } from './serial-refresh.js';
 import { trackLiveTree } from '../spaces/run-command.js';
 import { StringDecoder } from 'node:string_decoder';
-import { fingerprintRemoteUrl, isDiskPathRemoteUrl } from '../source-control/url-redaction.js';
+import { fingerprintRemoteUrl } from '../source-control/url-redaction.js';
 import { requestedRevertScopeSchema, resolveRevertScope, unstageForRevert } from './revert-scope.js';
 import { readIndexEntries, restoreIndexEntries, unstageIndexEntries, type IndexEntrySnapshot } from './index-snapshot.js';
 import { stripAppImageLauncherEnv } from '../inherited-env.js';

@@ -1096,7 +1096,11 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
   // cannot be recognised as a repeat and always executes.
   const CALLBACK_DEDUP_WINDOW_MS = 10 * 60 * 1000;
   const CALLBACK_DEDUP_MAX_ENTRIES = 512;
-  const callbackDeliveries = new Map<string, { result: Promise<ReturnType<typeof createResult>>; settledAt: number | null }>();
+  interface CallbackDeliveryEntry {
+    result: Promise<ReturnType<typeof createResult>>;
+    settledAt: number | null;
+  }
+  const callbackDeliveries = new Map<string, CallbackDeliveryEntry>();
   const pruneCallbackDeliveries = (now: number) => {
     for (const [key, entry] of callbackDeliveries) {
       if (entry.settledAt !== null && now - entry.settledAt >= CALLBACK_DEDUP_WINDOW_MS) callbackDeliveries.delete(key);
@@ -1115,7 +1119,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     pruneCallbackDeliveries(Date.now());
     const existing = callbackDeliveries.get(key);
     if (existing) return existing.result;
-    const entry: { result: Promise<ReturnType<typeof createResult>>; settledAt: number | null } = {
+    const entry: CallbackDeliveryEntry = {
       result: executeOnce(payload, options),
       settledAt: null,
     };

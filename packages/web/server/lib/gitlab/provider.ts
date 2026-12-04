@@ -9,7 +9,6 @@ import { verifyGitLabToken } from './verify.js';
 import { isString } from './validation.js';
 import { gitlabDescriptor } from './descriptor.js';
 import { digestMutationInput } from '../source-control/mutation-executor.js';
-import { ownedOriginInstance } from '../source-control/origin-instance.js';
 import { createAddFromVault, isInvalidTokenFailure, vaultAccountProblem, withTokenReference, type VaultAccountStatusFields } from './vault-accounts.js';
 import { changeRequestWriteEntries } from './change-request-writes.js';
 import { gitlabSshAddressAuth, projectResolverFor, rememberSessionSshUrl } from './ssh-address.js';

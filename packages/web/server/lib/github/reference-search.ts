@@ -587,9 +587,9 @@ export async function fetchReferenceDetail({ octokit, owner, repo, number, inclu
       // returns only the newest under each cap, so a total above the
       // returned count is the only sign the preview is incomplete.
       reviewTotal: item.reviews.totalCount ?? item.reviews.nodes.length,
-      ...(threadConnection ? { threadTotal: threadConnection.totalCount ?? threadConnection.nodes.length } : {}),
     },
   };
+  if (threadConnection && detail.pull) detail.pull.threadTotal = threadConnection.totalCount ?? threadConnection.nodes.length;
   if (stack !== undefined && detail.pull) detail.pull.stack = stack;
   if (threads === undefined) detail.threadsUnavailable = true;
   return { ...detail, ...pullAccessOf(parsed.repository?.viewerPermission), ...references };
