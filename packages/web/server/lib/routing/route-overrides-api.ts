@@ -44,9 +44,6 @@ const overrideErrorDetailSchema = z.union([
  * sentence interpreter attaches (opencode PR #2998). */
 export type RouteOverrideEntry = z.infer<typeof routeOverrideEntrySchema>;
 
-/** The envelope every override endpoint wraps its `data` in. */
-type OverrideListPayload = z.infer<typeof overrideListPayloadSchema>;
-
 type OverrideErrorDetail = z.infer<typeof overrideErrorDetailSchema>;
 
 type BuildUrl = (pathname: string, query: string) => string;
