@@ -13,6 +13,7 @@ import { TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from '../../../messa
 import { chatExternalLinkHref } from '../../../message/parts/chatExternalLinkHref';
 import { el, iconElement, syncAttribute, syncChildren, syncText } from '../dom';
 import type { NativeContext, NativeView } from '../types';
+import { createEntryTimes } from '../entryTimesDom';
 import {
     busyTitle, DESCRIPTION_COLOR, fileIcon, ICON_ACTION_CLASS, ICON_COLOR,
     syncColor, textSpan, TOOL_COLOR, toolIcon, toolPath,
@@ -136,7 +137,8 @@ function skillEntry() {
     };
 }
 
-export function createStaticToolRow(input: StaticToolRowInput, context: NativeContext): NativeView<StaticToolRowInput> {
+export function createStaticToolRow(input: StaticToolRowInput, context: NativeContext): NativeView<StaticToolRowInput> & { times: HTMLElement } {
+    const times = createEntryTimes();
     const element = el('div', 'oc-static-tool-row flex w-full items-center gap-x-1.5 pe-2 ps-px py-1.5 sm:py-1 rounded-xl min-w-0');
     const iconContainer = el('div', 'inline-flex h-5 items-center flex-shrink-0');
     const title = el('span');
@@ -154,6 +156,7 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
 
     const update = ({ toolName, activities, animateTailText: animate }: StaticToolRowInput, next: NativeContext) => {
         const firstPart = activities[0]?.part;
+        if (firstPart) times.update({ part: firstPart }, next);
         const presentation = firstPart?.type === 'tool' ? next.toolRows?.resolvePresentation(firstPart.tool) ?? null : null;
         const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
         icon.update(toolName, presentation, next.islands);
@@ -221,8 +224,10 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
     update(input, context);
     return {
         element,
+        times: times.element,
         update,
         dispose() {
+            times.element.remove();
             readRows.clear();
             busy.dispose();
             icon.dispose();

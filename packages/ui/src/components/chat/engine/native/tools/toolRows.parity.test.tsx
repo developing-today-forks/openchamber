@@ -72,6 +72,10 @@ function normalized(markup: Element | null): string {
     return canonicalHtml(copy).replaceAll('><', '>\n<');
 }
 
+function staticMarkup(times: Element | null | undefined, row: Element | null | undefined): string {
+    return `${normalized(times ?? null)}\n${normalized(row ?? null)}`;
+}
+
 function tooltipLabels(element: HTMLElement) {
     const triggers = [...element.querySelectorAll('button[data-row-tooltip]')];
     for (const trigger of triggers) expect(trigger.getAttribute('data-row-tooltip-side')).toBeNull();
@@ -290,7 +294,9 @@ test('native tool rows match React markup and keep tool interactions on their or
                         const view = createStaticToolRow(input, context);
                         try {
                             await attach(view.element);
-                            expectParity(view.element, `${part.tool}, mobile=${isMobile}, fileIcons=${showToolFileIcons}`);
+                            const label = `${part.tool}, mobile=${isMobile}, fileIcons=${showToolFileIcons}`;
+                            expect(`${label}\n${staticMarkup(view.times, view.element)}`)
+                                .toBe(`${label}\n${staticMarkup(reactHost.children[0], reactHost.children[1])}`);
                             if (part === staticParts[1]) {
                                 expect(tooltipLabels(view.element)).toEqual(isMobile ? [] : [context.i18n.t('contextTooltips.chat.openImage')]);
                                 expect(hub.getSnapshot()).toHaveLength(0);
@@ -301,7 +307,7 @@ test('native tool rows match React markup and keep tool interactions on their or
                                     view.element.querySelector('img')?.dispatchEvent(new Event('error'));
                                 });
                                 view.update(input, context);
-                                expect(normalized(view.element)).toBe(normalized(reactHost.firstElementChild));
+                                expect(staticMarkup(view.times, view.element)).toBe(staticMarkup(reactHost.children[0], reactHost.children[1]));
                                 expect(hub.getSnapshot()).toHaveLength(0);
                             }
                         } finally {
@@ -334,7 +340,7 @@ test('native tool rows match React markup and keep tool interactions on their or
                 try {
                     await attach(view.element);
                     expectParity(view.element, 'running background shell');
-                    const duration = view.element.querySelector('.tabular-nums')?.firstChild;
+                    const duration = view.element.querySelector('[role="button"] .tabular-nums')?.firstChild;
                     expect(duration?.textContent).toBe('10s');
                     expect(view.element.querySelector('button')?.getAttribute('aria-label')).toBe(context.i18n.t('chat.toolPart.background.stop'));
                     expect(tooltipLabels(view.element)).toEqual([context.i18n.t('chat.toolPart.background.stop')]);
@@ -385,6 +391,11 @@ test('native tool rows match React markup and keep tool interactions on their or
         mutations.push(...observer.takeRecords());
         observer.disconnect();
         expect(mutations.map(({ type, attributeName, target }) => [type, attributeName, target instanceof Element ? target.tagName : target.nodeName])).toEqual([
+            ['attributes', 'datetime', 'TIME'],
+            ['characterData', null, '#text'],
+            ['attributes', 'datetime', 'TIME'],
+            ['attributes', 'title', 'TIME'],
+            ['characterData', null, '#text'],
             ['attributes', 'style', 'DIV'],
             ['attributes', 'style', 'SPAN'],
         ]);
@@ -428,7 +439,7 @@ test('native tool rows match React markup and keep tool interactions on their or
             const remainingReads = { ...initialReads, activities: [secondRead] };
             const nextContext = await render(<StaticToolRow {...remainingReads} />, editorRuntime);
             readView.update(remainingReads, nextContext);
-            expect(normalized(readView.element)).toBe(normalized(reactHost.firstElementChild));
+            expect(staticMarkup(readView.times, readView.element)).toBe(staticMarkup(reactHost.children[0], reactHost.children[1]));
             expect(reactLink === reactHost.querySelector('button')).toBe(true);
             expect(nativeLink === readView.element.querySelector('button')).toBe(true);
             expect(nativeLink === document.activeElement).toBe(true);

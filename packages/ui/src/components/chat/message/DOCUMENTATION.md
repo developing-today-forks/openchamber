@@ -220,3 +220,11 @@ message link because its private OpenCode sessions may be absent from desktop.
 
 A chat preview's column is too narrow for side-by-side content. Dynamic layout
 therefore resolves to unified, matching the walkthrough.
+
+### Why entry times resolve in one plain module and not in the component
+
+`EntryTimes` and the transcript engine's native line (`engine/native/entryTimesDom.ts`)
+both call `resolveEntryTimes` in `entryTimesParts.ts`, so the two renderers
+cannot disagree about which side is unavailable, in progress or shown. An end
+on the start's local day drops the date and keeps the full value in the
+`<time>` title, so the line fits one row in a narrow column.

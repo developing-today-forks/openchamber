@@ -3,12 +3,14 @@ import { readShellCompletion } from '@/lib/opencode/background-shell';
 import { cn } from '@/lib/utils';
 import { isSkippedTimelineMessage } from '../../../lib/timelineRoles';
 import { turnHeaderCanStick } from '../../../lib/turns/stickyPrompt';
+import { turnRealModelRef } from '../../../lib/turns/modelChange';
 import type { ChatMessageEntry, Turn } from '../../../lib/turns/types';
 import { isEmptyTextPart } from '../../../message/partUtils';
 import { el, syncAttribute, syncChildren, syncClass } from '../dom';
 import type { NativeContext } from '../types';
 import { TimelineNoticeView, isNoticeEntry } from './timelineNotice';
 import { createNativeUserMessage, type NativeUserMessage, type UserMessageInput } from '../user/userMessage';
+import { createModelChangeDivider } from './modelChangeDivider';
 
 const STICKY_FADE_DESKTOP = '2.25rem';
 const STICKY_FADE_MOBILE = '0.75rem';
@@ -21,6 +23,7 @@ export type TurnItemInput = {
     turn: Turn;
     gapBelow: boolean;
     sessionPrompt: boolean;
+    previousAssistantModel?: string;
     animateUserOnMount: (message: ChatMessageEntry) => boolean;
     onUserAnimationConsumed: (messageId: string) => void;
 };
@@ -34,6 +37,7 @@ export class TurnItemView {
     private noticeBox: HTMLDivElement | null = null;
     private prompt: MessageView | null = null;
     private origin: TimelineNoticeView | null = null;
+    private divider: ReturnType<typeof createModelChangeDivider> | null = null;
     private readonly notices = new Map<string, MessageView>();
     private drawn: readonly unknown[] = [];
 
@@ -50,7 +54,12 @@ export class TurnItemView {
         const origin = sessionPrompt ? readPromptOrigin(turn.userMessage.info) : undefined;
         const opensWithNotice = origin !== undefined || turn.userMessage.info.role !== 'user';
         const answersAtOnce = turn.assistantMessages[0]?.parts.find((part) => part.type === 'tool' || (part.type === 'text' && !isEmptyTextPart(part)))?.type === 'text';
-        const drawn = [context, turn.turnId, turn.userMessage, turn.waitingNotices, gapBelow, sessionPrompt, headerSticks, isMobile, answersAtOnce, input.animateUserOnMount, input.onUserAnimationConsumed];
+        const from = input.previousAssistantModel;
+        const to = turnRealModelRef(turn);
+        const modelChanged = from !== undefined && to !== undefined && from !== to;
+        const firstAssistantId = turn.assistantMessages[0]?.info.id;
+        const drawn = [context, turn.turnId, turn.userMessage, turn.waitingNotices, gapBelow, sessionPrompt, headerSticks, isMobile, answersAtOnce,
+            input.animateUserOnMount, input.onUserAnimationConsumed, modelChanged && from, modelChanged && to, firstAssistantId];
         if (drawn.length === this.drawn.length && drawn.every((value, index) => value === this.drawn[index])) return;
         this.drawn = drawn;
         const hasNotices = Boolean(turn.waitingNotices?.length);
@@ -66,6 +75,14 @@ export class TurnItemView {
         syncAttribute(this.element, 'data-scroll-spy-id', turn.turnId);
 
         const children: Node[] = [];
+        if (modelChanged) {
+            this.divider ??= createModelChangeDivider();
+            this.divider.update({ from, to, assistantMessageId: firstAssistantId }, context);
+            children.push(this.divider.element);
+        } else {
+            this.divider?.dispose();
+            this.divider = null;
+        }
         if (headerSticks) {
             this.releaseOrigin();
             if (!this.sticky || !this.stickyInner) {
@@ -163,6 +180,8 @@ export class TurnItemView {
     }
 
     dispose(): void {
+        this.divider?.dispose();
+        this.divider = null;
         this.releasePrompt();
         this.releaseOrigin();
         for (const view of this.notices.values()) view.view.dispose();

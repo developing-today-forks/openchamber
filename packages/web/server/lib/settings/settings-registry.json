@@ -394,11 +394,11 @@
       "scope": "profile",
       "perSurface": true
     },
-    "sidebarHeaderless": {
+    "sidebarShowSubagentSessions": {
       "scope": "profile",
       "perSurface": true
     },
-    "sidebarShowSubagentSessions": {
+    "sidebarHeaderless": {
       "scope": "profile",
       "perSurface": true
     },

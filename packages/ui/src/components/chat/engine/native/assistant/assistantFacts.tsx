@@ -10,12 +10,30 @@ import { onNextFrame } from '@/lib/timing/onNextFrame';
 import { el, iconElement, islandHost, syncAttribute, syncChildren, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
+import { formatModelRef } from '@/lib/opencode/modelRef';
+import type { MessageModelAttribution } from '@/lib/routing/modelRoutesApi';
 
 const logoClass = 'h-[13px] w-[13px] flex-shrink-0 text-muted-foreground [&:is(img)]:grayscale [&:is(img)]:opacity-60';
+
+function attributionTitle(attribution: MessageModelAttribution | undefined, t: NativeContext['i18n']['t']): string | undefined {
+    if (!attribution) return undefined;
+    const facts: string[] = [];
+    if (attribution.routeID) facts.push(`${t('chat.messageBody.modelAttribution.poolLabel')}: ${attribution.routeID}`);
+    if (attribution.selection) facts.push(`${t('chat.messageBody.modelAttribution.selectionLabel')}: ${attribution.selection.reason}`);
+    if (attribution.failover) {
+        const { providerID, modelID, variant, errorMessage, errorTag } = attribution.failover;
+        const from = formatModelRef({ providerID, modelID, variant: variant ?? undefined });
+        const reason = errorMessage || errorTag;
+        facts.push(`${t('chat.messageBody.modelAttribution.failoverLabel')} ${from}${reason ? ` (${reason})` : ''}`);
+    }
+    return facts.length > 0 ? facts.join('\n') : undefined;
+}
 
 export function createAssistantFacts(root: HTMLElement) {
     const model = el('span', 'flex min-w-0 shrink items-center gap-1.5', { 'data-slot': 'tooltip-trigger' });
     const modelLabel = el('span', 'truncate', { 'data-fact-model': 'true' });
+    const modelRef = el('span', 'truncate font-mono text-[0.85em] opacity-70', { 'data-fact-model-ref': 'true' });
+    let modelTail: Node[] = [modelLabel];
     const agent = el('span', 'message-footer__fact', { 'data-fact-priority': '1' });
     const duration = el('span', 'message-footer__fact tabular-nums', { 'data-slot': 'tooltip-trigger' });
     const separator = () => {
@@ -53,7 +71,7 @@ export function createAssistantFacts(root: HTMLElement) {
         const setLogo = (nodes: Node[]) => {
             if (logoKey !== key) return;
             logoNodes = nodes;
-            syncChildren(model, [...nodes, modelLabel]);
+            syncChildren(model, [...nodes, ...modelTail]);
         };
         const paintSource = (src: string, next: string | null) => {
             const probe = el('img', undefined, { alt: '', 'aria-hidden': 'true', hidden: '', crossorigin: 'anonymous' });
@@ -86,12 +104,18 @@ export function createAssistantFacts(root: HTMLElement) {
     }
 
     return {
-        update(info: { modelName?: string; provider?: string; agentName?: string; effort?: string; duration?: string; timestamp: string | null }, context: NativeContext) {
+        update(info: {
+            modelName?: string; provider?: string; agentName?: string; effort?: string; duration?: string; timestamp: string | null;
+            modelRef?: string; attribution?: MessageModelAttribution;
+        }, context: NativeContext) {
             const t = context.i18n.t;
             if (info.modelName) {
                 updateLogo(info.provider, info.agentName, context);
                 syncText(modelLabel, info.modelName);
-                syncChildren(model, [...logoNodes, modelLabel]);
+                if (info.modelRef) syncText(modelRef, info.modelRef);
+                modelTail = info.modelRef ? [modelLabel, modelRef] : [modelLabel];
+                syncChildren(model, [...logoNodes, ...modelTail]);
+                syncAttribute(model, 'title', attributionTitle(info.attribution, t));
                 syncAttribute(model, 'data-row-tooltip', info.effort ? t('chat.messageBody.footer.reasoningTooltip', { effort: info.effort }) : undefined);
             } else if (logoKey.length) {
                 logoKey = [];

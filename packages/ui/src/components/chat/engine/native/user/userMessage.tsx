@@ -23,6 +23,7 @@ import { el, setAttributes, syncAttribute, syncClass, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext, NativeView } from '../types';
 import { createMessagePopup } from '../messagePopup';
+import { createEntryTimes } from '../entryTimesDom';
 import { createUserActions } from './userActions';
 import { createUserMessageBody } from './userMessageBody';
 
@@ -100,6 +101,8 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
     bubble.append(body.element);
     width.append(bubble);
     shell.append(width);
+    const times = createEntryTimes();
+    column.append(times.element);
 
     let context = initialContext;
     let hidden = true;
@@ -260,6 +263,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
             return;
         }
         popup.update(next);
+        times.update({ message: message.info }, next);
         syncAttribute(element, 'hidden', undefined);
         if (!column.parentElement) element.append(column);
         animateShell(Boolean(input.animateUserOnMount));

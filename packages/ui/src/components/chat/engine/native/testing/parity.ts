@@ -17,6 +17,8 @@ export function dropTooltipWiring(element: Element): void {
     element.removeAttribute('data-row-tooltip');
 }
 
+export const maskEntryTimeValues = (html: string): string => html.replace(/<time [^>]*>[^<]*<\/time>/g, '<time>(time)</time>');
+
 export function parityHtml(node: Node): string {
     const copy = node.cloneNode(true);
     const ids = new Map<string, string>();

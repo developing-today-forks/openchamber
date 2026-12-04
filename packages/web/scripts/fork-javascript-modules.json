@@ -62,7 +62,6 @@
   "server/lib/session-goal/recovery.js",
   "server/lib/session-goal/spec-jobs.js",
   "server/lib/session-goal/spec-writer.js",
-  "server/lib/session-work/settings.js",
   "server/lib/shared/bounded-fetch.js",
   "server/lib/shared/bounded-output-accumulator.js",
   "server/lib/shared/durable-json-store.js",

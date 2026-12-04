@@ -1,13 +1,12 @@
 import React from 'react';
 
-import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { useIsVSCodeRuntime } from '@/hooks/useRuntimeAPIs';
 import { useI18n } from '@/lib/i18n';
-import { applyChatRoute } from '@/lib/routing/chatRoute';
 import { MODEL_ROUTE_PROVIDER_ID } from '@/lib/sessionErrorRecovery';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useModelAttributionFor } from '../context/useModelAttributionFor';
+import { modelChangeText, preferPreviousModel, previousModelOf } from './modelChangeNotice';
 
 interface ModelChangeDividerProps {
     /** The previous turn's real model, already compact (`provider/model#variant`). */
@@ -35,31 +34,13 @@ const ModelChangeDivider: React.FC<ModelChangeDividerProps> = ({ from, to, assis
     const attribution = useModelAttributionFor(assistantMessageId);
     const poolSelected = useConfigStore((state) => state.currentProviderId === MODEL_ROUTE_PROVIDER_ID);
     const [steering, setSteering] = React.useState(false);
-    const reason = attribution?.failover
-        ? (attribution.failover.errorMessage || attribution.failover.errorTag || undefined)
-        : (attribution?.selection?.reason ?? undefined);
-    const text = reason
-        ? t('chat.messageBody.modelChanged.noticeWithReason', { from, to, reason })
-        : t('chat.messageBody.modelChanged.notice', { from, to });
-    // Overrides scope a model, not its thinking variant.
-    const previousModel = from.split('#')[0];
+    const text = modelChangeText(t, from, to, attribution);
+    const previousModel = previousModelOf(from);
 
     const preferPrevious = async () => {
         setSteering(true);
-        try {
-            const outcome = await applyChatRoute(`prefer ${previousModel}`, useConfigStore.getState().providers);
-            if (outcome.status === 'applied') {
-                toast.success(t('chat.chatInput.toast.routeApplied', { summary: outcome.summary }));
-            } else if (outcome.status === 'needs-choice') {
-                toast.info(t('chat.chatInput.toast.routeNeedsChoice'));
-            } else {
-                toast.error(t('chat.chatInput.toast.routeUnknown', { reason: outcome.reason }));
-            }
-        } catch {
-            toast.error(t('chat.chatInput.toast.routeFailed'));
-        } finally {
-            setSteering(false);
-        }
+        await preferPreviousModel(t, previousModel);
+        setSteering(false);
     };
 
     return (

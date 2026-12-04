@@ -129,6 +129,7 @@ export class RowView {
                 turn: entry.turn,
                 gapBelow: row.gapBelow,
                 sessionPrompt: row.sessionPrompt,
+                previousAssistantModel: entry.previousAssistantModel,
                 animateUserOnMount: this.env.shouldAnimateUserMessage,
                 onUserAnimationConsumed: this.env.onUserAnimationConsumed,
             };

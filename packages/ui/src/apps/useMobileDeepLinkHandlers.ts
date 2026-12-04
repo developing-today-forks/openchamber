@@ -5,8 +5,6 @@ import { closeAllBackLayers } from '@/lib/mobileBackLayers';
 import type { MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
 import { useUIStore } from '@/stores/useUIStore';
 
-import { clearSidebarFocus, focusSidebarSection } from '@/components/session/sidebar/sections/sectionActions';
-
 import { useDeepLinkHandlers } from './deepLinkNavigation';
 import type { SessionsFilter } from './deepLinks';
 
@@ -47,13 +45,12 @@ export function useMobileDeepLinkHandlers({
       openSessions: (filter?: SessionsFilter) => {
         if (filter === 'attention') {
           if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-          focusSidebarSection(filter);
           closeAllBackLayers();
           setOpenReceivedPage(null);
           closeSurface();
           closeGuestPage();
           if (!workspaceAsPanel) closeWorkspace();
-        } else clearSidebarFocus();
+        }
         if (isTabletLayout) setSidebarOpen(true);
         else setSessionsSheetOpen(true);
       },

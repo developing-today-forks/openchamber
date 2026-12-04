@@ -48,7 +48,7 @@ export type TimelineEntry = {
 };
 
 export type TimelineRowHandlers = {
-  currentSessionId: string | null;
+  selectedSessionId: string | null;
   revealedSessionId: string | null;
   confirmingDeleteSessionId: string | null;
   renamingSessionId: string | null;
@@ -352,7 +352,7 @@ export const MobileTimelineRows: React.FC<{
         projectLine={projectLine}
         compact={compact}
         pinMarker={pinMarker}
-        active={handlers.currentSessionId === entry.session.id}
+        active={handlers.selectedSessionId === entry.session.id}
         revealed={handlers.revealedSessionId === entry.session.id}
         confirmingDelete={handlers.confirmingDeleteSessionId === entry.session.id}
         renaming={handlers.renamingSessionId === entry.session.id}

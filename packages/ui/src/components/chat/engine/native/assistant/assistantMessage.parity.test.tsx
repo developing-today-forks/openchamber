@@ -16,6 +16,7 @@ import type { ChatSurfaceMode } from '../../../chatSurfaceContextValue';
 import type { TurnGroupingContext } from '../../../lib/turns/types';
 import type { NativeView } from '../types';
 import type { AssistantMessageInput } from './assistantMessage';
+import type { MessageModelAttributionMap } from '../../../hooks/useMessageModelAttribution';
 
 const moduleDom = installDom();
 const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
@@ -37,6 +38,7 @@ const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { useGuestActionHostStore } = await import('@/lib/guests/run-action');
 const { default: ChatMessage } = await import('../../../ChatMessage');
 const { ChatColumnSessionContext } = await import('../../../chatColumnSession');
+const { ModelAttributionProvider } = await import('../../../context/ModelAttributionContext');
 const { ChatSurfaceContext } = await import('../../../chatSurfaceContextValue');
 const { LiveFinalActivityContext, LiveTurnHoistedPagesContext, ShownPartStreamPhaseContext } = await import('../../../components/liveActivityContext');
 const { ActivityRowSkipContext } = await import('../../../lib/turns/activityRows');
@@ -179,8 +181,10 @@ afterEach(async () => {
     }
 });
 
-function NativeFixture({ value, hub, directory }: { value: AssistantMessageInput; hub: IslandHub; directory?: string }) {
-    const context = useNativeContext(hub, sessionId, directory);
+function NativeFixture({ value, hub, directory, attribution }: {
+    value: AssistantMessageInput; hub: IslandHub; directory?: string; attribution?: MessageModelAttributionMap;
+}) {
+    const context = useNativeContext(hub, sessionId, directory, attribution);
     const ref = React.useRef<HTMLDivElement>(null);
     React.useLayoutEffect(() => {
         if (view) {
@@ -194,13 +198,13 @@ function NativeFixture({ value, hub, directory }: { value: AssistantMessageInput
     return <div data-native="" ref={ref}><IslandHost hub={hub} /></div>;
 }
 
-async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub(), directory?: string) {
+async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub(), directory?: string, attribution: MessageModelAttributionMap = {}) {
     await act(async () => {
         root.render(
             <RuntimeAPIContext.Provider value={getRegisteredRuntimeAPIs() ?? runtime}>
                 <SyncProvider sdk={sdk} directory="">
                     <ThemeSystemContext.Provider value={themeContext}>
-                        <I18nProvider>
+                        <I18nProvider><ModelAttributionProvider value={attribution}>
                             <ChatColumnSessionContext.Provider value={{ sessionId, directory: directory ?? null }}>
                                 <ChatSurfaceContext.Provider value={surface}>
                                     <div data-react="">
@@ -216,10 +220,10 @@ async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'de
                                             </LiveFinalActivityContext.Provider>
                                         </MessageSliceContext.Provider>
                                     </div>
-                                    <NativeFixture value={value} hub={hub} directory={directory} />
+                                    <NativeFixture value={value} hub={hub} directory={directory} attribution={attribution} />
                                 </ChatSurfaceContext.Provider>
                             </ChatColumnSessionContext.Provider>
-                        </I18nProvider>
+                        </ModelAttributionProvider></I18nProvider>
                     </ThemeSystemContext.Provider>
                 </SyncProvider>
             </RuntimeAPIContext.Provider>,
@@ -378,6 +382,33 @@ test('a historical changed-file chip opens the pinned session diff in VS Code', 
         getDiff.mockRestore();
     }
 });
+test('the footer names the serving model and keeps its routing attribution on hover', async () => {
+    const attribution: MessageModelAttributionMap = { [messageId]: {
+        providerID: 'openai', modelID: 'model-parity', variant: 'high', routeID: 'strong-pool',
+        selection: { mode: 'weighted', reason: 'round-robin' },
+        failover: { providerID: 'anthropic', modelID: 'claude-parity', variant: 'max', errorTag: 'rate_limit', errorMessage: null },
+    } };
+    const { react, native } = await draw(assistant([response], { variant: 'high' }), 'default', undefined, undefined, attribution);
+    expect(markup(native)).toBe(markup(react));
+    const model = native.querySelector('[data-fact-model-ref]');
+    expect(model?.textContent).toBe('openai/model-parity#high');
+    expect(model?.parentElement?.getAttribute('title')).toBe('Pool: strong-pool\nSelection: round-robin\nFailed over from anthropic/claude-parity#max (rate_limit)');
+    const { react: plainReact, native: plainNative } = await draw(assistant([response], { variant: 'high' }));
+    expect(markup(plainNative)).toBe(markup(plainReact));
+    expect(plainNative.querySelector('[data-fact-model-ref]')?.parentElement?.hasAttribute('title')).toBe(false);
+});
+
+test('answer text redraws its entry times when the time format changes', async () => {
+    const timed: TextPart = { ...text('A timed answer.'), displayTime: { start: created, end: completed } };
+    useUIStore.setState({ timeFormatPreference: '12h' });
+    const { react, native } = await draw(assistant([timed]));
+    const line = () => native.querySelector('[data-entry-times="text"]')?.textContent ?? '';
+    expect(line()).toContain('M');
+    await act(async () => useUIStore.setState({ timeFormatPreference: '24h' }));
+    expect(markup(native)).toBe(markup(react));
+    expect(line()).not.toMatch(/[AP]M/);
+});
+
 test('streaming answer uses the live phase', async () => {
     const value = streaming('One finished sentence.\n\nThe next starts');
     await compare(value);

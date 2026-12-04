@@ -1,4 +1,5 @@
 import { OPENCODE_TRUST_REQUIRED } from '../../web/server/lib/opencode-trust/index.js';
+import { fetchOpenCodeDiagnosticsProbe } from './opencode-diagnostics-runtime';
 import { openCodeTrust, type OpenCodeTrustGuard } from './opencodeTrust';
 
 interface OpenCodeStatusProbeResult {
@@ -56,51 +57,7 @@ const safeFetchProbe = async (
   input: string,
   headers: Record<string, string>,
   timeoutMs = 6000,
-): Promise<OpenCodeStatusProbeResult> => {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  const startedAt = Date.now();
-  try {
-    const resp = await fetchImpl(input, {
-      method: 'GET',
-      headers,
-      signal: controller.signal,
-    });
-    const elapsedMs = Date.now() - startedAt;
-    const contentType = resp.headers.get('content-type') || '';
-    const isJson = contentType.toLowerCase().includes('json') && !contentType.toLowerCase().includes('text/html');
-
-    let summary = '';
-    if (isJson) {
-      const json = await resp.json().catch(() => null);
-      if (Array.isArray(json)) {
-        summary = `json[array] len=${json.length}`;
-      } else if (json && typeof json === 'object') {
-        const keys = Object.keys(json).slice(0, 8);
-        summary = `json[object] keys=${keys.join(',')}${Object.keys(json).length > keys.length ? ',…' : ''}`;
-      } else {
-        summary = `json[${typeof json}]`;
-      }
-    } else {
-      summary = contentType ? `content-type=${contentType}` : 'no content-type';
-    }
-
-    return { ok: resp.ok && isJson, status: resp.status, elapsedMs, summary };
-  } catch (error) {
-    const elapsedMs = Date.now() - startedAt;
-    const isAbort =
-      controller.signal.aborted
-      || (error instanceof Error && (error.name === 'AbortError' || error.message.toLowerCase().includes('aborted')));
-    const message = isAbort
-      ? `timeout after ${timeoutMs}ms`
-      : error instanceof Error
-        ? error.message
-        : String(error);
-    return { ok: false, status: 0, elapsedMs, summary: `error=${message}` };
-  } finally {
-    clearTimeout(timeout);
-  }
-};
+): Promise<OpenCodeStatusProbeResult> => fetchOpenCodeDiagnosticsProbe(input, timeoutMs, headers, fetchImpl);
 
 export const runOpenCodeStatusProbes = async ({
   resolvedApiUrl,

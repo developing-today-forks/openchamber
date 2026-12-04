@@ -23,6 +23,8 @@ import { createNativeAssistantFooter } from './assistantFooter';
 import { createAssistantError } from './assistantError';
 import { createAssistantFiles } from './assistantFiles';
 import { formatMinutesOrHours } from '@/lib/timeFormat';
+import { formatModelRef } from '@/lib/opencode/modelRef';
+import { createEntryTimes } from '../entryTimesDom';
 
 export type AssistantMessageInput = AssistantRowValues & {
     message: ChatMessageEntry;
@@ -54,7 +56,8 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     inner.append(content);
     body.append(inner);
     position.append(body);
-    column.append(position);
+    const times = createEntryTimes();
+    column.append(times.element, position);
     element.append(column);
 
     const contentRef = { current: body };
@@ -112,6 +115,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
             displayAgent = displayProvider = displayModel = undefined;
         }
         popup.update(nextContext);
+        times.update({ message: info }, nextContext);
         const requestedReasoning = context.settings?.showReasoningTraces ?? true;
         if (rawParts !== message.parts || showReasoning !== requestedReasoning) {
             rawParts = message.parts;
@@ -200,7 +204,8 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         displayProvider = provider ?? displayProvider;
         displayModel = modelName ?? displayModel;
         const hasVariants = model && modelVariantNames(findCatalogModel(providerInfo?.models, model)).length > 0;
-        const variant = hasVariants ? (assistant?.variant?.trim() || turn?.assistantVariant || 'Default') : undefined;
+        const rawVariant = assistant?.variant?.trim() || turn?.assistantVariant;
+        const variant = hasVariants ? (rawVariant || 'Default') : undefined;
 
         const actionSlot = actions.parentNode ? actionGroup : null;
         if (!actionSlot && !footer) {
@@ -213,8 +218,9 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         const duration = stop && completedAt !== undefined && userCreatedAt !== undefined && completedAt > userCreatedAt
             ? formatDuration(completedAt - userCreatedAt) : undefined;
         const effort = variant && !['default', 'none'].includes(variant.toLowerCase()) ? variant[0].toLowerCase() + variant.slice(1) : undefined;
+        const modelRef = provider && model ? formatModelRef({ providerID: provider, modelID: model, variant: rawVariant }) : undefined;
         footer?.facts.update({ modelName: displayModel, provider: displayProvider, agentName: displayAgent, effort, duration, timestamp,
-            messageId: id, modelId: model, variant: assistant?.variant?.trim() || turn?.assistantVariant }, context);
+            modelRef, attribution: assistant ? context.routing?.attribution[id] : undefined }, context);
         const parent = footer?.actions ?? actionSlot;
         if (parent) controls.update({ row: input, context, parent, footer: Boolean(footer), sheet: Boolean(footer && touchActions),
             copyable: completed && hasText, parts: renderableParts, timestamp });

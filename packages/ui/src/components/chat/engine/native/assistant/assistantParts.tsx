@@ -20,6 +20,7 @@ import { createActivityCollapse, syncActivityCollapse } from '../rows/activityCo
 import { createAssistantTextPart } from './assistantTextPart';
 import { createReasoningPart } from './reasoningPart';
 import { createSessionNotice } from './sessionNotice';
+import { createEntryTimes } from '../entryTimesDom';
 
 export type AssistantRowValues = {
     slice?: MessageSlice | null;
@@ -220,7 +221,8 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                             if (view && !view.update(part, streamPhase, context)) {
                                 target.pop();
                                 view.node.remove();
-                            }
+                                view.times.remove();
+                            } else if (view) target.splice(target.length - 1, 0, view.times);
                         } else {
                             reasoningText(`reasoning-text:${part.id || index}`, target, part);
                         }
@@ -230,10 +232,15 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                 if (part.type !== 'tool') continue;
                 const notice = readSessionNoticePart(part);
                 if (notice) {
-                    const view = place(`notice:${part.id}`, target, () => createSessionNotice(part.id));
+                    const view = place(`notice:${part.id}`, target, () => {
+                        const block = createSessionNotice(part.id);
+                        const times = createEntryTimes();
+                        return { node: block.node, block, times, dispose() { block.dispose(); times.element.remove(); } };
+                    });
                     if (view) {
-                        view.update(part, notice, context);
-                        if (view.element) target.splice(target.length - 1, 0, view.element);
+                        view.block.update(part, notice, context);
+                        view.times.update({ part }, context);
+                        target.splice(target.length - 1, 0, ...(view.block.element ? [view.times.element, view.block.element] : [view.times.element]));
                     }
                     continue;
                 }
@@ -267,6 +274,7 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                         view.part = part;
                         view.context = context;
                     }
+                    if (view) target.splice(target.length - 1, 0, view.tool.times);
                 }
             }
 

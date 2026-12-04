@@ -32,6 +32,7 @@ import {
     syncColor, textSpan, TOOL_COLOR, toolDiffCount, toolIcon, toolPath,
 } from './toolDom';
 import { patchFiles } from './patchFiles';
+import { createEntryTimes } from '../entryTimesDom';
 import { ExpandedToolIsland, GuestHeaderContentCompletion, ToolBoundary, ToolControllerIsland, type ToolController } from './toolRowIslands';
 
 export type ExpandableToolRowInput = Pick<ToolPartProps, 'part' | 'animateTailText' | 'onShowPopup' | 'failureReason'>;
@@ -169,8 +170,9 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     const actionsSlot = el('span', '-my-0.5 flex flex-shrink-0 items-center gap-1 opacity-0 transition-opacity empty:hidden group-hover/tool:opacity-100 group-focus-within/tool:opacity-100 [@media(hover:none)]:opacity-100');
     descriptionOuter.append(descriptionInner, actionsSlot);
     const body = el('div');
+    const times = createEntryTimes();
     headerNode.append(leading);
-    element.append(headerNode, body);
+    element.append(times.element, headerNode, body);
 
     let current = input;
     let nextContext = context;
@@ -201,11 +203,12 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         else failures.delete(island);
         if (failures.size > 0) {
             syncClass(element, TOOL_PART_ERROR_CLASS);
+            times.element.remove();
             headerNode.remove();
             body.remove();
         } else {
             syncAttribute(element, 'class', undefined);
-            element.prepend(headerNode, body);
+            element.prepend(times.element, headerNode, body);
         }
     };
     const controllerFallback = { host: element, onFailureChange: (failed: boolean) => onFailureChange('controller', failed) };
@@ -270,6 +273,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         const isError = status === 'error' || status === 'failed';
         const isActive = !isFinal;
         const { start, end } = timing(part.id, state.time, isFinal);
+        times.update({ part }, nextContext);
         multi = isPatchTool(tool) && Array.isArray(metadata?.files) && metadata.files.length > 1;
         const namespace = isExecuteTool(part.tool) ? executeNamespace(metadata) : undefined;
         const rowTool = namespace ?? (tool || part.tool);

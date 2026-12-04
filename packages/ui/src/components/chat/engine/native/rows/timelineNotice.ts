@@ -23,6 +23,7 @@ import { NAME_SLOT, readWake } from '../../../message/wake';
 import { createSessionNotice } from '../assistant/sessionNotice';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import { createExpandableToolRow } from '../tools';
+import { createEntryTimes } from '../entryTimesDom';
 import type { NativeContext } from '../types';
 import { createNoticeDisclosure } from './noticeDisclosure';
 
@@ -89,6 +90,7 @@ function noticeAction(icon: IconName, listener: () => void, external = false) {
 export class TimelineNoticeView {
     readonly element = el('div', undefined, { 'data-notice-row': '' });
     private readonly column = el('div', 'chat-message-column');
+    private readonly times = createEntryTimes();
     private context: NativeContext;
     private input: NoticeInput;
     private data: ReturnType<typeof readNotice>;
@@ -134,6 +136,7 @@ export class TimelineNoticeView {
         this.context = context;
         this.kind = kind;
         if (!kind) return;
+        this.times.update({ message: info }, context);
         const mobile = context.notices?.mobile ?? context.device.isMobile;
         const { t } = context.i18n;
         syncClass(this.element, cn('w-full', kind === 'compaction' ? 'pt-1' : 'pb-2', kind === 'shell' && input.isFirstRow && (mobile ? 'pt-2' : 'pt-4')));
@@ -151,7 +154,7 @@ export class TimelineNoticeView {
             this.sessionNotice ??= createSessionNotice(data.part.id);
             this.sessionNotice.update(data.part, data.notice, context);
             const block = this.sessionNotice.element;
-            syncChildren(this.column, block ? [block] : []);
+            this.fill(block ? [block] : []);
         } else if (data?.kind === 'shell' || data?.kind === 'subagent') {
             const childStart = data.kind === 'subagent' ? context.notices?.session(data.run.childSessionID)?.created : undefined;
             if (data.kind === 'shell') this.drawTool(data);
@@ -180,7 +183,7 @@ export class TimelineNoticeView {
                 collapse: t(answer ? 'chat.dispatchedSession.hideAnswer' : workflow ? 'chat.workflow.report.hide' : share ? 'chat.sharePage.answer.hide' : 'chat.sessionNotice.hideDetails'),
                 action: answer ? this.openAction() : undefined,
             });
-            syncChildren(this.column, disclosure ? [disclosure] : []);
+            this.fill(disclosure ? [disclosure] : []);
         }
     }
 
@@ -190,7 +193,7 @@ export class TimelineNoticeView {
             ? { ...context, device: { ...context.device, isMobile: context.notices.mobile } } : context;
         if (this.tool) this.tool.update(input, toolContext);
         else this.tool = createExpandableToolRow(input, toolContext);
-        if (this.kind === 'shell') syncChildren(this.column, [this.tool.element]);
+        if (this.kind === 'shell') this.fill([this.tool.element]);
         return this.tool.element;
     }
 
@@ -242,7 +245,7 @@ export class TimelineNoticeView {
             syncText(this.notForAgent, t('chat.messaging.notForAgent'));
             nodes.push(this.notForAgent);
         }
-        syncChildren(this.column, nodes);
+        this.fill(nodes);
     }
 
     private drawCompaction(info: Extract<Message, { role: 'compaction' }>) {
@@ -282,7 +285,7 @@ export class TimelineNoticeView {
             syncText(this.compactionError, info.error.message);
             nodes.push(this.compactionError);
         }
-        syncChildren(this.column, nodes);
+        this.fill(nodes);
     }
 
     private drawGroup(content: Node | undefined, canCut: boolean, messageId?: string) {
@@ -312,7 +315,11 @@ export class TimelineNoticeView {
             nodes.push(this.actions);
         }
         syncChildren(this.group, nodes);
-        syncChildren(this.column, [this.group]);
+        this.fill([this.group]);
+    }
+
+    private fill(nodes: readonly Node[]) {
+        syncChildren(this.column, [this.times.element, ...nodes]);
     }
 
     private openAction() {

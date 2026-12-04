@@ -8,6 +8,7 @@ import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import type { NativeUserEnvironment } from './user/userEnvironment';
 import type { NativeAssistantEnvironment } from './assistant/assistantEnvironment';
 import type { NoticeEnvironment } from './rows/noticeEnvironment';
+import type { MessageModelAttributionMap } from '../../hooks/useMessageModelAttribution';
 
 export type I18nValue = ReturnType<typeof useI18n>;
 
@@ -32,6 +33,10 @@ export type NativeContext = {
     readonly user?: NativeUserEnvironment;
     readonly assistant?: NativeAssistantEnvironment;
     readonly notices?: NoticeEnvironment;
+    readonly routing?: {
+        readonly attribution: MessageModelAttributionMap;
+        readonly poolSelected: boolean;
+    };
     readonly toolRows?: {
         readonly runtime: RuntimeAPIs | null;
         readonly mobileActions: MobileAppActions | null;

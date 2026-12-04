@@ -8,7 +8,8 @@ import { GeneratedJsonResultCard } from '../../../message/parts/GeneratedJsonRes
 import { parseGeneratedJsonResult } from '../../../message/parts/generatedJsonResult';
 import { resolveAssistantDisplayText, resolveAssistantTextStreaming } from '../../../message/parts/assistantTextVisibility';
 import type { StreamPhase, ToolPopupContent } from '../../../message/types';
-import { el, syncAttribute, syncClass } from '../dom';
+import { el, islandHost, syncAttribute, syncChildren, syncClass } from '../dom';
+import { createEntryTimes } from '../entryTimesDom';
 import type { IslandHandle } from '../islandHub';
 import { NativeMarkdownView } from '../markdown';
 import type { NativeContext } from '../types';
@@ -36,6 +37,8 @@ function partText(part: TextPart | ReasoningPart): string {
 
 export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: ToolPopupContent) => void) {
     const element = el('div');
+    const times = createEntryTimes();
+    const resultHost = islandHost();
     let input: TextPartInput | undefined;
     let context: NativeContext;
     let source = '';
@@ -61,6 +64,7 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
         markdown = undefined;
         resultCard?.dispose();
         resultCard = undefined;
+        resultHost.remove();
     }
 
     function paint(force = false) {
@@ -87,11 +91,14 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
             markdown?.dispose();
             markdown?.element.remove();
             markdown = undefined;
+            syncChildren(element, [resultHost, times.element]);
             if (resultCard) resultCard.update(card);
-            else resultCard = context.islands.mount(element, card);
+            else resultCard = context.islands.mount(resultHost, card);
         } else {
             resultCard?.dispose();
             resultCard = undefined;
+            resultHost.remove();
+            if (element.firstChild !== times.element) element.prepend(times.element);
             const reasoning = part.type === 'reasoning';
             syncClass(element, cn('group/assistant-text relative break-words', !start && 'mt-1', end === undefined && 'mb-1'));
             syncAttribute(element, 'data-answer-continues', start ? '' : undefined);
@@ -126,6 +133,8 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
             return display !== undefined && !isInvisibleText(display) ? element : null;
         },
         update(next: TextPartInput, nextContext: NativeContext) {
+            const running = resolveAssistantTextStreaming({ streamPhase: next.streamPhase, isFinalized: next.part.time?.end !== undefined });
+            times.update({ part: next.part, running }, nextContext);
             const previous = input;
             const force = !previous || previous.start !== next.start || previous.end !== next.end
                 || context.directory !== nextContext.directory || context.assistant !== nextContext.assistant;

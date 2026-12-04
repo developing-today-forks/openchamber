@@ -46,10 +46,11 @@ export async function handleProviderBridgeRequest(
     try {
       const body = await extractJsonBody(input, init, method);
       const queryDirectory = url.searchParams.get('directory') || undefined;
+      const bodyObject = body && typeof body === 'object' ? body : {};
       const data = await send('api:provider:upsert', {
-        ...(body && typeof body === 'object' ? body : {}),
+        ...bodyObject,
         directory: queryDirectory
-          ?? (body && typeof body === 'object' && typeof body.directory === 'string' ? body.directory : undefined),
+          ?? (typeof bodyObject.directory === 'string' ? bodyObject.directory : undefined),
       });
       if (data && typeof data === 'object' && 'success' in data && (data as { success?: boolean }).success === false) {
         const message = (data as { error?: string }).error || 'Failed to save provider config';

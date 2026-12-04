@@ -32,7 +32,6 @@ import type {
     RetryOverlay,
     TimelineScrollContainerProps,
 } from './timeline/types';
-import { ModelAttributionProvider } from '@/components/chat/context/ModelAttributionContext';
 import { useMessageModelAttribution } from './hooks/useMessageModelAttribution';
 
 export type { MessageListHandle } from './timeline/types';
@@ -167,7 +166,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     ]);
 
     const [hub] = React.useState(() => new IslandHub());
-    const nativeContext = useNativeContext(hub, sessionKey, directory);
+    const nativeContext = useNativeContext(hub, sessionKey, directory, modelAttribution);
 
     const transcript = useTranscriptList({
         sessionKey,
@@ -190,23 +189,21 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     const tooltipRoot = React.useMemo(() => ({ current: transcript.scroller }), [transcript.scroller]);
 
     return (
-        <ModelAttributionProvider value={modelAttribution}>
-            <FadeInDisabledProvider disabled>
-                <RowsSnapshot rows={rows} onBeforeChange={captureSelfClosing} />
-                <LiveTailSource entry={trailingStreamingEntry} directory={directory}
-                    showTurnChangedFiles={showTurnChangedFiles} store={liveTail} />
-                <div ref={transcript.setScroller} {...scrollContainerProps} data-transcript="">
-                    <div className="oc-transcript-content">
-                        <div ref={transcript.setHeader}>{listHeader}</div>
-                        <div ref={transcript.setList} />
-                        <div ref={transcript.setFooter} data-list-row="footer">{footerWithApprovals}</div>
-                    </div>
-                    <IslandHost hub={hub} />
-                    <DelegatedTooltip containerRef={tooltipRoot} />
-                    <TranscriptSelectionMenu scroller={transcript.scroller} sessionKey={sessionKey} />
+        <FadeInDisabledProvider disabled>
+            <RowsSnapshot rows={rows} onBeforeChange={captureSelfClosing} />
+            <LiveTailSource entry={trailingStreamingEntry} directory={directory}
+                showTurnChangedFiles={showTurnChangedFiles} store={liveTail} />
+            <div ref={transcript.setScroller} {...scrollContainerProps} data-transcript="">
+                <div className="oc-transcript-content">
+                    <div ref={transcript.setHeader}>{listHeader}</div>
+                    <div ref={transcript.setList} />
+                    <div ref={transcript.setFooter} data-list-row="footer">{footerWithApprovals}</div>
                 </div>
-            </FadeInDisabledProvider>
-        </ModelAttributionProvider>
+                <IslandHost hub={hub} />
+                <DelegatedTooltip containerRef={tooltipRoot} />
+                <TranscriptSelectionMenu scroller={transcript.scroller} sessionKey={sessionKey} />
+            </div>
+        </FadeInDisabledProvider>
     );
 });
 

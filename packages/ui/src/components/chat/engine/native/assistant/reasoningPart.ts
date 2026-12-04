@@ -8,6 +8,7 @@ import { createReasoningTextReader, getReasoningSummary, REASONING_TITLE_CLASS, 
 import type { StreamPhase } from '../../../message/types';
 import { getReasoningReveal, subscribeReasoningReveal } from '../../../search/reasoningReveal';
 import { el, iconElement, islandHost, syncAttribute, syncText } from '../dom';
+import { createEntryTimes } from '../entryTimesDom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
 import { renderReasoningIsland } from './reasoningIsland';
@@ -43,6 +44,7 @@ export function createReasoningPart(messageId: string, partId: string) {
     leading.append(iconBox, title);
     header.append(leading, description);
     node.append(header);
+    const times = createEntryTimes();
 
     let context: NativeContext;
     let part: ReasoningPart | undefined;
@@ -183,6 +185,7 @@ export function createReasoningPart(messageId: string, partId: string) {
 
     return {
         node,
+        times: times.element,
         update(nextPart: ReasoningPart, nextPhase: StreamPhase, nextContext: NativeContext) {
             if (part === nextPart && phase === nextPhase && context === nextContext) return visible;
             context = nextContext;
@@ -198,6 +201,7 @@ export function createReasoningPart(messageId: string, partId: string) {
             streaming = nextStreaming;
             visible = streaming || text.length > 0;
             if (visible) {
+                times.update({ part: nextPart, running: streaming }, nextContext);
                 readReveal();
                 draw();
             } else {
@@ -209,6 +213,7 @@ export function createReasoningPart(messageId: string, partId: string) {
             return visible;
         },
         dispose() {
+            times.element.remove();
             unsubscribeReveal();
             unsubscribeClock?.();
             header.removeEventListener('click', toggle);

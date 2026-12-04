@@ -8,7 +8,7 @@ import type { RenderRow } from '../../../timeline/types';
 import { installDom } from '../testing/dom';
 
 const dom = installDom();
-const { ParityHarness, parityHtml } = await import('../testing/parity');
+const { ParityHarness, maskEntryTimeValues, parityHtml } = await import('../testing/parity');
 const { RowView } = await import('./rowView');
 const { projectTurnRecords } = await import('../../../lib/turns/projectTurnRecords');
 const { createLiveTailStore } = await import('../../../timeline/liveTailStore');
@@ -113,7 +113,7 @@ function noticeHtml(root: Node) {
 function compareMarkup(slug: string, actual: Node = harness.native) {
     const fixture = readFileSync(new URL(`./__fixtures__/timelineNotice/${slug}.html`, import.meta.url), 'utf8');
     const html = fixture.slice(fixture.indexOf('\n') + 1).replace(/\n$/, '');
-    expect(noticeHtml(actual)).toBe(html);
+    expect(maskEntryTimeValues(noticeHtml(actual))).toBe(html);
 }
 
 async function draw(row: RenderRow, providersChild?: React.ReactNode) {

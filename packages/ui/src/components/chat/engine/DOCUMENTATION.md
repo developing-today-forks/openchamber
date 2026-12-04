@@ -273,6 +273,8 @@ per row.
   two renderers cannot drift silently. Turn lines, turn folds, and timeline
   notices compare against canonical HTML captured from their retired React
   renderers. The fixture header identifies the renderer and source commit.
+  Fixtures store an entry's "Started / Ended" line with its `<time>` values
+  masked (`maskEntryTimeValues`), so labels and placement stay compared.
 - Updates: a view compares its input with the last one before touching the DOM;
   a live publish touches only views of the tail's message.
 - Dispose: a view removes its listeners, observers, animations, timers, row
@@ -448,6 +450,31 @@ and live compaction bodies reuse the measured reasoning body, including its
 close transition. The Open session button is a native child of that body's
 action slot. Session-notice lines reuse the assistant session-notice renderer;
 shell and subagent notices reuse the tool row for their output and live state.
+
+### Why entry times read the recorded spans when a view updates
+
+Every message, notice, text, thinking and tool entry draws its start and end
+through `native/entryTimesDom.ts`, which calls the same `resolveEntryTimes`
+(`message/entryTimesParts.ts`) as the React `EntryTimes`, so both renderers
+show the same values. Times OpenCode never stored on a part come from the
+session-activity timestamps store, read with `getState()` when the entry's
+view updates. Putting that store in `NativeContext` would change the context
+on every streamed delta and rebuild every built row; the entries whose
+recorded span can still move are the live ones, and their own updates
+redraw the line.
+
+### Why routing attribution reaches the views as a `useNativeContext` argument
+
+The per-message pool, selection reason and failover come from one
+session-scoped lookup in `MessageList` (`useMessageModelAttribution`). That
+hook runs in the same component that builds the native context, above any
+provider it could render, so the map goes in as an argument and lands in
+`NativeContext.routing` with whether a model pool is selected. The assistant
+footer reads it for the `provider/model#variant` badge's hover detail, and the
+turn head reads it for the model-changed divider's reason. The divider is
+native with a native "Prefer previous" button, per the idle-interactivity
+rule; its sentence and the preference action are shared with the React
+`ModelChangeDivider` (`components/modelChangeNotice.ts`).
 
 ### Why the windows are not intersection observers
 

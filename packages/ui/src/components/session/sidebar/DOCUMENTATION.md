@@ -336,6 +336,12 @@ unchanged so ordinary session updates do not invalidate project sections.
 - Its activity indicator aggregates the lanes through
   `CollapsedSessionActivityIndicator`. Clicking it opens the run overview
   (`useUIStore.runOverviewKey`); a lane's context menu offers the same.
+- While the run overview or any other page covers the chat (Archive, Stats,
+  an extension page, everything `isChatCoveredByPage` lists), session rows do
+  not show the session under it as selected, so only the page's row is;
+  closing the page gives the selection back. On the phone and tablet only the
+  run overview counts: an extension page opens there as a sheet over the
+  chat, so the row stays selected.
 
 The mobile sheet does not use the row model: `MobileSessionsSheet` builds the
 same index, moves members to the project root bucket and renders one
