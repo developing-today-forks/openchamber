@@ -191,9 +191,11 @@ export const ComposerSlot: React.FC<{
                 sessionStatusType={sessionStatusType}
             />
         ) : (
-            <>
+            <div className={isMobile ? 'contents' : 'flex w-full min-w-0 flex-col'}>
                 {!isMobile ? (
-                    <CurrentModelIndicator sessionId={currentSessionId} directory={directory} />
+                    <div className="chat-input-column">
+                        <CurrentModelIndicator sessionId={currentSessionId} directory={directory} />
+                    </div>
                 ) : null}
                 <ChatInput
                     active={active}
@@ -201,7 +203,7 @@ export const ComposerSlot: React.FC<{
                     scrollToLatest={resumeToLatestInstant}
                     draftPresentationExiting={draftPresentationExiting}
                 />
-            </>
+            </div>
         )}
     </div>
 );
