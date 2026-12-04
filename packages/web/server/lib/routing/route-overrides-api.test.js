@@ -86,7 +86,7 @@ describe('route overrides API client', () => {
     await expect(client.list()).rejects.toMatchObject({
       code: 'route-api',
       status: 502,
-      message: 'OpenCode route overrides answered without a list payload',
+      message: 'OpenCode route overrides answered with an invalid payload',
     });
   });
 
