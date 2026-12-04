@@ -11,7 +11,8 @@ import {
 } from './route-interpreter.js';
 import { learnedChoices } from './route-learning.js';
 import { LOCAL_MODEL, assertVerifiable, createLocalAnswerer, downloadModel, modelPath, modelStatus } from './route-local-model.js';
-import { createOverrideStore } from './route-overrides-store.js';
+import { createRouteOverridesClient } from './route-overrides-api.js';
+import { createRouteFeedbackLog } from './route-overrides-store.js';
 import { createSettingsStore } from './route-settings.js';
 import { cooldownHistory, estimateWait } from './route-wait.js';
 
@@ -78,7 +79,10 @@ const externalStage = ({ jev, classifier }) => async (text, context) => {
 };
 
 const createRouteRules = ({
-  store = createOverrideStore(),
+  buildOpenCodeUrl,
+  getOpenCodeAuthHeaders,
+  overrides = createRouteOverridesClient({ buildOpenCodeUrl, getOpenCodeAuthHeaders }),
+  feedback = createRouteFeedbackLog(),
   settings = createSettingsStore(),
   jev,
   classifier,
@@ -112,8 +116,8 @@ const createRouteRules = ({
     return localStatus();
   };
 
-  const commit = (decision) => {
-    store.add(
+  const commit = async (decision) => {
+    const rules = await overrides.add(
       toOverrides(decision.drafts, {
         source: 'interpreter',
         now: now(),
@@ -121,12 +125,12 @@ const createRouteRules = ({
         origin: decision.origin,
       }),
     );
-    return { status: 'applied', stage: decision.stage, confidence: decision.confidence, summary: decision.summary, rules: store.list() };
+    return { status: 'applied', stage: decision.stage, confidence: decision.confidence, summary: decision.summary, rules };
   };
 
   const interpretText = async (text, context) => {
     const { stages: toggles, learnAfter } = settings.read();
-    const learned = learnedChoices(store.readFeedback(), { learnAfter });
+    const learned = learnedChoices(feedback.readFeedback(), { learnAfter });
     const result = await interpret({
       text,
       context: { ...context, now: now() },
@@ -141,30 +145,31 @@ const createRouteRules = ({
     return { status: 'unknown', reason: result.reason };
   };
 
-  const answerClarifying = (text, context, key, label) => {
+  const answerClarifying = async (text, context, key, label) => {
     const question = keywords(text, { ...context, now: now() }, {});
     if (question.status !== 'clarify' || question.key !== key) {
       throw httpError(400, 'That question no longer applies to this sentence');
     }
     const decision = answerQuestion(question, label);
     if (!decision) throw httpError(400, 'That is not one of the options');
-    const applied = commit(decision);
-    store.recordFeedback({ text, key, option: label, accepted: 'corrected' });
+    const applied = await commit(decision);
+    feedback.recordFeedback({ text, key, option: label, accepted: 'corrected' });
     return applied;
   };
 
-  const undo = (id) => {
-    const rules = store.list();
+  const undo = async (id) => {
+    const rules = await overrides.list();
     const target = rules.find((rule) => rule.id === id);
     if (!target) return null;
     const group = rules.filter(
       (rule) => rule.createdAt === target.createdAt && rule.summary === target.summary && rule.text === target.text,
     );
-    for (const rule of group) store.remove(rule.id);
+    let remaining = rules;
+    for (const rule of group) remaining = await overrides.remove(rule.id);
     if (target.origin) {
-      store.recordFeedback({ text: target.text, key: target.origin.key, option: target.origin.option, accepted: false });
+      feedback.recordFeedback({ text: target.text, key: target.origin.key, option: target.origin.option, accepted: false });
     }
-    return store.list();
+    return remaining;
   };
 
   // This module's one direct-database read stays direct (openchamber#3057,
@@ -193,7 +198,7 @@ const createRouteRules = ({
   };
 
   return {
-    rules: () => store.list(),
+    rules: () => overrides.list(),
     settings: () => settings.read(),
     saveSettings: (input) => settings.write(input && typeof input === 'object' ? input : {}),
     interpret: interpretText,
@@ -222,7 +227,7 @@ export const registerRouteRulesRoutes = (app, { routingRuntime, jev, ...options 
 
   app.get(
     '/api/model-routes/rules',
-    route(() => ({ rules: service.rules() })),
+    route(async () => ({ rules: await service.rules() })),
   );
 
   app.post(
@@ -246,8 +251,8 @@ export const registerRouteRulesRoutes = (app, { routingRuntime, jev, ...options 
 
   app.delete(
     '/api/model-routes/rules/:id',
-    route((req) => {
-      const rules = service.undo(req.params.id);
+    route(async (req) => {
+      const rules = await service.undo(req.params.id);
       if (!rules) throw httpError(404, 'No such rule');
       return { rules };
     }),

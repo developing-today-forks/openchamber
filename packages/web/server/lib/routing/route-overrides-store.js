@@ -1,8 +1,12 @@
 /**
- * Overrides that OpenCode reads at routing time, and the feedback log the
- * interpreter learns from. Both live beside each other in OpenCode's data
- * directory, the same place OpenCode resolves `route-overrides.json`, so the
- * file format here must stay in step with `ModelRouteOverrides.parse`.
+ * The route-feedback log the sentence interpreter learns from. It lives in
+ * OpenCode's data directory beside `route-overrides.json`.
+ *
+ * The overrides half that used to live here moved to the server-owned API in
+ * `route-overrides-api.js` (#2491 slice 1): OpenCode's server owns the
+ * `route-overrides.json` store, and OpenChamber's duplicate writer is deleted.
+ * The feedback log has no server API yet, so it stays here as the documented
+ * next unit of the consolidation.
  */
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -11,14 +15,7 @@ import path from 'node:path';
 
 import { renameSyncWithRetry } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
-import {
-  isJsonObject,
-  preserveMalformedJsonFileSync,
-  readDurableJsonFileSync,
-  writeDurableJsonFileSync,
-} from '../shared/durable-json-store.js';
 
-const ACTIONS = ['avoid', 'prefer', 'allow-over-budget'];
 const MAX_ROUTE_FEEDBACK_BYTES = 4 * 1024 * 1024;
 const RETAIN_ROUTE_FEEDBACK_BYTES = 3 * 1024 * 1024;
 const MAX_COMPACT_RETRIES = 3;
@@ -139,127 +136,8 @@ export const resolveOpenCodeDataDir = (env = process.env) => {
   return path.join(base, 'opencode');
 };
 
-const strings = (value) =>
-  Array.isArray(value) && value.every((item) => typeof item === 'string') ? value : [];
-
-const parseOverride = (item) => {
-  if (!item || typeof item !== 'object') return null;
-  if (typeof item.id !== 'string' || !ACTIONS.includes(item.action)) return null;
-  if (typeof item.until !== 'number' || !Number.isFinite(item.until)) return null;
-  const providers = strings(item.providers);
-  const models = strings(item.models);
-  if (providers.length === 0 && models.length === 0) return null;
-  const factor = typeof item.factor === 'number' && Number.isFinite(item.factor) && item.factor > 0 ? item.factor : undefined;
-  const override = {
-    id: item.id,
-    action: item.action,
-    providers,
-    models,
-    routes: strings(item.routes),
-    fixed: item.fixed !== false,
-  };
-  if (factor !== undefined) {
-    override.factor = factor;
-  }
-  override.until = item.until;
-  override.text = typeof item.text === 'string' ? item.text : '';
-  override.summary = typeof item.summary === 'string' ? item.summary : '';
-  override.source = item.source === 'interpreter' ? 'interpreter' : 'user';
-  override.createdAt = typeof item.createdAt === 'number' ? item.createdAt : 0;
-  if (item.origin && typeof item.origin.key === 'string' && typeof item.origin.option === 'string') {
-    override.origin = { key: item.origin.key, option: item.origin.option };
-  }
-  return override;
-};
-
-export const createOverrideStore = ({ dataDir = resolveOpenCodeDataDir(), now = () => Date.now() } = {}) => {
-  const overridesFile = path.join(dataDir, 'route-overrides.json');
+export const createRouteFeedbackLog = ({ dataDir = resolveOpenCodeDataDir(), now = () => Date.now() } = {}) => {
   const feedbackFile = path.join(dataDir, 'route-feedback.jsonl');
-
-  // This store rides the shared durable-store primitive (design #976):
-  // the sync spellings match this store's synchronous read and save. The
-  // value judgement stays this store's own: the file is an object whose
-  // `overrides`, when present, is an array; anything else is as malformed
-  // as unparseable bytes. The parse error itself is never logged: Node's
-  // JSON.parse messages quote the file content, and override text is the
-  // user's own sentence.
-  const validateValue = (value) =>
-    isJsonObject(value) && (value.overrides === undefined || Array.isArray(value.overrides));
-
-  const readAll = () => {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      let result;
-      try {
-        result = readDurableJsonFileSync(overridesFile, { validateValue });
-      } catch (error) {
-        // A read failure other than absence (EACCES, EISDIR, ...) warns
-        // and reads as empty, the behaviour this store always had; the
-        // primitive answers absence itself as 'missing'.
-        console.warn('Failed to read route overrides file:', error);
-        return [];
-      }
-      if (result.state === 'valid') {
-        const list = result.value.overrides;
-        return Array.isArray(list) ? list.map(parseOverride).filter(Boolean) : [];
-      }
-      // The primitive collapses an absent file and an existing empty file
-      // into 'missing'. An empty file holds no overrides, so there is
-      // nothing to preserve in either case.
-      if (result.state === 'missing') return [];
-      // A torn or otherwise unparseable overrides file is user data, not
-      // an empty store: move its bytes aside before any later save can
-      // overwrite them, and name the preserved copy so the loss is
-      // recoverable.
-      const preservation = preserveMalformedJsonFileSync(overridesFile, { validateValue });
-      if (preservation.preserved) {
-        console.warn(`Failed to read route overrides file: preserved the unreadable file at ${preservation.preservedPath}`);
-        return [];
-      }
-      // A valid replacement landed while the malformed bytes were being
-      // judged: read that file instead of answering from the stale one.
-      if (preservation.outcome === 'replaced') continue;
-      console.warn('Failed to read route overrides file: the file could not be parsed');
-      console.warn('Failed to preserve the unreadable route overrides file');
-      return [];
-    }
-    return [];
-  };
-
-  const save = (overrides) => {
-    const live = overrides.filter((item) => item.until > now());
-    fs.mkdirSync(dataDir, { recursive: true });
-    // A save must not overwrite an unpreserved corrupt file: the preserve
-    // helper re-reads and re-judges the on-disk bytes, and any failure to
-    // read, judge, or preserve them refuses the save. A valid file, an
-    // absent file, and an empty file need no preservation and the save
-    // proceeds.
-    const preservation = preserveMalformedJsonFileSync(overridesFile, { validateValue });
-    if (preservation.outcome === 'failed') {
-      throw new Error(`Refusing to overwrite the unreadable route overrides file at ${overridesFile}: it could not be preserved`);
-    }
-    if (preservation.preserved) {
-      console.warn(`Failed to read route overrides file: preserved the unreadable file at ${preservation.preservedPath}`);
-    }
-    // The file mode is stated explicitly through the primitive: this
-    // store never restricted its file (a plain write under the process
-    // umask), so 0o666 keeps the effective mode it always had.
-    writeDurableJsonFileSync(overridesFile, JSON.stringify({ version: 1, overrides: live }, null, 2), { mode: 0o666 });
-    return live;
-  };
-
-  const list = () => readAll().filter((item) => item.until > now());
-
-  const add = (items) => {
-    const incoming = new Set(items.map((item) => item.id));
-    return save([...readAll().filter((existing) => !incoming.has(existing.id)), ...items]);
-  };
-
-  const remove = (id) => {
-    const existing = readAll();
-    if (!existing.some((item) => item.id === id)) return false;
-    save(existing.filter((item) => item.id !== id));
-    return true;
-  };
 
   const recordFeedback = (entry) => {
     fs.mkdirSync(dataDir, { recursive: true });
@@ -330,5 +208,5 @@ export const createOverrideStore = ({ dataDir = resolveOpenCodeDataDir(), now = 
       });
   };
 
-  return { list, add, remove, recordFeedback, readFeedback, overridesFile, feedbackFile };
+  return { recordFeedback, readFeedback, feedbackFile };
 };

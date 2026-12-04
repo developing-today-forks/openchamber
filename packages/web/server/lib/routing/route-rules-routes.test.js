@@ -8,7 +8,7 @@ import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 
 import { registerRouteRulesRoutes } from './route-rules-routes.js';
-import { createOverrideStore } from './route-overrides-store.js';
+import { createRouteFeedbackLog } from './route-overrides-store.js';
 import { createSettingsStore } from './route-settings.js';
 import { LOCAL_MODEL } from './route-local-model.js';
 
@@ -31,13 +31,31 @@ const setup = ({ jevAnswers = {}, localAnswers, modelInstalled = false, dbPath, 
   const answerer = {
     answer: vi.fn(async () => localAnswers ?? { action: 'none', provider: 'none', family: 'none', duration: 'none' }),
   };
-  const store = createOverrideStore({ dataDir: dir });
+  const overrides = (() => {
+    let rules = [];
+    return {
+      list: vi.fn(async () => rules),
+      add: vi.fn(async (items) => {
+        const incoming = new Set(items.map((item) => item.id));
+        rules = [...rules.filter((item) => !incoming.has(item.id)), ...items];
+        return rules;
+      }),
+      remove: vi.fn(async (id) => {
+        rules = rules.filter((item) => item.id !== id);
+        return rules;
+      }),
+    };
+  })();
+  const feedback = createRouteFeedbackLog({ dataDir: dir });
   const settings = createSettingsStore({ file: path.join(dir, 'settings.json') });
   const app = express();
   registerRouteRulesRoutes(app, {
     routingRuntime: { classifierEndpoint: async () => endpoint },
     jev,
-    store,
+    overrides,
+    feedback,
+    buildOpenCodeUrl: (pathname) => `http://opencode.test${pathname}`,
+    getOpenCodeAuthHeaders: () => ({}),
     settings,
     answerer,
     modelFile,
@@ -45,7 +63,7 @@ const setup = ({ jevAnswers = {}, localAnswers, modelInstalled = false, dbPath, 
     model,
     fetchImpl: fetchImpl ?? vi.fn(async () => new Response(null, { status: 503 })),
   });
-  return { app, dir, jev, answerer, store };
+  return { app, dir, jev, answerer, overrides, feedback };
 };
 
 const context = {
@@ -55,7 +73,7 @@ const context = {
 
 describe('interpret', () => {
   it('writes a steer-back sentence as a prefer override for exactly that model', async () => {
-    const { app, store, dir } = setup();
+    const { app, overrides, feedback, dir } = setup();
     const response = await request(app)
       .post('/api/model-routes/interpret')
       .send({
@@ -69,32 +87,33 @@ describe('interpret', () => {
         },
       });
     expect(response.body).toMatchObject({ status: 'applied' });
-    expect(store.list()).toEqual([
+    expect(await overrides.list()).toEqual([
       expect.objectContaining({ action: 'prefer', providers: ['github-copilot'], models: ['gemini-4-carbon'], factor: 3 }),
     ]);
-    const onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'route-overrides.json'), 'utf8'));
-    expect(onDisk.overrides[0]).toMatchObject({ action: 'prefer', models: ['gemini-4-carbon'] });
+    // The override store is server-owned now: the interpreter hands the entry to the
+    // override API (asserted above) and no longer writes route-overrides.json itself.
+    expect(fs.existsSync(path.join(dir, 'route-overrides.json'))).toBe(false);
   });
   it('applies a certain keyword answer without asking a smart stage', async () => {
-    const { app, jev, store } = setup();
+    const { app, jev, overrides } = setup();
     const response = await request(app)
       .post('/api/model-routes/interpret')
       .send({ text: 'stop using anthropic for the rest of the day', context });
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ status: 'applied', confidence: 'certain' });
     expect(response.body.rules).toHaveLength(1);
-    expect(store.list()[0]).toMatchObject({ action: 'avoid', providers: ['anthropic'], source: 'interpreter' });
+    expect((await overrides.list())[0]).toMatchObject({ action: 'avoid', providers: ['anthropic'], source: 'interpreter' });
     expect(jev.ask).not.toHaveBeenCalled();
   });
 
   it('asks one question for an ambiguous sentence and applies the answer', async () => {
-    const { app, store } = setup();
+    const { app, overrides, feedback } = setup();
     const asked = await request(app)
       .post('/api/model-routes/interpret')
       .send({ text: "don't use claude anymore today", context });
     expect(asked.body).toMatchObject({ status: 'clarify', key: 'claude' });
     expect(asked.body.options).toHaveLength(2);
-    expect(store.list()).toHaveLength(0);
+    expect(await overrides.list()).toHaveLength(0);
 
     const answered = await request(app)
       .post('/api/model-routes/interpret/answer')
@@ -105,8 +124,8 @@ describe('interpret', () => {
         label: 'Anthropic provider only',
       });
     expect(answered.body).toMatchObject({ status: 'applied' });
-    expect(store.list()[0]).toMatchObject({ providers: ['anthropic'], origin: { key: 'claude' } });
-    expect(store.readFeedback()[0]).toMatchObject({ key: 'claude', option: 'Anthropic provider only', accepted: 'corrected' });
+    expect((await overrides.list())[0]).toMatchObject({ providers: ['anthropic'], origin: { key: 'claude' } });
+    expect(feedback.readFeedback()[0]).toMatchObject({ key: 'claude', option: 'Anthropic provider only', accepted: 'corrected' });
   });
 
   it('rejects an answer whose question no longer applies', async () => {
@@ -118,7 +137,7 @@ describe('interpret', () => {
   });
 
   it('asks the external classifier when the keywords cannot read the sentence', async () => {
-    const { app, jev, store } = setup({
+    const { app, jev, overrides } = setup({
       jevAnswers: {
         action: { choice: 'prefer', confidence: 0.9 },
         provider: { choice: 'anthropic', confidence: 0.9 },
@@ -131,11 +150,11 @@ describe('interpret', () => {
       .send({ text: 'lean on claude for now', context });
     expect(jev.ask).toHaveBeenCalledWith(expect.objectContaining({ questions: expect.any(Object) }), endpoint);
     expect(response.body).toMatchObject({ status: 'applied', confidence: 'tentative' });
-    expect(store.list()[0]).toMatchObject({ action: 'prefer', providers: ['anthropic'] });
+    expect((await overrides.list())[0]).toMatchObject({ action: 'prefer', providers: ['anthropic'] });
   });
 
   it('uses the local model when it is installed and the keywords cannot read the sentence', async () => {
-    const { app, answerer, jev, store } = setup({
+    const { app, answerer, jev, overrides } = setup({
       modelInstalled: true,
       localAnswers: { action: 'prefer', provider: 'google', family: 'none', duration: 'hour' },
     });
@@ -145,16 +164,16 @@ describe('interpret', () => {
     expect(answerer.answer).toHaveBeenCalledTimes(1);
     expect(jev.ask).not.toHaveBeenCalled();
     expect(response.body).toMatchObject({ status: 'applied', stage: 'smart' });
-    expect(store.list()[0]).toMatchObject({ providers: ['google'], action: 'prefer' });
+    expect((await overrides.list())[0]).toMatchObject({ providers: ['google'], action: 'prefer' });
   });
 
   it('does not change anything for a sentence no stage can read', async () => {
-    const { app, store } = setup();
+    const { app, overrides } = setup();
     const response = await request(app)
       .post('/api/model-routes/interpret')
       .send({ text: 'make the sidebar nicer', context });
     expect(response.body).toMatchObject({ status: 'unknown' });
-    expect(store.list()).toHaveLength(0);
+    expect(await overrides.list()).toHaveLength(0);
   });
 
   it('refuses a body without text or context', async () => {
@@ -166,15 +185,15 @@ describe('interpret', () => {
 
 describe('undo', () => {
   it('removes the whole interpretation and records the undo against its choice', async () => {
-    const { app, store } = setup();
+    const { app, overrides, feedback } = setup();
     await request(app)
       .post('/api/model-routes/interpret/answer')
       .send({ text: "don't use claude anymore today", context, key: 'claude', label: 'Anthropic provider only' });
-    const [rule] = store.list();
+    const [rule] = await overrides.list();
     const response = await request(app).delete(`/api/model-routes/rules/${encodeURIComponent(rule.id)}`);
     expect(response.status).toBe(200);
     expect(response.body.rules).toHaveLength(0);
-    expect(store.readFeedback().at(-1)).toMatchObject({ key: 'claude', option: 'Anthropic provider only', accepted: false });
+    expect(feedback.readFeedback().at(-1)).toMatchObject({ key: 'claude', option: 'Anthropic provider only', accepted: false });
   });
 
   it('returns 404 for a rule that does not exist', async () => {

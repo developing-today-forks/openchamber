@@ -61,5 +61,5 @@ export const registerModelPoolRoutes = (app: Application, {
     isAutoSession: routingRuntime.isAutoSession,
     isOpenCodeLocal,
   });
-  registerRouteRulesRoutes(app, { routingRuntime, jev: createJevClient() });
+  registerRouteRulesRoutes(app, { routingRuntime, jev: createJevClient(), buildOpenCodeUrl, getOpenCodeAuthHeaders });
 };
