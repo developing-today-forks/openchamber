@@ -56,6 +56,14 @@ const writeSnapshotFile = (filePath, serialized) => {
         lastError = error;
         continue;
       }
+      // The 'wx' write may have created the temp before failing (e.g. a
+      // mid-write disk-full error); remove that self-created temp before
+      // rethrowing, as the rename-failure path below does (#3178).
+      try {
+        fs.unlinkSync(temporaryPath);
+      } catch {
+        // The write-error case matters, not the cleanup.
+      }
       throw error;
     }
     try {

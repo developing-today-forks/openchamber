@@ -103,6 +103,21 @@ describe('magic prompts runtime', () => {
     await expect(fsPromises.readdir(dataDir)).resolves.toEqual([]);
   });
 
+  it('removes the temp file when the write fails part-way, e.g. ENOSPC mid-write (#3178)', async () => {
+    const runtime = createRuntime({
+      writeFile: async (target) => {
+        // The 'wx' create succeeded, then the write failed: a partial temp is on disk.
+        await fsPromises.writeFile(target, 'partial', 'utf8');
+        const error = new Error('ENOSPC: no space left on device, write');
+        error.code = 'ENOSPC';
+        throw error;
+      },
+    });
+
+    await expect(runtime.setOverride('alpha.visible', 'Alpha prompt')).rejects.toThrow('ENOSPC');
+    await expect(fsPromises.readdir(dataDir)).resolves.toEqual([]);
+  });
+
   // An unparseable store is reported, never preserved aside or replaced: the
   // user's only copy of the overrides stays where it is.
   it('refuses to read or overwrite an unparseable file, leaving its bytes untouched', async () => {

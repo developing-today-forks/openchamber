@@ -102,4 +102,24 @@ describe('notification channel accounts', () => {
       expect(await accounts.read('ext-slack')).toBeNull();
     });
   });
+
+  test('a write that fails part-way leaves no partial store temp behind (#3178)', async () => {
+    await withStore(async (persistPath, dir) => {
+      const failingFs = {
+        ...fs,
+        writeFile: async (target, ...rest) => {
+          await fs.writeFile(target, '{"version":1', 'utf8');
+          const error = new Error('ENOSPC: no space left on device, write');
+          error.code = 'ENOSPC';
+          throw error;
+        },
+      };
+      const accounts = createNotificationChannelAccounts({ persistPath, now: () => 4_242, fsImpl: failingFs });
+
+      await expect(accounts.set('ext-slack', { instance: 'https://slack.com', token: 'xoxb-secret', account: { id: 'U1', login: null } })).rejects.toThrow('ENOSPC');
+
+      const leftovers = (await fs.readdir(dir)).filter((name) => name.includes('.tmp-'));
+      expect(leftovers).toEqual([]);
+    });
+  });
 });

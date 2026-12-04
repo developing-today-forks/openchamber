@@ -222,6 +222,10 @@ export function createLaterPages({
           lastError = error;
           continue;
         }
+        // The 'wx' write may have created the temp before failing (e.g.
+        // ENOSPC mid-write); remove that self-created temp before
+        // rethrowing, as the rename-failure path below does (#3178).
+        await fs.promises.unlink(tmpPath).catch(() => {});
         throw error;
       }
       try {

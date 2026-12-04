@@ -73,6 +73,14 @@ const writeFeedbackSnapshot = (file, initialBuffer, initialExpectedSize, mode) =
           lastError = error;
           continue;
         }
+        // The 'wx' write may have created the temp before failing (e.g. a
+        // mid-write disk-full error); remove that self-created temp before
+        // rethrowing, as the rename-failure path below does (#3178).
+        try {
+          fs.unlinkSync(candidate);
+        } catch {
+          // The write-error case matters, not the cleanup.
+        }
         throw error;
       }
     }
