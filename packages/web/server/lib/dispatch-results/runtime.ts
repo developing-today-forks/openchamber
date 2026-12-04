@@ -5,6 +5,7 @@ import {
   isJsonObject,
   preserveMalformedJsonFile,
   readDurableJsonFile,
+  writeDurableJsonFile,
 } from '../shared/durable-json-store.js';
 import { readBoundedResponseJson, readBoundedResponseText } from '../shared/response-body.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
@@ -330,7 +331,16 @@ export function createDispatchResultsRuntime({
     throw new Error('the dispatch-results file kept being replaced while it was read; refusing to treat it as empty');
   };
 
-  const { load, register: saveRegistration, persist, flush } = createDispatchResultStore({ filePath, entries, readFile, version: FILE_VERSION, maxEntries: MAX_ENTRIES });
+  const { load, register: saveRegistration, persist, flush } = createDispatchResultStore({
+    filePath,
+    entries,
+    readFile,
+    // The read in the same locked update has already judged and preserved
+    // malformed bytes, so this write only replaces a file it just read.
+    writeFile: (contents) => writeDurableJsonFile(filePath, contents, { fs: fsPromises, mode: 0o600 }),
+    version: FILE_VERSION,
+    maxEntries: MAX_ENTRIES,
+  });
 
   const openCodeRequest = async <Schema extends z.ZodType>(fetchPath: string, schema: Schema, { method = 'GET', body, query }: {
     method?: string;

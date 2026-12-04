@@ -808,7 +808,9 @@ describe('Linear vault account route (#304)', () => {
       createTrackerRegistry(),
     );
     expect(guest.connected).toBe(true);
-    expect(guest.account).toBe('Ada Lovelace');
+    // Upstream labels a Linear account by the user's `name` first (Linear's
+    // full name; `displayName` is the short handle), so this fixture reads 'Ada'.
+    expect(guest.account).toBe('Ada');
   });
 
   it('keeps other workspaces reachable when a vault key is rejected', async () => {

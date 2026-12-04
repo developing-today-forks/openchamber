@@ -122,7 +122,7 @@ const createOpenCodeClientMock = (options) => {
         command: { list: commandListMock },
         plugin: { list: async () => ({ data: [{ state: { status: 'active' } }] }) },
         // The client's directory goes last, so a catalog can differ per directory.
-        model: { list: (...args) => modelListMock(...args, decodeURIComponent(options.headers?.['x-opencode-directory'] ?? '')) },
+        model: { list: (...args) => modelListMock(...args, decodeURIComponent(scopedOptions.headers['x-opencode-directory'])) },
         agent: { list: agentListMock },
         config: { get: configGetMock },
   };

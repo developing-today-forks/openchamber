@@ -17,6 +17,8 @@ type TextFileRouteDependencies = {
   resolveWorkspaceTarget: (req: Request, targetPath: string) => Promise<WorkspaceTarget>;
   isOsPermissionError: (error: unknown) => error is { code: 'EACCES' | 'EPERM' };
   sendOsPermissionDenied: (res: Response, message: string) => Response;
+  platform: NodeJS.Platform;
+  maxReadBytes: number;
 };
 
 const bodyField = ({ body }: Request, name: 'path' | 'content') => (isRecord(body) && isString(body[name]) ? body[name] : undefined);
@@ -30,8 +32,10 @@ export const registerTextFileRoutes = (app: Application, {
   resolveWorkspaceTarget,
   isOsPermissionError,
   sendOsPermissionDenied,
+  platform,
+  maxReadBytes,
 }: TextFileRouteDependencies) => {
-  const textFiles = createTextFileWriter(fsPromises);
+  const textFiles = createTextFileWriter(fsPromises, { platform, maxReadBytes });
   const inArrivalOrder = createKeyedSerializer();
 
   const writeContained = async (

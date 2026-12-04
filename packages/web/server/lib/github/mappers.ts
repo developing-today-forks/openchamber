@@ -43,7 +43,7 @@ export interface IssueDTO extends Identity {
 export interface CommentDTO extends Identity {
   id: string; url: string; body: string; author: User | null; createdAt?: string; updatedAt?: string;
 }
-interface FileDTO { path: string; status: string; additions: number; deletions: number; changes: number; patch?: string }
+export interface FileDTO { path: string; status: string; additions: number; deletions: number; changes: number; patch?: string }
 interface WorkflowJob {
   runId: string; jobId?: string; url: string | undefined; name?: string; workflowName?: string | undefined;
   conclusion?: string | null; steps?: {

@@ -47,7 +47,9 @@ interface NotificationRouteDependencies extends Pick<PushRuntime,
   writeSseEvent: (res: SseWriter, payload: { type: string; properties: { uiToken: string } }) => void;
   getPendingBlockingRequestsSnapshot?: SessionRuntime['getPendingBlockingRequestsSnapshot'];
   getSessionContextSnapshot?: SessionRuntime['getSessionContextSnapshot'];
-  isSessionStatusComplete: () => boolean;
+  // Unwired means unknown, and clients seed only from a snapshot that says
+  // it is complete, so the default is false.
+  isSessionStatusComplete?: () => boolean;
   isLocalOnlyPushRequest: (req: NotificationRequest, uiToken: string) => Promise<boolean>;
 }
 
@@ -105,7 +107,7 @@ export const registerNotificationRoutes = (app: {
     isOpenCodeDraining = () => false,
     getPendingBlockingRequestsSnapshot,
     getSessionContextSnapshot,
-    isSessionStatusComplete,
+    isSessionStatusComplete = () => false,
     setPushInitialized,
     isLocalOnlyPushRequest,
   } = dependencies;

@@ -445,6 +445,9 @@ describe('a new branch from a change request', () => {
     await expect(creation.validationInput('/repo', branchOffRequest)).rejects.toMatchObject({ status: 409 });
     expect(dependencies.networkOperations.transferContributorHead).not.toHaveBeenCalled();
     expect(libraries.createWorktree).not.toHaveBeenCalled();
+  });
+});
+
 describe('the first worktree from a contributor fork, with real Git', () => {
   const FORK_URL = 'https://github.com/Alice/app.git';
   let root;

@@ -708,6 +708,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
   };
 
   return {
+    directory: dir,
     registerManagedProcess,
     unregisterManagedProcess,
     reapOrphanedProcesses,
@@ -725,12 +726,15 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
 
 export type ManagedProcessRegistry = ReturnType<typeof createManagedProcessRegistry>;
 
-const defaultRegistry = createManagedProcessRegistry();
+// The unscoped registry resolves OPENCHAMBER_MANAGED_PROCESS_REGISTRY on
+// every call, like readManagedProcessOwner and claimManagedProcess do, so a
+// writer and those readers always agree on the directory.
+const defaultRegistry = () => createManagedProcessRegistry();
 
-export const registerManagedProcess = defaultRegistry.registerManagedProcess;
-export const unregisterManagedProcess = defaultRegistry.unregisterManagedProcess;
-export const reapOrphanedProcesses = defaultRegistry.reapOrphanedProcesses;
-export const readManagedProcessEntries = defaultRegistry.readAllEntries;
+export const registerManagedProcess: ManagedProcessRegistry['registerManagedProcess'] = (entry) => defaultRegistry().registerManagedProcess(entry);
+export const unregisterManagedProcess: ManagedProcessRegistry['unregisterManagedProcess'] = (pid) => defaultRegistry().unregisterManagedProcess(pid);
+export const reapOrphanedProcesses: ManagedProcessRegistry['reapOrphanedProcesses'] = (options) => defaultRegistry().reapOrphanedProcesses(options);
+export const readManagedProcessEntries: ManagedProcessRegistry['readAllEntries'] = () => defaultRegistry().readAllEntries();
 
 const desktopProcess: NodeJS.Process & { resourcesPath?: string } = process;
 

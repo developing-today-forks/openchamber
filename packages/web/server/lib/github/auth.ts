@@ -542,9 +542,11 @@ function readSettingsFile(): Settings {
 }
 
 // No parse error is attached: a JSON.parse error can quote the file, and
-// settings.json holds user settings and secrets.
+// settings.json holds user settings and secrets. The message opens with the
+// shared settings writer's wording (settings-update-read.ts), so a refused
+// write reads the same whichever of the two checks caught it.
 const invalidSettings = () => Object.assign(
-  new Error(`${SETTINGS_FILE} is not valid JSON. Fix or move it before saving; refusing to overwrite it.`),
+  new Error(`Could not read settings.json; the change was not saved. ${SETTINGS_FILE} is not valid JSON. Fix or move it before saving; refusing to overwrite it.`),
   { code: 'MALFORMED_SETTINGS' },
 );
 
@@ -559,7 +561,7 @@ function readSettingsFileForUpdate() {
     if (result.reason === 'missing') return {};
     throw boundedReadError(SETTINGS_FILE, result);
   }
-  const raw = result.buffer.toString('utf8');
+  const raw = stripByteOrderMark(result.buffer.toString('utf8'));
   const trimmed = raw.trim();
   if (!trimmed) return {};
   let parsed;
@@ -680,8 +682,16 @@ export function isGhCliDisabled() {
   return Boolean(readSettingsFile()?.ghCliDisabled);
 }
 
+// The bounded strict read runs first (#907, #1651): the shared writer reads
+// the file whole and unbounded, so an oversized file or a FIFO planted at
+// settings.json must be refused before it gets there.
+const updateGhCliSettings = async (update: Parameters<typeof updateRawSettingsFile>[1]) => {
+  readSettingsFileForUpdate();
+  await updateRawSettingsFile(SETTINGS_FILE, update);
+};
+
 export function setGhCliDisabled(disabled: boolean) {
-  return updateRawSettingsFile(SETTINGS_FILE, (settings) => {
+  return updateGhCliSettings((settings) => {
     settings.ghCliDisabled = Boolean(disabled);
     if (settings.ghCliDisabled) {
       settings.ghCliActive = false;
@@ -696,7 +706,7 @@ function isGhCliActive() {
 }
 
 export function setGhCliActive(active: boolean, login?: string | null) {
-  return updateRawSettingsFile(SETTINGS_FILE, (settings) => {
+  return updateGhCliSettings((settings) => {
     settings.ghCliActive = Boolean(active) && !settings.ghCliDisabled;
     const requested = isString(login) && login.trim() ? login.trim() : null;
     const existing = isString(settings.ghCliLogin) && settings.ghCliLogin.trim() ? settings.ghCliLogin.trim() : null;

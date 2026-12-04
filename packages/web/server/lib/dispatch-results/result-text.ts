@@ -15,19 +15,29 @@ export const stillRunningNotice = (running: readonly string[]) => {
   return [`${HELD_FOR} because its own work still runs:`, ...running.slice(0, SHOWN_WORK).map((item) => `- ${item}`), ...more].join('\n');
 };
 
+// A fixed-offset cut can land between the halves of a surrogate pair,
+// leaving a lone surrogate that encodes as U+FFFD when the dispatch-result
+// message is encoded for the parent session; move a cut that lands inside
+// a pair back to the pair boundary (#1908).
+const cutAt = (text: string, limit: number) => {
+  const head = text.slice(0, limit);
+  const last = head.charCodeAt(head.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? head.slice(0, -1) : head;
+};
+
 export const joinBodies = (bodies: readonly string[], sessionId: string) => {
   const joined = bodies.join('\n\n');
   if (joined.length <= ANSWER_CHAR_LIMIT) return joined;
   const kept = bodies.slice(-MAX_CUT_BODIES);
   const share = Math.floor(ANSWER_CHAR_LIMIT / (kept.length + 1)) - CUT_NOTE_ROOM;
-  const cut = kept.map((body) => (body.length > share ? `${body.slice(0, share)}\n\n[Cut; read the rest with session.messages for ${sessionId}.]` : body));
+  const cut = kept.map((body) => (body.length > share ? `${cutAt(body, share)}\n\n[Cut; read the rest with session.messages for ${sessionId}.]` : body));
   const omitted = bodies.length - kept.length;
   return (omitted > 0 ? [`[${omitted} earlier answers are left out; read them with session.messages for ${sessionId}.]`, ...cut] : cut).join('\n\n');
 };
 
 export const outcomeBody = ({ state, text, errorMessage }: DispatchOutcome, sessionId: string) => {
   const answer = text.length > ANSWER_CHAR_LIMIT
-    ? `${text.slice(0, ANSWER_CHAR_LIMIT)}\n\n[Cut at ${ANSWER_CHAR_LIMIT} characters; read the rest with session.messages for ${sessionId}.]`
+    ? `${cutAt(text, ANSWER_CHAR_LIMIT)}\n\n[Cut at ${ANSWER_CHAR_LIMIT} characters; read the rest with session.messages for ${sessionId}.]`
     : text;
   if (state === 'completed') return answer || 'The session finished without a text reply.';
   if (state === 'error') {

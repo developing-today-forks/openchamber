@@ -6,6 +6,7 @@ import { containedMkdirPath, containedPathOrChatFolder, containedRenamePaths, is
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
 import { registerTextFileRoutes } from './text-file-routes.js';
+import { nonBlockingOpenFlags } from './text-write.js';
 import { decodeText, detectTextEncoding } from './text-encoding.js';
 import { injectPreviewBridge } from './preview-bridge.js';
 import { openWindowsFolder, selectInWindowsExplorer } from './windows-shell-open.js';
@@ -24,21 +25,10 @@ import {
 } from './content-search.js';
 import { isString } from '../shared/guards.js';
 import nodeFsPromises from 'node:fs/promises';
-import { constants as nodeFsConstants } from 'node:fs';
 import { renameWithRetry, renameWithoutReplace } from '../shared/atomic-rename.js';
 import { renameDirectoryNoReplace } from '../shared/no-replace-dir.js';
 import nodePath from 'node:path';
 
-// Flags for opens that must not block on a FIFO before the handle stat
-// can judge the file non-regular: O_NONBLOCK (POSIX only) keeps open()
-// itself from blocking on a FIFO with no writer (#1533) - the same
-// pattern as shared/bounded-file-read.js's openFlags. Used by the
-// fs/write identical-content check and the /api/fs/raw stream open
-// (#2298).
-const nonBlockingOpenFlags = (platform: NodeJS.Platform) =>
-  platform === 'win32' || nodeFsConstants.O_NONBLOCK === undefined
-    ? 'r'
-    : nodeFsConstants.O_RDONLY | nodeFsConstants.O_NONBLOCK;
 import type nodeOs from 'node:os';
 import type { spawn as nodeSpawn, ChildProcess } from 'node:child_process';
 import { spawnGit, type StartGit } from '../git-process/index.js';
@@ -1398,7 +1388,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     }
   });
 
-  registerTextFileRoutes(app, { fsPromises, path, os, resolveWorkspaceTarget, isOsPermissionError, sendOsPermissionDenied });
+  registerTextFileRoutes(app, { fsPromises, path, os, resolveWorkspaceTarget, isOsPermissionError, sendOsPermissionDenied, platform, maxReadBytes: MAX_READ_BYTES });
 
   app.post('/api/fs/upload', async (req, res) => {
     const filePath = isStringInput(req.query?.path) ? req.query.path.trim() : '';

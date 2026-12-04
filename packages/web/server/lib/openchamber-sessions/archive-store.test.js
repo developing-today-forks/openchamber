@@ -44,9 +44,11 @@ describe('createArchiveStore', () => {
   it('rejects an incomplete inventory overlay and reads the saved restore on retry', async () => {
     const dataDir = makeDataDir();
     writeFile(dataDir, { ses_restored: null });
-    vi.spyOn(fs.promises, 'readFile').mockRejectedValueOnce(new Error('archive is temporarily unreadable'));
+    // Reads go through an injected readFile only when the store is given one
+    // (see readBoundedRaw in shared/durable-json-store.js).
+    const readFileOnce = vi.fn(fs.promises.readFile).mockRejectedValueOnce(new Error('archive is temporarily unreadable'));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const store = createArchiveStore({ dataDir });
+    const store = createArchiveStore({ dataDir, fsPromises: { ...fs.promises, readFile: readFileOnce } });
     await expect(store.getAll({ requireComplete: true })).rejects.toThrow('Could not read the legacy session archive overlay');
     await expect(store.getAll({ requireComplete: true })).resolves.toEqual({ ses_restored: null });
   });

@@ -95,6 +95,9 @@ mock.module('@/lib/opencode/client', () => ({
       return readActiveStatuses(directory)
     },
     getHostSessionStatusSnapshot: async () => ({ sessions: {}, serverTime: 0, openCodeDraining: hostSnapshotDraining }),
+    // An OpenCode without the session window: bootstrap lists children with their roots.
+    supportsSessionWindow: async () => false,
+    listRunningShells: async (directory: string) => ({ directory, shells: [] }),
     listCommands: async () => [],
     listAgents: async () => [],
     listMcpServers: async () => [],

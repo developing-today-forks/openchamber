@@ -1192,9 +1192,15 @@ describe('GitLab comments and reviews', () => {
     await expect(service.listLabels('/repo', { owner: 'team', name: 'repo' })).resolves.toEqual([{ name: 'bug', color: 'd73a4a' }]);
     await expect(service.listReviewerCandidates('/repo', { owner: 'team', name: 'repo' }))
       .resolves.toEqual([{ id: '7', login: 'ann', avatarUrl: `${origin}/a.png` }]);
-    expect(client.ProjectMembers.all).toHaveBeenLastCalledWith('2', { includeInherited: true, perPage: 100, maxPages: 1 });
+    // The fork reads members as one bounded collection for both pickers
+    // (readCollection: every page under the 2,000-entry cap, an explicit error
+    // past it); upstream's split of a 1-page reviewer read and an unbounded
+    // assignee read is not taken, since one truncates silently and the
+    // other has no cap.
+    const memberRead = { includeInherited: true, perPage: 100, maxPages: 20, showExpanded: true };
+    expect(client.ProjectMembers.all).toHaveBeenLastCalledWith('2', memberRead);
     await service.listReviewerCandidates('/repo', { owner: 'team', name: 'repo' }, undefined, 'assignee');
-    expect(client.ProjectMembers.all).toHaveBeenLastCalledWith('2', { includeInherited: true, perPage: 100 });
+    expect(client.ProjectMembers.all).toHaveBeenLastCalledWith('2', memberRead);
 
     await service.setLabels({ kind: 'change-request-labels', labels: ['bug', 'docs'], providerTarget: { projectId: '2', number: 5 } });
     await service.setLabels({ kind: 'issue-labels', labels: [], providerTarget: { projectId: '1', number: 3 } });

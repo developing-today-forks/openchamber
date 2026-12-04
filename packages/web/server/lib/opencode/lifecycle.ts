@@ -398,6 +398,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     state,
     env,
     dataDir,
+    // Declared first: the owner, claim and entry readers below default to its directory.
+    managedProcessRegistry,
     syncToHmrState,
     syncFromHmrState,
     getOpenCodeAuthHeaders,
@@ -427,9 +429,14 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     // Whose OpenCode a recorded pid is (managed-process-registry.js), and the
     // server handing off to this one, if any. Two OpenChamber servers on one
     // data dir share the managed store; without this each took the
-    // other's OpenCode for its own and retired it.
-    readProcessOwner = readManagedProcessOwner,
-    claimProcess = claimManagedProcess,
+    // other's OpenCode for its own and retired it. They read the directory
+    // the injected registry writes, so an owner it records is the one read.
+    readProcessOwner = managedProcessRegistry
+      ? (pid: number) => readManagedProcessOwner(pid, managedProcessRegistry.directory)
+      : readManagedProcessOwner,
+    claimProcess = managedProcessRegistry
+      ? (pid: number, fromOwner: number, claimant: number = process.pid) => claimManagedProcess(pid, fromOwner, claimant, managedProcessRegistry.directory)
+      : claimManagedProcess,
     getHandoffPredecessorPid = () => null,
     getUserEnvironment = () => ({}),
     // The same variables with vault references read; only the launch sees them.
@@ -441,10 +448,9 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     spawnSyncProcess = spawnSync,
     recordStartupPerformanceEvent = recordStartupPerformance,
     execFileProcess = execFileAsync,
-    managedProcessRegistry,
     reapManagedOrphanedProcesses = managedProcessRegistry?.reapOrphanedProcesses ?? reapOrphanedProcesses,
     managedAdoption,
-    readRegistryEntries = readManagedProcessEntries,
+    readRegistryEntries = managedProcessRegistry?.readAllEntries ?? readManagedProcessEntries,
     getWarmupDirectories = async () => [],
     noProjectDirectory = null,
     onOpenCodeRestarted = null,

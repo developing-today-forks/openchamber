@@ -63,6 +63,10 @@ describe('toClientModelsMetadata', () => {
   });
 });
 
+// The cache holds the client projection of the catalog (the fields the UI and
+// the server readers use), so that projection is what every read returns.
+const projectedCatalog = toClientModelsMetadata(catalog);
+
 describe('getModelsMetadata byte cap', () => {
   const originalFetch = globalThis.fetch;
 
@@ -85,7 +89,7 @@ describe('getModelsMetadata byte cap', () => {
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify(catalog), { status: 200 }));
     const result = await getModelsMetadata({ url: 'https://example.test/catalog.json', ttlMs: 0 });
     expect(result.fromCache).toBe(false);
-    expect(result.metadata).toEqual(catalog);
+    expect(result.metadata).toEqual(projectedCatalog);
   });
 
   it('throws on an over-cap body when no cache exists, caching nothing', async () => {
@@ -97,7 +101,7 @@ describe('getModelsMetadata byte cap', () => {
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify(catalog), { status: 200 }));
     const result = await getModelsMetadata({ url: 'https://example.test/catalog.json', ttlMs: 0 });
     expect(result.stale).toBeUndefined();
-    expect(result.metadata).toEqual(catalog);
+    expect(result.metadata).toEqual(projectedCatalog);
   });
 
   it('returns stale cache on an over-cap body like a fetch failure', async () => {
@@ -107,7 +111,7 @@ describe('getModelsMetadata byte cap', () => {
     vi.stubGlobal('fetch', async () => overCapResponse());
     const result = await getModelsMetadata({ url: 'https://example.test/catalog.json', ttlMs: 0 });
     expect(result.stale).toBe(true);
-    expect(result.metadata).toEqual(catalog);
+    expect(result.metadata).toEqual(projectedCatalog);
   });
 });
 
@@ -132,6 +136,6 @@ describe('peekModelsMetadata', () => {
     const { getModelsMetadata, peekModelsMetadata } = await import('./models-metadata.js');
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify(catalog), { status: 200 }));
     await getModelsMetadata({ url: 'https://example.test/catalog.json', ttlMs: 0 });
-    expect(peekModelsMetadata()).toEqual(catalog);
+    expect(peekModelsMetadata()).toEqual(projectedCatalog);
   });
 });

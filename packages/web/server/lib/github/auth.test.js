@@ -291,21 +291,21 @@ describe('gh-CLI settings writes', () => {
   it('refuses to write on a malformed settings.json and leaves it untouched', async () => {
     const torn = '{"theme":"dark","ghCliActive":true,"nested":{"a":1';
     await fs.writeFile(settingsPath(), torn);
-    expect(() => auth.setGhCliDisabled(true)).toThrowError(expect.objectContaining({ code: 'MALFORMED_SETTINGS' }));
-    expect(() => auth.setGhCliActive(true)).toThrowError(expect.objectContaining({ code: 'MALFORMED_SETTINGS' }));
+    await expect(auth.setGhCliDisabled(true)).rejects.toMatchObject({ code: 'MALFORMED_SETTINGS' });
+    await expect(auth.setGhCliActive(true)).rejects.toMatchObject({ code: 'MALFORMED_SETTINGS' });
     await expect(fs.readFile(settingsPath(), 'utf8')).resolves.toBe(torn);
   });
 
   it('treats a non-object settings.json as malformed for writes', async () => {
     for (const contents of ['42', '[]']) {
       await fs.writeFile(settingsPath(), contents);
-      expect(() => auth.setGhCliDisabled(true)).toThrowError(expect.objectContaining({ code: 'MALFORMED_SETTINGS' }));
+      await expect(auth.setGhCliDisabled(true)).rejects.toMatchObject({ code: 'MALFORMED_SETTINGS' });
       await expect(fs.readFile(settingsPath(), 'utf8')).resolves.toBe(contents);
     }
   });
 
   it('writes the gh-CLI keys when settings.json is missing', async () => {
-    auth.setGhCliDisabled(true);
+    await auth.setGhCliDisabled(true);
     const stored = JSON.parse(await fs.readFile(settingsPath(), 'utf8'));
     expect(stored).toEqual({ ghCliDisabled: true, ghCliActive: false, ghCliLogin: null });
     expect(auth.isGhCliDisabled()).toBe(true);
@@ -314,7 +314,7 @@ describe('gh-CLI settings writes', () => {
   it('round-trips a valid settings.json, preserving every unrelated key', async () => {
     const original = { theme: 'dark', ghCliActive: true, openCodeGoPlan: 'pro', nested: { a: 1 }, profileName: 'work' };
     await fs.writeFile(settingsPath(), JSON.stringify(original));
-    auth.setGhCliDisabled(true);
+    await auth.setGhCliDisabled(true);
     const stored = JSON.parse(await fs.readFile(settingsPath(), 'utf8'));
     expect(stored).toEqual({ ...original, ghCliDisabled: true, ghCliActive: false, ghCliLogin: null });
   });
@@ -354,14 +354,14 @@ describe('bounded reads (#1651)', () => {
     const filePath = path.join(directory, 'settings.json');
     const padded = JSON.stringify({ githubClientId: 'Ov23customclientid', pad: 'x'.repeat(EIGHT_MIB) });
     await fs.writeFile(filePath, padded);
-    expect(() => auth.setGhCliDisabled(true)).toThrow(expect.objectContaining({ code: 'BOUNDED_FILE_TOO_LARGE' }));
+    await expect(auth.setGhCliDisabled(true)).rejects.toMatchObject({ code: 'BOUNDED_FILE_TOO_LARGE' });
     await expect(fs.readFile(filePath, 'utf8')).resolves.toBe(padded);
   });
 
   it('settings FIFO: lenient read answers defaults and strict read throws, both promptly', async () => {
     await execFileAsync('mkfifo', [path.join(directory, 'settings.json')]);
     expect(auth.getGitHubClientId()).toBe('Ov23lizomPOC3eFYo56r');
-    expect(() => auth.setGhCliDisabled(true)).toThrow(expect.objectContaining({ code: 'BOUNDED_FILE_NOT_REGULAR' }));
+    await expect(auth.setGhCliDisabled(true)).rejects.toMatchObject({ code: 'BOUNDED_FILE_NOT_REGULAR' });
   });
 
   it('within-cap store and settings reads behave as before', async () => {
@@ -386,7 +386,7 @@ describe('gh-CLI settings temp files (#2761)', () => {
     try {
       const planted = `${settingsPath}.${process.pid}.${stamp}.tmp`;
       await fs.symlink(victim, planted);
-      auth.setGhCliDisabled(true);
+      await auth.setGhCliDisabled(true);
       expect(await fs.readFile(victim, 'utf8')).toBe('do not touch');
       expect((await fs.lstat(planted)).isSymbolicLink()).toBe(true);
       expect(await fs.readlink(planted)).toBe(victim);

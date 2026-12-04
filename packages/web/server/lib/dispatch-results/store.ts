@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import type { DispatchEntry } from './runtime.js';
@@ -7,6 +6,7 @@ interface StoreOptions {
   filePath: string;
   entries: Map<string, DispatchEntry>;
   readFile: () => Promise<DispatchEntry[]>;
+  writeFile: (contents: string) => Promise<void>;
   version: number;
   maxEntries: number;
 }
@@ -20,7 +20,7 @@ interface Change {
 const samePair = (left: DispatchEntry, right: DispatchEntry) =>
   left.sessionId === right.sessionId && left.parentSessionId === right.parentSessionId;
 
-export function createDispatchResultStore({ filePath, entries, readFile, version, maxEntries }: StoreOptions) {
+export function createDispatchResultStore({ filePath, entries, readFile, writeFile, version, maxEntries }: StoreOptions) {
   const saved = new Map<string, DispatchEntry>();
   const planned = new Map<string, Change>();
   let loadPromise: Promise<void> | undefined;
@@ -61,9 +61,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
         const next = new Map(latest);
         const result = change(latest, next);
         if (!isDeepStrictEqual(latest, next)) {
-          const tmpPath = `${filePath}.${process.pid}.tmp`;
-          await fs.writeFile(tmpPath, JSON.stringify({ version, entries: Array.from(next.values()) }), { encoding: 'utf8', mode: 0o600 });
-          await fs.rename(tmpPath, filePath);
+          await writeFile(JSON.stringify({ version, entries: Array.from(next.values()) }));
         }
         completed = { result };
       });

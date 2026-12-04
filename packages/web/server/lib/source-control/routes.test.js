@@ -124,7 +124,9 @@ it('rejects repeated directory query parameters on the source-control read route
       const single = await fetch(`${base}${route}?directory=${encodeURIComponent('/repo/a')}`);
       expect(single.status).toBe(200);
       expect(resolveRepository).toHaveBeenCalledTimes(1);
-      expect(resolveRepository).toHaveBeenCalledWith('/repo/a');
+      // Upstream's resolver takes an optional planned remote as a second
+      // argument; the read routes pass none, so only the directory matters.
+      expect(resolveRepository.mock.calls[0][0]).toBe('/repo/a');
       resolveRepository.mockClear();
 
       const missing = await fetch(`${base}${route}`);

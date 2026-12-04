@@ -716,8 +716,9 @@ describe('project setup runtime', () => {
   it('refuses to resolve the plans folder when the shared file cannot tell where it is', async () => {
     const fs = await import('fs/promises');
     let readError = null;
+    // The shared file is read through a bounded open (readSharedConfigRaw in project-config.ts).
     const { runtime, tempRoot, cleanup } = await createRuntime({
-      fsPromises: { ...fs, readFile: (file, ...rest) => (readError && String(file).endsWith('project.json') ? Promise.reject(readError) : fs.readFile(file, ...rest)) },
+      fsPromises: { ...fs, open: (file, ...rest) => (readError && String(file).endsWith('project.json') ? Promise.reject(readError) : fs.open(file, ...rest)) },
     });
     try {
       const repo = path.join(tempRoot, 'repo');

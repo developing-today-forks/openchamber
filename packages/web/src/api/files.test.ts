@@ -222,8 +222,7 @@ describe('createWebFilesAPI', () => {
   });
 
   it('creates a file through the create-only route and reports a taken name as a conflict', async () => {
-    const { createWebFilesAPI } = await import('./files');
-    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const api = await createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
     runtimeFetchMock.mockResolvedValueOnce(Response.json(
       { error: 'File already exists', reason: 'already-exists' },
       { status: 409 },
@@ -243,8 +242,7 @@ describe('createWebFilesAPI', () => {
     ['a missing route', () => new Response('Not Found', { status: 404 })],
     ['a page instead of a result', () => new Response('<!doctype html>', { status: 200, headers: { 'Content-Type': 'text/html' } })],
   ])('reports %s as unsupported without writing the file', async (_case, respond) => {
-    const { createWebFilesAPI } = await import('./files');
-    const api = createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
+    const api = await createWebFilesAPI({ urls, getDirectory: () => '/workspace' });
     runtimeFetchMock.mockClear();
     runtimeFetchMock.mockResolvedValueOnce(respond());
 

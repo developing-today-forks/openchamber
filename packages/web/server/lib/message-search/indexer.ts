@@ -731,6 +731,9 @@ export const createMessageSearchIndexer = ({
     },
 
     idle: async () => {
+      // onConnected queues its backfill behind the previous one, so the run
+      // may not have started yet; wait for it before reading the queues.
+      await backfillInFlight.catch(() => {});
       await (draining ?? Promise.resolve());
       while (pendingLifecycleWork.size > 0) await Promise.all(pendingLifecycleWork);
     },

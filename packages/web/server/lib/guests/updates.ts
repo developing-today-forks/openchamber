@@ -232,7 +232,10 @@ const readRemoteManifest = async (
       return { ok: false, error: 'invalid-manifest' };
     }
     const shown = await remoteGit(['cat-file', 'blob', blob], true);
-    return shown?.ok ? { ok: true, text: shown.stdout } : { ok: false, error: 'fetch-failed' };
+    if (shown?.ok) return { ok: true, text: shown.stdout };
+    // A package.json over the captured-stdout cap is a bad manifest, not a
+    // network failure: fetching again would only hit the same cap.
+    return { ok: false, error: shown?.error === 'output-too-large' ? 'invalid-manifest' : 'fetch-failed' };
   } finally {
     await removeScratch(scratch);
   }

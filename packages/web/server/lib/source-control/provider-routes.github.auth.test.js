@@ -793,10 +793,12 @@ describe('GitHub account routes', () => {
     const response = await request(app).get('/api/source-control/github/pulls/context')
       .query(boundQuery(account.accountId, { number: 5 })).expect(200);
 
-    // The over-cap read errors and the route falls back to the combined
-    // status (empty here): the answer is the fallback's unknown, never a
+    // The over-cap read errors, and the combined status (empty here) is all
+    // that is left. Upstream's summarizeCheckRead answers an incomplete read
+    // that found nothing with no CI at all (null), where the fork's old
+    // fallback answered an empty 'unknown' summary; either way it is never a
     // success summary built from the 2,000 runs that fit under the cap.
-    expect(response.body.ci.summary).toMatchObject({ state: 'unknown', total: 0 });
+    expect(response.body.ci).toBeNull();
     expect(requestedPages).toHaveLength(21);
     expect(requestedPages.at(-1)).toBe(21);
   });
@@ -2142,7 +2144,7 @@ describe('gh CLI account consent', () => {
 
   it('removes the gh CLI account and reconciles its bindings on success', async () => {
     stubGitHubUsers();
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
     const onAccountRemoved = vi.fn();
 
     await request(makeApp({ onAccountRemoved })).delete('/api/source-control/github/auth')
@@ -2157,7 +2159,7 @@ describe('gh CLI account consent', () => {
   // or a failed removal strands the bindings while the account stays active.
   it('leaves gh CLI bindings untouched when the settings write throws on removal', async () => {
     stubGitHubUsers();
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
     await fs.writeFile(path.join(directory, 'settings.json'), '{broken', 'utf8');
     const onAccountRemoved = vi.fn();
 
@@ -2171,7 +2173,7 @@ describe('gh CLI account consent', () => {
 
   it('restores gh CLI activation when binding reconciliation fails after the settings write', async () => {
     stubGitHubUsers();
-    auth.setGhCliActive(true);
+    await auth.setGhCliActive(true);
     const fail = async () => { throw Object.assign(new Error('binding store busy'), { code: 'SOURCE_CONTROL_LOCK_BUSY', status: 503 }); };
     const onAccountRemoved = vi.fn(fail);
 

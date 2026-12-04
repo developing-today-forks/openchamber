@@ -540,7 +540,7 @@ describe('GET /api/source-control/github/pulls/context diff cap (#1457)', () => 
     process.env.OPENCHAMBER_DATA_DIR = dataDir;
     fs.mkdirSync(directory, { recursive: true });
     const { setGitHubAuth, setGhCliDisabled } = await import('../github/auth.js');
-    setGhCliDisabled(true);
+    await setGhCliDisabled(true);
     ({ accountId } = await setGitHubAuth({ accessToken: 'fake-test-token', user: { id: 7, login: 'tester' } }));
     app = express();
     app.use(express.json());
@@ -1054,7 +1054,7 @@ describe('GitHub Enterprise references on a trusted enterprise checkout', () => 
     await setGhCliDisabled(false);
     await setGhCliActive(true);
     const { setGhCliActiveForHost } = await import('../github/auth.js');
-    setGhCliActiveForHost('github.example.com', true);
+    await setGhCliActiveForHost('github.example.com', true);
     process.env.PATH = `${binDirectory}${path.delimiter}${previousPath}`;
     app = express();
     registerGitHubRoutes(app, routeOptions());
@@ -1174,7 +1174,7 @@ describe('GET /api/source-control/github/pr/status with remotes on two hosts', (
     const { setGitHubAuth, setGhCliDisabled, setGhCliActive, setGhCliActiveForHost } = await import('../github/auth.js');
     await setGhCliDisabled(false);
     await setGhCliActive(true);
-    setGhCliActiveForHost('github.example.com', true);
+    await setGhCliActiveForHost('github.example.com', true);
     ({ accountId } = await setGitHubAuth({ accessToken: 'fake-test-token', user: { id: 7, login: 'tester' } }));
     process.env.PATH = `${binDirectory}${path.delimiter}${previousPath}`;
     app = express();
@@ -1722,7 +1722,7 @@ describe('GET /api/source-control/github/pr/status host answers without a creden
     // per-host PAT exists, so the route holds no credential for the host. gh is
     // switched off for this host too — an earlier suite may have activated it.
     await setGhCliDisabled(true);
-    setGhCliActiveForHost('github.example.com', false);
+    await setGhCliActiveForHost('github.example.com', false);
     // The PAT describe above runs against the same in-process store; drop its
     // per-host credential so this suite starts from "trusted host, no credential".
     const leaked = await getGitHubAuthForHost('github.example.com');

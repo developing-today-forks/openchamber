@@ -106,9 +106,13 @@ const originalOpencodeBinary = process.env.OPENCODE_BINARY;
 const originalPath = process.env.PATH;
 const originalFetch = globalThis.fetch;
 const tempDataDirs = [];
+const runtimeStates = [];
 let activeLogPath = null;
 
 afterEach(async () => {
+  // A failed restart schedules a start retry on the real clock (5 s first). Marking every
+  // runtime a test made as shutting down cancels it, so it never spawns into a later test.
+  for (const state of runtimeStates.splice(0)) state.isShuttingDown = true;
   spawnMock.mockReset();
   activeLogPath = null;
   await Promise.all(tempDataDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
@@ -243,6 +247,7 @@ const createRuntime = (overrides = {}, stateOverrides = {}, envOverrides = {}) =
     ...overrides,
   });
   runtime.testState = state;
+  runtimeStates.push(state);
   return runtime;
 };
 
@@ -1128,10 +1133,20 @@ describe('OpenCode lifecycle', () => {
         queueMicrotask(() => child.stdout.emit('data', 'opencode server listening on http://127.0.0.1:45678\n'));
         return child;
       };
+      // An in-memory registry: the default one writes through fs.promises, real
+      // I/O the fake clock below cannot advance, so a failed start would settle
+      // only after the test ended.
+      const inMemoryRegistry = () => ({
+        registerManagedProcess: vi.fn(async () => {}),
+        unregisterManagedProcess: vi.fn(async () => {}),
+        reapOrphanedProcesses: vi.fn(async () => ({ inspected: 0, reaped: 0 })),
+        readAllEntries: vi.fn(async () => []),
+        supportsRecovery: false,
+      });
       const crashedRuntime = (stateOverrides = {}) => {
         globalThis.fetch = vi.fn(async () => ({ ok: false, json: async () => null }));
         vi.spyOn(console, 'error').mockImplementation(() => {});
-        return createRuntime({}, { openCodeProcess: exitedProcess(), ...stateOverrides }, { ENV_EFFECTIVE_PORT: null });
+        return createRuntime({ managedProcessRegistry: inMemoryRegistry() }, { openCodeProcess: exitedProcess(), ...stateOverrides }, { ENV_EFFECTIVE_PORT: null });
       };
 
       it('keeps starting OpenCode at growing intervals until it comes up, then stops', async () => {

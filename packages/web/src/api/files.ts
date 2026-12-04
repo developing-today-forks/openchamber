@@ -339,7 +339,7 @@ export const createWebFilesAPI = ({ getDirectory, searchFiles = defaultSearchFil
 
   async createFile(path: string): Promise<{ success: boolean; path: string }> {
     const target = normalizePath(path);
-    const response = await runtimeFetch('/api/fs/create', {
+    const response = await fetch('/api/fs/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...directoryHeaders(getDirectory, undefined, target) },
       body: JSON.stringify({ path: target }),

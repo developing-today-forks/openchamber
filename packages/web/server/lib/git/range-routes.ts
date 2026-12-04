@@ -1,4 +1,6 @@
 import { isPlainObject, isString } from '../shared/guards.js';
+import { errorCodeOf } from '../shared/object-guards.js';
+import { GIT_PATH_ERROR_STATUS, parseDiffContextLines } from './input-guards.js';
 import type { Application, Request } from '../shared/http-contracts.js';
 import type { createBindingService } from '../source-control/binding-service.js';
 import type { createNetworkOperations } from './network-operations.js';
@@ -11,17 +13,12 @@ export interface GitRangeRouteDependencies {
   getSourceControlBinding?: ReturnType<typeof createBindingService>['get'] | undefined;
 }
 
+// A repeated query parameter arrives as an array and is ambiguous: never
+// silently select its first value (#2121). Returning null routes it through
+// each consumer's invalid-parameter response.
 const resolveQueryString = (value: Request['query'][string]): string | null => {
-  if (isString(value)) {
-    const trimmed = value.trim();
-    return trimmed || null;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (isString(item) && item.trim()) return item.trim();
-    }
-  }
-  return null;
+  if (!isString(value)) return null;
+  return value.trim() || null;
 };
 
 const formatErrorMessage = (fallback: string, error: Error | null): string =>
@@ -73,8 +70,8 @@ export function registerGitRangeRoutes(
   app.get('/api/git/range-diff', async (req, res) => {
     const { getRangeDiff } = await getGitLibraries();
     try {
-      const directory = req.query.directory;
-      if (!directory || !isString(directory)) {
+      const directory = resolveQueryString(req.query.directory);
+      if (!directory) {
         return res.status(400).json({ error: 'directory parameter is required' });
       }
 
@@ -84,8 +81,10 @@ export function registerGitRangeRoutes(
         return res.status(400).json({ error: 'base and head parameters are required' });
       }
 
+      if (Array.isArray(req.query.path)) {
+        return res.status(400).json({ error: 'path parameter must appear at most once' });
+      }
       const pathParam = isString(req.query.path) && req.query.path ? req.query.path : undefined;
-      const context = req.query.context ? parseInt(String(req.query.context), 10) : undefined;
       const previousPath = String(req.query.previousPath ?? '') || undefined;
 
       const diff = await getRangeDiff(directory, {
@@ -94,11 +93,16 @@ export function registerGitRangeRoutes(
         includeWorkingTree: req.query.includeWorkingTree === 'true',
         path: pathParam,
         previousPath,
-        contextLines: Number.isFinite(context) ? context : 3,
+        contextLines: parseDiffContextLines(req.query.context),
       });
 
       res.json({ diff });
     } catch (error) {
+      const code = errorCodeOf(error);
+      const pathErrorStatus = GIT_PATH_ERROR_STATUS.get(code);
+      if (pathErrorStatus) {
+        return res.status(pathErrorStatus).json({ error: error instanceof Error ? error.message : undefined, code });
+      }
       console.error('Failed to get git range diff:', error);
       res.status(500).json({ error: formatErrorMessage('Failed to get git range diff', error instanceof Error ? error : null) });
     }

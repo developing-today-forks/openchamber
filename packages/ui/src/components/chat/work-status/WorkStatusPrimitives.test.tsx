@@ -169,7 +169,7 @@ test('text the panel cuts off shows in full in a tooltip, and text that fits sho
     await focus(toggle);
     expect(tooltipText()).toBeNull();
     await blur();
-    cutOff(byText(container, 'button[aria-expanded] span', 'Usage'));
+    cutOff(byText(container, 'button[aria-expanded] + div span', 'Usage'));
     await focus(toggle);
     expect(tooltipText()).toBe('UsageAI Credits');
   });
@@ -201,7 +201,7 @@ test('a section title keeps its width and its summary is cut first', async () =>
       </>,
     );
 
-    const usage = byText(container, 'button[aria-expanded] span', 'Usage');
+    const usage = byText(container, 'button[aria-expanded] + div span', 'Usage');
     const usageSummary = byText(container, '[data-work-status-heading] [dir="auto"]', 'Five-hour window 42%');
     // Positive control: the elements checked rendered.
     expect(usage).toBeDefined();
@@ -211,7 +211,7 @@ test('a section title keeps its width and its summary is cut first', async () =>
     expect(canBeCut(usageSummary)).toBe(true);
 
     // Without a summary there is nothing to cut first, so the title may be cut.
-    const alone = byText(container, 'button[aria-expanded] span', 'An extension with a long title');
+    const alone = byText(container, 'button[aria-expanded] + div span', 'An extension with a long title');
     expect(canBeCut(alone)).toBe(true);
     expect(classes(alone)).not.toContain('shrink-0');
 

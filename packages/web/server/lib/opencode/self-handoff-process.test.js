@@ -9,7 +9,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { writeHandoffRequest } from './handoff-request.js';
-import { readManagedProcessOwner } from './managed-process-registry.js';
+import { createWebManagedProcessRegistry, readManagedProcessOwner } from './managed-process-registry.js';
 
 // Real processes throughout: the CLI runs `serve --foreground` on a random port with a temporary HOME,
 // and the OpenCode child is a fake that answers the 2.x endpoints the lifecycle probes.
@@ -974,8 +974,10 @@ describe('upgrade handoff across installs', () => {
         const state = { pid: current.pid, port: current.port, instanceDir: current.instance_dir };
         // The registry is TypeScript; the source hook lets this plain node stub import it.
         await import(pathToFileURL(${JSON.stringify(sourceHook)}).href);
-        const { registerManagedProcess } = await import(pathToFileURL(${JSON.stringify(registryModule)}).href);
-        await registerManagedProcess({ pid: state.pid, ownerPid: process.pid, port: state.port, binary: 'stub', runtime: 'web' });
+        // The registry the server itself writes (runtime.ts), so the claim lands where it reads owners.
+        const { createWebManagedProcessRegistry } = await import(pathToFileURL(${JSON.stringify(registryModule)}).href);
+        const registry = createWebManagedProcessRegistry(path.join(configHome, 'openchamber'), process.env);
+        await registry.registerManagedProcess({ pid: state.pid, ownerPid: process.pid, port: state.port, binary: 'stub', runtime: 'web' });
         if (state.instanceDir) fs.writeFileSync(path.join(state.instanceDir, 'owner'), String(process.pid));
         if (typeof process.send === 'function') {
           process.send(${JSON.stringify(validHello(2))});
@@ -997,20 +999,21 @@ describe('upgrade handoff across installs', () => {
     const pidFile = sandbox.pidFilePath(port);
     const oldPid = parseInt(await fsp.readFile(pidFile, 'utf8'), 10);
     const state = readCurrentState(sandbox);
-    process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY = path.join(sandbox.dataDir, 'managed-opencode');
+    // The directory the server registers its OpenCode in (runtime.ts), not the unscoped default.
+    const { directory: registryDir } = createWebManagedProcessRegistry(sandbox.dataDir, sandbox.env);
+    const readOwner = (pid) => readManagedProcessOwner(pid, registryDir);
     try {
-      expect(readManagedProcessOwner(state.pid)).toBe(oldPid);
+      expect(readOwner(state.pid)).toBe(oldPid);
       writeHandoffRequest({ dataDir: sandbox.dataDir, entry: claiming.cli, execPath: cliRuntime, version: '2.6.0' });
       process.kill(oldPid, 'SIGURG');
 
       expect(await waitForLog(predecessor.logPath, 'did not become ready (timeout)')).toBe(true);
-      await waitUntil(() => readManagedProcessOwner(state.pid) === oldPid, 10_000);
-      expect(readManagedProcessOwner(state.pid)).toBe(oldPid);
+      await waitUntil(() => readOwner(state.pid) === oldPid, 10_000);
+      expect(readOwner(state.pid)).toBe(oldPid);
       expect((await fsp.readFile(path.join(state.instanceDir, 'owner'), 'utf8')).trim()).toBe(String(oldPid));
       expect(parseInt(await fsp.readFile(pidFile, 'utf8'), 10)).toBe(oldPid);
       await expect(fetchHealth(port)).resolves.toMatchObject({ status: 200 });
     } finally {
-      delete process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
       await teardown(sandbox, port, [predecessor.child]);
     }
   }, 120_000);

@@ -201,7 +201,7 @@ describe('session assist runtime', () => {
       buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
       isSessionArchived: async () => false,
       getSmallModelService: async () => ({
-        describeSmallModel: async () => ({ inputCharBudget: 20_000 }),
+        describeSmallModel: async () => ({ inputCharBudget: 20_000, inputTokenCap: null }),
         generateSmallModelText: async () => ({ text: JSON.stringify({ recap, suggestion }) }),
       }),
     });
@@ -243,7 +243,7 @@ describe('session assist runtime', () => {
       buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
       isSessionArchived: async () => false,
       getSmallModelService: async () => ({
-        describeSmallModel: async () => ({ inputCharBudget: 20_000 }),
+        describeSmallModel: async () => ({ inputCharBudget: 20_000, inputTokenCap: null }),
         generateSmallModelText: async () => ({ text: JSON.stringify({ recap: 'a'.repeat(400), suggestion: 'b'.repeat(600) }) }),
       }),
     });

@@ -1,7 +1,7 @@
 /**
  * The closed right zone keeps the work status card's column. The card widens
  * with the interface size, so the column must too: a column fixed at 300px
- * plus 24px held a 450px card at 150%, which then hung over the chat.
+ * plus its gutter held a 450px card at 150%, which then hung over the chat.
  */
 import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test';
 import { act } from 'react';
@@ -45,10 +45,10 @@ describe('the right slot holds the work status column', () => {
     const slot = () => document.querySelector<HTMLElement>('aside[data-right-slot]');
     // Positive control: the closed slot is there and reserves the 100% column.
     expect(slot()?.dataset.contextPanelOpen).toBe('false');
-    expect(slot()?.style.width).toBe('324px');
+    expect(slot()?.style.width).toBe('310px');
 
     await act(async () => useUIStore.setState({ fontSize: 150 }));
     expect(slot()?.style.width).toBe(`${getWorkStatusWidths(150).column}px`);
-    expect(getWorkStatusWidths(150).column).toBe(486);
+    expect(getWorkStatusWidths(150).column).toBe(465);
   });
 });

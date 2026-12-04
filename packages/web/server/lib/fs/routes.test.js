@@ -5,6 +5,7 @@ import { copyFile, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import * as nativeFs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import net from 'node:net';
 import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -19,6 +20,9 @@ import { createProjectDirectoryRuntime } from '../projects/project-directory-run
 const identicalCheckFlags = process.platform === 'win32' || fsConstants.O_NONBLOCK === undefined
   ? 'r'
   : fsConstants.O_RDONLY | fsConstants.O_NONBLOCK;
+const saveFlags = process.platform === 'win32' || fsConstants.O_NONBLOCK === undefined
+  ? fsConstants.O_WRONLY
+  : fsConstants.O_WRONLY | fsConstants.O_NONBLOCK;
 
 const createRouteRegistry = () => {
   const routes = new Map();
@@ -390,6 +394,26 @@ const openText = (text) => {
   }));
 };
 
+// A save reads the file through one handle (identicalCheckFlags) and then
+// overwrites it in place through a second, write-only one.
+const openForSave = (openForRead) => {
+  const writer = {
+    writeFile: vi.fn(async () => {}),
+    truncate: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+  };
+  const open = vi.fn(async (filePath, flags) => (flags === identicalCheckFlags ? openForRead(filePath, flags) : writer));
+  return { open, writer };
+};
+
+const expectSavedInPlace = ({ open, writer }, filePath, content) => {
+  expect(open).toHaveBeenCalledWith(filePath, saveFlags);
+  expect(writer.writeFile).toHaveBeenCalledOnce();
+  expect(Buffer.from(content, 'utf8').equals(writer.writeFile.mock.calls[0][0])).toBe(true);
+  expect(writer.truncate).toHaveBeenCalledWith(Buffer.byteLength(content, 'utf8'));
+  expect(writer.close).toHaveBeenCalledOnce();
+};
+
 const callRaw = async (handler, query) => {
   const response = createStreamingResponse();
   await handler({ query }, response.res);
@@ -724,6 +748,18 @@ describe('fs write', () => {
       await nativeFs.chmod(file, 0o644);
     });
 
+    it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')('saves over a write-only file it cannot read back (#1534)', async () => {
+      const file = path.join(repo, 'drop.log');
+      await nativeFs.writeFile(file, 'old contents\n');
+      await nativeFs.chmod(file, 0o200);
+
+      const res = await write(file, 'new\n');
+
+      await nativeFs.chmod(file, 0o644);
+      expect(res.body).toEqual({ success: true, path: file });
+      expect(await nativeFs.readFile(file, 'utf8')).toBe('new\n');
+    });
+
     // A file from an older Windows tool keeps its single-byte encoding: an edit
     // to one line leaves every other byte of the file as it was (#7936).
     it.each([
@@ -979,14 +1015,15 @@ describe('fs write', () => {
     expect(fsPromises.open).not.toHaveBeenCalled();
   });
 
-  it('does not read a length-differing existing file whole before writing (#1127)', async () => {
+  it('does not read an existing file over the read cap before writing (#1127)', async () => {
     const read = vi.fn(async () => ({ bytesRead: 0, buffer: Buffer.alloc(0) }));
+    const save = openForSave(async () => ({
+      stat: async () => ({ isFile: () => true, size: 16 * 1024 * 1024 + 1 }),
+      read,
+      close: vi.fn(async () => {}),
+    }));
     const fsPromises = {
-      open: vi.fn(async () => ({
-        stat: async () => ({ isFile: () => true, size: 5 * 1024 * 1024 }),
-        read,
-        close: vi.fn(async () => {}),
-      })),
+      open: save.open,
       mkdir: vi.fn(async () => undefined),
       writeFile: vi.fn(async () => undefined),
       rename: vi.fn(async () => undefined),
@@ -999,9 +1036,7 @@ describe('fs write', () => {
     expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
     expect(fsPromises.open).toHaveBeenCalledWith('/repo/file.txt', identicalCheckFlags);
     expect(read).not.toHaveBeenCalled();
-    const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
-    expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
+    expectSavedInPlace(save, '/repo/file.txt', 'new');
   });
 
   it('opens the identical-content check with O_NONBLOCK and writes through on a non-regular target (#1533)', async () => {
@@ -1029,7 +1064,7 @@ describe('fs write', () => {
     }
     expect(read).not.toHaveBeenCalled();
     const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
+    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, Buffer.from('new'), { flag: 'wx' });
     expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
   });
 
@@ -1064,6 +1099,45 @@ describe('fs write', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32')('replaces a FIFO or a socket with the saved file, whatever the size of the save', async () => {
+    // A short directory: a socket path is limited to about 100 bytes.
+    const dir = await nativeFs.realpath(await mkdtemp('/tmp/ocw-'));
+    const server = net.createServer();
+    try {
+      const fifoPath = path.join(dir, 'big.fifo');
+      execFileSync('mkfifo', [fifoPath]);
+      const socketPath = path.join(dir, 's.sock');
+      await new Promise((resolve) => server.listen(socketPath, resolve));
+      const { app, getRoute } = createRouteRegistry();
+      registerFsRoutes(app, {
+        os: { homedir: () => dir },
+        path,
+        fsPromises: nativeFs,
+        spawn: vi.fn(),
+        crypto: { randomUUID: () => 'job-0' },
+        normalizeDirectoryPath: (p) => p,
+        resolveProjectDirectory: async () => ({ directory: dir }),
+        buildAugmentedPath: () => '/usr/bin',
+        resolveGitBinaryForSpawn: () => 'git',
+        openchamberUserConfigRoot: dir,
+      });
+      const handler = getRoute('POST', '/api/fs/write');
+      const big = 'x'.repeat(16 * 1024 * 1024 + 1);
+      for (const [target, content] of [[fifoPath, big], [socketPath, 'new']]) {
+        const res = await Promise.race([
+          callWrite(handler, { path: target, content }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error(`save blocked on ${target}`)), 3000)),
+        ]);
+        expect(res.body).toEqual({ success: true, path: target });
+        expect((await nativeFs.stat(target)).isFile()).toBe(true);
+        expect((await nativeFs.readFile(target, 'utf8')).length).toBe(content.length);
+      }
+    } finally {
+      server.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('still short-circuits an identical small save without rewriting (#1127)', async () => {
     const fsPromises = {
       open: openText('same'),
@@ -1084,8 +1158,10 @@ describe('fs write', () => {
 
   it('falls through to the write when the existing file cannot be opened for reading (#1534)', async () => {
     const openError = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    const save = openForSave(async () => { throw openError; });
     const fsPromises = {
-      open: vi.fn(async () => { throw openError; }),
+      open: save.open,
+      stat: vi.fn(async () => ({ isFile: () => true, isDirectory: () => false })),
       mkdir: vi.fn(async () => undefined),
       writeFile: vi.fn(async () => undefined),
       rename: vi.fn(async () => undefined),
@@ -1097,16 +1173,19 @@ describe('fs write', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
-    const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, 'new', { encoding: 'utf8', flag: 'wx' });
-    expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/file.txt');
+    expectSavedInPlace(save, '/repo/file.txt', 'new');
   });
 
-  it('writes an over-cap existing file via the atomic path without reading it whole (#1127)', async () => {
+  it('writes over-cap content without reading the existing file whole (#1127)', async () => {
     const content = 'x'.repeat(16 * 1024 * 1024 + 1);
-    const open = vi.fn(async () => { throw new Error('must not open an over-cap compare'); });
+    const read = vi.fn(async () => ({ bytesRead: 0 }));
+    const save = openForSave(async () => ({
+      stat: async () => ({ isFile: () => true, size: Buffer.byteLength(content, 'utf8') }),
+      read,
+      close: vi.fn(async () => {}),
+    }));
     const fsPromises = {
-      open,
+      open: save.open,
       mkdir: vi.fn(async () => undefined),
       writeFile: vi.fn(async () => undefined),
       rename: vi.fn(async () => undefined),
@@ -1118,10 +1197,8 @@ describe('fs write', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ success: true, path: '/repo/big.txt' });
-    expect(open).not.toHaveBeenCalled();
-    const tmp = fsPromises.writeFile.mock.calls[0][0];
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(tmp, content, { encoding: 'utf8', flag: 'wx' });
-    expect(fsPromises.rename).toHaveBeenCalledWith(tmp, '/repo/big.txt');
+    expect(read).not.toHaveBeenCalled();
+    expectSavedInPlace(save, '/repo/big.txt', content);
   });
 
   it('falls through to the write when the file grows after the fstat without buffering it whole (#1410)', async () => {
@@ -1135,12 +1212,13 @@ describe('fs write', () => {
       return { bytesRead: chunk.length, buffer };
     });
     const close = vi.fn(async () => {});
+    const save = openForSave(async () => ({
+      stat: async () => ({ isFile: () => true, size: Buffer.byteLength(content, 'utf8') }),
+      read,
+      close,
+    }));
     const fsPromises = {
-      open: vi.fn(async () => ({
-        stat: async () => ({ isFile: () => true, size: Buffer.byteLength(content, 'utf8') }),
-        read,
-        close,
-      })),
+      open: save.open,
       mkdir: vi.fn(async () => undefined),
       writeFile: vi.fn(async () => undefined),
       rename: vi.fn(async () => undefined),
@@ -1151,7 +1229,7 @@ describe('fs write', () => {
     const res = await callWrite(handler, { path: '/repo/file.txt', content });
 
     expect(res.body).toEqual({ success: true, path: '/repo/file.txt' });
-    expect(fsPromises.writeFile).toHaveBeenCalled();
+    expectSavedInPlace(save, '/repo/file.txt', content);
     expect(requested).toBeLessThanOrEqual(Buffer.byteLength(content, 'utf8') + 1);
     expect(close).toHaveBeenCalledOnce();
   });

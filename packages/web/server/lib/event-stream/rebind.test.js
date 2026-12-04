@@ -222,7 +222,7 @@ describe('rebindUpstream (#2638)', () => {
               async read() {
                 if (!sent) {
                   sent = true;
-                  return { value: new TextEncoder().encode('data: {"id":"evt-1","type":"server.connected","properties":{}}\n\n'), done: false };
+                  return { value: new TextEncoder().encode(`id: ${INSTANCE}:1\ndata: {"id":"evt-1","type":"session.updated","properties":{"sessionID":"ses_1"}}\n\n`), done: false };
                 }
                 await ended;
                 return { value: undefined, done: true };
@@ -234,7 +234,7 @@ describe('rebindUpstream (#2638)', () => {
       return createSseResponse({
         signal: options.signal,
         holdOpen: true,
-        blocks: ['data: {"id":"evt-2","type":"server.connected","properties":{}}\n\n'],
+        blocks: [`id: ${INSTANCE}:2\ndata: {"id":"evt-2","type":"session.updated","properties":{"sessionID":"ses_1"}}\n\n`],
       });
     });
     const globalHub = createGlobalMessageStreamHub({
@@ -263,9 +263,10 @@ describe('rebindUpstream (#2638)', () => {
     const socket = new FakeSocket();
     runtime.wsServer.emit('connection', socket, { url: '/api/global/event/ws?heartbeat=20' });
     try {
-      await socket.waitForFrame(frame => frame.eventId === 'evt-1');
+      // Global frames carry an OpenChamber cursor wrapping OpenCode's `id:` line.
+      await socket.waitForFrame((frame) => frame.type === 'event' && decodeOpenChamberCursor(frame.eventId)?.upstream === `${INSTANCE}:1`);
       runtime.rebindUpstream();
-      await socket.waitForFrame(frame => frame.eventId === 'evt-2');
+      await socket.waitForFrame((frame) => frame.type === 'event' && decodeOpenChamberCursor(frame.eventId)?.upstream === `${INSTANCE}:2`);
 
       // The old reader's loop ends only now, after the new reader is connected and the client ready.
       releaseOld();

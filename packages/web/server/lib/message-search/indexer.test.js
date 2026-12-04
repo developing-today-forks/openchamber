@@ -885,7 +885,7 @@ describe.skipIf(!open)('message search index', () => {
     expect(listCalls).toBe(2);
     expect(warnings.some((args) => String(args[0]).includes('repeated a cursor'))).toBe(true);
     // The sessions the partial walk did read were queued and synced...
-    expect(local.status().backfill.state).toBe('done');
+    expect((await local.status()).backfill.state).toBe('done');
     expect(store.counts().sessions).toBe(201);
     // ...and the session the partial list never mentioned was not deleted.
     expect(search('stale').map((hit) => hit.id)).toEqual(['u1']);
@@ -968,7 +968,7 @@ describe.skipIf(!open)('message search index', () => {
     expect(search('stale')).toEqual([]);
     expect(search('live words')).toHaveLength(1);
     expect(search('refreshed words')).toHaveLength(1);
-    expect(local.status().backfill.state).toBe('done');
+    expect((await local.status()).backfill.state).toBe('done');
   });
 
   it('removes a head session deleted while disconnected when the resumed walk completes', async () => {
@@ -1022,7 +1022,7 @@ describe.skipIf(!open)('message search index', () => {
     // merging would keep the victim listed, and the completion cleanup
     // would then keep its messages searchable.
     await connect();
-    expect(local.status().backfill.state).toBe('done');
+    expect((await local.status()).backfill.state).toBe('done');
     expect(search('victim')).toEqual([]);
     expect(store.counts().sessions).toBe(4010);
   });
@@ -1075,7 +1075,7 @@ describe.skipIf(!open)('message search index', () => {
     // victim, and the completion cleanup must delete it despite the
     // protection it earned during the first walk.
     await connect();
-    expect(local.status().backfill.state).toBe('done');
+    expect((await local.status()).backfill.state).toBe('done');
     expect(search('victim')).toEqual([]);
     expect(store.counts().sessions).toBe(4010);
   });
@@ -1154,14 +1154,14 @@ describe.skipIf(!open)('message search index', () => {
     // restarted from page one on every connect, the tail would never run.
     await connect();
     expect(listCalls).toBe(80);
-    expect(local.status().backfill.state).toBe('running');
+    expect((await local.status()).backfill.state).toBe('running');
 
     // Fourth connect: the refresh resumes at page 4,000, reaches the
     // saved boundary, and the tail finally reads its last page.
     await connect();
     expect(listCalls).toBe(101);
     expect(store.counts().sessions).toBe(8010);
-    expect(local.status().backfill.state).toBe('done');
+    expect((await local.status()).backfill.state).toBe('done');
   });
 
   it('does not mark a session synced when the revert-boundary lookup times out', async () => {
