@@ -34,6 +34,7 @@ export const desktopLocalClient = (): RemoteClient => ({
   usesRelay: false,
   localOnly: false,
   lastTransport: 'direct',
+  scopes: null,
 });
 
 const isLoopbackPeer = (address: string | null | undefined) => {

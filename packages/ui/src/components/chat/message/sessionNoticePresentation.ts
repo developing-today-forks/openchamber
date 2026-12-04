@@ -79,5 +79,8 @@ export function sessionNoticeLine(notice: SessionNotice, t: ReturnType<typeof us
             return { mode: 'folded', group: 'basic', icon: 'information', text: notice.text,
                 title: folder ? t('chat.sessionNotice.moved', { folder }) : t('chat.sessionNotice.movedUnknown') };
         }
+        case 'handoff':
+            return { mode: 'folded', group: 'basic', icon: 'information', text: notice.text,
+                title: t('chat.sessionNotice.handoff', { model: notice.modelID }) };
     }
 }

@@ -433,7 +433,8 @@ export function createSessionWorkRuntime({
       const turn = context.turns.at(-1);
       const changedFiles = turn.changedFiles ? turn.changedFiles.size > 0 : null;
       const ask = {
-        open: settings.enabled && settings.entry === 'jev' && work?.state !== 'open',
+        open: settings.enabled && settings.entry === 'jev' && work?.state !== 'open'
+          && (settings.pinnedInWork || !await isWorktreePinned(session.location?.directory ?? session.directory ?? directory)),
         wrapUp: settings.enabled && work?.state === 'open',
         reviewReady: settings.reviewOffer && changedFiles !== false,
         recap: assist.recap,
@@ -451,7 +452,7 @@ export function createSessionWorkRuntime({
       if (stopped) return null;
       if (ask.open && decideOpen(answers)) {
         const requestAt = turn.user.created ?? now();
-        await updateMetadata(sessionId, (metadata) => openPatch(metadata, { requestAt, now: now(), by: 'jev' }), { directory });
+        await updateMetadata(sessionId, (metadata) => openPatch(metadata, { requestAt, now: now(), by: 'jev', pinnedInWork: settings.pinnedInWork }), { directory });
       }
       if (ask.reviewReady && decideReviewReady(answers)) {
         await writeHint({ sessionId, directory, generation, patch: offerReviewPatch });

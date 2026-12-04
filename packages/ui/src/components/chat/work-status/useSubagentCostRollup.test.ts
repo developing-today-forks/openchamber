@@ -59,7 +59,7 @@ describe('computeRollup', () => {
       makeSession('a', 2, 'root'),
       makeSession('b', 3, 'a'),
     ];
-    const result = computeRollup(cyclic, 'root');
+    const result = computeRollup(treeOf(cyclic), 'root');
     expect(result.totalCost).toBe(6);
     expect(result.subagentCount).toBe(2);
     expect(result.ownCost).toBe(1);

@@ -854,7 +854,7 @@ describe('updateDesktopSettings', () => {
   });
 
   test('a file invalidation starts a fresh read and rejects the older cache response', async () => {
-    const oldRead = deferred<{ settings: SettingsPayload; source: 'web' | 'vscode' }>();
+    const oldRead = deferred<SettingsLoadResult>();
     let calls = 0;
     registerSettingsApi(async (changes) => changes, () => {
       calls += 1;
@@ -919,7 +919,7 @@ describe('updateDesktopSettings', () => {
 
   test('a file refresh cannot discard an overlapping bootstrap adoption', async () => {
     const testWindow = getWindow();
-    const oldRead = deferred<{ settings: SettingsPayload; source: 'web' | 'vscode' }>();
+    const oldRead = deferred<SettingsLoadResult>();
     const synced: SettingsSyncedDetail[] = [];
     // SAFETY: persistence emits SettingsSyncedDetail on this subscribed event channel.
     const listener = (event: Event) => synced.push((event as CustomEvent<SettingsSyncedDetail>).detail);

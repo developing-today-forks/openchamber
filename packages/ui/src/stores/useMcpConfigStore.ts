@@ -470,10 +470,12 @@ interface McpConfigBody {
   command?: string[];
   url?: string;
   environment?: Record<string, string>;
+  cwd?: string | null;
   headers?: Record<string, string>;
   oauth?: McpOAuthConfig | false;
   timeout?: McpTimeout | null;
   codemode?: boolean | null;
+  pool?: boolean | null;
   disabled?: boolean;
   protocol?: McpProtocol | null;
 }

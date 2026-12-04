@@ -329,6 +329,41 @@ describe('reapOrphanedProcesses', () => {
       expect(result).toEqual({ inspected: 1, reaped: 0 });
     });
   });
+
+  it('keeps an adopted pid alive when the registry reaps through process recovery', async () => {
+    setPlatform('linux');
+    const stopped = new Set();
+    killMock.mockImplementation((pid, signal) => {
+      if (signal === 0 || signal === undefined) {
+        if (pid === 777 && !stopped.has(777)) return true;
+        throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+      }
+      stopped.add(Math.abs(pid));
+      return true;
+    });
+    const recovery = {
+      platform: 'linux',
+      readWorker: async () => null,
+      withLock: (_dir, run) => run(),
+      readIdentity: (pid) => (pid === 777 ? { id: 'birth-777', exited: stopped.has(777) } : { id: `birth-${pid}`, exited: true }),
+    };
+    const registry = createManagedProcessRegistry({
+      directory: registryDirectory,
+      recovery,
+      fs: { readdir: readdirMock, readFile: readFileMock, rm: rmMock, mkdir: mkdirMock, writeFile: writeFileMock, rename: renameMock },
+      boundedRead: boundedReadMock,
+    });
+    readdirMock.mockResolvedValue(['777.json']);
+    readFileMock.mockResolvedValue(scopedEntry({ pid: 777, ownerPid: 12345, ownerIdentity: 'birth-12345', identity: 'birth-777', port: 4096 }));
+    rmMock.mockResolvedValue();
+
+    expect(await registry.reapOrphanedProcesses({ keepPids: [777] })).toEqual({ inspected: 1, reaped: 0 });
+    expect(stopped.has(777)).toBe(false);
+
+    // Positive control: the same orphan without keepPids is stopped.
+    expect(await registry.reapOrphanedProcesses()).toEqual({ inspected: 1, reaped: 1 });
+    expect(stopped.has(777)).toBe(true);
+  });
 });
 
 describe('registerManagedProcess', () => {

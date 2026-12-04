@@ -333,10 +333,6 @@ const decodeBase64 = (value: string): ArrayBuffer => {
   return buffer;
 };
 
-const jsonResponse = (body: JsonValue, status = 200): Response => {
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-};
-
 const unsupportedWebRouteResponse = (feature: string): Response => {
   return jsonResponse({ error: `${feature} is not supported in VS Code` }, 501);
 };

@@ -39,7 +39,7 @@ export const storedProviderEntrySchema = z.object({
     variants: storedVariantsSchema.optional(),
     limit: storedLimitSchema.optional(),
     capabilities: storedCapabilitiesSchema.optional(),
-    cost: z.unknown().optional(),
+    cost: storedCostSchema.optional().catch(undefined),
   })).optional(),
 });
 

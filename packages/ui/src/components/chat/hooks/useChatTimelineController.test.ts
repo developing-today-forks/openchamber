@@ -443,8 +443,6 @@ describe('useChatTimelineController identity lifecycle', () => {
         const restoredAnchors: string[] = [];
         const messageListRef: React.RefObject<MessageListHandle> = {
             current: {
-                resolveUiPageMessageId: (messageId) => messageId,
-                scrollToUiPageRow: () => false,
                 captureViewportAnchor: () => {
                     const messageId = `anchor-${directory}`;
                     capturedAnchors.push(messageId);

@@ -168,7 +168,7 @@ describe('openchamber session state store', () => {
 
   it('keeps a session whose archive file cannot be read', async () => {
     const memory = createMemoryFs();
-    memory.fsPromises.readFile = async () => { throw new Error('EACCES'); };
+    memory.fsPromises.open = async () => { throw new Error('EACCES'); };
     const store = createSessionStateStore({ dataDir: '/data', fsPromises: memory.fsPromises, now: () => 1000 });
     const { openCode, removed } = fakeArchive({ archived: { ses_old: 100 } });
     const warn = console.warn;

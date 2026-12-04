@@ -396,7 +396,7 @@ test('answer text redraws its entry times when the time format changes', async (
     expect(line()).toContain('M');
     await act(async () => useUIStore.setState({ timeFormatPreference: '24h' }));
     expect(markup(native)).toBe(markup(react));
-    expect(line()).not.toMatch(/[AP]M/);
+    expect(/[AP]M/.test(line())).toBe(false);
 });
 
 test('streaming answer uses the live phase', async () => {

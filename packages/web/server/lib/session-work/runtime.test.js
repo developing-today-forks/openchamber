@@ -224,6 +224,28 @@ describe('session work runtime: Jev decides', () => {
     expect(gate).toEqual({ recap: true, suggestion: false });
     expect(records.get('ses_1')).toMatchObject({ openchamber: { work: { state: 'open', openedBy: 'jev' } } });
   });
+
+  it('keeps pinned sessions and pinned worktrees out of work at turn end unless pinned ones may be in work', async () => {
+    stubOpenCode({ session: { location: { directory: '/repo-wt' } } });
+    const yes = { change: { noul: 0.97 }, toward_change: { noul: 0.9 } };
+    const turnEnd = (runtime) => runtime.evaluateTurnEnd({ sessionId: 'ses_1', directory: '/repo', assist: { recap: true, suggestion: false } });
+
+    const isWorktreePinned = vi.fn(async () => true);
+    const inPinnedWorktree = makeRuntime({ ...jevDecides, answers: yes, isWorktreePinned });
+    await turnEnd(inPinnedWorktree.runtime);
+    expect(isWorktreePinned).toHaveBeenCalledWith('/repo-wt');
+    expect(Object.keys(inPinnedWorktree.jev.ask.mock.calls[0][0].questions)).not.toContain('change');
+    expect(inPinnedWorktree.records.get('ses_1')).toEqual({});
+
+    const pinned = { openchamber: { pinned: { at: 1 } } };
+    const pinnedSession = makeRuntime({ ...jevDecides, answers: yes, metadata: pinned });
+    await turnEnd(pinnedSession.runtime);
+    expect(pinnedSession.records.get('ses_1')).toEqual(pinned);
+
+    const allowed = makeRuntime({ settings: { entry: 'jev', pinnedInWork: true }, answers: yes, metadata: pinned, isWorktreePinned });
+    await turnEnd(allowed.runtime);
+    expect(allowed.records.get('ses_1')).toMatchObject({ openchamber: { pinned: { at: 1 }, work: { state: 'open', openedBy: 'jev' } } });
+  });
 });
 
 describe('session work runtime: every message', () => {

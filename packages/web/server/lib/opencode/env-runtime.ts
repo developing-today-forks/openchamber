@@ -211,7 +211,7 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
     process.env.PATH = [trimmed, ...parts].join(path.delimiter);
   };
 
-  const getWindowsShellEnvSnapshot = () => {
+  const getWindowsShellEnvSnapshot = (): NodeJS.ProcessEnv | null => {
     const registryPaths = WINDOWS_REGISTRY_PATH_KEYS.map((key) => {
       const { command, args } = windowsRegistryPathQuery(key);
       try {

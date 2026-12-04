@@ -5,7 +5,7 @@ type State = DesktopUpdateIdle['state'];
 
 export type SessionStateReader = {
   getSessionStateSnapshot: () => Readonly<Record<string, { status: string }>>;
-  getSessionActivitySnapshot: () => Readonly<Record<string, { type: string }>>;
+  getSessionActivitySnapshot: () => { sessions: Readonly<Record<string, { type: string }>> };
   getPendingBlockingRequestsSnapshot: () => Readonly<Record<string, {
     permissions: readonly unknown[]; forms: readonly unknown[]; pages: readonly { id: string }[];
   }>>;
@@ -19,7 +19,7 @@ export function readSessionActivity(runtime: SessionStateReader): State {
 export function workingSessionIds(runtime: SessionStateReader): Set<string> | null {
   const sessions = runtime.getSessionStateSnapshot();
   const active = new Set<string>();
-  for (const [id, phase] of Object.entries(runtime.getSessionActivitySnapshot())) {
+  for (const [id, phase] of Object.entries(runtime.getSessionActivitySnapshot().sessions)) {
     if (phase.type === 'busy') active.add(id);
   }
   for (const [id, pending] of Object.entries(runtime.getPendingBlockingRequestsSnapshot())) {

@@ -107,7 +107,7 @@ export const serializePreferencesDocument = (fields: PreferenceFields): string =
 
 const RETIRED_SETTINGS_KEYS = ['streamingSmoothFollowEnabled'];
 
-export const withoutRetiredSettings = (source: Record<string, unknown>): Record<string, unknown> => {
+export const withoutRetiredSettings = (source: SettingsDocument) => {
   const next = { ...source };
   for (const key of RETIRED_SETTINGS_KEYS) delete next[key];
   return next;

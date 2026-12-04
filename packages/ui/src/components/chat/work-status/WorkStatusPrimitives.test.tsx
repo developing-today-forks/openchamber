@@ -294,28 +294,11 @@ test('the pull request pill paints its text in the readable colour', () => {
 });
 
 test('titleAction sits between the title and summary without toggling the section on click', async () => {
-  const dom = new Window({ url: 'http://status.test' });
-  const originals = new Map<string, PropertyDescriptor | undefined>();
-  for (const [key, value] of Object.entries({
-    window: dom,
-    document: dom.document,
-    navigator: dom.navigator,
-    HTMLElement: dom.HTMLElement,
-    Event: dom.Event,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  })) {
-    originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  const container = document.createElement('div');
-  document.body.append(container);
-  const root = createRoot(container);
-  const previous = useUIStore.getState().workStatusExpandedSections;
-  let clicks = 0;
-
-  try {
+  await withDom(async (container, render) => {
+    const { WorkStatusCollapsibleSection } = primitives;
+    let clicks = 0;
     await act(async () => useUIStore.setState({ workStatusExpandedSections: { usage: false } }));
-    await act(async () => root.render(
+    await render(
       <WorkStatusCollapsibleSection
         id="usage"
         title="Usage"
@@ -324,7 +307,7 @@ test('titleAction sits between the title and summary without toggling the sectio
       >
         <span>Usage body</span>
       </WorkStatusCollapsibleSection>,
-    ));
+    );
 
     const heading = container.querySelector('[data-work-status-heading]');
     expect(heading?.textContent).toBe('UsageRefresh20%');
@@ -340,13 +323,5 @@ test('titleAction sits between the title and summary without toggling the sectio
     expect(clicks).toBe(1);
     expect(toggle?.getAttribute('aria-expanded')).toBe('false');
     expect(container.textContent).not.toContain('Usage body');
-  } finally {
-    await act(async () => useUIStore.setState({ workStatusExpandedSections: previous }));
-    await act(async () => root.unmount());
-    await dom.happyDOM.close();
-    for (const [key, descriptor] of originals) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-  }
+  });
 });

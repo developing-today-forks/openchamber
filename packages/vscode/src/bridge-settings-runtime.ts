@@ -269,7 +269,7 @@ export const withSetAsideSettingsFiles = <Response extends { data?: unknown }>(r
 
 type SettingsTextReader = (filePath: string) => string;
 
-const readSettingsJsonFromDisk = (readText: SettingsTextReader): Record<string, unknown> | null => {
+const readSettingsJsonFromDisk = (readText: SettingsTextReader): SettingsDocument | null => {
   let parsed: unknown;
   try {
     parsed = parseJsonFileText(readText(OPENCHAMBER_SHARED_SETTINGS_PATH));
@@ -282,7 +282,7 @@ const readSettingsJsonFromDisk = (readText: SettingsTextReader): Record<string, 
     throw new Error('settings.json does not hold a JSON object');
   }
   // SAFETY: a non-array object parsed from JSON is a string-keyed dictionary.
-  return parsed as Record<string, unknown>;
+  return parsed as SettingsDocument;
 };
 
 let settingsUnreadableLogged = false;
@@ -348,7 +348,7 @@ const readSharedSettingsFromDisk = (ctx?: BridgeContext, recover = false) => {
 };
 
 const writeSharedSettingsToDisk = async (
-  document: Record<string, unknown>,
+  document: SettingsDocument,
   snapshot: ReturnType<typeof readSharedSettingsFromDisk>,
   changedKeys: Iterable<string> | null = null,
 ): Promise<void> => {
@@ -372,7 +372,7 @@ const writeSharedSettingsToDisk = async (
 
 const DERIVED_FIELDS = new Set(['themeVariant', 'lastDirectory']);
 
-const stripDerived = (source: Record<string, unknown>): Record<string, unknown> => {
+const stripDerived = (source: SettingsDocument): SettingsDocument => {
   const next = withoutRetiredSettings(source);
   for (const key of DERIVED_FIELDS) {
     delete next[key];
@@ -384,7 +384,7 @@ let initializingSettings: Promise<void> | null = null;
 let pendingMigrationContext: BridgeContext | undefined;
 
 const globalStateSettingsOf = (ctx?: BridgeContext) => stripDerived(
-  ctx?.context?.globalState.get<Record<string, unknown>>(SETTINGS_KEY) || {},
+  ctx?.context?.globalState.get<SettingsDocument>(SETTINGS_KEY) || {},
 );
 
 const missingGlobalStateSettings = (snapshot: ReturnType<typeof readSharedSettingsFromDisk>, ctx?: BridgeContext) =>
@@ -449,7 +449,7 @@ const readWindowSettings = () => {
   return { themeVariant, lastDirectory: workspaceFolder };
 };
 
-const settingsForWindow = (settings: Record<string, unknown>): Record<string, unknown> => {
+const settingsForWindow = (settings: SettingsDocument): SettingsDocument => {
   const persisted = withoutSecretSettings(settings);
   const persistedOpencodeBinary =
     typeof persisted.opencodeBinary === 'string' ? String(persisted.opencodeBinary).trim() : '';
@@ -462,14 +462,14 @@ const settingsForWindow = (settings: Record<string, unknown>): Record<string, un
 
 export const readSettings = (ctx?: BridgeContext) => settingsForWindow(readPersistedSettings(ctx));
 
-export const readSettingsForBridge = async (ctx?: BridgeContext): Promise<Record<string, unknown>> => {
+export const readSettingsForBridge = async (ctx?: BridgeContext): Promise<SettingsDocument> => {
   const settings = readSettings(ctx);
   if (!initializingSettings) return settings;
   await initializingSettings;
   return settingsForWindow(readPersistedSettings(ctx, false));
 };
 
-export const persistSettings = async (changes: Record<string, unknown>, ctx?: BridgeContext): Promise<Record<string, unknown>> => {
+export const persistSettings = async (changes: SettingsDocument, ctx?: BridgeContext): Promise<SettingsDocument> => {
   const windowSettings = readWindowSettings();
   const restChanges = filterPersistableSettingsChanges(stripDerived({ ...(changes || {}) }));
 
@@ -527,7 +527,7 @@ export const persistSettings = async (changes: Record<string, unknown>, ctx?: Br
     const missing = missingGlobalStateSettings(snapshot, ctx);
     const persistedCurrent = { ...missing, ...withoutRetiredSettings(snapshot.document) };
     dropUnorderedSessionCostChanges(persistedCurrent, restChanges);
-    const next: Record<string, unknown> = { ...persistedCurrent, ...restChanges };
+    const next: SettingsDocument = { ...persistedCurrent, ...restChanges };
     for (const key of keysToClear) {
       delete next[key];
     }

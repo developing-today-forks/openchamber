@@ -92,7 +92,7 @@ export const registerMessageSearchRoutes = (app: MessageSearchApp, { messageSear
 
   app.get('/api/openchamber/message-search', async (req, res) => {
     // Repeated single-value filters must not silently widen the query.
-    for (const key of ['session', 'role', 'lifecycle', 'reasoning', 'order', 'before'] as const) {
+    for (const key of ['session', 'role', 'lifecycle', 'order', 'before'] as const) {
       const raw: unknown = req.query[key];
       if (raw !== undefined && !z.string().safeParse(raw).success) {
         return res.status(400).json({ error: `Message search ${key} must be a single value` });

@@ -3809,9 +3809,13 @@ export const updateSkill = (skillName: string, updates: JsonObject, workingDirec
   // anything on disk changes, so a refused Markdown cannot leave writes
   // or deletions behind (#1444, Codex review).
   const supportingOps: Array<() => void> = [];
-  const supportingFileChanges: Array<{ delete?: boolean; path?: string; content?: string }> = Array.isArray(updates?.supportingFiles)
-    ? updates.supportingFiles
-    : [];
+  const supportingFileChanges = (Array.isArray(updates.supportingFiles) ? updates.supportingFiles : [])
+    .filter(isJsonObject)
+    .map((file) => ({
+      delete: Boolean(file.delete),
+      path: isString(file.path) ? file.path : undefined,
+      content: isString(file.content) ? file.content : undefined,
+    }));
   
   for (const [field, value] of Object.entries(updates || {})) {
     if (field === 'scope' || field === 'source' || field === 'targetPath' || field === 'renameTo') continue;

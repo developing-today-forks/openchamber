@@ -91,7 +91,7 @@ export function handleComposerSendFailure(cause: unknown, {
             return;
         }
 
-        if (isLostPromptTransport(error)) {
+        if (isLostPromptTransport(cause)) {
             if (allAttachments.length > 0) {
                 useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
             }

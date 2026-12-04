@@ -223,7 +223,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
   fs?: typeof fsp;
   execFileAsync?: typeof defaultExecFileAsync;
   boundedRead?: typeof readBoundedFile;
-  recovery?: ManagedProcessRecovery;
+  recovery?: ManagedProcessRecovery | undefined;
   installationScoped?: boolean;
 } = {}) => {
   const dir = path.resolve(directory ?? resolveRegistryDir());
@@ -618,7 +618,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
 
   const recoverOrphanedProcess = async <T>(
     accept: (candidate: ManagedProcessCandidate) => Promise<T | null>,
-    { log, callbackUrl, requestedPort }: ReapOptions & { callbackUrl?: string | undefined; requestedPort?: number | null } = {},
+    { log, callbackUrl, requestedPort, keepPids = [] }: ReapOptions & { callbackUrl?: string | undefined; requestedPort?: number | null; keepPids?: readonly number[] } = {},
   ) => {
     if (!recovery) throw new Error('Managed OpenCode recovery is unavailable');
     return recovery.withLock(dir, async () => {
@@ -629,6 +629,7 @@ export const createManagedProcessRegistry = ({ directory, fs = fsp, execFileAsyn
       let adopted: { value: T; pid: number; isAlive: () => boolean; verifyAlive?: () => Promise<boolean>; close: () => Promise<void> } | null = null;
       for (const { entry } of records) {
         const { pid, ownerPid, ownerIdentity, identity, binary, port, launchFingerprint, appVersion, instanceId } = entry;
+        if (keepPids.includes(pid)) continue;
         if (!isPidAlive(pid)) {
           await removeEntryFile(pid);
           continue;

@@ -1,4 +1,6 @@
-import { execFile as nodeExecFile } from 'node:child_process';
+import { execFile as nodeExecFile, type ExecFileException } from 'node:child_process';
+
+import type { EnvironmentVariables } from './variables.js';
 
 /**
  * Vault references in environment variables: a value such as
@@ -18,14 +20,20 @@ import { execFile as nodeExecFile } from 'node:child_process';
 // `op://<vault>/<item>/<field>` and the optional `<section>` level; names may contain spaces.
 const OP_REFERENCE = /^op:\/\/[^/\s][^/]*\/[^/]+\/[^/]+(\/[^/]+)?$/;
 
-export const isVaultReference = (value) => OP_REFERENCE.test(String(value ?? '').trim());
+export const isVaultReference = (value: unknown): boolean => OP_REFERENCE.test(String(value ?? '').trim());
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_TTL_MS = 5 * 60_000;
 
-const readFailureReason = (error) => {
-  if (error?.code === 'ENOENT') return 'op-not-installed';
-  if (error?.killed || error?.signal === 'SIGTERM') return 'timeout';
+type ReadFailureReason = 'op-not-installed' | 'timeout' | 'op-read-failed' | 'empty';
+type ReadOutcome = { ok: true; value: string } | { ok: false; reason: ReadFailureReason };
+export type VaultSecretOutcome = { ok: true; value: string } | { ok: false; reason: ReadFailureReason | 'not-a-reference' };
+export type VaultVariableStatus = { state: 'resolved'; at: number } | { state: 'failed'; reason: ReadFailureReason; at: number };
+type RecordedStatus = VaultVariableStatus & { reference: string };
+
+const readFailureReason = (error: ExecFileException): ReadFailureReason => {
+  if (error.code === 'ENOENT') return 'op-not-installed';
+  if (error.killed || error.signal === 'SIGTERM') return 'timeout';
   return 'op-read-failed';
 };
 
@@ -39,16 +47,6 @@ const readFailureReason = (error) => {
  * a caller on a hot path (Git status polling) never starts `op`. Either
  * way a failed re-read keeps the last good value.
  */
-/**
- * @param {{
- *   execFile?: typeof nodeExecFile,
- *   env?: () => NodeJS.ProcessEnv,
- *   now?: () => number,
- *   logger?: Pick<Console, 'warn'>,
- *   timeoutMs?: number,
- *   ttlMs?: number,
- * }} [options]
- */
 export const createVaultResolver = ({
   execFile = nodeExecFile,
   env = () => process.env,
@@ -56,26 +54,31 @@ export const createVaultResolver = ({
   logger = console,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   ttlMs = DEFAULT_TTL_MS,
+}: {
+  execFile?: typeof nodeExecFile;
+  env?: () => NodeJS.ProcessEnv;
+  now?: () => number;
+  logger?: Pick<Console, 'warn'>;
+  timeoutMs?: number;
+  ttlMs?: number;
 } = {}) => {
-  // reference -> { at, value }
-  const values = new Map();
-  const reads = new Map();
-  // variable name -> { state: 'resolved' | 'failed', reason?, at, reference }
+  const values = new Map<string, { at: number; value: string }>();
+  const reads = new Map<string, Promise<ReadOutcome>>();
   // The reference is kept with the outcome: a status answers for the
   // reference it was recorded under, never for a replacement.
-  const statuses = new Map();
-  const reported = new Set();
+  const statuses = new Map<string, RecordedStatus>();
+  const reported = new Set<string>();
 
-  const readReference = (reference) => {
+  const readReference = (reference: string) => {
     const pending = reads.get(reference);
     if (pending) return pending;
-    const read = new Promise((resolve) => {
+    const read = new Promise<ReadOutcome>((resolve) => {
       execFile('op', ['read', '--no-newline', reference], { env: env(), timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 }, (error, stdout) => {
         if (error) {
           resolve({ ok: false, reason: readFailureReason(error) });
           return;
         }
-        const value = String(stdout ?? '');
+        const value = stdout;
         resolve(value ? { ok: true, value } : { ok: false, reason: 'empty' });
       });
     }).then((outcome) => {
@@ -88,7 +91,7 @@ export const createVaultResolver = ({
     return read;
   };
 
-  const record = (name, reference, outcome) => {
+  const record = (name: string, reference: string, outcome: { ok: true } | { ok: false; reason: ReadFailureReason }) => {
     statuses.set(name, outcome.ok ? { state: 'resolved', at: now(), reference } : { state: 'failed', reason: outcome.reason, at: now(), reference });
     if (!outcome.ok) {
       const message = `[environment] ${name} is a vault reference that could not be read (${outcome.reason}); it is left out`;
@@ -99,16 +102,16 @@ export const createVaultResolver = ({
     }
   };
 
-  const resolve = async (variables, { refresh = true } = {}) => {
-    const entries = Object.entries(variables ?? {});
+  const resolve = async (variables: EnvironmentVariables, { refresh = true }: { refresh?: boolean } = {}): Promise<EnvironmentVariables> => {
+    const entries = Object.entries(variables);
     if (!entries.some(([, value]) => isVaultReference(value))) return variables;
-    const resolved = {};
+    const resolved: EnvironmentVariables = {};
     await Promise.all(entries.map(async ([name, value]) => {
       if (!isVaultReference(value)) {
         resolved[name] = value;
         return;
       }
-      const reference = String(value).trim();
+      const reference = value.trim();
       // A status recorded under a different reference answers for that
       // reference, so it is dropped before this one is served or read.
       if (statuses.get(name)?.reference !== reference) statuses.delete(name);
@@ -133,7 +136,7 @@ export const createVaultResolver = ({
    * variable currently holds are answered, so a replaced reference never
    * inherits the previous one's outcome.
    */
-  const status = (variables) => Object.fromEntries([...statuses].filter(([name, entry]) => {
+  const status = (variables?: EnvironmentVariables): Record<string, VaultVariableStatus> => Object.fromEntries([...statuses].filter(([name, entry]) => {
     if (!variables) return true;
     const value = variables[name];
     return isVaultReference(value) && String(value).trim() === entry.reference;
@@ -145,7 +148,7 @@ export const createVaultResolver = ({
    * Shares the cache and the five-minute refresh with `resolve`; a failed
    * re-read keeps the last good value.
    */
-  const readSecret = async (reference) => {
+  const readSecret = async (reference: string | null | undefined): Promise<VaultSecretOutcome> => {
     const trimmed = String(reference ?? '').trim();
     if (!isVaultReference(trimmed)) return { ok: false, reason: 'not-a-reference' };
     const cached = values.get(trimmed);

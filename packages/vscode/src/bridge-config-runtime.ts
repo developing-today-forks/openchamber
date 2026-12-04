@@ -93,7 +93,7 @@ type BridgeMessageInput = {
 
 type ConfigRuntimeDeps = {
   readSettings: typeof readSettingsForBridge;
-  persistSettings: (changes: Record<string, unknown>, ctx?: BridgeContext) => Promise<Record<string, unknown>>;
+  persistSettings: (changes: import('./bridge-settings-runtime').SettingsDocument, ctx?: BridgeContext) => Promise<import('./bridge-settings-runtime').SettingsDocument>;
   handleMagicPromptRequest: (request: MagicPromptRequest) => Promise<MagicPromptHttpResponse>;
   fetchOpenCodeSkillsFromApi: (ctx: BridgeContext | undefined, workingDirectory?: string) => Promise<DiscoveredSkill[] | null>;
   loadSkillBody: (ctx: BridgeContext | undefined, skill: DiscoveredSkill, workingDirectory?: string) => Promise<DiscoveredSkill>;
