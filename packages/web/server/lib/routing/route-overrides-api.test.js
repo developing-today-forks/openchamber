@@ -80,6 +80,16 @@ describe('route overrides API client', () => {
     });
   });
 
+  it('rejects a successful response that does not match the override contract', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(200, { data: [{ id: 'incomplete' }] }));
+    const client = makeClient(fetchImpl);
+    await expect(client.list()).rejects.toMatchObject({
+      code: 'route-api',
+      status: 502,
+      message: 'OpenCode route overrides answered with an invalid payload',
+    });
+  });
+
   it('reports an unreachable server as code unreachable', async () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error('connect ECONNREFUSED');
