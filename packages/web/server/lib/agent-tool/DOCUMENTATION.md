@@ -595,6 +595,19 @@ error state. No output schema is declared, so the envelope travels as text
 content and a result never carries an `output` field: OpenCode rejects a result
 that declares output without a schema.
 
+### Why a repeated callback delivery returns the first result and does not execute again
+
+The generated client retries a callback in place when the connection drops,
+and a reset can surface after the action already executed: the error reports
+a missing response, not a missing execution. Retrying a mutating action
+(`session.send`, a quota-fallback answer, `secret.run`) would run it twice.
+The alternative — retrying only actions known to be idempotent — leaves the
+mutating set, the one that matters, unprotected against a lost response.
+Instead the execute path dedupes by the delivery's own identity: a repeat of
+the same (`sessionID`, `callID`) inside a bounded window (10 minutes, at most
+512 entries) joins the first execution and returns its result. A delivery
+without either id cannot be recognised as a repeat and always executes.
+
 ## Runtime parity
 
 - Web and Desktop managed OpenCode: injected automatically.

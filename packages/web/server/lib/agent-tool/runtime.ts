@@ -1047,7 +1047,7 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
     return provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
   };
 
-  const execute = async (payload: AgentToolPayload = {}, options: ControlOptions = {}) => {
+  const executeOnce = async (payload: AgentToolPayload = {}, options: ControlOptions = {}) => {
     const requested = asNonEmptyString(payload.input?.action);
     const resolution = resolveAgentToolAction(requested, asNonEmptyString(payload.tool));
     if (resolution.error !== undefined) {
@@ -1104,6 +1104,51 @@ export const createAgentToolRuntime = (dependencies: AgentToolDependencies) => {
       };
       return createResult(result);
     }
+  };
+
+  // The generated callback client retries a call in place when the
+  // connection drops (issue #2757's fix), and a reset can surface after this
+  // side has already executed the action: the error reports a missing
+  // response, not a missing execution. Without a dedup the retry would run
+  // a mutating action (session.send, a quota-fallback answer, secret.run) a
+  // second time (issue #3172). Deliveries carry the call's session id and
+  // call id, so a repeat of the same (sessionID, callID) inside a bounded
+  // window joins the first execution instead of running again and returns
+  // its result. The window only has to outlast the client's bounded retry
+  // backoff (200+600+1200 ms) by a wide margin; the entry cap keeps the map
+  // bounded under a stream of distinct calls. A delivery without either id
+  // cannot be recognised as a repeat and always executes.
+  const CALLBACK_DEDUP_WINDOW_MS = 10 * 60 * 1000;
+  const CALLBACK_DEDUP_MAX_ENTRIES = 512;
+  const callbackDeliveries = new Map<string, { result: Promise<ReturnType<typeof createResult>>; settledAt: number | null }>();
+  const pruneCallbackDeliveries = (now: number) => {
+    for (const [key, entry] of callbackDeliveries) {
+      if (entry.settledAt !== null && now - entry.settledAt >= CALLBACK_DEDUP_WINDOW_MS) callbackDeliveries.delete(key);
+    }
+    while (callbackDeliveries.size > CALLBACK_DEDUP_MAX_ENTRIES) {
+      const oldest = callbackDeliveries.keys().next().value;
+      if (oldest === undefined) break;
+      callbackDeliveries.delete(oldest);
+    }
+  };
+  const execute = async (payload: AgentToolPayload = {}, options: ControlOptions = {}) => {
+    const sessionID = asNonEmptyString(payload.sessionID);
+    const callID = asNonEmptyString(payload.callID);
+    if (!sessionID || !callID) return executeOnce(payload, options);
+    const key = `${sessionID}\n${callID}`;
+    pruneCallbackDeliveries(Date.now());
+    const existing = callbackDeliveries.get(key);
+    if (existing) return existing.result;
+    const entry: { result: Promise<ReturnType<typeof createResult>>; settledAt: number | null } = {
+      result: executeOnce(payload, options),
+      settledAt: null,
+    };
+    callbackDeliveries.set(key, entry);
+    entry.result.then(
+      () => { entry.settledAt = Date.now(); },
+      () => { if (callbackDeliveries.get(key) === entry) callbackDeliveries.delete(key); },
+    );
+    return entry.result;
   };
 
   const inflightBySession = new Map<string | null, Set<AbortController>>();

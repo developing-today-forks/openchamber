@@ -214,9 +214,11 @@ export const ComposerSlot: React.FC<{
             {!promptReadOnly || keepComposerMounted ? (
                 <ComposerRecordingSlotContext.Provider value={recordingSlot}>
                     <ComposerPromptReadOnlyContext.Provider value={promptReadOnly}>
-                        <div className={promptReadOnly ? 'hidden' : 'contents'}>
+                        <div className={promptReadOnly ? 'hidden' : (isMobile ? 'contents' : 'flex w-full min-w-0 flex-col')}>
                             {!promptReadOnly && !isMobile ? (
-                                <CurrentModelIndicator sessionId={currentSessionId} directory={directory} />
+                                <div className="chat-input-column">
+                                    <CurrentModelIndicator sessionId={currentSessionId} directory={directory} />
+                                </div>
                             ) : null}
                             <ChatInput
                                 active={active}

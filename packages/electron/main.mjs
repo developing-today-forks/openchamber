@@ -32,7 +32,7 @@ import { startDeepLinkHostActivation } from './deep-link-host-activation.mjs';
 import { applyDevDockIdentity, applyDockBadge } from './dev-dock-identity.mjs';
 import { attachDevWindowTape } from './dev-window-tape.mjs';
 import { resolveManagedOpenCodeCwd } from './opencode-cwd.mjs';
-import { resolveDesktopReadFilePath } from './desktop-read-file.mjs';
+import { readDesktopFile } from './desktop-read-file.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
 import { describeStartupEnvironmentOverrides, resolveAttachedLocalServerUrl, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
@@ -4075,19 +4075,12 @@ const handleInvoke = async (browserWindow, command, args = {}) => {
     case 'desktop_read_file': {
       const rawPath = typeof args.path === 'string' ? args.path : '';
       if (!rawPath) throw new Error('Path is required');
-      // Canonicalize before judging containment (#2717): the prefix,
-      // denied-segment, and basename checks must run on the realpath,
-      // not the lexical path, or a tmp symlink reads denied targets.
-      const filePath = await resolveDesktopReadFilePath(rawPath, {
+      const { filePath, bytes } = await readDesktopFile(rawPath, {
         home: os.homedir() || '',
         tmp: os.tmpdir() || '',
         realpath: (target) => fsp.realpath(target),
+        packaged: app.isPackaged,
       });
-      const stats = await fsp.stat(filePath);
-      if (stats.size > 50 * 1024 * 1024) {
-        throw new Error('File is too large. Maximum size is 50MB.');
-      }
-      const bytes = await fsp.readFile(filePath);
       const ext = path.extname(filePath).toLowerCase();
       const mime = ({
         '.png': 'image/png',

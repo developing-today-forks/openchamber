@@ -39,6 +39,16 @@
       "description": "Effect follows the version the pinned @opencode packages depend on; a second Effect runtime in the bundle breaks the embedded OpenCode. Lift it with the OpenCode bump",
       "matchPackageNames": ["effect", "@effect/**"],
       "enabled": false
+    },
+    {
+      "description": "Plain backup mirrors are passive copies, so dependency PRs must not diverge their refs from source (#18165).",
+      "matchRepositories": [
+        "developing-today/code-mirror",
+        "developing-today/fleet-mirror",
+        "developing-today/openchamber-mirror",
+        "developing-today/opencode-mirror"
+      ],
+      "enabled": false
     }
   ]
 }

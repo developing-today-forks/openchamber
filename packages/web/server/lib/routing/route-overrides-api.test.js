@@ -1,0 +1,90 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { createRouteOverridesClient } from './route-overrides-api.js';
+
+const jsonResponse = (status, body) =>
+  new Response(body === undefined ? null : JSON.stringify(body), {
+    status,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+  });
+
+const entry = (over) => ({
+  id: 'a',
+  action: 'avoid',
+  providers: ['x'],
+  models: [],
+  routes: [],
+  fixed: true,
+  until: 9,
+  text: '',
+  source: 'user',
+  createdAt: 1,
+  ...over,
+});
+
+const makeClient = (fetchImpl) =>
+  createRouteOverridesClient({
+    buildOpenCodeUrl: (pathname) => `http://opencode.test${pathname}`,
+    getOpenCodeAuthHeaders: () => ({ authorization: 'Bearer test' }),
+    fetchImpl,
+  });
+
+describe('route overrides API client', () => {
+  it('lists overrides through GET /api/route/overrides', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(200, { data: [entry({})] }));
+    const client = makeClient(fetchImpl);
+    await expect(client.list()).resolves.toHaveLength(1);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(String(url)).toBe('http://opencode.test/api/route/overrides');
+    expect(init.headers.authorization).toBe('Bearer test');
+  });
+
+  it('posts each override with summary and origin and returns the list the server answers with', async () => {
+    const posted = entry({
+      id: 'i1',
+      providers: ['anthropic'],
+      source: 'interpreter',
+      text: 'stop using anthropic',
+      summary: 'Avoid anthropic for the day',
+      origin: { key: 'claude', option: 'Anthropic provider only' },
+    });
+    const fetchImpl = vi.fn(async () => jsonResponse(200, { data: [posted] }));
+    const client = makeClient(fetchImpl);
+    await expect(client.add([posted])).resolves.toEqual([posted]);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(String(url)).toBe('http://opencode.test/api/route/overrides');
+    expect(init.method).toBe('POST');
+    expect(init.headers['content-type']).toBe('application/json');
+    expect(JSON.parse(init.body)).toMatchObject({
+      summary: 'Avoid anthropic for the day',
+      origin: { key: 'claude', option: 'Anthropic provider only' },
+    });
+  });
+
+  it('removes by id, skipping the DELETE when the id is not present', async () => {
+    const fetchImpl = vi.fn(async (_url, init) =>
+      init?.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonResponse(200, { data: [] }),
+    );
+    const client = makeClient(fetchImpl);
+    await expect(client.remove('missing')).resolves.toEqual([]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces the server rejection message for a malformed override', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(400, { error: 'Route override is malformed and was not stored: x' }));
+    const client = makeClient(fetchImpl);
+    await expect(client.add([entry({ id: 'x' })])).rejects.toMatchObject({
+      code: 'route-api',
+      status: 400,
+      message: 'Route override is malformed and was not stored: x',
+    });
+  });
+
+  it('reports an unreachable server as code unreachable', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('connect ECONNREFUSED');
+    });
+    const client = makeClient(fetchImpl);
+    await expect(client.list()).rejects.toMatchObject({ code: 'unreachable' });
+  });
+});

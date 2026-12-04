@@ -40,7 +40,7 @@
     "Linux: native x64 or arm64 host (no cross-arch packaging); FUSE/libfuse2 to run AppImages, or APPIMAGE_EXTRACT_AND_RUN=1"
   ],
   "scripts": {
-    "dev": "bun ../../scripts/build-builtin-extensions.mjs && node --import ../web/scripts/register-server-sources.mjs --conditions=openchamber-source ./scripts/electron-dev.mjs",
+    "dev": "node ./scripts/build-opened-file-path.mjs && bun ../../scripts/build-builtin-extensions.mjs && node --import ../web/scripts/register-server-sources.mjs --conditions=openchamber-source ./scripts/electron-dev.mjs",
     "build:web-assets": "node ./scripts/build-web-assets.mjs",
     "build": "bun run bundle:main",
     "ensure:electron": "node ./scripts/ensure-electron.mjs",
@@ -52,7 +52,7 @@
     "bundle:main": "bun ./scripts/bundle-main.mjs --bundle-web-server",
     "generate:macos-icon": "node ./scripts/generate-macos-icon-assets.cjs",
     "rebuild:native": "node ./scripts/rebuild-native.mjs",
-    "test": "node ../../scripts/run-isolated-tests.mjs .",
+    "test": "node ./scripts/build-opened-file-path.mjs && node ../../scripts/run-isolated-tests.mjs .",
     "test:architecture": "node --test ./startup-url-selection.test.mjs ./menu-locales.test.mjs ./scripts/target-architecture.test.mjs ./scripts/windows-executable.test.mjs ./scripts/verify-linux-appimage.test.mjs ./scripts/verify-update-manifest.test.mjs ./scripts/ensure-electron.test.mjs",
     "test:updater": "node --test ./updater-capability.test.mjs ./updater-channel.test.mjs ./updater-check.test.mjs ./updater-feed.test.mjs ./scripts/finalize-latest-yml.test.mjs ./scripts/updater-e2e-fixture.test.mjs",
     "test:linux-desktop": "node --test ./linux-autostart.test.mjs ./linux-desktop-entry.test.mjs && node ./scripts/smoke-linux-app-discovery.mjs && node ./scripts/smoke-path-open-utils.mjs",
@@ -129,6 +129,10 @@
       {
         "from": "resources/ripgrep",
         "to": "ripgrep"
+      },
+      {
+        "from": "native/opened-file-path/build/Release/opened_file_path.node",
+        "to": "native/opened_file_path.node"
       }
     ],
     "afterPack": "scripts/after-pack.cjs",

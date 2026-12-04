@@ -96,7 +96,7 @@ history. `addNote` stays append-only; the read cap is the visible growth bound.
 ## Learned route choices
 
 `route-overrides-store.js` stores interpreter feedback in
-`route-feedback.jsonl`. `readFeedback` reads at most 4 MiB through
+`route-feedback.jsonl` through `createRouteFeedbackLog`. `readFeedback` reads at most 4 MiB through
 `readBoundedFileSync`; a missing file remains `[]`, and damaged lines are
 skipped. An over-cap or non-regular file logs a warning and returns no learned
 choices for that request. Individual feedback entries are bounded to 3 MiB
@@ -121,8 +121,17 @@ the log intact; a later append can retry it.
 
 `route-interpreter.js` turns one sentence (`/route <sentence>` in the composer,
 or the "Prefer previous" button on a model-changed divider, which sends
-`prefer <provider/model>`) into overrides in OpenCode's `route-overrides.json`.
-OpenCode applies them to every pool, whatever its autonomy level: `avoid`
+`prefer <provider/model>`) into overrides that `route-overrides-api.js` stores
+through the server-owned `GET/POST/DELETE /api/route/overrides` surface (the
+server owns `route-overrides.json`; OpenChamber no longer writes it directly —
+#2491 slice 1). The interpreter keeps each rule's `summary` (the sentence it
+shows in settings) and `origin` (the clarifying question and chosen option,
+recorded as a correction on undo) on the entry it POSTs; the server carries
+both back on read (opencode PR #2998), so a round-trip loses nothing. The
+route-feedback log that the interpreter learns from still lives in
+`route-overrides-store.js` (`createRouteFeedbackLog`), since it has no server
+API yet — the next unit of #2491 slice 1.
+OpenCode applies the overrides to every pool, whatever its autonomy level: `avoid`
 takes a target out, `prefer` multiplies its weight (3 by default, `2x` and
 "less" change it), which ranks it first in an ordered pool, puts it alone in
 the top tier of a round-robin pool and makes a weighted draw pick it more

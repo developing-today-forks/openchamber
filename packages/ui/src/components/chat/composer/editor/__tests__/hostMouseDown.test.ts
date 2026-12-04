@@ -56,7 +56,10 @@ class ComposerViewHarness {
 
     mouseDown(target: Node, clientX = 10, clientY = 20): void {
         // SAFETY: the harness stands in for EditorView with only the members
-        // the handler reads; widened to unknown, asserted once.
+        // the handler reads; widened to unknown, asserted once. The alias is
+        // the cast itself — @typescript-eslint/no-this-alias exempts a
+        // widen-then-assert — so the rule is silenced here with that reason.
+        // oxlint-disable-next-line typescript/no-this-alias
         const view: unknown = this;
         handleComposerHostMouseDown(view as EditorView, {
             target,

@@ -1,7 +1,6 @@
 {
   lib,
   stdenv,
-  stdenvNoCC,
   bun,
   nodejs_24,
   python3,
@@ -19,7 +18,7 @@ let
   version = (lib.importJSON "${cleanSrc}/packages/web/package.json").version;
   electronBuild = (lib.importJSON "${cleanSrc}/packages/electron/package.json").build;
 in
-stdenvNoCC.mkDerivation {
+stdenv.mkDerivation {
   pname = "openchamber-desktop";
   inherit version;
   src = cleanSrc;
@@ -54,6 +53,11 @@ stdenvNoCC.mkDerivation {
     # ahead of the fork's opencode); see nix/package.nix.
     OPENCHAMBER_SKIP_BUNDLED_OPENCODE_SERVER=1 bun run --cwd packages/electron build:web-assets
     bun run --cwd packages/electron bundle:main
+    mkdir -p packages/electron/native/opened-file-path/build/Release
+    cc -bundle -undefined dynamic_lookup -O2 -DNAPI_VERSION=8 \
+      -I${electron.headers}/include/node \
+      -o packages/electron/native/opened-file-path/build/Release/opened_file_path.node \
+      packages/electron/native/opened-file-path/opened_file_path.c
     runHook postBuild
   '';
 
@@ -111,6 +115,9 @@ stdenvNoCC.mkDerivation {
     # The same extraResources electron-builder copies (packages/electron/package.json).
     cp -R $electronSrc/resources/web-dist $resources/web-dist
     mkdir -p $resources/icons
+    mkdir -p $resources/native
+    cp $electronSrc/native/opened-file-path/build/Release/opened_file_path.node \
+      $resources/native/opened_file_path.node
     cp $electronSrc/resources/icons/icon.ico $electronSrc/resources/icons/icon.png $resources/icons/
     cp -R $electronSrc/resources/icons/tray $resources/icons/tray
     cp $electronSrc/resources/icons/icon.icns $resources/icon.icns

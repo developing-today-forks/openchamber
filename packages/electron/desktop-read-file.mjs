@@ -18,8 +18,24 @@
 // symlink or not, is judged by where it actually lives.
 
 import path from 'node:path';
+import { existsSync } from 'node:fs';
+import fsp from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
-export const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
+const require = createRequire(import.meta.url);
+const resolveOpenedFilePath = (fd, { packaged = false } = {}) => {
+  if (packaged) {
+    const packagedPath = path.join(process.resourcesPath, 'native', 'opened_file_path.node');
+    if (existsSync(packagedPath)) return require(packagedPath).openedFilePath(fd);
+  }
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  const electronDir = path.basename(moduleDir) === 'electron' ? moduleDir : path.resolve(moduleDir, '..');
+  const nativePath = path.join(electronDir, 'native', 'opened-file-path', 'build', 'Release', 'opened_file_path.node');
+  return require(nativePath).openedFilePath(fd);
+};
+
+const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
   '.ssh',
   '.aws',
   '.gnupg',
@@ -29,11 +45,42 @@ export const DESKTOP_READ_FILE_DENIED_SEGMENTS = [
 ];
 
 const canonicalize = async (realpath, target) => {
+  const absolutePath = path.resolve(target);
   try {
-    return await realpath(target);
+    return await realpath(absolutePath);
   } catch {
-    return path.resolve(target);
+    const missingParts = [];
+    let current = absolutePath;
+    while (true) {
+      const parent = path.dirname(current);
+      if (parent === current) return absolutePath;
+      missingParts.unshift(path.basename(current));
+      current = parent;
+      try {
+        const canonicalParent = await realpath(current);
+        return path.join(canonicalParent, ...missingParts);
+      } catch {
+        // Walk to the nearest existing parent; this preserves canonical roots
+        // such as macOS /var -> /private/var for a missing final component.
+      }
+    }
   }
+};
+
+const comparableOpenedPath = (value) => {
+  if (process.platform !== 'win32') return path.resolve(value);
+  let normalized = path.win32.normalize(value);
+  if (normalized.startsWith('\\\\?\\UNC\\')) normalized = `\\\\${normalized.slice(8)}`;
+  else if (normalized.startsWith('\\\\?\\')) normalized = normalized.slice(4);
+  return normalized.replace(/^([a-z]):/i, (_, drive) => `${drive.toUpperCase()}:`);
+};
+
+const hasDeniedPathSegment = (relativePath, deniedSegment) => {
+  const pathParts = relativePath.split('/').filter(Boolean).map((part) => part.toLowerCase());
+  const deniedParts = deniedSegment.split('/').map((part) => part.toLowerCase());
+  return pathParts.some((_, start) =>
+    deniedParts.every((part, offset) => pathParts[start + offset] === part),
+  );
 };
 
 export async function resolveDesktopReadFilePath(rawPath, { home = '', tmp = '', realpath } = {}) {
@@ -49,11 +96,16 @@ export async function resolveDesktopReadFilePath(rawPath, { home = '', tmp = '',
   if (!underHome && !underTmp) {
     throw new Error('File is outside the allowed workspace');
   }
-  const relFromHome = underHome ? filePath.slice(canonicalHome.length + 1) : '';
-  const relNormalized = relFromHome.split(path.sep).join('/');
+  const relativePaths = [];
+  if (underHome) {
+    relativePaths.push(filePath.slice(canonicalHome.length + 1).split(path.sep).join('/'));
+  }
+  if (underTmp) {
+    relativePaths.push(filePath.slice(canonicalTmp.length + 1).split(path.sep).join('/'));
+  }
   if (
     DESKTOP_READ_FILE_DENIED_SEGMENTS.some(
-      (segment) => relNormalized === segment || relNormalized.startsWith(`${segment}/`),
+      (segment) => relativePaths.some((relativePath) => hasDeniedPathSegment(relativePath, segment)),
     )
   ) {
     throw new Error('Access to this path is not allowed');
@@ -68,4 +120,39 @@ export async function resolveDesktopReadFilePath(rawPath, { home = '', tmp = '',
     throw new Error('Access to this path is not allowed');
   }
   return filePath;
+}
+
+export async function readDesktopFile(rawPath, {
+  home = '',
+  tmp = '',
+  realpath,
+  open = (filePath, flags) => fsp.open(filePath, flags),
+  packaged = false,
+  devNativeRoot = '',
+  realpathHandle = (fd) => resolveOpenedFilePath(fd, { packaged, devNativeRoot }),
+  maxBytes = 50 * 1024 * 1024,
+} = {}) {
+  const filePath = await resolveDesktopReadFilePath(rawPath, { home, tmp, realpath });
+  const handle = await open(filePath, 'r');
+  try {
+    const openedStats = await handle.stat();
+    // Resolve the opened handle itself. Looking up the renderer path again
+    // cannot prove containment: that pathname can change between lookups.
+    let openedPath;
+    try {
+      openedPath = await realpathHandle(handle.fd);
+    } catch {
+      throw new Error('Unable to verify the opened file path');
+    }
+    const samePath = comparableOpenedPath(openedPath) === comparableOpenedPath(filePath);
+    if (!samePath) {
+      throw new Error('File changed while it was being opened');
+    }
+    if (openedStats.size > maxBytes) {
+      throw new Error('File is too large. Maximum size is 50MB.');
+    }
+    return { filePath, bytes: await handle.readFile() };
+  } finally {
+    await handle.close();
+  }
 }
