@@ -99,6 +99,16 @@ export const BUILTIN_CATEGORIES = [
     description: 'Inspect a change for correctness, regressions, security issues, and missing tests. Report findings without editing files unless the request explicitly asks for fixes. Not for open-ended system design or debugging an unknown failure.',
   },
   {
+    id: 'docs',
+    name: 'Docs',
+    description: 'Write or edit explanatory prose: README, changelog, comments, docs, or release notes. Not for code changes, design decisions, or docs about behavior changed in this request (implement or hard).',
+  },
+  {
+    id: 'ops',
+    name: 'Ops',
+    description: 'Operate infrastructure or the repo: CI, deploys, branches/merges, dependency upgrades, or env/secret wiring. Not app logic; destructive work (force-push, data deletion, production changes) is hard.',
+  },
+  {
     id: 'hard',
     name: 'Hard',
     description: 'Hard reasoning, ambiguity, planning, or high blast radius: debug a failure whose cause is unknown, plan or design a change across several modules, security, auth, concurrency, data-migration, or money-handling logic. Not for work a competent mid-level engineer would finish without thinking hard.',

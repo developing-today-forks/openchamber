@@ -56,10 +56,9 @@ jobs:
 
   net:
     # Upstream's own distribution and monitoring; the fork has its own release feed.
-    if: ${{ github.repository == 'openchamber/openchamber' }}
     name: net (${{ matrix.part }}/6)
     needs: base
-    if: ${{ !cancelled() && (!inputs.base || needs.base.result == 'success') }}
+    if: ${{ github.repository == 'openchamber/openchamber' && !cancelled() && (!inputs.base || needs.base.result == 'success') }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 60
     strategy:

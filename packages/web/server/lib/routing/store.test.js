@@ -46,6 +46,30 @@ describe('routing store', () => {
     expect(config.fallback).toBeNull();
     expect(config.categories.map((c) => c.id)).toEqual(BUILTIN_CATEGORIES.map((c) => c.id));
     expect(config.categories.every((c) => c.builtin && c.enabled && c.model === null)).toBe(true);
+    expect(config.categories.filter((category) => ['docs', 'ops'].includes(category.id))).toMatchObject([
+      { id: 'docs', name: 'Docs', builtin: true, enabled: true, model: null, variant: null, agent: null },
+      { id: 'ops', name: 'Ops', builtin: true, enabled: true, model: null, variant: null, agent: null },
+    ]);
+  });
+
+  it('keeps room for 27 custom categories after adding two built-ins', () => {
+    const categories = [
+      ...resolveEffectiveConfig(null).categories,
+      ...Array.from({ length: 27 }, (_, index) => ({
+        id: `custom-${index}`,
+        builtin: false,
+        enabled: true,
+        name: `Custom ${index}`,
+        description: 'A custom category.',
+        model: null,
+        variant: null,
+        agent: null,
+      })),
+    ];
+    const parsed = parseEffectiveConfig(sampleConfig({ categories }));
+
+    expect(categories).toHaveLength(34);
+    expect(parsed.categories).toHaveLength(34);
   });
 
   it('stores stickiness only when it differs from the defaults', async () => {
@@ -86,6 +110,42 @@ describe('routing store', () => {
     expect(await store.readConfig()).toEqual(config);
   });
 
+  it('migrates legacy docs and ops categories into built-in overrides without losing routing fields', async () => {
+    const dir = await tempDir();
+    const docsModel = { providerID: 'anthropic', modelID: 'claude-opus-4' };
+    const opsModel = { providerID: 'openai', modelID: 'gpt-6-astra' };
+    const docs = {
+      builtin: false,
+      disabled: true,
+      name: 'My documentation route',
+      description: 'My saved docs criteria.',
+      model: docsModel,
+      variant: 'high',
+      agent: 'plan',
+    };
+    const ops = {
+      builtin: false,
+      name: 'My operations route',
+      description: 'My saved ops criteria.',
+      model: opsModel,
+      variant: 'low',
+      agent: 'review',
+    };
+    const file = path.join(dir, 'routing.json');
+    await fs.writeFile(file, JSON.stringify({ version: 1, categories: { docs, ops } }));
+    const store = createRoutingStore({ dataDir: dir });
+
+    const config = await store.readConfig();
+    expect(config.categories.filter((category) => ['docs', 'ops'].includes(category.id))).toEqual([
+      { id: 'docs', builtin: true, enabled: false, name: docs.name, description: docs.description, model: docsModel, variant: 'high', agent: 'plan' },
+      { id: 'ops', builtin: true, enabled: true, name: ops.name, description: ops.description, model: opsModel, variant: 'low', agent: 'review' },
+    ]);
+    expect(JSON.parse(await fs.readFile(file, 'utf8')).categories).toEqual({
+      docs: { ...docs, builtin: true },
+      ops: { ...ops, builtin: true },
+    });
+  });
+
   it('keeps the cache setting on until it is turned off, also for clients that do not send it', async () => {
     expect(resolveEffectiveConfig(null).preserveCache).toBe(true);
     expect(resolveEffectiveConfig({ version: 1, enabled: true }).preserveCache).toBe(true);
@@ -104,7 +164,7 @@ describe('routing store', () => {
     const stored = toStoredConfig(config);
     expect(stored.categories.research).toEqual({ builtin: true, deleted: true });
     const resolved = resolveEffectiveConfig(stored);
-    expect(resolved.categories.map((c) => c.id)).toEqual(['trivial', 'implement', 'review', 'hard']);
+    expect(resolved.categories.map((c) => c.id)).toEqual(['trivial', 'implement', 'review', 'docs', 'ops', 'hard']);
   });
 
   it('applies later built-in text to an untouched category but keeps an edited one', () => {

@@ -18,7 +18,7 @@ import { readBoundedFile, readBoundedFileSync } from '../shared/bounded-file-rea
 
 /**
  * Maximum read bytes for routing.json.
- * The effective config caps categories at 32 (effectiveConfigSchema .max(32)).
+ * The effective config caps categories at 34 (effectiveConfigSchema .max(34)).
  * Each category name is <= 60 chars, description <= 2,000 chars, model <= 200 + 200 chars,
  * variant/agent <= 80 chars. A legitimate file is <= 90 KB in ASCII and under 400 KiB
  * with four-byte UTF-8 characters. 1 MiB gives at least 2.5x headroom over that worst case.
@@ -124,7 +124,7 @@ const effectiveConfigSchema = z.object({
   safetyNet: z.object({ enabled: z.boolean(), threshold: z.number().min(0).max(1) }).strict(),
   // Older clients send configs without it; the runtime keeps the stored value then.
   stickiness: stickinessSchema.optional(),
-  categories: z.array(effectiveCategorySchema).max(32),
+  categories: z.array(effectiveCategorySchema).max(34),
 }).strict();
 
 export type RoutingModel = z.infer<typeof modelSchema>;
@@ -133,6 +133,31 @@ export type RoutingConfig = z.infer<typeof effectiveConfigSchema>;
 type StoredConfig = z.infer<typeof fileSchema>;
 type BuiltinOverride = z.infer<typeof builtinOverrideSchema>;
 type UserCategory = z.infer<typeof userCategorySchema>;
+
+const LEGACY_BUILTIN_CATEGORY_IDS = ['docs', 'ops'] as const;
+
+const migrateLegacyBuiltinCategories = (stored: StoredConfig | null) => {
+  if (!stored?.categories) return { stored, changed: false };
+
+  const categories = { ...stored.categories };
+  let changed = false;
+  for (const id of LEGACY_BUILTIN_CATEGORY_IDS) {
+    const legacy = categories[id];
+    if (legacy?.builtin !== false) continue;
+
+    const override: BuiltinOverride = { builtin: true };
+    if (legacy.disabled !== undefined) override.disabled = legacy.disabled;
+    if (legacy.name !== undefined) override.name = legacy.name;
+    if (legacy.description !== undefined) override.description = legacy.description;
+    if (legacy.model !== undefined) override.model = legacy.model;
+    if (legacy.variant !== undefined) override.variant = legacy.variant;
+    if (legacy.agent !== undefined) override.agent = legacy.agent;
+    categories[id] = override;
+    changed = true;
+  }
+
+  return changed ? { stored: { ...stored, categories }, changed } : { stored, changed };
+};
 
 const authSchema = z.object({ token: z.string().min(1).max(4000) }).strict();
 const geminiKeySchema = z.object({ key: z.string().min(1).max(4000) }).strict();
@@ -282,7 +307,7 @@ const writeJsonFileSync = <T>(file: string, value: T) => {
 const emptyFile = (): StoredConfig => ({ version: FILE_VERSION });
 
 export const resolveEffectiveConfig = (stored: StoredConfig | null): RoutingConfig => {
-  const file = stored ?? emptyFile();
+  const file = migrateLegacyBuiltinCategories(stored).stored ?? emptyFile();
   const overrides = file.categories ?? {};
   const categories = [];
   for (const builtin of BUILTIN_CATEGORIES) {
@@ -406,7 +431,12 @@ export const createRoutingStore = ({ dataDir }: { dataDir: string }) => {
   };
 
   return {
-    readConfig: async () => resolveEffectiveConfig(await readJsonFile(configFile, fileSchema, ROUTING_CONFIG_MAX_BYTES)),
+    readConfig: () => serialize(async () => {
+      const stored = await readJsonFile(configFile, fileSchema, ROUTING_CONFIG_MAX_BYTES);
+      const migration = migrateLegacyBuiltinCategories(stored);
+      if (migration.changed && migration.stored) await writeJsonFile(configFile, migration.stored);
+      return resolveEffectiveConfig(migration.stored);
+    }),
     writeConfig: (config: RoutingConfig) => serialize(async () => {
       await writeJsonFile(configFile, toStoredConfig(config));
       return config;

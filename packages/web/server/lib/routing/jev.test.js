@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildPermissionRequest,
@@ -10,6 +11,7 @@ import { CHOICE_NOTES_INSTRUCTIONS, ROUTING_INSTRUCTIONS, SAFETY_CRITERIA, SAFET
 import { classifierEndpoint } from './classifier.js';
 import { buildTurnEndRequest } from '../session-work/questions.js';
 import { buildJevAuditRequest } from '../session-goal/audit.js';
+import { resolveEffectiveConfig } from './store.js';
 
 const ENDPOINT = { url: 'http://localhost:11434/v1/systemone', model: 'd3:9b', headers: {} };
 const ANSWER = { answers: { category: { choice: 'trivial', confidence: 0.9 } } };
@@ -32,6 +34,23 @@ const client = (fetchImpl) => createJevClient({ fetchImpl, timeoutMs: 4000, ling
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('built-in routing criteria', () => {
+  const expected = JSON.parse(fs.readFileSync(new URL('./fixtures/criteria.golden.json', import.meta.url), 'utf8'));
+
+  it('sends the seven built-in criteria exactly as recorded in the golden fixture', () => {
+    const categories = resolveEffectiveConfig(null).categories.filter((category) => category.enabled);
+    const request = buildRoutingRequest({ categories, history: [], request: 'fix the docs' });
+    const criteria = request.questions.category.criteria;
+
+    expect(Object.keys(criteria)).toEqual(Object.keys(expected));
+    expect(criteria).toEqual(expected);
+    for (const id of ['docs', 'ops']) {
+      expect(criteria[id].length).toBeLessThanOrEqual(200);
+      expect(criteria[id]).not.toMatch(/[\r\n]/);
+    }
+  });
 });
 
 describe('jev client timeout', () => {

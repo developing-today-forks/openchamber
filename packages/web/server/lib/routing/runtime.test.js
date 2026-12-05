@@ -312,6 +312,14 @@ describe('resolveAutoSelection', () => {
     expect(resolved.agent).toBe('build');
   });
 
+  it.each(['docs', 'ops'])('routes model-less %s through the configured fallback pair', async (categoryId) => {
+    const { runtime } = makeRuntime({ answers: { category: { choice: categoryId, confidence: 0.99 } } });
+    const resolved = await runtime.resolveAutoSelection(send());
+
+    expect(resolved.decision.category).toBe(categoryId);
+    expect(resolved.model).toEqual({ providerID: 'anthropic', id: 'claude-sonnet-5', variant: 'medium' });
+  });
+
   it('does not bounce a session between models on single borderline prompts', async () => {
     const { runtime, jev } = makeRuntime({ answers: {} });
     const ask = async (choice, confidence) => {
@@ -574,8 +582,8 @@ describe('preserving the prompt cache', () => {
     expect((await route({ choice: 'trivial', config: off, lastAnswer: answeredBy(HARD, 1) })).resolved.decision.category).toBe('trivial');
 
     const own = cacheConfig();
-    own.categories.push({ id: 'docs', builtin: false, enabled: true, name: 'Docs', description: 'Docs', model: null, variant: null, agent: null });
-    expect((await route({ choice: 'docs', config: own, lastAnswer: answeredBy(HARD, 1) })).resolved.decision.category).toBe('docs');
+    own.categories.push({ id: 'custom-docs', builtin: false, enabled: true, name: 'Project docs', description: 'Project-specific documentation.', model: null, variant: null, agent: null });
+    expect((await route({ choice: 'custom-docs', config: own, lastAnswer: answeredBy(HARD, 1) })).resolved.decision.category).toBe('custom-docs');
 
     // readyConfig's hard category runs the plan agent.
     expect((await route({ choice: 'trivial', config: readyConfig(), lastAnswer: answeredBy(HARD, 1) })).resolved.decision.category).toBe('trivial');

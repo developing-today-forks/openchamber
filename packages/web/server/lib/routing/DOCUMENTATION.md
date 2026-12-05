@@ -400,6 +400,18 @@ work; letting finished work influence a follow-up's category sends simple
 follow-ups to the fallback through low-confidence answers. Warm-context cost
 belongs to cache preservation and leaves classification unchanged.
 
+### Why docs and ops IDs migrate to built-in overrides
+
+The `docs` and `ops` IDs are reserved for the new built-in categories. On the
+first `routing.json` read, an older custom category using either ID becomes a
+built-in override while keeping its name, description, enabled state, model,
+variant, and agent. Writing the converted file prevents the saved custom route
+from reappearing as a separate category; the total category cap grows by two so
+existing custom-category capacity stays the same. They precede `hard` in the
+built-in order so the existing hard category keeps the highest cache rank;
+placing model-less categories after it could hold a fallback-model session when
+Jev selects `hard`.
+
 ### Why a merge always asks, before any classifier
 
 A merge without a question is the costly mistake for every user. The local
