@@ -18,7 +18,7 @@ import { readBoundedFile, readBoundedFileSync } from '../shared/bounded-file-rea
 
 /**
  * Maximum read bytes for routing.json.
- * The effective config caps categories at 32 (effectiveConfigSchema .max(32)).
+ * The effective config allows 34 categories: seven built-ins and 27 user categories.
  * Each category name is <= 60 chars, description <= 2,000 chars, model <= 200 + 200 chars,
  * variant/agent <= 80 chars. A legitimate file is <= 90 KB in ASCII and under 400 KiB
  * with four-byte UTF-8 characters. 1 MiB gives at least 2.5x headroom over that worst case.
@@ -57,6 +57,7 @@ import type { JsonValue } from '../shared/json-values.js';
 
 const FILE_VERSION = 1;
 const CATEGORY_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const MAX_EFFECTIVE_CATEGORIES = 34;
 
 const modelSchema = z.object({
   providerID: z.string().trim().min(1).max(200),
@@ -124,7 +125,7 @@ const effectiveConfigSchema = z.object({
   safetyNet: z.object({ enabled: z.boolean(), threshold: z.number().min(0).max(1) }).strict(),
   // Older clients send configs without it; the runtime keeps the stored value then.
   stickiness: stickinessSchema.optional(),
-  categories: z.array(effectiveCategorySchema).max(32),
+  categories: z.array(effectiveCategorySchema).max(MAX_EFFECTIVE_CATEGORIES),
 }).strict();
 
 export type RoutingModel = z.infer<typeof modelSchema>;
