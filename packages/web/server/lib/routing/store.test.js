@@ -217,6 +217,26 @@ describe('routing store', () => {
     expect(() => parseEffectiveConfig(duplicate)).toThrow(/Duplicate category id/);
   });
 
+  it('preserves room for 27 user categories alongside the seven built-ins', () => {
+    const config = sampleConfig();
+    const customCategories = Array.from({ length: 28 }, (_, index) => ({
+      id: `custom-${index}`,
+      builtin: false,
+      enabled: true,
+      name: `Custom ${index}`,
+      description: `Custom category ${index}.`,
+      model: null,
+      variant: null,
+      agent: null,
+    }));
+    config.categories.push(...customCategories.slice(0, 27));
+
+    expect(BUILTIN_CATEGORIES).toHaveLength(7);
+    expect(parseEffectiveConfig(config).categories).toHaveLength(34);
+    config.categories.push(customCategories[27]);
+    expect(() => parseEffectiveConfig(config)).toThrow();
+  });
+
   it('refuses the Auto sentinel as a fallback or category model', () => {
     const asFallback = sampleConfig({ fallback: { model: { providerID: 'openchamber', modelID: 'auto' }, variant: null } });
     expect(() => parseEffectiveConfig(asFallback)).toThrow(/Auto model cannot be a routing target/);
