@@ -104,7 +104,38 @@ describe('routing store', () => {
     const stored = toStoredConfig(config);
     expect(stored.categories.research).toEqual({ builtin: true, deleted: true });
     const resolved = resolveEffectiveConfig(stored);
-    expect(resolved.categories.map((c) => c.id)).toEqual(['trivial', 'implement', 'review', 'hard']);
+    expect(resolved.categories.map((c) => c.id)).toEqual(['trivial', 'implement', 'review', 'docs', 'ops', 'hard']);
+  });
+
+  it('resolves docs and ops as enabled built-ins with no model, variant or agent by default', () => {
+    const resolved = resolveEffectiveConfig(null);
+    for (const id of ['docs', 'ops']) {
+      expect(resolved.categories.find((c) => c.id === id)).toMatchObject({ id, builtin: true, enabled: true, model: null, variant: null, agent: null });
+    }
+  });
+
+  it('migrates legacy custom docs/ops entries to built-in overrides, preserving their routing fields', async () => {
+    const legacy = {
+      version: 1,
+      categories: {
+        docs: { builtin: false, disabled: true, name: 'My docs', description: 'My docs criteria.', model: { providerID: 'openai', modelID: 'gpt-6-luna' }, variant: 'low', agent: 'plan' },
+        ops: { builtin: false, name: 'My ops', description: 'My ops criteria.', model: null, variant: null, agent: null },
+      },
+    };
+    const resolved = resolveEffectiveConfig(legacy);
+    expect(resolved.categories.filter((c) => c.id === 'docs' || c.id === 'ops')).toEqual([
+      { id: 'docs', builtin: true, enabled: false, name: 'My docs', description: 'My docs criteria.', model: { providerID: 'openai', modelID: 'gpt-6-luna' }, variant: 'low', agent: 'plan' },
+      { id: 'ops', builtin: true, enabled: true, name: 'My ops', description: 'My ops criteria.', model: null, variant: null, agent: null },
+    ]);
+    // Round-trip: the migrated categories store as built-in overrides, not dropped user entries.
+    const stored = toStoredConfig(resolved);
+    expect(stored.categories.docs).toEqual({ builtin: true, disabled: true, name: 'My docs', description: 'My docs criteria.', model: { providerID: 'openai', modelID: 'gpt-6-luna' }, variant: 'low', agent: 'plan' });
+    expect(stored.categories.ops).toEqual({ builtin: true, name: 'My ops', description: 'My ops criteria.' });
+    expect(resolveEffectiveConfig(stored)).toEqual(resolved);
+    const dir = await tempDir();
+    const store = createRoutingStore({ dataDir: dir });
+    await store.writeConfig(resolved);
+    expect(await store.readConfig()).toEqual(resolved);
   });
 
   it('applies later built-in text to an untouched category but keeps an edited one', () => {
