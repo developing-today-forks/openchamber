@@ -6,7 +6,8 @@ import {
   createJevClient,
   toGeminiDecisionsRequest,
 } from './jev.js';
-import { CHOICE_NOTES_INSTRUCTIONS, ROUTING_INSTRUCTIONS, SAFETY_CRITERIA, SAFETY_INSTRUCTIONS } from './defaults.js';
+import fs from 'node:fs';
+import { BUILTIN_CATEGORIES, CHOICE_NOTES_INSTRUCTIONS, ROUTING_INSTRUCTIONS, SAFETY_CRITERIA, SAFETY_INSTRUCTIONS } from './defaults.js';
 import { classifierEndpoint } from './classifier.js';
 import { buildTurnEndRequest } from '../session-work/questions.js';
 import { buildJevAuditRequest } from '../session-goal/audit.js';
@@ -95,6 +96,17 @@ describe('jev client timeout', () => {
   it('reports an HTTP error before the timeout as it is', async () => {
     const fetchImpl = async () => new Response('', { status: 401 });
     await expect(client(fetchImpl).ask({}, ENDPOINT)).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('built-in category criteria (golden)', () => {
+  it('passes all seven built-in criteria to Jev exactly as the golden file records them', () => {
+    const golden = JSON.parse(fs.readFileSync(new URL('./fixtures/criteria.golden.json', import.meta.url), 'utf8'));
+    expect(BUILTIN_CATEGORIES.map((c) => c.id)).toEqual(['trivial', 'research', 'implement', 'review', 'docs', 'ops', 'hard']);
+    const categories = BUILTIN_CATEGORIES.map((c) => ({ id: c.id, description: c.description }));
+    const request = buildRoutingRequest({ categories, history: [], request: 'fix it' });
+    expect(request.questions.category.criteria).toEqual(golden);
+    expect(Object.keys(golden)).toEqual(BUILTIN_CATEGORIES.map((c) => c.id));
   });
 });
 

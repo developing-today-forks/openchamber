@@ -285,10 +285,13 @@ export const resolveEffectiveConfig = (stored: StoredConfig | null): RoutingConf
   const file = stored ?? emptyFile();
   const overrides = file.categories ?? {};
   const categories = [];
+  const builtinIds = new Set(BUILTIN_CATEGORIES.map((c) => c.id));
   for (const builtin of BUILTIN_CATEGORIES) {
     const override = overrides[builtin.id];
-    if (override && override.builtin !== true) continue;
-    if (override?.deleted) continue;
+    // A legacy user-created entry whose ID is now a built-in (docs/ops)
+    // migrates to a built-in override: its name, description, model,
+    // variant, agent and enabled state are preserved, never dropped.
+    if (override?.builtin === true && override?.deleted) continue;
     categories.push({
       id: builtin.id,
       builtin: true,
@@ -301,6 +304,7 @@ export const resolveEffectiveConfig = (stored: StoredConfig | null): RoutingConf
     });
   }
   for (const [id, entry] of Object.entries(overrides)) {
+    if (builtinIds.has(id)) continue;
     if (entry.builtin !== false) continue;
     categories.push({
       id,
