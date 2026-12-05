@@ -83,15 +83,40 @@ function isServePort(value: unknown): value is number {
 
 const DAEMON_READY_TIMEOUT_MS = 30000;
 
+// Where a running CLI's own package.json can be. The build copies the CLI to
+// build/bin/cli.js and does not ship build/package.json, so the manifest sits
+// one level higher than the naive dirname(entry)/.. lookup expects. Both
+// layouts are tried: a source run (bin/cli.js beside package.json) and a
+// build run (build/bin/cli.js under the package root). Without this the
+// instance file carries no handoffProtocol and `openchamber handoff` treats
+// every invocation as the one-time bootstrap restart (#3184).
+const installManifestCandidates = (entry: string): string[] => [
+  path.resolve(path.dirname(entry), '..', 'package.json'),
+  path.resolve(path.dirname(entry), '..', '..', 'package.json'),
+];
+
+const readInstallManifest = (entry: string) => {
+  for (const candidate of installManifestCandidates(entry)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      if (pkg?.name === '@openchamber/web' && /^\d+\.\d+\.\d+/.test(pkg?.version ?? '')) {
+        return { version: pkg.version };
+      }
+    } catch {
+      // Try the next candidate; a missing manifest is not an error here.
+    }
+  }
+  return null;
+};
+
 // This CLI's own install: the entry it runs from and the version its package.json
 // declares. Written into the instance file so a later `openchamber handoff` can tell
 // what is running and whether it speaks handoff protocol 2.
 const readOwnInstallInfo = () => {
   try {
     const entry = fs.realpathSync(path.resolve(process.argv[1]));
-    const pkg = JSON.parse(fs.readFileSync(path.resolve(path.dirname(entry), '..', 'package.json'), 'utf8'));
-    if (pkg?.name !== '@openchamber/web' || !/^\d+\.\d+\.\d+/.test(pkg?.version ?? '')) return null;
-    return { entry, version: pkg.version };
+    const manifest = readInstallManifest(entry);
+    return manifest ? { entry, version: manifest.version } : null;
   } catch {
     return null;
   }
@@ -543,4 +568,4 @@ async function serveCommand(options: ServeOptions) {
   return serveCommand;
 }
 
-export { createServeCommand };
+export { createServeCommand, installManifestCandidates, readInstallManifest, readOwnInstallInfo };
