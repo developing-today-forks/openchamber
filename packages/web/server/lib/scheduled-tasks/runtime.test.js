@@ -2002,4 +2002,42 @@ describe('scheduled-tasks runtime run limit (#765)', () => {
     expect(result.ok).toBe(true);
     expect(perTask.patches.at(-1)).toMatchObject({ lastStatus: 'sent' });
   });
+
+  // openchamber#3186: a run that rejects before the watchdog race is installed
+  // surfaced as a process-level unhandled rejection, which the CLI turns into
+  // process.exit(1) — systemd then restarted the whole server on every failed
+  // scheduled run.
+  it('does not leak a fast run failure as a process-level unhandled rejection', async () => {
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const { runtime, patches } = createHangingRuntime({
+        // The run rejects immediately: every OpenCode call is refused.
+        runtimeOverrides: {
+          // ...while the run limit is still being resolved, which is the window
+          // the race is not yet installed in.
+          resolveServerMaxRunDurationMs: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            return 5_000;
+          },
+        },
+      });
+      const refused = vi.fn(async () => new Response(JSON.stringify({ error: 'forbidden' }), { status: 403 }));
+      vi.stubGlobal('fetch', refused);
+
+      await runtime.start();
+      const result = await runtime.runNow('proj', 'task-1');
+      runtime.stop();
+
+      expect(result.ok).toBe(false);
+      expect(patches.at(-1)).toMatchObject({ lastStatus: 'error' });
+      // Give the event loop two turns for a leaked rejection to surface.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      vi.unstubAllGlobals();
+    }
+  });
 });

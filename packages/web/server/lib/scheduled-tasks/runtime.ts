@@ -1206,6 +1206,13 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         // dispatch — not merely disowned while it keeps executing.
         const runController = new AbortController();
         const runPromise = runTaskWithWatchdog(projectID, tasksByProject.get(projectID)?.get(taskID) || task, reason, recordCreatedSession, runController.signal);
+        // The race below is only installed after the run limit resolves, and a
+        // run that fails fast (a refused OpenCode call, for instance) can reject
+        // inside that window. An unhandled rejection there reaches the CLI's
+        // process-level handler, which exits the whole server; systemd then
+        // restarts it on every failed scheduled run (openchamber#3186). Mark the
+        // rejection handled now; the race still observes it on the same promise.
+        runPromise.catch(() => {});
         const effectiveMaxRunMs = await resolveEffectiveMaxRunMsForTask(task);
         let timeoutID: ReturnType<typeof setTimeout> | undefined;
         const timeoutPromise = new Promise<never>((_, reject) => {
