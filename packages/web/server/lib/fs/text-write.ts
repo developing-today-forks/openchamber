@@ -102,11 +102,17 @@ const readExisting = async (fsPromises: FsPromises, filePath: string, { platform
 // exclusively, so a link planted at it is never followed.
 const replaceWithFile = async (fsPromises: FsPromises, filePath: string, data: Buffer) => {
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  await fsPromises.writeFile(tmp, data, { flag: 'wx' });
   try {
+    await fsPromises.writeFile(tmp, data, { flag: 'wx' });
     await renameWithRetry((from, to) => fsPromises.rename(from, to), tmp, filePath);
   } catch (error) {
-    await fsPromises.unlink(tmp).catch(() => {});
+    // Clean up the temp on every failure after its exclusive creation,
+    // including a write that fails part-way (#3199): the temp is ours.
+    // An EEXIST failure means the name was already taken by an entry we
+    // never created, so that entry is left alone.
+    if (!hasErrorCode(error) || error.code !== 'EEXIST') {
+      await fsPromises.unlink(tmp).catch(() => {});
+    }
     throw error;
   }
 };
