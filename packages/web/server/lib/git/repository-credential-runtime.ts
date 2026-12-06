@@ -181,9 +181,23 @@ export function createGitRepositoryCredentialRuntime({
     // the UUID name is unguessable, and the flag makes a pre-existing
     // entry fail the write instead of being followed (#2769; same
     // planted-symlink class as #2720 / #2744).
-    await fsPromises.writeFile(temporary, content, { encoding: 'utf8', mode, flag: 'wx' });
-    await fsPromises.chmod(temporary, mode);
-    await renameWithRetry((from, to) => fsPromises.rename(from, to), temporary, target);
+    try {
+      await fsPromises.writeFile(temporary, content, { encoding: 'utf8', mode, flag: 'wx' });
+      await fsPromises.chmod(temporary, mode);
+      await renameWithRetry((from, to) => fsPromises.rename(from, to), temporary, target);
+    } catch (error) {
+      // A failed publication must not strand the temp: it can hold the
+      // complete secret-bearing endpoint. Remove only a temp this call
+      // created — an EEXIST from the exclusive create means the entry
+      // pre-dates this call and is not ours to remove (#3200). A cleanup
+      // failure never replaces the original error.
+      if ((error as { code?: unknown } | null)?.code !== 'EEXIST') {
+        try {
+          await fsPromises.unlink(temporary);
+        } catch { /* the original failure stands */ }
+      }
+      throw error;
+    }
   };
 
   return Object.freeze({
