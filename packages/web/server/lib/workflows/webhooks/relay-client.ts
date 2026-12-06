@@ -1,9 +1,17 @@
 import { z } from 'zod';
 
+import { readBoundedResponseJson, readBoundedResponseText } from '../../shared/response-body.js';
 import type { ShareSigner } from '../../share-pages/relay-client.js';
 import type { RelayPublicJwk } from '../../relay/key-store.js';
 
 const REQUEST_TIMEOUT_MS = 30_000;
+
+// A misbehaving or compromised relay must not make this server buffer an
+// unbounded answer: successful bodies are read under the same caps the
+// share-page relay client uses (#2634), and error detail is bounded before
+// buffering, not after (#3202).
+const RELAY_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
+const RELAY_ERROR_DETAIL_MAX_BYTES = 1_024;
 
 const syncSchema = z.object({ pending: z.record(z.string(), z.number()).catch({}), dropped: z.record(z.string(), z.number()).catch({}) });
 const collectSchema = z.object({
@@ -49,10 +57,13 @@ export const createHookRelayClient = ({ getSigner, fetchImpl = (...args) => fetc
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
-      const detail = (await response.text().catch(() => '')).slice(0, 200);
+      const bounded = await readBoundedResponseText(response, RELAY_ERROR_DETAIL_MAX_BYTES).catch(() => ({ tooLarge: true as const }));
+      const detail = bounded.tooLarge ? '' : bounded.text.slice(0, 200);
       throw new HookRelayError(`The relay answered ${response.status}${detail ? `: ${detail}` : ''}`, response.status);
     }
-    return response.json();
+    const result = await readBoundedResponseJson(response, RELAY_RESPONSE_MAX_BYTES);
+    if (result === null) throw new HookRelayError(`The relay answered ${response.status} without a valid response`, response.status);
+    return result;
   };
 
   return {
