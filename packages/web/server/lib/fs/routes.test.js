@@ -5607,3 +5607,54 @@ describe('fs write temp files (#2766)', () => {
     }
   });
 });
+
+describe('fs write temp files (#3199)', () => {
+  it.skipIf(process.platform === 'win32')('removes the replacement temp when writing it fails part-way', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'oc-fs-write-temp-fail-'));
+    try {
+      const fifoPath = path.join(dir, 'target.fifo');
+      execFileSync('mkfifo', [fifoPath]);
+      // Real filesystem operations, except that a write to the
+      // replacement temp creates it and then fails part-way (ENOSPC),
+      // which used to strand the partial temp in the workspace.
+      const fsPromises = new Proxy(nativeFs, {
+        get(target, prop) {
+          if (prop === 'writeFile') {
+            return async (filePath, data, options) => {
+              if (String(filePath).includes('.tmp-')) {
+                await target.writeFile(filePath, Buffer.from('partial'), options);
+                const error = new Error('no space left on device');
+                error.code = 'ENOSPC';
+                throw error;
+              }
+              return target.writeFile(filePath, data, options);
+            };
+          }
+          const value = target[prop];
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      const { app, getRoute } = createRouteRegistry();
+      registerFsRoutes(app, {
+        os: { homedir: () => dir },
+        path,
+        fsPromises,
+        spawn: vi.fn(),
+        crypto: { randomUUID: () => 'job-0' },
+        normalizeDirectoryPath: (p) => p,
+        resolveProjectDirectory: async () => ({ directory: dir }),
+        buildAugmentedPath: () => '/usr/bin',
+        resolveGitBinaryForSpawn: () => 'git',
+        openchamberUserConfigRoot: dir,
+      });
+      const handler = getRoute('POST', '/api/fs/write');
+      const res = await callWrite(handler, { path: fifoPath, content: 'complete' });
+      expect(res.statusCode).toBe(500);
+      const leftovers = (await nativeFs.readdir(dir)).filter((entry) => entry.includes('.tmp-'));
+      expect(leftovers).toEqual([]);
+      expect((await nativeFs.stat(fifoPath)).isFIFO()).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
