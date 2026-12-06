@@ -54,6 +54,7 @@ async function createComposerSlotFixture() {
     export const useGlobalSessionsStore = () => undefined;
     export const useProjectsStore = () => [];
     export const useProjectFolderMissing = () => false;
+    export const useSelectedNestedSessionFolder = () => undefined;
     export const isSessionDirectoryAdmitted = () => true;
     export const abortCurrentOperation = async () => {};
     export const useSessionUIStore = () => ({});
@@ -63,6 +64,12 @@ async function createComposerSlotFixture() {
     export const FormDock = nothing;
     export const MessageSelectionBar = nothing;
     export const ReadOnlyPromptBanner = nothing;
+    export const DictationStatusControls = nothing;
+    export const buttonVariants = () => '';
+    export const ComposerPromptReadOnlyContext = React.createContext(false);
+    export const ComposerRecordingSlotContext = React.createContext(null);
+    export const useSlotComposerRecording = () => null;
+    export const useSlotHasComposerRecording = () => false;
     export const ChatInput = () => {
       const expanded = window.fixtureExpanded;
       return (
@@ -152,6 +159,7 @@ async function createComposerSlotFixture() {
     }],
     resolve: {
       alias: {
+        '@openchamber/sdk/schemas': path.join(repo, 'packages/sdk/src/schemas.ts'),
         '@openchamber/sdk': path.join(repo, 'packages/sdk/src/index.ts'),
         '@': UI_SRC,
       },
