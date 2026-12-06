@@ -29,9 +29,21 @@ const setup = async ({ dataDir, project, openRuns = async () => 0, isEnabled = a
     start: async (owner, input) => { waits.set(owner, input); },
     stop: async (owner) => { waits.delete(owner); },
   };
+  const state = { failSavedReads: 0 };
+  const realSaved = createSavedWorkflows({ fsPromises: fs, path });
+  const saved = {
+    ...realSaved,
+    read: async (...args) => {
+      if (state.failSavedReads > 0) {
+        state.failSavedReads -= 1;
+        throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+      }
+      return realSaved.read(...args);
+    },
+  };
   const triggers = createWorkflowTriggers({
     store: createTriggerStore({ fsPromises: fs, path, dataDir: data }),
-    saved: createSavedWorkflows({ fsPromises: fs, path }),
+    saved,
     startRun: async (input) => {
       started.push(input);
       return { runId: `wf_run${started.length}aaaaaaaa` };
@@ -46,7 +58,7 @@ const setup = async ({ dataDir, project, openRuns = async () => 0, isEnabled = a
   };
   await triggers.start();
   await triggers.drainAll();
-  return { triggers, started, waits, write, directory, dataDir: data, counter };
+  return { triggers, started, waits, write, directory, dataDir: data, counter, state };
 };
 
 beforeEach(() => {
@@ -175,6 +187,25 @@ describe('workflow triggers', () => {
     await triggers.drain(triggerKeyOf(directory, 'on-merge'));
     expect(started).toEqual([]);
     expect((await triggers.describe(directory))[0]).toMatchObject({ queued: 0, lastFire: { outcome: 'skipped', reason: expect.stringContaining('changed or was turned off') } });
+  });
+
+  it('keeps a queued event when the saved workflow read fails once while draining', async () => {
+    const { triggers, started, waits, write, directory, counter, state } = await setup();
+    await write('on-merge', EVENT);
+    await enable(triggers, directory, 'on-merge');
+    counter.open = 1;
+    await triggers.receiveWake([...waits.keys()][0], { description: 'PR merged: #9', metadata: { outcome: 'fired', summary: '#9 merged' } }, 'wait_9');
+    await triggers.flush();
+    expect(started).toEqual([]);
+    expect((await triggers.describe(directory))[0].queued).toBe(1);
+    counter.open = 0;
+    state.failSavedReads = 1;
+    await triggers.drain(triggerKeyOf(directory, 'on-merge'));
+    expect(started).toEqual([]);
+    expect((await triggers.describe(directory))[0].queued).toBe(1);
+    await triggers.drain(triggerKeyOf(directory, 'on-merge'));
+    expect(started.map((run) => run.args.trigger.summary)).toEqual(['#9 merged']);
+    expect((await triggers.describe(directory))[0].queued).toBe(0);
   });
 
   it('starts one run when two servers on one data folder fire the same occurrence', async () => {

@@ -47,8 +47,18 @@ const setup = async ({ openRuns = 0, blocked = false, openCodeUp = true, failSta
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'wf-hooks-project-'));
   folders.push(dataDir, directory);
   const started = [];
-  const state = { open: openRuns, failStarts };
-  const saved = createSavedWorkflows({ fsPromises: fs, path });
+  const state = { open: openRuns, failStarts, failSavedReads: 0 };
+  const realSaved = createSavedWorkflows({ fsPromises: fs, path });
+  const saved = {
+    ...realSaved,
+    read: async (...args) => {
+      if (state.failSavedReads > 0) {
+        state.failSavedReads -= 1;
+        throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' });
+      }
+      return realSaved.read(...args);
+    },
+  };
   const triggerStore = createTriggerStore({ fsPromises: fs, path, dataDir });
   let webhooks = null;
   const triggers = createWorkflowTriggers({
@@ -312,5 +322,22 @@ describe('workflow webhooks', () => {
     expect((await triggerStore.get(triggerKeyOf(directory, 'on-pr'))).queue).toHaveLength(1);
     await triggers.drain(triggerKeyOf(directory, 'on-pr'));
     expect(started.map((run) => run.args.trigger.body.number)).toEqual([5]);
+  });
+
+  it('keeps a queued event and its payload when the saved workflow read fails once while draining', async () => {
+    const { write, turnOn, deliver, started, state, triggers, triggerStore, directory } = await setup({ openRuns: 1 });
+    await write('on-pr', GITHUB);
+    const { secret } = await turnOn('on-pr');
+    const body = JSON.stringify({ action: 'opened', number: 11 });
+    expect((await deliver('on-pr', body, githubHeaders(secret, body, { delivery: 'd-eio' }))).body.outcome).toBe('queued');
+    state.open = 0;
+    state.failSavedReads = 1;
+    await triggers.drain(triggerKeyOf(directory, 'on-pr'));
+    expect(started).toHaveLength(0);
+    expect((await triggerStore.get(triggerKeyOf(directory, 'on-pr'))).queue).toHaveLength(1);
+    await triggers.drain(triggerKeyOf(directory, 'on-pr'));
+    expect(started).toHaveLength(1);
+    expect(started[0].args.trigger.body).toEqual({ action: 'opened', number: 11 });
+    expect((await triggerStore.get(triggerKeyOf(directory, 'on-pr'))).queue).toHaveLength(0);
   });
 });
