@@ -769,6 +769,11 @@ export function createMessageQueueRuntime({
     const item = current?.items[0];
     if (!current || !item || item.id !== head.id || sending.has(sessionId)) return;
 
+    // The idle check above awaits the OpenCode boundary, and a delivery hold
+    // (e.g. auto-review) can be acquired while it is pending. Recheck the live
+    // hold at the reservation point: a held item stays queued, unsent.
+    if (isDeliveryHeld(sessionId)) return;
+
     sending.set(sessionId, item.id);
     broadcast(sessionId);
     try {
@@ -785,6 +790,15 @@ export function createMessageQueueRuntime({
           armDispatch(sessionId);
           return;
         }
+      }
+      // The scheduled-task pre-send hook above also awaits; a hold acquired
+      // during it must not be crossed either. Release the reservation and
+      // leave the item queued for a later tick.
+      if (isDeliveryHeld(sessionId)) {
+        sending.delete(sessionId);
+        broadcast(sessionId);
+        armDispatch(sessionId);
+        return;
       }
       await sendItem(sessionId, current.directory, item);
       const after = queues.get(sessionId);
