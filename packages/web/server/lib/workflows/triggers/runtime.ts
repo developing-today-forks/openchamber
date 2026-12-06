@@ -124,14 +124,14 @@ export const createWorkflowTriggers = ({
 
   type Admission = { script: string; fingerprint: string; concurrency: number; open: number };
 
-  const admission = async (entry: TriggerEntry, index: number, expected: string): Promise<Admission | null> => {
+  const admission = async (entry: TriggerEntry, index: number, expected: string): Promise<Admission | null | 'unreadable'> => {
     let script: string;
     try {
       script = await saved.read(entry.directory, entry.name);
     } catch (error) {
       disarm(entry.key);
       await record(entry, { index, outcome: 'failed', reason: `The saved workflow could not be read: ${failureText(error)}` });
-      return null;
+      return 'unreadable';
     }
     const fingerprint = savedFingerprint(script);
     if (fingerprint !== expected) {
@@ -205,7 +205,7 @@ export const createWorkflowTriggers = ({
   const fire = (entry: TriggerEntry, index: number, payload: TriggerPayload, occurrence: string, expected: string) => serialize(entry.key, async () => {
     if (!await store.claim(`${entry.key}:${index}`, occurrence)) return;
     const admitted = await admission(entry, index, expected);
-    if (!admitted) return;
+    if (!admitted || admitted === 'unreadable') return;
     if (admitted.open < admitted.concurrency) return void await launch(entry, index, payload, payload.kind, admitted);
     if (payload.kind === 'event') return enqueue(entry, index, payload, admitted, occurrence);
     return record(entry, { index, outcome: 'skipped', reason: openText(admitted.open, admitted.concurrency) });
@@ -226,6 +226,10 @@ export const createWorkflowTriggers = ({
         continue;
       }
       const admitted = await admission(entry, first.index, first.fingerprint);
+      // A transient read failure is not a rejection: leave the queued event
+      // and any webhook payload in place so a later drain can run it once
+      // reads recover, instead of dropping accepted work.
+      if (admitted === 'unreadable') return;
       if (admitted && admitted.open >= admitted.concurrency) return;
       const kind = first.payload.kind === 'webhook' ? 'webhook' : 'event';
       const occurrence = `${first.id}@${first.at}`;
@@ -256,7 +260,7 @@ export const createWorkflowTriggers = ({
       return { outcome: 'outdated', reason: 'The workflow file changed after it was turned on' };
     }
     const admitted = await admission(entry, found.index, fingerprint);
-    if (!admitted) {
+    if (!admitted || admitted === 'unreadable') {
       return await isEnabled()
         ? { outcome: 'outdated', reason: 'The workflow file changed after it was turned on' }
         : { outcome: 'disabled', reason: 'Workflows are turned off in OpenChamber settings' };
