@@ -944,6 +944,40 @@ describe('message queue runtime', () => {
     expect(sendPosts(openCode)).toHaveLength(1);
   });
 
+  it('does not deliver when a hold is acquired during the idle check', async () => {
+    let held = false;
+    const { runtime, openCode, emit, replayAfterSend } = createRuntime({ isDeliveryHeld: (sessionId) => held && sessionId === SESSION });
+    runtime.start();
+    // Hold the session/active response open: the tick suspends inside its
+    // idle check with delivery initially unheld.
+    let releaseActive;
+    openCode.fetchImpl.mockImplementationOnce(() => new Promise((resolve) => {
+      releaseActive = () => resolve(Response.json({ data: {} }));
+    }));
+    await runtime.enqueue(SESSION, DIRECTORY, item());
+    emit({ type: 'session.status', properties: { sessionID: SESSION, status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(releaseActive).toBeTypeOf('function'));
+
+    // Auto-review acquires the hold while the idle response is pending, then
+    // the response lands reporting the session idle with an empty tail.
+    held = true;
+    releaseActive();
+    await settle();
+
+    expect(openCode.state.switched).toHaveLength(0);
+    expect(openCode.state.sent).toHaveLength(0);
+    expect(sendPosts(openCode)).toHaveLength(0);
+    expect(runtime.sessionSnapshot(SESSION).items).toHaveLength(1);
+    expect(runtime.sessionSnapshot(SESSION).sendingId).toBeNull();
+
+    held = false;
+    runtime.release(SESSION);
+    await vi.waitFor(() => expect(openCode.state.sent).toHaveLength(1));
+    await replayAfterSend();
+    expect(sendPosts(openCode)).toHaveLength(1);
+    runtime.stop();
+  });
+
   it('delivers a restored queue only once the hold owner has loaded', async () => {
     const dataDir = makeDataDir();
     const first = createRuntime({ dataDir });
