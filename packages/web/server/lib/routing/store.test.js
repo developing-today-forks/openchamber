@@ -237,6 +237,33 @@ describe('routing store', () => {
     expect(() => parseEffectiveConfig(config)).toThrow();
   });
 
+  it('round-trips 27 user categories alongside the seven built-ins with all fields preserved', async () => {
+    const config = sampleConfig();
+    const customCategories = Array.from({ length: 27 }, (_, index) => ({
+      id: `custom-${index}`,
+      builtin: false,
+      enabled: index % 2 === 0,
+      name: `Custom ${index}`,
+      description: `Custom category ${index}.`,
+      model: index % 3 === 0 ? { providerID: 'openai', modelID: `gpt-custom-${index}` } : null,
+      variant: index % 3 === 0 ? 'low' : null,
+      agent: index % 3 === 0 ? 'plan' : null,
+    }));
+    config.categories.push(...customCategories);
+    expect(config.categories).toHaveLength(34);
+
+    const dir = await tempDir();
+    const store = createRoutingStore({ dataDir: dir });
+    await store.writeConfig(config);
+    expect(await store.readConfig()).toEqual(config);
+
+    const stored = JSON.parse(await fs.readFile(path.join(dir, 'routing.json'), 'utf8'));
+    expect(Object.keys(stored.categories)).toHaveLength(27);
+    for (const custom of customCategories) {
+      expect(stored.categories[custom.id]).toMatchObject({ builtin: false, name: custom.name, description: custom.description });
+    }
+  });
+
   it('refuses the Auto sentinel as a fallback or category model', () => {
     const asFallback = sampleConfig({ fallback: { model: { providerID: 'openchamber', modelID: 'auto' }, variant: null } });
     expect(() => parseEffectiveConfig(asFallback)).toThrow(/Auto model cannot be a routing target/);
