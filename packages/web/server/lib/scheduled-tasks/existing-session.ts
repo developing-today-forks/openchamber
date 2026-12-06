@@ -168,6 +168,17 @@ export const createExistingSessionTasks = ({ projectConfigRuntime, messageQueueR
         providerID: task.execution.providerID, modelID: task.execution.modelID,
         agent: task.execution.agent, variant: task.execution.variant,
       };
+      if (reason === 'scheduled') {
+        // The claim above was taken from a snapshot, and admission then
+        // awaited target validation and any check execution. An edit in
+        // that window must not be run or consumed: re-read the task and
+        // admit only the schedule, enabled state, and target that were
+        // claimed (#3201).
+        const current = (await projectConfigRuntime.listScheduledTasks(projectId)).find((entry) => entry.id === task.id);
+        if (!current || !current.enabled || current.targetSessionId !== task.targetSessionId || !sameSchedule(current, task)) {
+          return { ok: false, skipped: true };
+        }
+      }
       const scheduledTask = { projectId, taskId: task.id };
       const expanded = expandSnippets(task.execution.prompt, directory);
       await messageQueueRuntime.enqueue(task.targetSessionId, directory, {
