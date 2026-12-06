@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type fs from 'node:fs/promises';
 import type pathModule from 'node:path';
 import { z } from 'zod';
@@ -110,10 +111,36 @@ export const createWebhookStore = ({ fsPromises, path, dataDir, now = Date.now }
         hooks.set(key, hook);
       }
       await fsPromises.mkdir(dataDir, { recursive: true });
-      const temporary = `${filePath}.${process.pid}.tmp`;
-      await fsPromises.writeFile(temporary, JSON.stringify({ version: FILE_VERSION, hooks: [...hooks.values()] }), { encoding: 'utf8', mode: 0o600 });
-      await fsPromises.rename(temporary, filePath);
-      return result;
+      // Stage the registry through an unpredictable, exclusively created
+      // ('wx') temp, then rename it over the target: a pre-planted symlink
+      // at the old predictable `${filePath}.${pid}.tmp` path is never
+      // followed, renamed, truncated, or removed (#3203; same
+      // planted-symlink class as the hardened store writers in
+      // #2720/#2744/#2761). Cleanup only ever removes the temp this call
+      // itself created.
+      const payload = JSON.stringify({ version: FILE_VERSION, hooks: [...hooks.values()] });
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const temporary = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
+        try {
+          await fsPromises.writeFile(temporary, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        } catch (error) {
+          if (hasErrorCode(error) && error.code === 'EEXIST') {
+            lastError = error;
+            continue;
+          }
+          await fsPromises.rm(temporary, { force: true }).catch(() => undefined);
+          throw error;
+        }
+        try {
+          await fsPromises.rename(temporary, filePath);
+        } catch (error) {
+          await fsPromises.rm(temporary, { force: true }).catch(() => undefined);
+          throw error;
+        }
+        return result;
+      }
+      throw lastError ?? new Error(`could not allocate a unique temp file for ${filePath}`);
     });
     writes = write.then(() => undefined, (error) => console.warn('[workflow-webhooks] could not save:', error instanceof Error ? error.message : error));
     return write;
