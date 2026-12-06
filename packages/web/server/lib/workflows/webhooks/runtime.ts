@@ -154,7 +154,7 @@ export const createWorkflowWebhooks = ({
     await log(key, entry);
     const body: WebhookAnswer['body'] = { ok: STATUS[entry.outcome] < 300, outcome: entry.outcome, ...extra };
     if (entry.reason) body.reason = entry.reason;
-    return { status: STATUS[entry.outcome], body, settled: entry.outcome !== 'full' && entry.outcome !== 'failed' };
+    return { status: STATUS[entry.outcome], body, settled: entry.outcome !== 'full' && entry.outcome !== 'failed' && entry.outcome !== 'rate-limited' };
   };
 
   const acceptNow = async (hook: WebhookRecord, delivery: InboundDelivery, via: WebhookVia, relayEventId: string | null): Promise<WebhookAnswer> => {

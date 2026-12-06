@@ -97,7 +97,9 @@ const setup = async ({ openRuns = 0, blocked = false, openCodeUp = true, failSta
       relayState.waiting = relayState.waiting.filter((event) => !ids.includes(event.id));
     },
   };
+  const clock = { t: Date.now() };
   webhooks = createWorkflowWebhooks({
+    now: () => clock.t,
     store: createWebhookStore({ fsPromises: fs, path, dataDir }),
     triggerStore,
     saved,
@@ -129,7 +131,7 @@ const setup = async ({ openRuns = 0, blocked = false, openCodeUp = true, failSta
     relayState.waiting.push({ id, hookId: hook, receivedAt, blob: await sealForHost(hostEncPubJwk, receivedAt, headers, Buffer.from(body), `${'S'.repeat(43)}.${hook}.${id}`) });
     return id;
   };
-  return { triggers, triggerStore, webhooks, started, state, write, turnOn, deliver, relayDeliver, relayState, directory, dataDir };
+  return { triggers, triggerStore, webhooks, started, state, write, turnOn, deliver, relayDeliver, relayState, directory, dataDir, clock };
 };
 
 describe('workflow webhooks', () => {
@@ -236,6 +238,33 @@ describe('workflow webhooks', () => {
     expect(relayState.waiting).toHaveLength(1);
     const { log } = (await webhooks.describe(directory)).get('on-pr');
     expect(log[0]).toMatchObject({ outcome: 'expired', reason: expect.stringContaining('3 events') });
+  });
+
+  it('leaves a rate-limited relay event unacknowledged and processes it once after the window resets', async () => {
+    const { write, turnOn, deliver, relayDeliver, webhooks, started, relayState, clock } = await setup();
+    await write('on-pr', GITHUB);
+    const { secret } = await turnOn('on-pr');
+    for (let index = 0; index < 60; index += 1) {
+      const body = JSON.stringify({ action: 'opened', number: index });
+      expect((await deliver('on-pr', body, githubHeaders(secret, body, { delivery: `d-${index}` }))).body.outcome).toBe('started');
+    }
+    expect(started).toHaveLength(60);
+    const limitedBody = JSON.stringify({ action: 'opened', number: 61 });
+    expect(await deliver('on-pr', limitedBody, githubHeaders(secret, limitedBody, { delivery: 'd-61' }))).toMatchObject({ status: 429, body: { outcome: 'rate-limited' }, settled: false });
+    const body = JSON.stringify({ action: 'opened', number: 62 });
+    const eventId = await relayDeliver('on-pr', body, githubHeaders(secret, body, { delivery: 'relay-rate-limited' }));
+    await webhooks.poll();
+    expect(relayState.acked).toEqual([]);
+    expect(relayState.waiting).toHaveLength(1);
+    expect(started).toHaveLength(60);
+    clock.t += 61_000;
+    await webhooks.poll();
+    expect(started).toHaveLength(61);
+    expect(started[60].args.trigger).toMatchObject({ via: 'relay', deliveryId: 'relay-rate-limited', body: { number: 62 } });
+    expect(relayState.acked).toEqual([eventId]);
+    expect(relayState.waiting).toHaveLength(0);
+    await webhooks.poll();
+    expect(started).toHaveLength(61);
   });
 
   it('needs the pasted secret for a service that makes its own, and checks its timestamp', async () => {
