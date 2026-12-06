@@ -384,6 +384,44 @@ describe('existing session scheduling', () => {
   });
 
   it.each([
+    ['a one-time task retimed', { kind: 'once', date: '2026-10-08', time: '08:01', timezone: 'UTC' }],
+    ['a one-time task changed to recurring', { kind: 'daily', time: '09:00' }],
+  ])('does not enqueue a scheduled run edited after the claim: %s', async (_label, editedSchedule) => {
+    let releaseTarget;
+    const target = new Promise((resolve) => { releaseTarget = resolve; });
+    const { runtime, projectConfigRuntime, messageQueueRuntime, stored } = setup({
+      createClient: () => ({ session: { get: () => target } }),
+    });
+    const once = { ...task, schedule: { kind: 'once', date: '2026-10-07', time: '08:01', timezone: 'UTC' } };
+    await projectConfigRuntime.upsertScheduledTask('project-1', once);
+    const scheduledFor = Date.parse('2026-10-07T08:01:00Z');
+    const admission = runtime.run('project-1', once, 'scheduled', scheduledFor);
+    // Admission has claimed the occurrence and is paused in target
+    // validation; the edit lands before it resumes (#3201).
+    await projectConfigRuntime.upsertScheduledTask('project-1', { ...once, schedule: editedSchedule });
+    releaseTarget({ id: 'ses_target', location: { directory: '/repo' } });
+    expect(await admission).toMatchObject({ ok: false, skipped: true });
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+    expect(stored().enabled).toBe(true);
+    expect(stored().schedule).toEqual(editedSchedule);
+  });
+
+  it('does not enqueue a scheduled run disabled after the claim', async () => {
+    let releaseTarget;
+    const target = new Promise((resolve) => { releaseTarget = resolve; });
+    const { runtime, projectConfigRuntime, messageQueueRuntime, stored } = setup({
+      createClient: () => ({ session: { get: () => target } }),
+    });
+    const admission = runtime.run('project-1', task, 'scheduled', Date.now());
+    await projectConfigRuntime.upsertScheduledTask('project-1', { ...task, enabled: false });
+    releaseTarget({ id: 'ses_target', location: { directory: '/repo' } });
+    expect(await admission).toMatchObject({ ok: false, skipped: true });
+    expect(messageQueueRuntime.enqueue).not.toHaveBeenCalled();
+    expect(stored().enabled).toBe(false);
+    expect(stored().schedule).toEqual(task.schedule);
+  });
+
+  it.each([
     { missing: false, claimed: true, consumeFails: false },
     { missing: true, claimed: true, consumeFails: false },
     { missing: false, claimed: false, consumeFails: false },
