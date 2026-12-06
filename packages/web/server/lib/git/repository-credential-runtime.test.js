@@ -65,6 +65,69 @@ describe('createGitRepositoryCredentialRuntime', () => {
     expect(runtime.helperCommand()).toBe(`!'${path.join(dataDir, 'bin', 'git-credential-openchamber')}'`);
   });
 
+  it('removes the owned credential temp when publication fails after exclusive creation', async () => {
+    const delegate = {
+      mkdir: (...args) => fs.mkdir(...args),
+      writeFile: (...args) => fs.writeFile(...args),
+      chmod: (...args) => fs.chmod(...args),
+      rename: (...args) => fs.rename(...args),
+      unlink: (...args) => fs.unlink(...args),
+    };
+    const cases = [
+      ['write', {
+        writeFile: async (target, content, options) => {
+          await fs.writeFile(target, String(content).slice(0, 8), options);
+          throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
+        },
+      }, 'no space left'],
+      ['chmod', { chmod: async () => { throw Object.assign(new Error('io error'), { code: 'EIO' }); } }, 'io error'],
+      ['rename', { rename: async () => { throw Object.assign(new Error('io error'), { code: 'EIO' }); } }, 'io error'],
+    ];
+    for (const [stage, overrides, message] of cases) {
+      const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-repo-credential-'));
+      roots.push(dataDir);
+      const runtime = createGitRepositoryCredentialRuntime({
+        readBinding: async () => read(null),
+        credentialResolver: { resolve: async () => null },
+        dataDir, fsPromises: { ...delegate, ...overrides },
+        getActivePort: () => 4399,
+        helperPath: '/opt/openchamber/repository-credential-helper.js',
+      });
+      // The chmod/rename cases strand the complete secret-bearing endpoint
+      // temp without cleanup; every stage must leave no owned temp behind
+      // and must preserve the original failure (#3200).
+      await expect(runtime.publish(), stage).rejects.toThrow(message);
+      expect((await fs.readdir(dataDir)).filter((entry) => entry.includes('.tmp')), stage).toEqual([]);
+      await expect(fs.stat(path.join(dataDir, 'git-credential-endpoint.json')), stage).rejects.toThrow();
+    }
+  });
+
+  it('leaves a pre-existing temp entry untouched on an exclusive-create collision', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-repo-credential-'));
+    roots.push(dataDir);
+    let planted;
+    const runtime = createGitRepositoryCredentialRuntime({
+      readBinding: async () => read(null),
+      credentialResolver: { resolve: async () => null },
+      dataDir,
+      fsPromises: {
+        mkdir: (...args) => fs.mkdir(...args),
+        writeFile: async (target) => {
+          planted = target;
+          await fs.writeFile(target, 'planted');
+          throw Object.assign(new Error('file exists'), { code: 'EEXIST' });
+        },
+        chmod: (...args) => fs.chmod(...args),
+        rename: (...args) => fs.rename(...args),
+        unlink: (...args) => fs.unlink(...args),
+      },
+      getActivePort: () => 4399,
+      helperPath: '/opt/openchamber/repository-credential-helper.js',
+    });
+    await expect(runtime.publish()).rejects.toThrow('file exists');
+    expect(await fs.readFile(planted, 'utf8')).toBe('planted');
+  });
+
   it.skipIf(process.platform === 'win32')('publishes a launcher that runs the helper as Node under Electron', async () => {
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-repo-credential-'));
     roots.push(dataDir);
