@@ -1007,7 +1007,14 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         if (task.schedule.kind === 'once' && isFiniteNumber(scheduledFor) && !result.ok && !result.skipped && !result.queued && await folderWait.offlineFolder(projectID)) {
           return waitForFolder(projectID, task, scheduledFor, true);
         }
-        if (task.schedule.kind === 'once' && result.task && !result.skipped) {
+        // Consume only the one-time schedule that was claimed: an edit
+        // during admission (a new date, or one-time changed to recurring)
+        // leaves the edited task intact instead of disabling it (#3201).
+        const current = tasksByProject.get(projectID)?.get(taskID);
+        const stillClaimedOnce = task.schedule.kind === 'once' && result.task && !result.skipped
+          && current?.schedule.kind === 'once' && sameSchedule(current, task)
+          && result.task.schedule?.kind === 'once' && sameSchedule(result.task, task);
+        if (stillClaimedOnce) {
           await consumeOneTimeTask(projectID, result.task);
         } else if (!scheduleFutureRun(projectID, taskID, nextRunAt)) await rescheduleAfterSlowAdmission(projectID, task);
       }
