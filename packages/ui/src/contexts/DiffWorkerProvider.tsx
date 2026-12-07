@@ -35,7 +35,7 @@ const WORKER_POOL_CONFIG: WorkerPoolConfigs = {
   unified: {
     poolSize: 1,
     totalASTLRUCacheSize: 24,
-    lineDiffType: 'none',
+    lineDiffType: 'word-line',
   },
   split: {
     poolSize: 2,

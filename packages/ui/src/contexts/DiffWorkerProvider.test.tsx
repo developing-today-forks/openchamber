@@ -97,6 +97,17 @@ test('the worker pool a view receives already highlights in the theme the app sh
   }
 }, 30_000);
 
+test('the unified worker pool renders word-level line diffs', async () => {
+  let lineDiffType: unknown;
+  const view = await mountView((pool) => { lineDiffType = pool.getDiffRenderOptions().lineDiffType; });
+  try {
+    expect(view.received()).toBe(true);
+    expect(lineDiffType).toBe('word-line');
+  } finally {
+    await view.unmount();
+  }
+}, 30_000);
+
 test('a diff replaced while its first highlight loads still finishes that highlight', async () => {
   const { DiffHunksRenderer, parseDiffFromFile } = await import('@pierre/diffs');
   const diff = parseDiffFromFile(
