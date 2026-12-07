@@ -24,14 +24,17 @@ const setup = async () => {
   return { base, home, tmp, outside };
 };
 
-const gate = (dirs) => ({
-  home: dirs.home,
-  tmp: dirs.tmp,
-  realpath,
-  ...(process.platform === 'linux'
-    ? { realpathHandle: (fd) => fsp.readlink(`/proc/self/fd/${fd}`) }
-    : {}),
-});
+const gate = (dirs) => {
+  const result = {
+    home: dirs.home,
+    tmp: dirs.tmp,
+    realpath,
+  };
+  if (process.platform === 'linux') {
+    result.realpathHandle = (fd) => fsp.readlink(`/proc/self/fd/${fd}`);
+  }
+  return result;
+};
 
 test('a tmp symlink to a denied-segment file is rejected on its canonical path', async () => {
   const dirs = await setup();

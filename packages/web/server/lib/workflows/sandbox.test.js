@@ -18,13 +18,12 @@ const run = (body, {
   const recorded = [];
   const reused = [];
   const rejected = [];
-  const sandbox = runWorkflowSandbox({
+  const sandboxOptions = {
     body,
     args,
     runId,
     steps,
     snapshot,
-    ...(timeoutMs === undefined ? {} : { timeoutMs }),
     onAgent: (call) => {
       calls.push(call);
       return onAgent(call);
@@ -38,7 +37,11 @@ const run = (body, {
     onSnapshotRejected: (message) => rejected.push(message),
     onPhase: (title) => phases.push(title),
     onLog: (message) => logs.push(message),
-  });
+  };
+  if (timeoutMs !== undefined) {
+    sandboxOptions.timeoutMs = timeoutMs;
+  }
+  const sandbox = runWorkflowSandbox(sandboxOptions);
   const value = () => sandbox.result.then((end) => end.value);
   return { sandbox, value, phases, logs, calls, asks, recorded, reused, rejected };
 };
