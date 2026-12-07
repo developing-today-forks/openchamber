@@ -258,7 +258,14 @@ export function createProviderReadCache({
     if (cached) drop(key);
 
     const pending = inFlight.get(key);
-    if (pending) {
+    // A stale in-flight read predates an invalidation (refresh or a
+    // successful mutation): a caller arriving after the invalidation must
+    // not join it and receive pre-refresh data. Fall through and start a
+    // fresh flight, replacing the map entry; the stale flight's own
+    // waiters still receive its original answer, and its settle handler
+    // only removes the map entry if it is still its own, and never caches
+    // (guarded by `flight.stale` in the json wrapper below).
+    if (pending && !pending.stale) {
       pending.promise.then((answer) => {
         if (answer) return res.status(answer.status).json(answer.body);
         return next();
