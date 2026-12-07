@@ -8,6 +8,12 @@ declare global {
     __OPENCHAMBER_SSH_FORWARD_API_URL__?: string;
     __OPENCHAMBER_ELECTRON__?: { runtime?: string; arch?: string; trayEnabled?: boolean; nativeFrame?: boolean };
     __OPENCHAMBER_PLATFORM__?: string;
+    __OPENCHAMBER_DESKTOP__?: {
+      listen?: (
+        event: string,
+        handler: (evt: { payload?: unknown }) => void
+      ) => Promise<() => void>;
+    };
     __OPENCHAMBER_DESKTOP_BOOT_OUTCOME__?: DesktopBootOutcome;
     __OPENCHAMBER_STARTUP_CONTENT_READY__?: () => void;
     __OPENCHAMBER_LOCAL_SERVER_STARTED__?: boolean;
