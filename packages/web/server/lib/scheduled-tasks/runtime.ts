@@ -1014,7 +1014,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         const stillClaimedOnce = task.schedule.kind === 'once' && result.task && !result.skipped
           && current?.schedule.kind === 'once' && sameSchedule(current, task)
           && result.task.schedule?.kind === 'once' && sameSchedule(result.task, task);
-        if (stillClaimedOnce) {
+        if (stillClaimedOnce && result.task) {
           await consumeOneTimeTask(projectID, result.task);
         } else if (!scheduleFutureRun(projectID, taskID, nextRunAt)) await rescheduleAfterSlowAdmission(projectID, task);
       }
