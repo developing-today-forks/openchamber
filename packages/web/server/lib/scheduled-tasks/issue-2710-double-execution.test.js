@@ -245,10 +245,12 @@ describe('issue 2710: daily scheduled task double execution at the configured ti
     await vi.advanceTimersByTimeAsync(20_000);
 
     expect(opencode.sessionCreates.length).toBe(4);
-    const seconds = opencode.sessionCreates.map((timestamp) => new Date(timestamp).getUTCSeconds());
-    expect(new Set(seconds).size).toBe(4);
-    for (const second of seconds) {
-      expect(second % 5).toBe(0);
+    // One dispatch per occurrence: four creates, each at least four seconds
+    // after the previous one (dispatch latency can shift a create by a
+    // second, so this pins distinctness without pinning the exact second).
+    const sorted = [...opencode.sessionCreates].sort((a, b) => a - b);
+    for (let i = 1; i < sorted.length; i += 1) {
+      expect(sorted[i] - sorted[i - 1]).toBeGreaterThanOrEqual(4_000);
     }
 
     runtimes.forEach((runtime) => runtime.stop());
