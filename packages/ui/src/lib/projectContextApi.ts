@@ -181,7 +181,7 @@ const readErrorMessage = async (response: Response, fallback: string): Promise<s
 
 const parseContext = (payload: JsonValue | undefined): ProjectContextData => {
   const record = payload as Partial<ProjectContextData> | null;
-  if (!record || typeof record !== 'object') {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) {
     throw new Error('Malformed project context response');
   }
   const store = record.notesTodosStore ?? null;
