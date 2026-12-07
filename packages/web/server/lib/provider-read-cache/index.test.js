@@ -94,6 +94,43 @@ describe('provider read cache', () => {
     expect(calls.list).toBe(1);
   });
 
+  it('does not share a stale in-flight answer with a read started after a refresh (#3205)', async () => {
+    // Custom app: the provider captures its answer at call entry, so the
+    // held first read deterministically answers pre-refresh data even
+    // though it only responds after the gate is released.
+    const cache = createProviderReadCache({ now: () => 1_000 });
+    const app = express();
+    app.use(cache.middleware);
+    let calls = 0;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    app.get('/api/source-control/github/pulls/list', async (_req, res) => {
+      calls += 1;
+      const mine = calls;
+      if (mine === 1) await gate;
+      res.json({ items: [mine === 1 ? 'pre-refresh' : 'fresh'] });
+    });
+
+    const first = request(app).get('/api/source-control/github/pulls/list').then((response) => response);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    await request(app).post('/api/source-control/github/read-cache/refresh').expect(200, { ok: true });
+    const second = request(app).get('/api/source-control/github/pulls/list').then((response) => response);
+    // The post-refresh read invokes the provider independently instead of
+    // joining the stale in-flight read.
+    await vi.waitFor(() => expect(calls).toBe(2));
+    release();
+    const [one, two] = await Promise.all([first, second]);
+    // The original waiter still receives its original answer; the
+    // post-refresh caller receives fresh data.
+    expect(one.body).toEqual({ items: ['pre-refresh'] });
+    expect(two.body).toEqual({ items: ['fresh'] });
+    // The stale answer was neither shared nor cached over the fresh one:
+    // a later read serves the fresh answer from the cache.
+    const third = await request(app).get('/api/source-control/github/pulls/list').expect(200);
+    expect(third.body).toEqual({ items: ['fresh'] });
+    expect(calls).toBe(2);
+  });
+
   it('never keeps a failure or a not-connected answer, and leaves other routes alone', async () => {
     const disconnected = setup({ answer: () => ({ connected: false }) });
     await request(disconnected.app).get('/api/source-control/github/pulls/list').expect(200);
