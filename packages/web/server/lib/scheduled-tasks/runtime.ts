@@ -1,6 +1,6 @@
 import { OpenCode } from '@opencode/client';
 import { DateTime } from '../shared/luxon.js';
-import { TASK_DUE_SLACK_MS, computeNextRunAt, sameSchedule, unstartedRunAt } from './next-run.js';
+import { computeNextRunAt, sameSchedule, unstartedRunAt } from './next-run.js';
 import { expandSnippets } from '../snippets/snippets.js';
 import { buildGoalIntroText, createSessionGoal as createSessionGoalDefault } from '../session-goal/create.js';
 import { createFolderWait } from './folder-wait.js';
@@ -1060,7 +1060,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
           const lastScheduledFor = candidate.state?.lastScheduledFor;
           if (
             isFiniteNumber(lastScheduledFor)
-            && Math.abs(lastScheduledFor - scheduledFor) <= TASK_DUE_SLACK_MS
+            && Math.round(lastScheduledFor) === Math.round(scheduledFor)
           ) {
             return false;
           }
@@ -1103,7 +1103,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
                   const lastScheduledFor = candidate.state?.lastScheduledFor;
                   if (
                     isFiniteNumber(lastScheduledFor)
-                    && Math.abs(lastScheduledFor - scheduledFor) <= TASK_DUE_SLACK_MS
+                    && Math.round(lastScheduledFor) === Math.round(scheduledFor)
                   ) {
                     return false;
                   }

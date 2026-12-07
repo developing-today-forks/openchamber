@@ -239,6 +239,23 @@ describe('issue 2710: daily scheduled task double execution at the configured ti
     runtimes.forEach((runtime) => runtime.stop());
   });
 
+  it('TWO instances fire a five-second cron task once per occurrence', async () => {
+    vi.setSystemTime(UTC(2026, 0, 1, 14, 0, 2));
+    const { runtimes } = await startInstances(2, makeTask({ kind: 'cron', cron: '*/5 * * * * *' }));
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(opencode.sessionCreates.length).toBe(4);
+    // One dispatch per occurrence: four creates, each at least four seconds
+    // after the previous one (dispatch latency can shift a create by a
+    // second, so this pins distinctness without pinning the exact second).
+    const sorted = [...opencode.sessionCreates].sort((a, b) => a - b);
+    for (let i = 1; i < sorted.length; i += 1) {
+      expect(sorted[i] - sorted[i - 1]).toBeGreaterThanOrEqual(4_000);
+    }
+
+    runtimes.forEach((runtime) => runtime.stop());
+  });
+
   it('TWO instances fire a once task exactly once', async () => {
     vi.setSystemTime(UTC(2026, 0, 1, 8, 0, 0));
     const { runtimes } = await startInstances(2, makeTask({
@@ -516,6 +533,32 @@ describe('issue 2710: daily scheduled task double execution at the configured ti
       .filter(([, , , patch]) => patch?.lastStatus === 'error')
       .length;
     expect(errorWritesAfter).toBe(errorWrites);
+
+    runtime.stop();
+  });
+
+  it('claim failure records the error when the previous claim was five seconds earlier', async () => {
+    vi.setSystemTime(UTC(2026, 0, 1, 14, 59, 50));
+    const seeded = makeTask({ kind: 'daily', times: ['15:00'] });
+    seeded.state.lastScheduledFor = UTC(2026, 0, 1, 14, 59, 55);
+    const projectConfigRuntime = createSharedProjectConfigRuntime(seeded);
+
+    const originalClaim = projectConfigRuntime.updateScheduledTaskStateIf;
+    projectConfigRuntime.updateScheduledTaskStateIf = vi.fn(async (pid, tid, predicate, patch) => {
+      if (Object.prototype.hasOwnProperty.call(patch || {}, 'lastScheduledFor')) {
+        throw new Error('timeout acquiring project config lock for p1');
+      }
+      return originalClaim(pid, tid, predicate, patch);
+    });
+
+    const runtime = createScheduledTasksRuntime(createRuntimeDeps(projectConfigRuntime));
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(13_000);
+
+    expect(opencode.sessionCreates.length).toBe(0);
+    const tasks = await projectConfigRuntime.listScheduledTasks('p1');
+    expect(tasks[0].state.lastStatus).toBe('error');
+    expect(tasks[0].state.lastError).toMatch(/Scheduled claim failed/);
 
     runtime.stop();
   });

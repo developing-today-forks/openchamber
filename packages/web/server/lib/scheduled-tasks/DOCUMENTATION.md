@@ -260,10 +260,11 @@ in shared project config under the project write lock:
   `sessionID` as a successful dispatch (`ok` follows run status, with
   `persistError` set) rather than a hard 500; the run API and Scheduled Tasks
   UI surface `persistError` as a warning toast.
-- The claim predicate rejects a duplicate solely via `lastScheduledFor` within
-  slack of this occurrence. It does not consult advanced on-disk `nextRunAt`
-  (that field is routinely overwritten by a second instance syncing inside
-  `TASK_DUE_SLACK_MS`, including on later days when `lastScheduledFor` is already
+- The claim predicate rejects a duplicate solely via `lastScheduledFor`: it is
+  a duplicate only when the rounded `lastScheduledFor` equals the rounded
+  occurrence timestamp. It does not consult advanced on-disk `nextRunAt`
+  (that field is routinely overwritten by a second instance syncing,
+  including on later days when `lastScheduledFor` is already
   set from a prior claim).
 - Claiming always writes `nextRunAt` (including `undefined`) so a past once-slot
   is cleared when there is no following occurrence.
@@ -271,6 +272,15 @@ in shared project config under the project write lock:
 Manual `runNow` does not claim a schedule occurrence. It also runs paused
 (`enabled: false`) tasks — that is the point of the button — while scheduled
 dispatches still skip disabled tasks, and completion never re-arms a paused task.
+
+### Why occurrence identity and not a proximity window
+
+The claim predicate used to treat any `lastScheduledFor` within five seconds
+of the occurrence as the same occurrence. Seconds-resolution cron schedules
+(`*/5 * * * * *`) are accepted, so that window silently dropped every second
+valid occurrence even after the previous dispatch had completed. Identity —
+rounded timestamps equal — keeps cross-process same-occurrence exclusion
+exact without coupling deduplication to a minimum cadence.
 
 ## Existing-session tasks
 
