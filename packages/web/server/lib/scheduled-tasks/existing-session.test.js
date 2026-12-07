@@ -406,6 +406,17 @@ describe('existing session scheduling', () => {
     expect(stored().schedule).toEqual(editedSchedule);
   });
 
+  it('admits occurrences five seconds apart but claims the same occurrence only once', async () => {
+    const { runtime, messageQueueRuntime, stored } = setup();
+    const first = Date.parse('2026-10-07T12:00:05Z');
+    expect(await runtime.run('project-1', task, 'scheduled', first)).toMatchObject({ ok: true });
+    expect(await runtime.run('project-1', task, 'scheduled', first + 5_000)).toMatchObject({ ok: true });
+    expect(messageQueueRuntime.enqueue).toHaveBeenCalledTimes(2);
+    expect(stored().state.lastScheduledFor).toBe(first + 5_000);
+    expect(await runtime.run('project-1', task, 'scheduled', first + 5_000)).toMatchObject({ ok: false, skipped: true });
+    expect(messageQueueRuntime.enqueue).toHaveBeenCalledTimes(2);
+  });
+
   it('does not enqueue a scheduled run disabled after the claim', async () => {
     let releaseTarget;
     const target = new Promise((resolve) => { releaseTarget = resolve; });
