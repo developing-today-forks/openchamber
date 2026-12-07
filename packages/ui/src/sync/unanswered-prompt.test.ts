@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import type { Message, Part } from '@/lib/opencode/model';
+import type { Message, Part, UserMessage } from '@/lib/opencode/model';
 import { selectUnansweredPrompt } from './unanswered-prompt';
 
-const user = (id: string, pending?: true): Message => ({ id, sessionID: 'ses_1', role: 'user', time: { created: 1 }, ...(pending ? { pending } : {}) });
+const user = (id: string, pending?: true): Message => {
+  const message: UserMessage = { id, sessionID: 'ses_1', role: 'user', time: { created: 1 } };
+  if (pending) {
+    message.pending = pending;
+  }
+  return message;
+};
 const assistant = (id: string): Message => ({ id, sessionID: 'ses_1', role: 'assistant', time: { created: 2 }, agent: 'build', providerID: 'p', modelID: 'm' });
 const shell = (id: string): Message => ({ id, sessionID: 'ses_1', role: 'shell', time: { created: 3 }, shellID: 'sh_1', command: 'ls', status: 'exited' });
 const text = (messageID: string, value: string): Part => ({ id: `${messageID}_t`, sessionID: 'ses_1', messageID, type: 'text', text: value });

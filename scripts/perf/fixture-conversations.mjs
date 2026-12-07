@@ -997,13 +997,16 @@ export const planScriptedResponse = (messages) => {
   let callsBefore = 0
   for (const [stepIndex, step] of (turn.steps ?? []).entries()) {
     if (toolResults <= callsBefore) {
-      return {
+      const response = {
         reasoning: step.reasoning,
         reasoningAfter: step.reasoningAfter,
         text: `${step.text}\n\n`,
         toolCalls: step.calls.map((call, index) => ({ id: `call_${turn.id}_${stepIndex + 1}_${index + 1}`, ...call })),
-        ...(step.charactersPerSecond === undefined ? {} : { charactersPerSecond: step.charactersPerSecond }),
       }
+      if (step.charactersPerSecond !== undefined) {
+        response.charactersPerSecond = step.charactersPerSecond
+      }
+      return response
     }
     callsBefore += step.calls.length
   }
