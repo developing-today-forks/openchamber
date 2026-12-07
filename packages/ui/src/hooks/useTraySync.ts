@@ -1,7 +1,7 @@
 import React from 'react';
 import { useIdleDesktopUpdate } from '@/hooks/useIdleDesktopUpdate';
 import type { Session } from '@/lib/opencode/model';
-import { canUseElectronDesktopIPC, invokeDesktop, isDesktopLocalOriginActive } from '@/lib/desktop';
+import { canUseElectronDesktopIPC, getDesktopBridge, invokeDesktop, isDesktopLocalOriginActive } from '@/lib/desktop';
 import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
 import { desktopHostsGet, getDesktopHostApiUrl, locationMatchesHost, redactSensitiveUrl } from '@/lib/desktopHosts';
 import { getSyncChildStores } from '@/sync/sync-refs';
@@ -597,7 +597,7 @@ export const useTraySync = (): void => {
 
   React.useEffect(() => {
     if (!isTrayPlatform() || !canUseElectronDesktopIPC()) return;
-    const bridge = window.__OPENCHAMBER_DESKTOP__;
+    const bridge = getDesktopBridge();
     const listen = bridge?.listen;
     if (typeof listen !== 'function') return;
 
