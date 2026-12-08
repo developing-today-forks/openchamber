@@ -33,9 +33,6 @@ Sources: open issues, [`TODO.md`](TODO.md), tracker issue #25 and the merged PRs
 
 ## Sessions and sidebar
 
-| Title                                 | Horizon | Status   | Intent                                                  | Links |
-| ------------------------------------- | ------- | -------- | ------------------------------------------------------- | ----- |
-| Choose session row lines and elements | Next    | proposed | Let the user pick what a session row shows.             | #22   |
 
 ## Nested subagents
 
@@ -45,34 +42,23 @@ Subagents can launch subagents. Asks from any depth reach the root session, and 
 
 | Title                             | Horizon | Status   | Intent                                                                                                                                 | Links |
 | --------------------------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| `browser.scroll` stops timing out | Next    | proposed | It reports "in-app browser did not respond within 20s" every time.                                                                     | #31   |
 | Name the worktree-naming model    | Later   | proposed | Today the session's model names a worktree and delays the first turn by up to 15 s. Two cheaper options were offered and not answered. | #25   |
 
 ## Routing, knowledge and cost
 
 These ask for features that sit on top of the OpenCode fork's routing and plan tracking. See `developing-today-forks/opencode`'s roadmap.
 
-| Title                                              | Horizon | Status   | Intent                                                 | Links |
-| -------------------------------------------------- | ------- | -------- | ------------------------------------------------------ | ----- |
-| Model tier chooser and quota fallback card         | Later   | proposed | An interactive card through `render.page awaitAnswer`. | #14   |
-| Tier-aware dispatching and cost tracking           | Later   | proposed | For Project Knowledge plans.                           | #16   |
 
 ## Sync and transport
 
 ## Upgrades without dropped sessions
 
-Both rows are proposals from `TODO.md`. They need the maintainer's approval of a design before any code.
 
-| Title                                                                 | Horizon | Status   | Intent                                                                                                          | Links                |
-| --------------------------------------------------------------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------- | -------------------- |
-| A supervisor that owns the listener and the managed OpenCode children | Later   | proposed | OpenChamber upgrades or restarts with no dropped sessions and no port change.                                   | #81, [TODO](TODO.md) |
-| A versioned state store and handoff record                            | Later   | proposed | One store for each OpenCode generation, with a write-ahead handoff record and a reaper that does not read `ps`. | #82, [TODO](TODO.md) |
 
 ## Quality and CI
 
 | Title                        | Horizon | Status      | Intent                                                                                                                                  | Links |
 | ---------------------------- | ------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----- |
-| UI tests pass in one process | Now     | in-progress | A combined `bun test` shows phantom failures from leaked module mocks. Several files are fixed and five failures remain in `src/hooks`. | #46   |
 | Anti-slop backlog            | Later   | planned     | 9,498 findings in 1,086 files, worked in three phases from the cheapest.                                                                | #80   |
 
 ## Done
