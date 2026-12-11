@@ -151,9 +151,8 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
     const projectPath = get().projectPath;
     const ownerGeneration = loadSequence;
     return enqueueWrite(async () => {
-      const ownsList = () => scope === 'global'
-        || (get().projectPath === projectPath && loadSequence === ownerGeneration);
-      const previous = listFor(get(), scope);
+      const ownsList = () => loadSequence === ownerGeneration
+        && (scope === 'global' || get().projectPath === projectPath);
       try {
         const saved = await updateAgentMemory(scope, projectPath, memoryId, patch);
         if (ownsList()) {
@@ -161,7 +160,8 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
         }
         return true;
       } catch (error) {
-        if (ownsList()) set(withList(scope, previous));
+        // Saves do not optimistically change a list, so there is nothing to
+        // roll back; a captured snapshot could overwrite a newer load.
         set({ error: errorMessage(error, 'Failed to save memory') });
         return false;
       }
