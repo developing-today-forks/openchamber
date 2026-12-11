@@ -40,16 +40,19 @@ const wellFormedContext = {
 };
 
 describe('projectContextApi parseContext boundary', () => {
-  test.each([
+  const malformedPayloads: Array<[string, unknown]> = [
     ['a string payload', 'not-an-object'],
     ['a number payload', 42],
     ['an array payload', ['note-1']],
     ['an undefined payload', undefined],
     ['a null payload', null],
-  ])('rejects %s with the malformed-response error', async (_label, payload) => {
-    nextPayload = payload;
-    await expect(fetchProjectContext(project)).rejects.toThrow('Malformed project context response');
-  });
+  ];
+  for (const [label, payload] of malformedPayloads) {
+    test(`rejects ${label} with the malformed-response error`, async () => {
+      nextPayload = payload;
+      await expect(fetchProjectContext(project)).rejects.toThrow('Malformed project context response');
+    });
+  }
 
   test('parses a well-formed payload', async () => {
     nextPayload = wellFormedContext;
