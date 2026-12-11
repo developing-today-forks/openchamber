@@ -63,6 +63,7 @@ export const selectProjectMemoryForPath = (
 ): AgentMemoryEntry[] => state.projectPath === projectPath ? state.project : EMPTY_MEMORY;
 
 let loadSequence = 0;
+let runtimeGeneration = 0;
 
 let writeChain: Promise<unknown> = Promise.resolve();
 const enqueueWrite = <T>(work: () => Promise<T>): Promise<T> => {
@@ -150,6 +151,7 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
     // back to an older snapshot.
     const projectPath = get().projectPath;
     const ownerGeneration = loadSequence;
+    const ownerRuntime = runtimeGeneration;
     return enqueueWrite(async () => {
       const ownsList = () => loadSequence === ownerGeneration
         && (scope === 'global' || get().projectPath === projectPath);
@@ -161,8 +163,13 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
         return true;
       } catch (error) {
         // Saves do not optimistically change a list, so there is nothing to
-        // roll back; a captured snapshot could overwrite a newer load.
-        set({ error: errorMessage(error, 'Failed to save memory') });
+        // roll back; a captured snapshot could overwrite a newer load. A save
+        // from a previous owner must not report its failure over the state we
+        // show now, which is the reason a stale completion could repopulate a
+        // reset or another project.
+        if (runtimeGeneration === ownerRuntime) {
+          set({ error: errorMessage(error, 'Failed to save memory') });
+        }
         return false;
       }
     });
@@ -198,8 +205,10 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
     // Invalidate any in-flight load (#2145): a read begun under the previous
     // runtime must not apply its snapshot over the cleared state when it
     // resolves, so advance the sequence its captured requestId is checked
-    // against before clearing.
+    // against before clearing. Save completions advance neither the sequence
+    // nor the runtime generation, so they are checked separately against this.
     loadSequence += 1;
+    runtimeGeneration += 1;
     set({ ...EMPTY_STATE });
   },
 }));
