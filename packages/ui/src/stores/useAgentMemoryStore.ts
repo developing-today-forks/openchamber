@@ -163,10 +163,9 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
         return true;
       } catch (error) {
         // Saves do not optimistically change a list, so there is nothing to
-        // roll back; a captured snapshot could overwrite a newer load. A save
-        // from a previous owner must not report its failure over the state we
-        // show now, which is the reason a stale completion could repopulate a
-        // reset or another project.
+        // roll back; a captured snapshot could overwrite a newer load.
+        // Keep failures visible across project changes, but never leak an
+        // old runtime's error into the state created after reset.
         if (runtimeGeneration === ownerRuntime) {
           set({ error: errorMessage(error, 'Failed to save memory') });
         }
