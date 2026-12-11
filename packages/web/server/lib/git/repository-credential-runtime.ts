@@ -191,6 +191,7 @@ export function createGitRepositoryCredentialRuntime({
       // created — an EEXIST from the exclusive create means the entry
       // pre-dates this call and is not ours to remove (#3200). A cleanup
       // failure never replaces the original error.
+      // SAFETY: The write can throw any JavaScript value; this assertion only reads its optional error code.
       if ((error as { code?: unknown } | null)?.code !== 'EEXIST') {
         try {
           await fsPromises.unlink(temporary);

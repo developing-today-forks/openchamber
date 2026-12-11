@@ -46,7 +46,7 @@ describe('hook relay client', () => {
         pulls += 1;
         controller.enqueue(new TextEncoder().encode('x'.repeat(1024)));
       },
-    });
+    }, { highWaterMark: 0 });
     const client = createHookRelayClient({
       getSigner: async () => signer,
       fetchImpl: async () => new Response(stream, { status: 200, headers: { 'content-length': String(17 * 1024 * 1024) } }),

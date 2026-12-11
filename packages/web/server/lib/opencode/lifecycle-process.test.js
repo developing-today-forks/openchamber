@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { createOpenCodeLifecycleRuntime } from './lifecycle.js';
 import { isProcessAlive } from '../process-alive.js';
 import { createManagedProcessRegistry, createWebManagedProcessRegistry } from './managed-process-registry.js';
+import { resolveManagedOpenCodeStorePaths } from './managed-opencode-state.js';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 
@@ -235,6 +236,9 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
           ...(scenario === 'reused PID' && { identity: 'stale-birth-identity' }),
           ...(scenario === 'legacy record' && { identity: undefined }),
         }));
+        if (scenario === 'legacy record') {
+          await fs.rm(resolveManagedOpenCodeStorePaths(root).storePath, { force: true });
+        }
         if (scenario === 'dies during probe') await fs.writeFile(probeControl, `${original.pid}:die`);
         if (scenario === 'unavailable during probe') await fs.writeFile(probeControl, `${original.pid}:unavailable`);
         if (scenario === 'old OpenCode version') await fs.writeFile(probeControl, `${original.pid}:old`);
@@ -255,7 +259,7 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
             expect(contender.state.lastOpenCodeError).toContain(`port ${port} is reserved`);
           }
           await Promise.all([next.runtime.bootstrapOpenCodeAtStartup(), contender.runtime.bootstrapOpenCodeAtStartup()]);
-          expect([next.state.openCodeProcess?.pid, contender.state.openCodeProcess?.pid].filter(pid => pid === original.pid)).toHaveLength(1);
+          expect([next.state.openCodeProcess?.pid, contender.state.openCodeProcess?.pid]).toEqual([original.pid, original.pid]);
           expect(JSON.parse(await fs.readFile(entryPath, 'utf8')).ownerPid).toBe(process.pid);
         } else {
           await next.runtime.bootstrapOpenCodeAtStartup();
