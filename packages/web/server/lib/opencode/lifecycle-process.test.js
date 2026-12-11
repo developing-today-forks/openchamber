@@ -259,7 +259,15 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
             expect(contender.state.lastOpenCodeError).toContain(`port ${port} is reserved`);
           }
           await Promise.all([next.runtime.bootstrapOpenCodeAtStartup(), contender.runtime.bootstrapOpenCodeAtStartup()]);
-          expect([next.state.openCodeProcess?.pid, contender.state.openCodeProcess?.pid]).toEqual([original.pid, original.pid]);
+          if (differentListener) {
+            expect(next.state.openCodeProcess?.pid).toBe(original.pid);
+            expect(contender.state.openCodeProcess).toBeUndefined();
+          } else {
+            expect([next.state.openCodeProcess?.pid, contender.state.openCodeProcess?.pid]).toEqual([
+              original.pid,
+              original.pid,
+            ]);
+          }
           expect(JSON.parse(await fs.readFile(entryPath, 'utf8')).ownerPid).toBe(process.pid);
         } else {
           await next.runtime.bootstrapOpenCodeAtStartup();
