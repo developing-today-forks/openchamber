@@ -143,17 +143,30 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
     await get().load(get().projectPath);
   },
 
-  saveEntry: async (scope, memoryId, patch) => enqueueWrite(async () => {
-    const previous = listFor(get(), scope);
-    try {
-      const saved = await updateAgentMemory(scope, get().projectPath, memoryId, patch);
-      set(withList(scope, listFor(get(), scope).map((entry) => (entry.id === memoryId ? saved : entry))));
-      return true;
-    } catch (error) {
-      set({ ...withList(scope, previous), error: errorMessage(error, 'Failed to save memory') });
-      return false;
-    }
-  }),
+  saveEntry: async (scope, memoryId, patch) => {
+    // Capture the owner and load generation at call time: the write chain can
+    // outlive its initiating context, so a queued or slow save must keep the
+    // project it was asked in and must not roll a later authoritative load
+    // back to an older snapshot.
+    const projectPath = get().projectPath;
+    const ownerGeneration = loadSequence;
+    return enqueueWrite(async () => {
+      const ownsList = () => scope === 'global'
+        || (get().projectPath === projectPath && loadSequence === ownerGeneration);
+      const previous = listFor(get(), scope);
+      try {
+        const saved = await updateAgentMemory(scope, projectPath, memoryId, patch);
+        if (ownsList()) {
+          set(withList(scope, listFor(get(), scope).map((entry) => (entry.id === memoryId ? saved : entry))));
+        }
+        return true;
+      } catch (error) {
+        if (ownsList()) set(withList(scope, previous));
+        set({ error: errorMessage(error, 'Failed to save memory') });
+        return false;
+      }
+    });
+  },
 
   deleteEntry: async (scope, memoryId, projectPath = get().projectPath) => enqueueWrite(async () => {
     const ownsList = () => scope === 'global' || get().projectPath === projectPath;
