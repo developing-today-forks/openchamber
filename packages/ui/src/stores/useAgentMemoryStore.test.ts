@@ -292,8 +292,11 @@ describe('user corrections', () => {
     await useAgentMemoryStore.getState().load('/tmp/project');
 
     await useAgentMemoryStore.getState().saveEntry('project', 'p1', { title: 'Clearer' });
-
     expect(useAgentMemoryStore.getState().global[0].title).toBe('About user');
+
+    expect(await useAgentMemoryStore.getState().saveEntry('global', 'g1', { body: 'Global correction' })).toBe(true);
+    expect(useAgentMemoryStore.getState().global[0].body).toBe('Global correction');
+    expect(useAgentMemoryStore.getState().project[0].title).toBe('Clearer');
   });
 
   test('a failed save from the old project cannot replace the new project list', async () => {

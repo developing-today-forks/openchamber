@@ -145,10 +145,7 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
   },
 
   saveEntry: async (scope, memoryId, patch) => {
-    // Capture the owner and load generation at call time: the write chain can
-    // outlive its initiating context, so a queued or slow save must keep the
-    // project it was asked in and must not roll a later authoritative load
-    // back to an older snapshot.
+    // Capture ownership before serialized work can outlive its context.
     const projectPath = get().projectPath;
     const ownerGeneration = loadSequence;
     const ownerRuntime = runtimeGeneration;
@@ -162,10 +159,7 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
         }
         return true;
       } catch (error) {
-        // Saves do not optimistically change a list, so there is nothing to
-        // roll back; a captured snapshot could overwrite a newer load.
-        // Keep failures visible across project changes, but never leak an
-        // old runtime's error into the state created after reset.
+        // No optimistic list change needs rollback; reset retires errors too.
         if (runtimeGeneration === ownerRuntime) {
           set({ error: errorMessage(error, 'Failed to save memory') });
         }
@@ -201,11 +195,8 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
   }),
 
   reset: () => {
-    // Invalidate any in-flight load (#2145): a read begun under the previous
-    // runtime must not apply its snapshot over the cleared state when it
-    // resolves, so advance the sequence its captured requestId is checked
-    // against before clearing. Save completions advance neither the sequence
-    // nor the runtime generation, so they are checked separately against this.
+    // Retire loads and saves. Only runtime reset retires save error reporting;
+    // project changes still need to report failed writes.
     loadSequence += 1;
     runtimeGeneration += 1;
     set({ ...EMPTY_STATE });
