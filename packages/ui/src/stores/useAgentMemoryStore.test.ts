@@ -33,6 +33,15 @@ interface PendingGate {
 }
 
 /**
+ * Signals the moment an update request has started, so a test never has to
+ * wait on a timer to know the save is in flight.
+ */
+interface StartedUpdate {
+  started: Promise<void>;
+  resolveStarted: () => void;
+}
+
+/**
  * Swappable implementations rather than mock helpers: each test states the one
  * behaviour it needs.
  */
@@ -41,6 +50,13 @@ let deleteImpl: () => Promise<void>;
 let updateImpl: (memoryId: string, patch: AgentMemoryPatch) => Promise<AgentMemoryEntry>;
 let lastPatch: AgentMemoryPatch | null = null;
 let lastDeletePath: string | null = null;
+let updatePaths: Array<string | null> = [];
+
+const makeStartedUpdate = (): StartedUpdate => {
+  let resolveStarted: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => { resolveStarted = resolve; });
+  return { started, resolveStarted };
+};
 
 mock.module('@/lib/agentMemoryApi', () => ({
   AgentMemoryDisabledError,
@@ -51,10 +67,11 @@ mock.module('@/lib/agentMemoryApi', () => ({
   },
   updateAgentMemory: (
     _scope: string,
-    _projectPath: string | null,
+    projectPath: string | null,
     memoryId: string,
     patch: AgentMemoryPatch,
   ) => {
+    updatePaths.push(projectPath);
     lastPatch = patch;
     return updateImpl(memoryId, patch);
   },
@@ -74,6 +91,7 @@ beforeEach(() => {
   updateImpl = async (memoryId, patch) => ({ ...entry({ id: memoryId }), ...patch });
   lastPatch = null;
   lastDeletePath = null;
+  updatePaths = [];
 });
 
 afterEach(() => {
@@ -274,8 +292,277 @@ describe('user corrections', () => {
     await useAgentMemoryStore.getState().load('/tmp/project');
 
     await useAgentMemoryStore.getState().saveEntry('project', 'p1', { title: 'Clearer' });
-
     expect(useAgentMemoryStore.getState().global[0].title).toBe('About user');
+
+    expect(await useAgentMemoryStore.getState().saveEntry('global', 'g1', { body: 'Global correction' })).toBe(true);
+    expect(useAgentMemoryStore.getState().global[0].body).toBe('Global correction');
+    expect(useAgentMemoryStore.getState().project[0].title).toBe('Clearer');
+  });
+
+  test('a failed save from the old project cannot replace the new project list', async () => {
+    await useAgentMemoryStore.getState().load('/tmp/project-a');
+
+    const start = makeStartedUpdate();
+    let rejectSave: ((error: Error) => void) | undefined;
+    updateImpl = () => {
+      start.resolveStarted();
+      return new Promise((_resolve, reject) => { rejectSave = reject; });
+    };
+    const saving = useAgentMemoryStore.getState().saveEntry('project', 'p1', { body: 'Reworded.' });
+    await start.started;
+    expect(updatePaths).toEqual(['/tmp/project-a']);
+
+    readImpl = async () => ({
+      global: [],
+      project: [entry({ id: 'b1', title: 'About project B' })],
+      globalFailed: false,
+      projectFailed: false,
+    });
+    await useAgentMemoryStore.getState().load('/tmp/project-b');
+
+    rejectSave?.(new Error('offline'));
+    const ok = await saving;
+
+    const state = useAgentMemoryStore.getState();
+    expect(ok).toBe(false);
+    expect(state.projectPath).toBe('/tmp/project-b');
+    expect(state.project.map((item) => item.id)).toEqual(['b1']);
+    expect(selectProjectMemoryForPath(state, '/tmp/project-b').map((item) => item.id)).toEqual(['b1']);
+    expect(state.error).toBe('offline');
+  });
+
+  test('a same-project refresh survives a failed save started before it', async () => {
+    await useAgentMemoryStore.getState().load('/tmp/project-a');
+
+    const start = makeStartedUpdate();
+    let rejectSave: ((error: Error) => void) | undefined;
+    updateImpl = () => {
+      start.resolveStarted();
+      return new Promise((_resolve, reject) => { rejectSave = reject; });
+    };
+    const saving = useAgentMemoryStore.getState().saveEntry('project', 'p1', { body: 'Reworded.' });
+    await start.started;
+
+    readImpl = async () => ({
+      global: [],
+      project: [entry({ id: 'p1', body: 'Fresh from server' })],
+      globalFailed: false,
+      projectFailed: false,
+    });
+    await useAgentMemoryStore.getState().load('/tmp/project-a');
+
+    rejectSave?.(new Error('offline'));
+    expect(await saving).toBe(false);
+
+    const state = useAgentMemoryStore.getState();
+    expect(state.projectPath).toBe('/tmp/project-a');
+    expect(state.project[0].body).toBe('Fresh from server');
+  });
+
+  test('a successful save from the old project is not adopted into the new project list', async () => {
+    await useAgentMemoryStore.getState().load('/tmp/project-a');
+
+    const start = makeStartedUpdate();
+    let resolveSave: (() => void) | undefined;
+    updateImpl = (memoryId, patch) => {
+      start.resolveStarted();
+      return new Promise((resolve) => {
+        resolveSave = () => resolve({ ...entry({ id: memoryId }), ...patch });
+      });
+    };
+    const saving = useAgentMemoryStore.getState().saveEntry('project', 'p1', { body: 'Reworded.' });
+    await start.started;
+
+    readImpl = async () => ({
+      global: [],
+      project: [entry({ id: 'b1', title: 'About project B' })],
+      globalFailed: false,
+      projectFailed: false,
+    });
+    await useAgentMemoryStore.getState().load('/tmp/project-b');
+
+    resolveSave?.();
+    expect(await saving).toBe(true);
+
+    const state = useAgentMemoryStore.getState();
+    expect(state.projectPath).toBe('/tmp/project-b');
+    expect(state.project.map((item) => item.id)).toEqual(['b1']);
+  });
+
+  test('a global save is sent to the project it was opened in', async () => {
+    await useAgentMemoryStore.getState().load('/tmp/project-a');
+
+    const start = makeStartedUpdate();
+    let resolveSave: (() => void) | undefined;
+    updateImpl = (memoryId, patch) => {
+      start.resolveStarted();
+      return new Promise((resolve) => {
+        resolveSave = () => resolve({ ...entry({ id: memoryId }), ...patch });
+      });
+    };
+    const saving = useAgentMemoryStore.getState().saveEntry('global', 'g1', { body: 'Likes tea.' });
+    await start.started;
+
+    readImpl = async () => ({
+      global: [entry({ id: 'g2', title: 'Server global' })],
+      project: [],
+      globalFailed: false,
+      projectFailed: false,
+    });
+    await useAgentMemoryStore.getState().load('/tmp/project-b');
+
+    resolveSave?.();
+    expect(await saving).toBe(true);
+
+    const state = useAgentMemoryStore.getState();
+    expect(updatePaths).toEqual(['/tmp/project-a']);
+    expect(state.projectPath).toBe('/tmp/project-b');
+    expect(state.global.map((item) => item.id)).toEqual(['g2']);
+  });
+
+  test('a failed save pending across a runtime reset neither repopulates state nor reports its error', async () => {
+    await useAgentMemoryStore.getState().load('/tmp/project-a');
+
+    const start = makeStartedUpdate();
+    let rejectSave: ((error: Error) => void) | undefined;
+    updateImpl = () => {
+      start.resolveStarted();
+      return new Promise((_resolve, reject) => { rejectSave = reject; });
+    };
+    const saving = useAgentMemoryStore.getState().saveEntry('project', 'p1', { body: 'Reworded.' });
+    await start.started;
+
+    useAgentMemoryStore.getState().reset();
+
+    rejectSave?.(new Error('offline'));
+    expect(await saving).toBe(false);
+
+    const state = useAgentMemoryStore.getState();
+    expect(state.project).toEqual([]);
+    expect(state.global).toEqual([]);
+    expect(state.projectPath).toBeNull();
+    expect(state.loaded).toBe(false);
+    expect(state.error).toBeNull();
+  });
+
+  test('a successful save after a runtime reset does not repopulate the reset list', async () => {
+    await useAgentMemoryStore.getState().load('/tmp/project-a');
+
+    const start = makeStartedUpdate();
+    let resolveSave: (() => void) | undefined;
+    updateImpl = (memoryId, patch) => {
+      start.resolveStarted();
+      return new Promise((resolve) => {
+        resolveSave = () => resolve({ ...entry({ id: memoryId }), ...patch });
+      });
+    };
+    const saving = useAgentMemoryStore.getState().saveEntry('project', 'p1', { body: 'Reworded.' });
+    await start.started;
+
+    useAgentMemoryStore.getState().reset();
+
+    resolveSave?.();
+    expect(await saving).toBe(true);
+
+    const state = useAgentMemoryStore.getState();
+    expect(state.project).toEqual([]);
+    expect(state.projectPath).toBeNull();
+  });
+
+  for (const scope of ['global', 'project'] as const) {
+    for (const outcome of ['success', 'failure'] as const) {
+      test(`${scope} ${outcome} after refresh preserves the authoritative same-id entry`, async () => {
+        await useAgentMemoryStore.getState().load('/tmp/project-a');
+        const start = makeStartedUpdate();
+        let finish: () => void = () => undefined;
+        const id = scope === 'global' ? 'g1' : 'p1';
+        updateImpl = () => new Promise((resolve, reject) => {
+          finish = () => outcome === 'success'
+            ? resolve(entry({ id, body: 'Stale saved body' }))
+            : reject(new Error('offline'));
+          start.resolveStarted();
+        });
+        const saving = useAgentMemoryStore.getState().saveEntry(scope, id, { body: 'Stale saved body' });
+        await start.started;
+        readImpl = async () => ({
+          global: [entry({ id: 'g1', body: 'Authoritative global' })],
+          project: [entry({ id: 'p1', body: 'Authoritative project' })],
+          globalFailed: false,
+          projectFailed: false,
+        });
+        await useAgentMemoryStore.getState().refresh();
+        finish();
+        expect(await saving).toBe(outcome === 'success');
+        const state = useAgentMemoryStore.getState();
+        expect(state.global[0].body).toBe('Authoritative global');
+        expect(state.project[0].body).toBe('Authoritative project');
+      });
+
+      test(`${scope} ${outcome} after reset preserves empty state and a new runtime's same-id entries`, async () => {
+        await useAgentMemoryStore.getState().load('/tmp/project-a');
+        const start = makeStartedUpdate();
+        let finish: () => void = () => undefined;
+        const id = scope === 'global' ? 'g1' : 'p1';
+        updateImpl = () => new Promise((resolve, reject) => {
+          finish = () => outcome === 'success'
+            ? resolve(entry({ id, body: 'Old runtime' }))
+            : reject(new Error('Old runtime failure'));
+          start.resolveStarted();
+        });
+        const saving = useAgentMemoryStore.getState().saveEntry(scope, id, { body: 'Old runtime' });
+        await start.started;
+        useAgentMemoryStore.getState().reset();
+        const resetState = useAgentMemoryStore.getState();
+        expect(resetState.global).toEqual([]);
+        expect(resetState.project).toEqual([]);
+        readImpl = async () => ({
+          global: [entry({ id: 'g1', body: 'New runtime global' })],
+          project: [entry({ id: 'p1', body: 'New runtime project' })],
+          globalFailed: false,
+          projectFailed: false,
+        });
+        await useAgentMemoryStore.getState().load('/tmp/project-a');
+        finish();
+        expect(await saving).toBe(outcome === 'success');
+        const state = useAgentMemoryStore.getState();
+        expect(state.global[0].body).toBe('New runtime global');
+        expect(state.project[0].body).toBe('New runtime project');
+        expect(state.error).toBeNull();
+      });
+    }
+  }
+
+  test('a queued save keeps the project it was asked in after the panel moves on', async () => {
+    await useAgentMemoryStore.getState().load('/tmp/project-a');
+
+    const starts = [makeStartedUpdate(), makeStartedUpdate()];
+    const releases: Array<() => void> = [];
+    updateImpl = (memoryId, patch) => new Promise((resolve) => {
+      starts[releases.length].resolveStarted();
+      releases.push(() => resolve({ ...entry({ id: memoryId }), ...patch }));
+    });
+    const first = useAgentMemoryStore.getState().saveEntry('project', 'p1', { body: 'First' });
+    await starts[0].started;
+    const second = useAgentMemoryStore.getState().saveEntry('project', 'p1', { body: 'Second' });
+
+    readImpl = async () => ({
+      global: [],
+      project: [entry({ id: 'b1', title: 'About project B' })],
+      globalFailed: false,
+      projectFailed: false,
+    });
+    await useAgentMemoryStore.getState().load('/tmp/project-b');
+
+    releases[0]?.();
+    expect(await first).toBe(true);
+    await starts[1].started;
+    releases[1]?.();
+    expect(await second).toBe(true);
+
+    const state = useAgentMemoryStore.getState();
+    expect(updatePaths).toEqual(['/tmp/project-a', '/tmp/project-a']);
+    expect(state.projectPath).toBe('/tmp/project-b');
+    expect(state.project.map((item) => item.id)).toEqual(['b1']);
   });
 });
 

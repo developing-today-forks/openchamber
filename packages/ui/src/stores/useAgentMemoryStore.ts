@@ -63,6 +63,7 @@ export const selectProjectMemoryForPath = (
 ): AgentMemoryEntry[] => state.projectPath === projectPath ? state.project : EMPTY_MEMORY;
 
 let loadSequence = 0;
+let runtimeGeneration = 0;
 
 let writeChain: Promise<unknown> = Promise.resolve();
 const enqueueWrite = <T>(work: () => Promise<T>): Promise<T> => {
@@ -143,17 +144,29 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
     await get().load(get().projectPath);
   },
 
-  saveEntry: async (scope, memoryId, patch) => enqueueWrite(async () => {
-    const previous = listFor(get(), scope);
-    try {
-      const saved = await updateAgentMemory(scope, get().projectPath, memoryId, patch);
-      set(withList(scope, listFor(get(), scope).map((entry) => (entry.id === memoryId ? saved : entry))));
-      return true;
-    } catch (error) {
-      set({ ...withList(scope, previous), error: errorMessage(error, 'Failed to save memory') });
-      return false;
-    }
-  }),
+  saveEntry: async (scope, memoryId, patch) => {
+    // Capture ownership before serialized work can outlive its context.
+    const projectPath = get().projectPath;
+    const ownerGeneration = loadSequence;
+    const ownerRuntime = runtimeGeneration;
+    return enqueueWrite(async () => {
+      const ownsList = () => loadSequence === ownerGeneration
+        && (scope === 'global' || get().projectPath === projectPath);
+      try {
+        const saved = await updateAgentMemory(scope, projectPath, memoryId, patch);
+        if (ownsList()) {
+          set(withList(scope, listFor(get(), scope).map((entry) => (entry.id === memoryId ? saved : entry))));
+        }
+        return true;
+      } catch (error) {
+        // No optimistic list change needs rollback; reset retires errors too.
+        if (runtimeGeneration === ownerRuntime) {
+          set({ error: errorMessage(error, 'Failed to save memory') });
+        }
+        return false;
+      }
+    });
+  },
 
   deleteEntry: async (scope, memoryId, projectPath = get().projectPath) => enqueueWrite(async () => {
     const ownsList = () => scope === 'global' || get().projectPath === projectPath;
@@ -182,11 +195,10 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
   }),
 
   reset: () => {
-    // Invalidate any in-flight load (#2145): a read begun under the previous
-    // runtime must not apply its snapshot over the cleared state when it
-    // resolves, so advance the sequence its captured requestId is checked
-    // against before clearing.
+    // Retire loads and saves. Only runtime reset retires save error reporting;
+    // project changes still need to report failed writes.
     loadSequence += 1;
+    runtimeGeneration += 1;
     set({ ...EMPTY_STATE });
   },
 }));
