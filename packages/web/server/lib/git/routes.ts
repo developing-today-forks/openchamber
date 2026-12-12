@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import express from 'express';
 import { registerGitStatusBatchRoute } from './status-batch.js';
 import { registerGitRangeRoutes } from './range-routes.js';
 import { asNonEmptyString, isPlainObject, isRecord, isString } from '../shared/guards.js';
@@ -13,7 +14,7 @@ import { parsePublicGitIdentityProfile, toPublicGitIdentityProfile } from './ide
 import { WorktreeCreationError, createWorktreeCreation, hasClientContributorAuthority } from './worktree-creation.js';
 import { MAX_GIT_LOG_COUNT } from './log-limits.js';
 import { parseDiffContextLines, GIT_PATH_ERROR_STATUS } from './input-guards.js';
-import type { Application, NextFunction, Request, Response } from '../shared/http-contracts.js';
+import type { Application, ErrorRequestHandler, NextFunction, Request, Response } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
 import type { registerSourceControlRoutes } from '../source-control/routes.js';
 import type { createBindingService } from '../source-control/binding-service.js';
@@ -43,6 +44,8 @@ export interface GitRouteDependencies {
   onBranchRewritten?: BindingRoutes['invalidateBranchStatus'];
   // A test seam: the git library module the routes call.
   gitLibraryService?: GitLibraries;
+  // A test seam: the JSON body-size limit for Git mutation routes.
+  jsonBodyLimit?: string;
 }
 type InstanceDisposerDependencies = {
   buildOpenCodeUrl: (path: string, prefix: string) => string;
@@ -175,6 +178,7 @@ export function registerGitRoutes(app: Application, {
   backfillIdentities,
   createHttpsCredentialReference, resolveSourceControlAccount, errorRedactionSecrets = [], worktreeBootstrapStore,
   emitWorktreeChanged, buildOpenCodeUrl, getOpenCodeAuthHeaders, onBranchRewritten, gitLibraryService: injectedGitLibraryService,
+  jsonBodyLimit,
 }: GitRouteDependencies = {}) {
   let gitLibraries: GitLibraries | null = injectedGitLibraryService ?? null;
   let worktreeChangesSubscribed = false;
@@ -188,6 +192,30 @@ export function registerGitRoutes(app: Application, {
     }
     return gitLibraries;
   };
+
+  // Production has no global JSON parser on this path (#3272), so the Git
+  // routes parse their own bodies: a bounded parser for /api/git plus a
+  // JSON client-error handler, so malformed or oversized bodies are
+  // rejected as 400/413 and never reach a Git handler as a 500. The limit
+  // matches the /api/git allowance in registerCommonRequestMiddleware.
+  // Handler-capture test registries implement only the route verbs and
+  // have no use(); they populate req.body themselves, so mounting is
+  // skipped for them.
+  if (typeof app.use === 'function') {
+    const handleGitJsonBodyError: ErrorRequestHandler = (error, _req, res, next) => {
+      const status = statusOf(error);
+      if (status === 400 || status === 413) {
+        res.status(status).json({
+          error: status === 413 ? 'Git request body is too large' : 'Invalid JSON in Git request body',
+          code: 'INVALID_JSON_BODY',
+        });
+        return;
+      }
+      next(error);
+    };
+    app.use('/api/git', express.json({ limit: jsonBodyLimit ?? '50mb' }));
+    app.use('/api/git', handleGitJsonBodyError);
+  }
 
   const GIT_DIFFS_MAX_PATHS = 1000;
   const sendGitPathError = <Cause>(res: Response, error: Cause) => {
