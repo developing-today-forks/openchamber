@@ -145,6 +145,36 @@ describe('environment store', () => {
     expect(store.userVariables()).toEqual({ A: '1' });
   });
 
+  it('refuses an update crossing the byte cap, keeping the previous document readable', async () => {
+    // Seed a near-cap document directly: multibyte values make the UTF-8
+    // byte length roughly double the string length, so a character-count
+    // check would wrongly accept the crossing update (#3240).
+    const projects = {};
+    for (let i = 0; i < 1047; i += 1) projects[`p${i}`] = { variables: { V: 'é'.repeat(32000) } };
+    projects.filler = { variables: { F: '' } };
+    const seeded = { version: 1, projects };
+    const fillerLength = MAX_ENVIRONMENT_FILE_BYTES - 100
+      - Buffer.byteLength(`${JSON.stringify(seeded, null, 2)}\n`, 'utf8');
+    expect(fillerLength).toBeGreaterThan(0);
+    expect(fillerLength).toBeLessThanOrEqual(32000);
+    projects.filler.variables.F = 'x'.repeat(fillerLength);
+    const before = `${JSON.stringify(seeded, null, 2)}\n`;
+    expect(Buffer.byteLength(before, 'utf8')).toBe(MAX_ENVIRONMENT_FILE_BYTES - 100);
+    fs.writeFileSync(filePath, before);
+    const store = createEnvironmentStore({ filePath });
+    await expect(store.updateProject('crossing', { variables: { X: 'é'.repeat(100) } }))
+      .rejects.toBeInstanceOf(EnvironmentPatchError);
+    // Previous bytes and cache intact; a fresh instance still reads and a
+    // later reducing update still succeeds.
+    expect(fs.readFileSync(filePath, 'utf8')).toBe(before);
+    expect(store.projectEntry('crossing')).toEqual({ variables: {}, command: null });
+    const fresh = createEnvironmentStore({ filePath });
+    expect(fresh.projectEntry('filler').variables.F).toHaveLength(fillerLength);
+    await fresh.updateProject('filler', { variables: { F: null } });
+    expect(createEnvironmentStore({ filePath }).projectEntry('filler'))
+      .toEqual({ variables: {}, command: null });
+  });
+
   it.skipIf(process.platform === 'win32')('refuses a FIFO at the store path promptly, as an error', () => {
     execFileSync('mkfifo', [filePath]);
     const store = createEnvironmentStore({ filePath });
