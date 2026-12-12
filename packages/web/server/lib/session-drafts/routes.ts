@@ -63,6 +63,19 @@ const putBodySchema = z.object({
   attachments: z.array(incomingAttachmentSchema).max(MAX_ATTACHMENTS).optional(),
 });
 
+// Attachment bytes are client-supplied, so the declared type is never trusted
+// for inline serving: only raster images (which cannot carry script) preview
+// inline. HTML, SVG, and every other type download as inert octet-stream.
+const INLINE_ATTACHMENT_TYPES = new Set([
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp',
+  'image/avif', 'image/bmp', 'image/x-icon', 'image/vnd.microsoft.icon',
+]);
+
+const servedAttachmentType = (mimeType: string) => {
+  const normalized = mimeType.split(';', 1)[0].trim().toLowerCase();
+  return INLINE_ATTACHMENT_TYPES.has(normalized) ? normalized : 'application/octet-stream';
+};
+
 const decodeDataUrl = (dataUrl: string) => {
   const comma = dataUrl.indexOf(',');
   if (comma < 0 || !dataUrl.slice(0, comma).toLowerCase().endsWith(';base64')) return null;
@@ -266,7 +279,11 @@ export const registerSessionDraftRoutes = (app: Application, dependencies: Sessi
         .find((entry) => entry.id === attachmentId.data && entry.kind === 'data');
       if (!attachment) return res.status(404).json({ error: 'Attachment not found' });
       const data = await fsPromises.readFile(attachmentPath(draftId.data, attachmentId.data));
-      res.setHeader('Content-Type', attachment.mimeType || 'application/octet-stream');
+      const servedType = servedAttachmentType(attachment.mimeType || '');
+      res.setHeader('Content-Type', servedType);
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (servedType === 'application/octet-stream') res.setHeader('Content-Disposition', 'attachment');
       res.setHeader('Cache-Control', 'private, no-store');
       return res.send(data);
     } catch (error) {
