@@ -1,8 +1,9 @@
 import type * as fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import type pathModule from 'node:path';
 
 interface MigrationOptions {
-  fsPromises: Pick<typeof fs, 'access' | 'mkdir' | 'cp' | 'rm'>;
+  fsPromises: Pick<typeof fs, 'access' | 'mkdir' | 'cp' | 'rm' | 'rename'>;
   path: Pick<typeof pathModule, 'resolve' | 'join'>;
   dataDir: string;
   legacyRoot: string;
@@ -21,12 +22,23 @@ export const migrateLegacyUserDirs = async ({ fsPromises, path, dataDir, legacyR
     const from = path.join(legacyRoot, entry);
     const to = path.join(dataDir, entry);
     if (await exists(fsPromises, to) || !(await exists(fsPromises, from))) continue;
+    // Copy into a unique staging sibling and publish with one rename, so a
+    // failed/interrupted copy (or a cleanup that itself fails) never leaves
+    // a partial destination that later startups mistake for a completed
+    // migration. The destination-exists check above still protects a
+    // pre-existing user folder from being merged into or overwritten.
+    const staging = path.join(dataDir, `.${entry}.migrating-${crypto.randomUUID()}`);
     try {
       await fsPromises.mkdir(dataDir, { recursive: true });
-      await fsPromises.cp(from, to, { recursive: true, errorOnExist: true, force: false });
+      await fsPromises.cp(from, staging, { recursive: true, errorOnExist: true, force: false });
+      if (await exists(fsPromises, to)) {
+        await fsPromises.rm(staging, { recursive: true, force: true }).catch(() => {});
+        continue;
+      }
+      await fsPromises.rename(staging, to);
       moved.push(entry);
     } catch (error) {
-      await fsPromises.rm(to, { recursive: true, force: true }).catch(() => {});
+      await fsPromises.rm(staging, { recursive: true, force: true }).catch(() => {});
       warn(`Failed to copy ${from} to ${to}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
