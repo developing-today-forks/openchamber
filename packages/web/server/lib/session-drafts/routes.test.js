@@ -42,6 +42,25 @@ const setup = () => {
 
 const png = `data:image/png;base64,${Buffer.from('png-bytes').toString('base64')}`;
 
+const setupWith = (wrap) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-drafts-'));
+  directories.push(dataDir);
+  const picked = {
+    readFile: fsPromises.readFile, mkdir: fsPromises.mkdir, writeFile: fsPromises.writeFile,
+    rename: fsPromises.rename, unlink: fsPromises.unlink, readdir: fsPromises.readdir, rmdir: fsPromises.rmdir,
+  };
+  const { app, call } = createApp();
+  registerSessionDraftRoutes(app, { fsPromises: wrap(picked), path, openchamberDataDir: dataDir, now: () => 1000 });
+  return { dataDir, call };
+};
+
+const dataUrlOf = (text) => `data:text/plain;base64,${Buffer.from(text).toString('base64')}`;
+const putDraft = (call, text, bytes) => call('PUT', '/api/session-drafts/:id', {
+  params: { id: 'd1' },
+  body: { directory: '/repo', text, attachments: [{ id: 'a1', filename: 'a.txt', mimeType: 'text/plain', size: bytes.length, dataUrl: dataUrlOf(bytes) }] },
+});
+const servedBytes = async (call) => Buffer.from((await call('GET', '/api/session-drafts/:id/attachments/:attachmentId', { params: { id: 'd1', attachmentId: 'a1' } })).body).toString();
+
 describe('session drafts', () => {
   it('round trips a folder target and the lead kind, and accepts older drafts without them', async () => {
     const { call } = setup();
@@ -184,6 +203,45 @@ describe('session drafts', () => {
     expect(rejected.body).toEqual({ error: 'Attachment broken.txt is not a base64 data URL' });
     const folder = path.join(dataDir, 'session-drafts', 'd1');
     expect(fs.existsSync(folder) ? fs.readdirSync(folder) : []).toEqual([]);
+  });
+
+
+  it('a failed replacement save leaves the committed metadata and attachment bytes unchanged (#3236)', async () => {
+    const faults = {
+      'metadata temp write': (picked) => ({ ...picked, writeFile: async (file, ...rest) => {
+        if (String(file).includes('session-drafts.json.tmp-') && faultArmed) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        return picked.writeFile(file, ...rest);
+      } }),
+      'metadata rename': (picked) => ({ ...picked, rename: async (from, to) => {
+        if (String(to).endsWith('session-drafts.json') && faultArmed) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+        return picked.rename(from, to);
+      } }),
+      'partial attachment write': (picked) => ({ ...picked, writeFile: async (file, data, ...rest) => {
+        if (String(file).includes('a1.tmp-') && faultArmed) {
+          fs.writeFileSync(file, Buffer.from(data).subarray(0, 3));
+          throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+        }
+        return picked.writeFile(file, data, ...rest);
+      } }),
+    };
+    let faultArmed = false;
+    for (const wrap of Object.values(faults)) {
+      faultArmed = false;
+      const { call, dataDir } = setupWith(wrap);
+      expect((await putDraft(call, 'old text', 'old-bytes')).statusCode).toBe(200);
+      const before = (await call('GET', '/api/session-drafts')).body;
+      faultArmed = true;
+      expect((await putDraft(call, 'new text', 'new-bytes-longer')).statusCode).toBe(500);
+      faultArmed = false;
+      // Oracle: the snapshot before the failed PUT, byte for byte.
+      expect((await call('GET', '/api/session-drafts')).body).toEqual(before);
+      expect(await servedBytes(call)).toBe('old-bytes');
+      expect(fs.readdirSync(path.join(dataDir, 'session-drafts', 'd1'))).toEqual(['a1']);
+      // And a successful replacement still round-trips afterwards.
+      expect((await putDraft(call, 'new text', 'new-bytes-longer')).statusCode).toBe(200);
+      expect(await servedBytes(call)).toBe('new-bytes-longer');
+      expect(fs.readdirSync(path.join(dataDir, 'session-drafts', 'd1'))).toEqual(['a1']);
+    }
   });
 
   it('discards a draft with its files', async () => {
