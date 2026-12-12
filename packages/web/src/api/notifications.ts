@@ -107,16 +107,19 @@ const pruneNotificationClaims = (now: number): void => {
   }
 };
 
-const claimNotificationPayload = (payload?: NotificationPayload): boolean => {
+// Returns the claim timestamp when this call claimed the payload, or null
+// when an existing claim deduplicates it. The timestamp identifies our own
+// claim so a failed delivery can release exactly it (see below).
+const claimNotificationPayload = (payload?: NotificationPayload): number | null => {
   const key = getNotificationClaimKey(payload);
-  if (!key) return true;
+  if (!key) return 0;
 
   const now = Date.now();
   pruneNotificationClaims(now);
 
   const claimedAt = notificationClaims.get(key) ?? 0;
   if (now - claimedAt < NOTIFICATION_DEDUPE_TTL_MS) {
-    return false;
+    return null;
   }
 
   try {
@@ -125,7 +128,7 @@ const claimNotificationPayload = (payload?: NotificationPayload): boolean => {
       const stored = Number(window.localStorage.getItem(storageKey) ?? '0');
       if (Number.isFinite(stored) && now - stored < NOTIFICATION_DEDUPE_TTL_MS) {
         notificationClaims.set(key, stored);
-        return false;
+        return null;
       }
       if (Number.isFinite(stored) && stored > 0) {
         window.localStorage.removeItem(storageKey);
@@ -137,7 +140,29 @@ const claimNotificationPayload = (payload?: NotificationPayload): boolean => {
   }
 
   notificationClaims.set(key, now);
-  return true;
+  return now;
+};
+
+// Release a claim whose delivery failed, so an in-window retry actually
+// retries instead of being deduplicated as if delivered. Only removes the
+// claim if it is still the one this caller made (same timestamp), in memory
+// and in localStorage, so another tab's newer claim is never cleared.
+const releaseNotificationClaim = (payload: NotificationPayload | undefined, claimedAt: number): void => {
+  const key = getNotificationClaimKey(payload);
+  if (!key || claimedAt === 0) return;
+  if (notificationClaims.get(key) === claimedAt) {
+    notificationClaims.delete(key);
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const storageKey = `${NOTIFICATION_DEDUPE_STORAGE_PREFIX}${key}`;
+      if (window.localStorage.getItem(storageKey) === String(claimedAt)) {
+        window.localStorage.removeItem(storageKey);
+      }
+    }
+  } catch {
+    // Storage is best-effort, mirroring claimNotificationPayload.
+  }
 };
 
 const getNotificationRegistration = async (): Promise<ServiceWorkerRegistration | null> => {
@@ -236,7 +261,8 @@ const notifyWithWebAPI = async (payload?: NotificationPayload): Promise<boolean>
     return true;
   }
 
-  if (!claimNotificationPayload(payload)) {
+  const claimedAt = claimNotificationPayload(payload);
+  if (claimedAt === null) {
     return true;
   }
 
@@ -260,6 +286,7 @@ const notifyWithWebAPI = async (payload?: NotificationPayload): Promise<boolean>
     return true;
   } catch (error) {
     console.warn('Failed to send notification', error);
+    releaseNotificationClaim(payload, claimedAt);
     return false;
   }
 };
