@@ -13,14 +13,15 @@ const createApp = () => {
     call: async (method, routePath, { params = {}, body } = {}) => {
       let statusCode = 200;
       let payload = null;
+      const headers = {};
       const res = {
         status(code) { statusCode = code; return this; },
         json(value) { payload = value; return this; },
         send(value) { payload = value; return this; },
-        setHeader() {},
+        setHeader(name, value) { headers[name.toLowerCase()] = value; },
       };
       await routes.get(`${method} ${routePath}`)({ params, body }, res);
-      return { statusCode, body: payload };
+      return { statusCode, body: payload, headers };
     },
   };
 };
@@ -73,6 +74,34 @@ describe('session drafts', () => {
     // A later save that no longer lists the attachment removes its file.
     await call('PUT', '/api/session-drafts/:id', { params: { id: 'd1' }, body: { directory: '/repo', text: 'Fix login' } });
     expect(fs.existsSync(path.join(dataDir, 'session-drafts', 'd1', 'a1'))).toBe(false);
+  });
+
+  it('serves HTML/SVG attachments inert while image previews keep their type', async () => {
+    const { call } = setup();
+    const dataUrl = (type, text) => `data:${type};base64,${Buffer.from(text).toString('base64')}`;
+    await call('PUT', '/api/session-drafts/:id', {
+      params: { id: 'd1' },
+      body: {
+        directory: '/repo', text: 'x',
+        attachments: [
+          { id: 'html', filename: 'page.html', mimeType: 'text/html', size: 13, dataUrl: dataUrl('text/html', '<script>1</script>') },
+          { id: 'svg', filename: 'icon.svg', mimeType: 'image/svg+xml; charset=utf-8', size: 4, dataUrl: dataUrl('image/svg+xml', '<svg/>') },
+          { id: 'png', filename: 'shot.png', mimeType: 'image/png', size: 9, dataUrl: png },
+        ],
+      },
+    });
+    for (const attachmentId of ['html', 'svg']) {
+      const served = await call('GET', '/api/session-drafts/:id/attachments/:attachmentId', { params: { id: 'd1', attachmentId } });
+      expect(served.headers['content-type']).toBe('application/octet-stream');
+      expect(served.headers['content-disposition']).toBe('attachment');
+      expect(served.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+      expect(served.headers['x-content-type-options']).toBe('nosniff');
+    }
+    const image = await call('GET', '/api/session-drafts/:id/attachments/:attachmentId', { params: { id: 'd1', attachmentId: 'png' } });
+    expect(image.headers['content-type']).toBe('image/png');
+    expect(image.headers['content-disposition']).toBe('inline');
+    expect(image.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+    expect(Buffer.from(image.body).toString()).toBe('png-bytes');
   });
 
   it('keeps an attachment the draft already holds when it travels by id only', async () => {
