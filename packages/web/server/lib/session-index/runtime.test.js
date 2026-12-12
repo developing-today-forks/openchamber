@@ -11,6 +11,7 @@ const streamed = (chunks) => {
   const body = new ReadableStream({
     start(controller) {
       for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+      controller.close();
     },
     cancel() { state.cancelled = true; },
   });
