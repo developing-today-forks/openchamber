@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CATALOG_READ_TIMEOUT_MS, getConfiguredSmallModelRef, getDefaultModelInfo, listModelInfos, listProviderInfos, resetOpenCodeRuntimeProviders, getTrustRefusal } from './client.js';
+import { CATALOG_READ_TIMEOUT_MS, TRUST_REFUSAL_BODY_MAX_BYTES, configureOpenCodeRuntimeProviders, getConfiguredSmallModelRef, getDefaultModelInfo, getSmallModelClient, listModelInfos, listProviderInfos, resetOpenCodeRuntimeProviders, getTrustRefusal } from './client.js';
 
 
 // A transport that never answers: the promise settles only when the
@@ -140,5 +140,74 @@ describe('trust refusal boundary', () => {
 
   it.each([null, undefined, 17, 'failed', { code: 'constructor' }])('ignores unrelated failures: %j', (error) => {
     expect(getTrustRefusal(error)).toBeNull();
+  });
+});
+
+// ---- configured-fetch 403 trust-refusal parsing ----
+
+// The configured fetch is the `fetch` handed to OpenCode.make, so the
+// mock captures it and the tests below drive it directly against a
+// stubbed global fetch. The factory only builds the mock object; `make`
+// itself runs after this module evaluates, so the `let` binding below is
+// initialized by then.
+let capturedFetch = null;
+
+vi.mock('@opencode/client', () => ({
+  OpenCode: {
+    make: (options) => {
+      capturedFetch = options?.fetch ?? null;
+      return {};
+    },
+  },
+}));
+
+describe('configured fetch 403 trust-refusal parsing', () => {
+  const refusalResponse = (body, status = 403) => new Response(body, { status, headers: { 'content-type': 'application/json' } });
+
+  const configuredFetch = async (stubFetch) => {
+    capturedFetch = null;
+    vi.stubGlobal('fetch', stubFetch);
+    configureOpenCodeRuntimeProviders({
+      buildOpenCodeUrl: () => 'http://127.0.0.1:8080',
+      getOpenCodeAuthHeaders: () => ({}),
+    });
+    const client = getSmallModelClient('/some/dir');
+    expect(client).not.toBeNull();
+    expect(typeof capturedFetch).toBe('function');
+    return capturedFetch;
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    configureOpenCodeRuntimeProviders(null);
+    capturedFetch = null;
+  });
+
+  it('throws a trust refusal for a small 403 refusal body', async () => {
+    const fetch = await configuredFetch(async () => refusalResponse(JSON.stringify({ code: 'opencode_trust_required', directory: '/trusted/dir' })));
+    await expect(fetch('http://127.0.0.1:8080/session')).rejects.toMatchObject({ code: 'opencode_trust_required', directory: '/trusted/dir', statusCode: 403 });
+  });
+
+  it('returns the original response untouched for an oversized 403 JSON body', async () => {
+    const oversized = JSON.stringify({ code: 'opencode_trust_required', directory: '/x', pad: 'x'.repeat(TRUST_REFUSAL_BODY_MAX_BYTES) });
+    expect(oversized.length).toBeGreaterThan(TRUST_REFUSAL_BODY_MAX_BYTES);
+    const fetch = await configuredFetch(async () => refusalResponse(oversized));
+    const response = await fetch('http://127.0.0.1:8080/session');
+    expect(response.status).toBe(403);
+    await expect(response.text()).resolves.toBe(oversized);
+  });
+
+  it('returns the original response untouched for a malformed 403 body', async () => {
+    const fetch = await configuredFetch(async () => refusalResponse('{not json'));
+    const response = await fetch('http://127.0.0.1:8080/session');
+    expect(response.status).toBe(403);
+    await expect(response.text()).resolves.toBe('{not json');
+  });
+
+  it('returns the original response untouched for a small non-refusal 403 body', async () => {
+    const fetch = await configuredFetch(async () => refusalResponse(JSON.stringify({ error: 'forbidden' })));
+    const response = await fetch('http://127.0.0.1:8080/session');
+    expect(response.status).toBe(403);
+    await expect(response.text()).resolves.toBe(JSON.stringify({ error: 'forbidden' }));
   });
 });

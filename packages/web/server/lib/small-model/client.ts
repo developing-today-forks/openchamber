@@ -38,6 +38,47 @@ const hasModelId = <T>(value: T): value is T & { id: string } =>
 const isTrustResponse = (value: unknown): value is { code?: unknown; directory?: unknown } =>
   value !== null && (typeof value === 'object' || typeof value === 'function');
 
+/**
+ * Cap for a 403 trust-refusal error body. The refusal payload is a small
+ * JSON object ({ code, message, directory }) — a few hundred bytes at
+ * most — so 8 KiB leaves ample headroom while bounding how much a single
+ * failed request can buffer. Bodies over the cap, malformed JSON, or an
+ * unreadable clone are treated as "not a refusal": the caller returns the
+ * original response untouched so the SDK keeps its normal error handling,
+ * and the clone is cancelled on over-cap instead of being read to the end.
+ */
+export const TRUST_REFUSAL_BODY_MAX_BYTES = 8_192;
+
+async function readBoundedJson(response: Response): Promise<unknown> {
+  try {
+    const clone = response.clone();
+    const reader = clone.body?.getReader();
+    if (!reader) return null;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > TRUST_REFUSAL_BODY_MAX_BYTES) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
 let connection: OpenCodeRuntimeProviders | null = null;
 
 export function configureOpenCodeRuntimeProviders(next: OpenCodeRuntimeProviders | null) {
@@ -72,7 +113,7 @@ export function getSmallModelClient(directory?: string | null): SmallModelClient
       if (scope) scopedHeaders.set('x-opencode-directory', encodeURIComponent(scope));
       const response = await globalThis.fetch(input, { ...init, headers: scopedHeaders });
       if (response.status === 403) {
-        const body: unknown = await response.clone().json().catch(() => null);
+        const body: unknown = await readBoundedJson(response);
         const directory = asNonEmptyString(isTrustResponse(body) ? body.directory : undefined);
         if (isTrustResponse(body) && body.code === 'opencode_trust_required' && directory) {
           throw Object.assign(
