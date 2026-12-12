@@ -38,6 +38,27 @@ const realRoot = async (folder: string) => {
   }
 };
 
+// Reads at most `budget + 1` bytes from an open handle, refusing as soon as
+// the bytes actually read exceed the budget. A file that grows after its size
+// check therefore cannot be buffered whole before the cap is enforced.
+export const readBounded = async (
+  handle: Pick<Awaited<ReturnType<typeof fsp.open>>, 'read'>,
+  budget: number,
+): Promise<Buffer> => {
+  const chunks: Buffer[] = [];
+  let read = 0;
+  while (read <= budget) {
+    const wanted = Math.min(64 * 1024, budget + 1 - read);
+    const chunk = Buffer.alloc(wanted);
+    const { bytesRead } = await handle.read(chunk, 0, wanted, read);
+    if (bytesRead === 0) break;
+    chunks.push(chunk.subarray(0, bytesRead));
+    read += bytesRead;
+  }
+  if (read > budget) throw new UploadRefusedError('The files are larger than an upload may be (25 MB together)');
+  return Buffer.concat(chunks, read);
+};
+
 export const resolveUploadFiles = async ({ paths, directory, tempDirectory = path.join(os.tmpdir(), 'opencode') }: {
   paths: unknown;
   directory: string | null;
@@ -62,13 +83,17 @@ export const resolveUploadFiles = async ({ paths, directory, tempDirectory = pat
     if (!roots.some((root) => isInside(root, real))) {
       throw new UploadRefusedError(`${raw} is outside this session's folder and ${tempDirectory}; only files there can be uploaded`);
     }
-    const stat = await fsp.stat(real);
-    if (!stat.isFile()) throw new UploadRefusedError(`${raw} is not a file`);
-    if (total + stat.size > MAX_UPLOAD_BYTES) throw new UploadRefusedError('The files are larger than an upload may be (25 MB together)');
-    const bytes = await fsp.readFile(real);
-    total += bytes.length;
-    if (total > MAX_UPLOAD_BYTES) throw new UploadRefusedError('The files are larger than an upload may be (25 MB together)');
-    files.push({ name: path.basename(real), path: real, size: bytes.length, bytes });
+    const handle = await fsp.open(real, 'r');
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new UploadRefusedError(`${raw} is not a file`);
+      if (total + stat.size > MAX_UPLOAD_BYTES) throw new UploadRefusedError('The files are larger than an upload may be (25 MB together)');
+      const bytes = await readBounded(handle, MAX_UPLOAD_BYTES - total);
+      total += bytes.length;
+      files.push({ name: path.basename(real), path: real, size: bytes.length, bytes });
+    } finally {
+      await handle.close();
+    }
   }
   return files;
 };
