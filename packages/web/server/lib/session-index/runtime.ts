@@ -4,6 +4,7 @@ import type { GlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { IndexerSession } from '../message-search/indexer.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
+import { readBoundedResponseText } from '../shared/response-body.js';
 import { createSessionIndex, toIndexedSession, type ArchiveOverlay, type IndexedSession } from './index.js';
 import { registerSessionIndexRoutes } from './routes.js';
 
@@ -14,6 +15,12 @@ const pageSchema = z.object({
 });
 const wrappedSchema = z.object({ data: jsonSchema });
 const READ_TIMEOUT_MS = 15_000;
+// Response-byte caps enforced while streaming (#3253): a page holds up to
+// PAGE_SIZE session records, a detail read holds one. The timeout bounds
+// duration, not bytes, so without these a buggy or compromised OpenCode
+// endpoint could make the server buffer an unbounded body before parsing.
+export const SESSION_LIST_MAX_BYTES = 16 * 1024 * 1024;
+export const SESSION_DETAIL_MAX_BYTES = 4 * 1024 * 1024;
 const PAGE_SIZE = 500;
 const FALLBACK_PAGE_SIZE = 200;
 const REBUILD_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 10_000, 30_000];
@@ -36,20 +43,22 @@ export const createSessionIndexRuntime = ({
   readArchiveOverlay,
   hiddenSessions,
 }: SessionIndexRuntimeOptions) => {
-  const readJson = async (route: string): Promise<JsonValue | undefined> => {
+  const readJson = async (route: string, maxBytes: number): Promise<JsonValue | undefined> => {
     const response = await fetch(buildOpenCodeUrl(route, ''), { headers: getOpenCodeAuthHeaders(), signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
     if (response.status === 404) return undefined;
     if (!response.ok) throw new Error(`${route} answered ${response.status}`);
-    return jsonSchema.parse(await response.json());
+    const bounded = await readBoundedResponseText(response, maxBytes);
+    if (bounded.tooLarge) throw new Error(`${route} answered more than ${maxBytes} bytes`);
+    return jsonSchema.parse(JSON.parse(bounded.text));
   };
 
   const index = createSessionIndex({
     listPage: async (cursor) => {
-      const page = pageSchema.parse(await readJson(cursor ? `/api/session?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}` : `/api/session?limit=${PAGE_SIZE}`));
+      const page = pageSchema.parse(await readJson(cursor ? `/api/session?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}` : `/api/session?limit=${PAGE_SIZE}`, SESSION_LIST_MAX_BYTES));
       return { data: page.data, next: page.cursor?.next ?? null };
     },
     getSession: async (sessionID) => {
-      const record = await readJson(`/api/session/${encodeURIComponent(sessionID)}`);
+      const record = await readJson(`/api/session/${encodeURIComponent(sessionID)}`, SESSION_DETAIL_MAX_BYTES);
       if (record === undefined) return null;
       const wrapped = wrappedSchema.safeParse(record);
       const session = wrapped.success ? wrapped.data.data : record;
