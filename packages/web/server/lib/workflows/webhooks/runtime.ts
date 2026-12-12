@@ -327,10 +327,21 @@ export const createWorkflowWebhooks = ({
     if (entry?.approved) {
       const { found } = await scriptOf(directory, name).catch(() => ({ found: null }));
       if (found) {
-        await store.update(key, (hook) => (hook ? { result: undefined } : {
-          hook: { key, directory, name, id: newHookId(), secret: generatesSecret(found.trigger.webhook) ? newWebhookSecret() : null, createdAt: now(), log: [], seen: {} },
-          result: undefined,
-        }));
+        await store.update(key, (hook) => {
+          if (!hook) {
+            return {
+              hook: { key, directory, name, id: newHookId(), secret: generatesSecret(found.trigger.webhook) ? newWebhookSecret() : null, createdAt: now(), log: [], seen: {} },
+              result: undefined,
+            };
+          }
+          // Reapproval after a provider edit (e.g. generic -> github) keeps
+          // the same hook record; reconcile its credentials with the current
+          // provider so a generated-secret provider never stays secretless.
+          if (!hook.secret && generatesSecret(found.trigger.webhook)) {
+            return { hook: { ...hook, secret: newWebhookSecret() }, result: undefined };
+          }
+          return { result: undefined };
+        });
       }
     }
     await startPolling();
