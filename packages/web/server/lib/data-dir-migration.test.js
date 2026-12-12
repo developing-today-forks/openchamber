@@ -47,6 +47,45 @@ describe('migrateLegacyUserDirs', () => {
     }
   });
 
+
+  it('retries after a partial copy whose cleanup also fails', async () => {
+    const { legacyRoot, dataDir, cleanup } = await setup();
+    try {
+      await fsPromises.writeFile(path.join(legacyRoot, 'projects', 'r.json'), '{"b":2}');
+      let failCopy = true;
+      const flaky = {
+        ...fsPromises,
+        cp: async (from, to, options) => {
+          if (failCopy && from.endsWith('projects')) {
+            // Partial tree, then the copy dies; cleanup will fail too.
+            await fsPromises.mkdir(to, { recursive: true });
+            await fsPromises.writeFile(path.join(to, 'p.json'), '{"a":1}');
+            throw Object.assign(new Error('ENOSPC: no space left'), { code: 'ENOSPC' });
+          }
+          return fsPromises.cp(from, to, options);
+        },
+        rm: async (target, options) => {
+          if (failCopy && String(target).includes('.migrating-')) {
+            throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+          }
+          return fsPromises.rm(target, options);
+        },
+      };
+      const warnings = [];
+      const first = await migrateLegacyUserDirs({ fsPromises: flaky, path, dataDir, legacyRoot, warn: (m) => warnings.push(m) });
+      expect(first).toEqual(['themes']);
+      expect(warnings).toHaveLength(1);
+      // No partial destination was published, so the next startup retries
+      // and completes the migration instead of skipping it forever.
+      failCopy = false;
+      const second = await migrateLegacyUserDirs({ fsPromises, path, dataDir, legacyRoot });
+      expect(second).toEqual(['projects']);
+      expect((await fsPromises.readdir(path.join(dataDir, 'projects'))).sort()).toEqual(['p.json', 'r.json']);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('is a no-op when the data dir is the default root', async () => {
     const { legacyRoot, cleanup } = await setup();
     try {
