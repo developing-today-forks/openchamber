@@ -131,6 +131,36 @@ describe("server-owned message queue", () => {
     expect(useMessageQueueStore.getState().queuedMessages[key]?.map((m) => m.id)).toEqual(["q1"])
   })
 
+  test("a failed legacy migration keeps the message and retries on the next hydrate", async () => {
+    activateRuntime("runtime-legacy-failure")
+    const legacyTarget = createMessageQueueTarget("session-1", "/repo", activeRuntimeKey)!
+    const legacyKey = getMessageQueueKey(legacyTarget)
+    useMessageQueueStore.setState({
+      queuedMessages: {
+        [legacyKey]: [{ id: "local-1", content: "unsent", text: "unsent", createdAt: 1, sendConfig: { providerID: "p", modelID: "m" } }],
+      },
+    })
+    let failUpload = true
+    respond = (call) => {
+      if (call.method === "POST") {
+        return failUpload
+          ? json({ revision: 1 }, 503)
+          : json({ revision: 2, session: session([serverItem("q1", "unsent")]) })
+      }
+      return failUpload
+        ? json({ revision: 1, sessions: [] })
+        : json({ revision: 2, sessions: [session([serverItem("q1", "unsent")])] })
+    }
+    await useMessageQueueStore.getState().hydrate()
+    // The server never accepted it, so the empty snapshot must not erase it.
+    expect(useMessageQueueStore.getState().queuedMessages[legacyKey]?.map((m) => m.id)).toEqual(["local-1"])
+
+    failUpload = false
+    await useMessageQueueStore.getState().hydrate()
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(2)
+    expect(useMessageQueueStore.getState().queuedMessages[legacyKey]?.map((m) => m.id)).toEqual(["q1"])
+  })
+
   test("hydrate replaces the runtime's projection with the server queue", async () => {
     respond = () => json({ revision: 3, sessions: [session([serverItem("q1", "hello")], "q1")] })
     await useMessageQueueStore.getState().hydrate()

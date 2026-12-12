@@ -811,6 +811,7 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                                 migration = { items, pending: null };
                                 legacyMigrations.set(runtimeKey, migration);
                             }
+                            const failed: LegacyQueueMigration['items'] = [];
                             while (migration.pending || migration.items.length > 0) {
                                 if (!isCurrent()) return;
                                 if (migration.pending) {
@@ -823,14 +824,21 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                                 const upload = requestJson(serverSessionResponseSchema, `${sessionPath(target.sessionId)}/items`, toOwner(target, jsonInit('POST', {
                                     directory: target.directory,
                                     item: toServerItemInput(message, next.message.sendConfig),
-                                }))).then(() => undefined).catch((error) => {
+                                }))).then(() => true).catch((error) => {
                                     console.warn('[queue] failed to migrate a locally queued message to the server:', error);
+                                    return false;
                                 });
-                                migration.pending = upload;
+                                const pending = upload.then(() => undefined);
+                                migration.pending = pending;
                                 const owner = migration;
-                                void upload.then(() => { if (owner.pending === upload) owner.pending = null; });
-                                await upload;
+                                void pending.then(() => { if (owner.pending === pending) owner.pending = null; });
+                                // A failed upload is not retired: it returns to
+                                // the migration list so a later hydration
+                                // retries it instead of the snapshot erasing
+                                // the only local copy.
+                                if (!(await upload)) failed.push(next);
                             }
+                            if (failed.length > 0) migration.items.unshift(...failed);
                             if (!isCurrent()) return;
 
                             do {
@@ -846,6 +854,21 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                                 if (!isCurrent()) return;
                                 serverOwnedRuntimeKeys.add(runtimeKey);
                                 if (!applyOwnerSnapshot(snapshot, runtimeKey, '')) continue;
+                                if (failed.length > 0) {
+                                    // Snapshot reconciliation must not erase
+                                    // legacy items the server never accepted.
+                                    set((state) => {
+                                        const queuedMessages = { ...state.queuedMessages };
+                                        for (const { target, message } of failed) {
+                                            const failedKey = getMessageQueueKey(target);
+                                            const existing = queuedMessages[failedKey] ?? [];
+                                            if (!existing.some((entry) => entry.id === message.id)) {
+                                                queuedMessages[failedKey] = [...existing, message];
+                                            }
+                                        }
+                                        return { queuedMessages };
+                                    });
+                                }
                             } while (resyncRequested && isCurrent());
                         })();
                         const run = { runtimeKey, promise };
@@ -919,6 +942,13 @@ export const useMessageQueueStore = create<MessageQueueStore>()(
                 partialize: (state): PersistedQueueStore => ({
                     queuedMessages: Object.fromEntries(
                         Object.entries(state.queuedMessages).filter(([key]) => {
+                            // Queues still holding unmigrated legacy items
+                            // stay persisted even once the runtime is
+                            // server-owned, until the server accepts them.
+                            const unmigrated = [...legacyMigrations.values()].some((migration) => (
+                                migration.items.some(({ target }) => getMessageQueueKey(target) === key)
+                            ));
+                            if (unmigrated) return true;
                             const runtimeKey = parseMessageQueueKey(key)?.runtimeKey;
                             return !runtimeKey || !serverOwnedRuntimeKeys.has(runtimeKey);
                         }),
