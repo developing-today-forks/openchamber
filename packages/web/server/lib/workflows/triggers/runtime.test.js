@@ -217,4 +217,84 @@ describe('workflow triggers', () => {
     await Promise.all([first.triggers.flush(), second.triggers.flush()]);
     expect(first.started.length + second.started.length).toBe(1);
   });
+
+  it.skipIf(process.platform === 'win32')('does not follow a symlink at the predictable trigger registry temp path', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wf-trigger-store-'));
+    folders.push(dataDir);
+    const filePath = path.join(dataDir, 'workflow-triggers.json');
+    const victim = path.join(dataDir, 'victim.txt');
+    const temporary = `${filePath}.${process.pid}.tmp`;
+    await fs.writeFile(victim, 'safe');
+    await fs.symlink(victim, temporary);
+    const store = createTriggerStore({ fsPromises: fs, path, dataDir });
+    const fallback = { key: triggerKeyOf(dataDir, 'nightly'), directory: dataDir, name: 'nightly', approved: null };
+
+    await store.update(fallback, (entry) => { entry.approved = 'fingerprint'; });
+
+    expect(await fs.readFile(victim, 'utf8')).toBe('safe');
+    expect((await fs.lstat(filePath)).isFile()).toBe(true);
+    expect((await fs.lstat(temporary)).isSymbolicLink()).toBe(true);
+    expect(await store.get(fallback.key)).toMatchObject({ approved: 'fingerprint' });
+  });
+
+  it('retries a colliding trigger registry temp name without removing it', async () => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wf-trigger-store-'));
+    folders.push(dataDir);
+    const temporaryPaths = [];
+    const fsPromises = {
+      ...fs,
+      writeFile: async (file, content, options) => {
+        temporaryPaths.push(file);
+        if (temporaryPaths.length === 1) {
+          await fs.writeFile(file, 'reserved');
+          throw Object.assign(new Error('temp already exists'), { code: 'EEXIST' });
+        }
+        return fs.writeFile(file, content, options);
+      },
+    };
+    const store = createTriggerStore({ fsPromises, path, dataDir });
+    const fallback = { key: triggerKeyOf(dataDir, 'nightly'), directory: dataDir, name: 'nightly', approved: null };
+
+    await store.update(fallback, (entry) => { entry.approved = 'fingerprint'; });
+
+    expect(temporaryPaths).toHaveLength(2);
+    expect(temporaryPaths[0]).not.toBe(temporaryPaths[1]);
+    expect(await fs.readFile(temporaryPaths[0], 'utf8')).toBe('reserved');
+    expect(await store.get(fallback.key)).toMatchObject({ approved: 'fingerprint' });
+  });
+
+  it.each(['write', 'rename'])('removes its temp and preserves the registry after a %s failure', async (stage) => {
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'wf-trigger-store-'));
+    folders.push(dataDir);
+    const filePath = path.join(dataDir, 'workflow-triggers.json');
+    const fallback = { key: triggerKeyOf(dataDir, 'nightly'), directory: dataDir, name: 'nightly', approved: null };
+    const store = createTriggerStore({ fsPromises: fs, path, dataDir });
+    await store.update(fallback, (entry) => { entry.approved = 'original'; });
+    const original = await fs.readFile(filePath, 'utf8');
+    const failure = new Error(`${stage} failed`);
+    const fsPromises = {
+      ...fs,
+      writeFile: async (file, content, options) => {
+        if (stage === 'write') {
+          await fs.writeFile(file, content, options);
+          throw failure;
+        }
+        return fs.writeFile(file, content, options);
+      },
+      rename: async (...args) => {
+        if (stage === 'rename') throw failure;
+        return fs.rename(...args);
+      },
+    };
+    const failingStore = createTriggerStore({ fsPromises, path, dataDir });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await expect(failingStore.update(fallback, (entry) => { entry.approved = 'changed'; })).rejects.toBe(failure);
+    } finally {
+      warn.mockRestore();
+    }
+
+    expect(await fs.readFile(filePath, 'utf8')).toBe(original);
+    expect(await fs.readdir(dataDir)).toEqual(['workflow-triggers.json']);
+  });
 });

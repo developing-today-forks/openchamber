@@ -87,10 +87,30 @@ export const createTriggerStore = ({ fsPromises, path, dataDir, now = Date.now }
       change(entry);
       entries.set(entry.key, entry);
       await fsPromises.mkdir(dataDir, { recursive: true });
-      const temporary = `${filePath}.${process.pid}.tmp`;
-      await fsPromises.writeFile(temporary, JSON.stringify({ version: FILE_VERSION, workflows: [...entries.values()] }), { encoding: 'utf8', mode: 0o600 });
-      await fsPromises.rename(temporary, filePath);
-      return entry;
+      const payload = JSON.stringify({ version: FILE_VERSION, workflows: [...entries.values()] });
+      // A random, exclusive same-directory temp prevents pre-planted paths from redirecting this write.
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const temporary = `${filePath}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+        try {
+          await fsPromises.writeFile(temporary, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        } catch (error) {
+          if (hasErrorCode(error) && error.code === 'EEXIST') {
+            lastError = error;
+            continue;
+          }
+          await fsPromises.rm(temporary, { force: true }).catch(() => undefined);
+          throw error;
+        }
+        try {
+          await fsPromises.rename(temporary, filePath);
+        } catch (error) {
+          await fsPromises.rm(temporary, { force: true }).catch(() => undefined);
+          throw error;
+        }
+        return entry;
+      }
+      throw lastError ?? new Error(`could not allocate a unique temp file for ${filePath}`);
     });
     writes = write.then(() => undefined, (error) => console.warn('[workflow-triggers] could not save:', error instanceof Error ? error.message : error));
     return write;

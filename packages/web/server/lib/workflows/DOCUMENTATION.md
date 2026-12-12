@@ -680,6 +680,14 @@ through a dispatch path built around a prompt in a session, and would still
 need the event triggers here. The one thing that runtime adds, one run per
 occurrence across two servers, is the claim file.
 
+### Why trigger registry updates use exclusive temporary files
+
+The predictable PID-based temp path could be planted as a symlink. Each update
+writes with `wx` and mode `0600` to a random file beside the registry, then
+renames it into place. Name collisions retry without touching the existing
+path; other write or rename failures remove the temp created by the update and
+leave the published registry unchanged.
+
 ### Why a cron fire over the limit is skipped and an event fire waits
 
 The next schedule tick comes anyway, and a backlog of ticks would run back to
