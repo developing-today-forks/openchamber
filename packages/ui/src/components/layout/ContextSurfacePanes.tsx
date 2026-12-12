@@ -477,6 +477,7 @@ export const ContextSurfacePanes: React.FC = () => {
         <ZonePane
           key={gitTab.id}
           zone={gitZone.zone}
+          active={gitZone.activeTab?.id === gitTab.id}
           interactive={interactive[gitZone.zone]}
           isOpen={gitZone.isOpen}
           hidden={contentHidden(gitZone.zone)}
@@ -500,6 +501,7 @@ export const ContextSurfacePanes: React.FC = () => {
           <ZonePane
             key={tab.id}
             zone={diffZone.zone}
+            active={active}
             interactive={interactive[diffZone.zone]}
             isOpen={diffZone.isOpen}
             hidden={contentHidden(diffZone.zone)}
