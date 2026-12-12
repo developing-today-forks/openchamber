@@ -13,14 +13,15 @@ const createApp = () => {
     call: async (method, routePath, { params = {}, body } = {}) => {
       let statusCode = 200;
       let payload = null;
+      const headers = {};
       const res = {
         status(code) { statusCode = code; return this; },
         json(value) { payload = value; return this; },
         send(value) { payload = value; return this; },
-        setHeader() {},
+        setHeader(name, value) { headers[name.toLowerCase()] = value; },
       };
       await routes.get(`${method} ${routePath}`)({ params, body }, res);
-      return { statusCode, body: payload };
+      return { statusCode, body: payload, headers };
     },
   };
 };
@@ -180,5 +181,33 @@ describe('session drafts', () => {
     expect(fs.existsSync(path.join(dataDir, 'settings.json'))).toBe(true);
     fs.writeFileSync(path.join(dataDir, 'session-drafts.json'), '{"broken"');
     expect((await call('GET', '/api/session-drafts')).statusCode).toBe(500);
+  });
+
+  it('serves HTML and SVG attachments as inert downloads while image previews stay inline', async () => {
+    const { call } = setup();
+    const dataUrl = (type, text) => `data:${type};base64,${Buffer.from(text).toString('base64')}`;
+    await call('PUT', '/api/session-drafts/:id', {
+      params: { id: 'd1' },
+      body: {
+        directory: '/repo', text: 'x',
+        attachments: [
+          { id: 'html', filename: 'x.html', mimeType: 'text/html', size: 20, dataUrl: dataUrl('text/html', '<script>1</script>') },
+          { id: 'svg', filename: 'x.svg', mimeType: 'image/svg+xml; charset=utf-8', size: 20, dataUrl: dataUrl('image/svg+xml', '<svg onload=1></svg>') },
+          { id: 'png', filename: 'x.png', mimeType: 'image/png', size: 9, dataUrl: png },
+        ],
+      },
+    });
+    for (const attachmentId of ['html', 'svg']) {
+      const served = await call('GET', '/api/session-drafts/:id/attachments/:attachmentId', { params: { id: 'd1', attachmentId } });
+      expect(served.headers['content-type']).toBe('application/octet-stream');
+      expect(served.headers['content-disposition']).toBe('attachment');
+      expect(served.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+      expect(served.headers['x-content-type-options']).toBe('nosniff');
+    }
+    const image = await call('GET', '/api/session-drafts/:id/attachments/:attachmentId', { params: { id: 'd1', attachmentId: 'png' } });
+    expect(image.headers['content-type']).toBe('image/png');
+    expect(image.headers['content-disposition']).toBeUndefined();
+    expect(image.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+    expect(Buffer.from(image.body).toString()).toBe('png-bytes');
   });
 });
