@@ -270,11 +270,12 @@ is then extended to whole words at both edges.
 
 `GET /api/openchamber/message-search` takes `q` (every word must occur, each
 three characters or more), `session` (only this session), repeatable
-`directory`, `role` (`user`, `assistant` or `reasoning`), `lifecycle`
-(`active`, `archived` or `all`), `reasoning=0` (leave reasoning hits out while
-the reader hides them), `order` (`desc`, newest first, or `asc`), `before`
-(a previous answer's `next`, `<createdAt>:<id>`) and `limit` (1..200, default
-20). It answers `{ status: 'ok', hits, next, index }` or
+`directory`, `role` (`user` or `assistant`), `lifecycle` (`active`, `archived`
+or `all`), `order` (`desc`, newest first, or `asc`), `before` (a previous
+answer's `next`, `<createdAt>:<id>`) and `limit` (1..200, default 20).
+Reasoning messages are not indexed, and schema 5 removes reasoning rows left by
+earlier versions, so there is no reasoning role or filter. It answers
+`{ status: 'ok', hits, next, index }` or
 `{ status: 'query-too-short', hits: [] }`, and 503 when no index runs: search
 is off, or this server has no SQLite. Each hit carries `matchCount`, how many
 times the query's words occur in its text (each word counted on its own, in
@@ -282,15 +283,19 @@ any case, without overlap), which the chat's search bar counts and steps
 through.
 
 `GET .../message-search/sessions` groups hits by session. It requires `q` and
-takes the same `directory`, `role`, `reasoning`, `lifecycle` and `before`,
-plus `exclude` (up to 200 session ids left out of the first page's totals and
-directory counts) and `limit` (1..100, default 20). Its `next` is
-`<createdAt>:<sessionId>`, and it answers `{ status, hits, next, totals, index }`.
+takes repeatable `directory`, `role` (`user` or `assistant`), `lifecycle`
+(`active`, `archived` or `all`), `before`, `exclude` (up to 200 session ids
+left out of the first page's totals and directory counts) and `limit` (1..100,
+default 20). Its `next` is `<createdAt>:<sessionId>`, and it answers
+`{ status, hits, next, totals, index }`. Reasoning messages are not indexed, so
+there is no reasoning role or filter.
 
 `GET .../message-search/status` answers
 `{ state: 'unsupported' | 'off' | 'on' | 'failed', sizeBytes, index }`.
 `DELETE .../message-search/index` deletes the file and answers the status
 afterwards; while search is on a new one starts at once.
 
-Repeated query keys arrive as arrays, so every field accepts the shape it may
-take.
+`directory` may be repeated on both search endpoints, and `exclude` may be
+repeated on the sessions endpoint. The message endpoint rejects repeated
+`session`, `role`, `lifecycle`, `order` and `before` values. The sessions
+endpoint rejects repeated `role`, `lifecycle` and `limit` values.
