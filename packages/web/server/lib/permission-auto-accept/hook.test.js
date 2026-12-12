@@ -163,6 +163,28 @@ describe('permission hook plugin', () => {
         await expect(evaluate(event)).resolves.toBeUndefined();
         expect(event.effect).toBe('ask');
       }
+
+      const chunks = Array.from({ length: 16 }, () => new Uint8Array(16 * 1024));
+      let nextChunk = 0;
+      let cancelled = false;
+      const body = new ReadableStream({
+        pull(controller) {
+          if (nextChunk === chunks.length) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(chunks[nextChunk++]);
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(body)));
+      const oversized = shellEvent();
+      await expect(evaluate(oversized)).resolves.toBeUndefined();
+      expect(oversized.effect).toBe('ask');
+      expect(cancelled).toBe(true);
+      expect(nextChunk).toBeLessThan(chunks.length);
     });
 
     vi.stubGlobal('fetch', vi.fn());
