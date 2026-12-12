@@ -208,11 +208,6 @@ export const registerSessionDraftRoutes = (app: Application, dependencies: Sessi
           return res.status(413).json({ error: 'The draft\'s attachments are too large' });
         }
 
-        for (const { attachment, data } of prepared) {
-          if (!data) continue;
-          await fsPromises.mkdir(draftFolder(draftId.data), { recursive: true });
-          await fsPromises.writeFile(attachmentPath(draftId.data, attachment.id), data);
-        }
         const attachments = prepared.map(({ attachment }) => attachment);
         const at = now();
         const draft = {
@@ -227,7 +222,56 @@ export const registerSessionDraftRoutes = (app: Application, dependencies: Sessi
           createdAt: existing?.createdAt ?? at,
           updatedAt: at,
         };
-        await writeStore({ version: 1, drafts: [...store.drafts.filter((entry) => entry.id !== draft.id), draft] });
+        // Stage replacement bytes beside (never over) the committed files,
+        // commit the metadata, then publish by rename. A failure at any
+        // step before publication leaves the last committed draft — its
+        // metadata and every attachment byte — untouched (#3236).
+        const unique = () => `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const staged = new Map<string, { tmp: string; final: string; backup: string | null; published: boolean }>();
+        try {
+          for (const { attachment, data } of prepared) {
+            if (!data) continue;
+            await fsPromises.mkdir(draftFolder(draftId.data), { recursive: true });
+            const final = attachmentPath(draftId.data, attachment.id);
+            const tmp = `${final}.tmp-${unique()}`;
+            const prior = staged.get(attachment.id);
+            if (prior) await fsPromises.unlink(prior.tmp).catch(() => {});
+            staged.set(attachment.id, { tmp, final, backup: null, published: false });
+            await fsPromises.writeFile(tmp, data);
+          }
+          await writeStore({ version: 1, drafts: [...store.drafts.filter((entry) => entry.id !== draft.id), draft] });
+          try {
+            for (const entry of staged.values()) {
+              const backup = `${entry.final}.bak-${unique()}`;
+              try {
+                await fsPromises.rename(entry.final, backup);
+                entry.backup = backup;
+              } catch (error) {
+                if (!isMissingFileError(error)) throw error;
+              }
+              await fsPromises.rename(entry.tmp, entry.final);
+              entry.published = true;
+            }
+          } catch (error) {
+            // Publication failed after the metadata commit: restore the
+            // previous bytes and metadata so the failed save changes
+            // nothing that was previously committed.
+            for (const entry of staged.values()) {
+              if (entry.published) await fsPromises.unlink(entry.final).catch(() => {});
+              if (entry.backup) await fsPromises.rename(entry.backup, entry.final).catch(() => {});
+            }
+            await writeStore(store).catch(() => {});
+            throw error;
+          }
+          for (const entry of staged.values()) {
+            if (entry.backup) await fsPromises.unlink(entry.backup).catch(() => {});
+          }
+        } catch (error) {
+          for (const entry of staged.values()) {
+            if (!entry.published) await fsPromises.unlink(entry.tmp).catch(() => {});
+          }
+          throw error;
+        }
         await removeAttachmentFiles(draft.id, new Set(attachments.filter((attachment) => attachment.kind === 'data').map((attachment) => attachment.id)));
         announce();
         return res.json({ draft: toPublicDraft(draft) });
