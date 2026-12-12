@@ -467,4 +467,33 @@ describe('web notifications API', () => {
       payload: expect.objectContaining({ sessionId: 'ses_123', messageId: 'msg_1', runtimeKey: 'host:abc123' }),
     });
   });
+
+  it('releases the dedupe claim when delivery fails so a retry delivers', async () => {
+    installWindowMock();
+    installFocusedDocument();
+    installEmptyNavigator();
+    let attempts = 0;
+    const created: Array<{ title: string; options?: NotificationOptions }> = [];
+    installNotificationMock((title, options) => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('delivery failed');
+      created.push({ title, options });
+    });
+
+    const { createWebNotificationsAPI } = await import('./notifications');
+    const api = createWebNotificationsAPI();
+    const payload = { title: 'Ready', body: 'Done', tag: 'ready-session' };
+
+    await expect(api.notifyAgentCompletion(payload)).resolves.toBe(false);
+    // The persisted claim must be gone too, or another tab stays suppressed.
+    expect(window.localStorage.getItem('openchamber-notification-claim:ready-session')).toBeNull();
+
+    await expect(api.notifyAgentCompletion(payload)).resolves.toBe(true);
+    expect(attempts).toBe(2);
+    expect(created).toHaveLength(1);
+
+    // Success-path dedupe is preserved after the retried delivery.
+    await expect(api.notifyAgentCompletion(payload)).resolves.toBe(true);
+    expect(attempts).toBe(2);
+  });
 });
