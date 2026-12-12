@@ -50,7 +50,37 @@ export const createTriggerStore = ({ fsPromises, path, dataDir, now = Date.now }
 }) => {
   const filePath = path.join(dataDir, FILE_NAME);
   const claimsPath = path.join(dataDir, CLAIMS_DIRECTORY);
+  const lockPath = path.join(dataDir, `${FILE_NAME}.lock`);
   let writes = Promise.resolve();
+
+  // The registry is shared by every server using this data folder, so the
+  // read-modify-publish transaction must be serialized across processes,
+  // not just within this store instance (#3233). mkdir is the atomic
+  // test-and-set; the owner file's timestamp lets a later writer break a
+  // lock abandoned by a crashed holder.
+  const LOCK_STALE_MS = 30_000;
+  const LOCK_WAIT_MS = 30_000;
+  const acquireLock = async () => {
+    await fsPromises.mkdir(dataDir, { recursive: true });
+    const deadline = now() + LOCK_WAIT_MS;
+    for (;;) {
+      try {
+        await fsPromises.mkdir(lockPath);
+        await fsPromises.writeFile(path.join(lockPath, 'owner'), String(now()), { encoding: 'utf8', mode: 0o600 }).catch(() => undefined);
+        return;
+      } catch (error) {
+        if (!hasErrorCode(error) || error.code !== 'EEXIST') throw error;
+      }
+      const heldSince = Number(await fsPromises.readFile(path.join(lockPath, 'owner'), 'utf8').catch(() => '0'));
+      if (heldSince > 0 && now() - heldSince > LOCK_STALE_MS) {
+        await fsPromises.rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
+        continue;
+      }
+      if (now() >= deadline) throw new Error('[workflow-triggers] timed out waiting for the trigger-store lock');
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+  };
+  const releaseLock = () => fsPromises.rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
 
   const read = async () => {
     const entries = new Map<string, TriggerEntry>();
@@ -82,33 +112,38 @@ export const createTriggerStore = ({ fsPromises, path, dataDir, now = Date.now }
 
   const update = (fallback: TriggerEntry, change: (entry: TriggerEntry) => void) => {
     const write = writes.then(async () => {
-      const entries = await read();
-      const entry = entries.get(fallback.key) ?? { ...fallback };
-      change(entry);
-      entries.set(entry.key, entry);
-      await fsPromises.mkdir(dataDir, { recursive: true });
-      const contents = JSON.stringify({ version: FILE_VERSION, workflows: [...entries.values()] });
-      // Stage under an unpredictable name created exclusively ('wx') so a
-      // planted symlink at a guessed temp path is never followed and the
-      // registry is never replaced by that symlink. A collision retries
-      // with a fresh name; other failures remove only our own temp.
-      for (let attempt = 0; ; attempt += 1) {
-        const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-        try {
-          await fsPromises.writeFile(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-        } catch (error) {
-          if (hasErrorCode(error) && error.code === 'EEXIST' && attempt < 4) continue;
-          throw error;
+      await acquireLock();
+      try {
+        const entries = await read();
+        const entry = entries.get(fallback.key) ?? { ...fallback };
+        change(entry);
+        entries.set(entry.key, entry);
+        await fsPromises.mkdir(dataDir, { recursive: true });
+        const contents = JSON.stringify({ version: FILE_VERSION, workflows: [...entries.values()] });
+        // Stage under an unpredictable name created exclusively ('wx') so a
+        // planted symlink at a guessed temp path is never followed and the
+        // registry is never replaced by that symlink. A collision retries
+        // with a fresh name; other failures remove only our own temp.
+        for (let attempt = 0; ; attempt += 1) {
+          const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+          try {
+            await fsPromises.writeFile(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+          } catch (error) {
+            if (hasErrorCode(error) && error.code === 'EEXIST' && attempt < 4) continue;
+            throw error;
+          }
+          try {
+            await fsPromises.rename(temporary, filePath);
+          } catch (error) {
+            await fsPromises.rm(temporary, { force: true }).catch(() => undefined);
+            throw error;
+          }
+          break;
         }
-        try {
-          await fsPromises.rename(temporary, filePath);
-        } catch (error) {
-          await fsPromises.rm(temporary, { force: true }).catch(() => undefined);
-          throw error;
-        }
-        break;
+        return entry;
+      } finally {
+        await releaseLock();
       }
-      return entry;
     });
     writes = write.then(() => undefined, (error) => console.warn('[workflow-triggers] could not save:', error instanceof Error ? error.message : error));
     return write;
