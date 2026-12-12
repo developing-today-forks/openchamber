@@ -266,7 +266,17 @@ export const registerSessionDraftRoutes = (app: Application, dependencies: Sessi
         .find((entry) => entry.id === attachmentId.data && entry.kind === 'data');
       if (!attachment) return res.status(404).json({ error: 'Attachment not found' });
       const data = await fsPromises.readFile(attachmentPath(draftId.data, attachmentId.data));
-      res.setHeader('Content-Type', attachment.mimeType || 'application/octet-stream');
+      // Attachment bytes and their declared type are client-supplied (#3247):
+      // only raster images preview inline under their own type; HTML, SVG
+      // and every other active/unknown type download as octet-stream, and
+      // the inert CSP + nosniff keep even a previewed document scriptless
+      // if it is navigated to directly on this origin.
+      const declared = (attachment.mimeType || '').split(';', 1)[0].trim().toLowerCase();
+      const previewable = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif', 'image/bmp', 'image/x-icon', 'image/vnd.microsoft.icon'].includes(declared);
+      res.setHeader('Content-Type', previewable ? declared : 'application/octet-stream');
+      res.setHeader('Content-Disposition', previewable ? 'inline' : 'attachment');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, no-store');
       return res.send(data);
     } catch (error) {
