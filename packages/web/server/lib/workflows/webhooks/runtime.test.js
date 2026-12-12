@@ -170,6 +170,22 @@ describe('workflow webhooks', () => {
     expect(started[0].args.trigger.headers['x-hub-signature-256']).toBeUndefined();
   });
 
+  it('generates a secret on reapproval after the provider changes from generic to github', async () => {
+    const { write, turnOn } = await setup();
+    await write('on-pr', "export const meta = { name: 'on-pr', description: 'On a pull request', triggers: [{ webhook: 'generic' }] }\nreturn args.trigger\n");
+    const generic = await turnOn('on-pr');
+    expect(generic.provider).toBe('generic');
+    expect(generic.secret).toBeNull();
+
+    await write('on-pr', GITHUB);
+    const github = await turnOn('on-pr');
+    expect(github.provider).toBe('github');
+    expect(github.secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(github.secretFromService).toBe(false);
+    // Same hook record/address: only the missing credential was reconciled.
+    expect(github.directPath).toBe(generic.directPath);
+  });
+
   it('drops a repeated delivery id, refuses a bad signature, and answers a ping without a run', async () => {
     const { write, turnOn, deliver, started } = await setup();
     await write('on-pr', GITHUB);
