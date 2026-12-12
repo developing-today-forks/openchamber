@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import os from 'os';
 import path from 'path';
 import { mkdir, mkdtemp, rm, readFile, writeFile } from 'fs/promises';
-import { createProjectConfigRuntime } from './project-config.js';
+import { createProjectConfigRuntime, procStatIsDead } from './project-config.js';
 import { createProjectIdFromPath } from './project-id.js';
 import { SHARED_PROJECT_CONFIG_MAX_BYTES } from './project-setup.js';
 
@@ -1239,6 +1239,53 @@ describe('project-config loop reconciliation', () => {
       await expect(fsPromises.access(lockPath)).rejects.toMatchObject({ code: 'ENOENT' });
     } finally {
       await cleanup();
+    }
+  });
+
+  it('procStatIsDead reads the state after the last paren of comm (#3244)', () => {
+    expect(procStatIsDead('123 (node) Z 1 123 123 0 -1 4194560')).toBe(true);
+    expect(procStatIsDead('123 (weird ) name) X 1 123')).toBe(true);
+    expect(procStatIsDead('123 (node) S 1 123 123 0 -1 4194560')).toBe(false);
+    expect(procStatIsDead('123 (node) R 1 123')).toBe(false);
+    expect(procStatIsDead('garbage')).toBe(false);
+  });
+
+  it.skipIf(process.platform !== 'linux')('recovers from a lock whose owner is a zombie, before age expiry (#3244)', async () => {
+    const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'oc-project-lock-zombie-'));
+    const realFs = await import('fs/promises');
+    try {
+      const runtime = createProjectConfigRuntime({
+        fsPromises: {
+          ...realFs,
+          readFile: async (filePath, ...rest) => {
+            // The lock owner (this process) is alive to kill(pid, 0) but
+            // reports zombie state in /proc — the #3244 shape.
+            if (String(filePath).startsWith('/proc/')) {
+              return `${process.pid} (node) Z 1 ${process.pid} ${process.pid} 0 -1 4194560`;
+            }
+            return realFs.readFile(filePath, ...rest);
+          },
+        },
+        path,
+        projectsDirPath: tempRoot,
+        createTaskID: () => 'task-fixed-id',
+      });
+      const projectID = 'stale-zombie';
+      const configPath = runtime.resolveProjectConfigPath(projectID);
+      const lockPath = `${configPath}.lock`;
+      await realFs.mkdir(path.dirname(configPath), { recursive: true });
+      await writeFile(lockPath, JSON.stringify({ pid: process.pid, at: Date.now() }));
+
+      const created = await runtime.upsertScheduledTask(projectID, {
+        name: 'after-zombie-pid',
+        enabled: true,
+        schedule: { kind: 'daily', time: '09:00', timezone: 'UTC' },
+        execution: { prompt: 'Run', providerID: 'openai', modelID: 'gpt-4.1' },
+      });
+      expect(created.created).toBe(true);
+      await expect(realFs.access(lockPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await rm(tempRoot, { recursive: true, force: true });
     }
   });
 
