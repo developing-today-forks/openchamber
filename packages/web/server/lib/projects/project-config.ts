@@ -380,6 +380,18 @@ const readLoopApprovals = (raw: JsonObject) => (
     : {}
 );
 
+// Linux /proc/<pid>/stat: field 3 is the process state, but field 2 (comm)
+// is parenthesised and may itself contain spaces or parentheses, so the
+// state is the first field after the LAST ')'. 'Z' (zombie) and 'X'/'x'
+// (dead) owners cannot hold a lock even though kill(pid, 0) still succeeds
+// for a zombie (#3244).
+export const procStatIsDead = (stat: string) => {
+  const close = stat.lastIndexOf(')');
+  if (close < 0) return false;
+  const state = stat.slice(close + 1).trimStart().charAt(0);
+  return state === 'Z' || state === 'X' || state === 'x';
+};
+
 export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
   const {
     fsPromises,
@@ -433,15 +445,28 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
     return path.join(projectsDirPath, `${safeProjectID}.json`);
   };
 
-  const isProcessAlive = (pid: number) => {
+  const isProcessAlive = async (pid: number) => {
     if (!Number.isInteger(pid) || pid <= 0) {
       return false;
     }
+    let alive: boolean;
     try {
       process.kill(pid, 0);
-      return true;
+      alive = true;
     } catch (error) {
-      return hasReadableErrorFields(error) && error.code === 'EPERM';
+      alive = hasReadableErrorFields(error) && error.code === 'EPERM';
+    }
+    if (!alive || process.platform !== 'linux') {
+      return alive;
+    }
+    // kill(pid, 0) succeeds for a zombie; an unreaped dead owner must not
+    // block lock recovery until the age fallback (#3244). If /proc cannot
+    // be read (hidepid, exit race), keep the kill-based verdict.
+    try {
+      const stat = await fsPromises.readFile(`/proc/${pid}/stat`, 'utf8');
+      return !procStatIsDead(String(stat));
+    } catch {
+      return alive;
     }
   };
 
@@ -498,7 +523,7 @@ export const createProjectConfigRuntime = (deps: ProjectConfigDependencies) => {
           const parsed: JsonValue = JSON.parse(raw);
           const lockPid = Number(isJsonObject(parsed) ? parsed.pid : undefined);
           const lockAt = Number(isJsonObject(parsed) ? parsed.at : undefined);
-          const staleByPid = Number.isInteger(lockPid) && lockPid > 0 && !isProcessAlive(lockPid);
+          const staleByPid = Number.isInteger(lockPid) && lockPid > 0 && !(await isProcessAlive(lockPid));
           const staleByAge = Number.isFinite(lockAt) && (Date.now() - lockAt) > PROJECT_FILE_LOCK_STALE_MS;
           if (staleByPid || staleByAge || !Number.isInteger(lockPid)) {
             await fsPromises.unlink(lockPath).catch(() => {});
