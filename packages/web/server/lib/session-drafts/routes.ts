@@ -208,11 +208,6 @@ export const registerSessionDraftRoutes = (app: Application, dependencies: Sessi
           return res.status(413).json({ error: 'The draft\'s attachments are too large' });
         }
 
-        for (const { attachment, data } of prepared) {
-          if (!data) continue;
-          await fsPromises.mkdir(draftFolder(draftId.data), { recursive: true });
-          await fsPromises.writeFile(attachmentPath(draftId.data, attachment.id), data);
-        }
         const attachments = prepared.map(({ attachment }) => attachment);
         const at = now();
         const draft = {
@@ -227,7 +222,56 @@ export const registerSessionDraftRoutes = (app: Application, dependencies: Sessi
           createdAt: existing?.createdAt ?? at,
           updatedAt: at,
         };
-        await writeStore({ version: 1, drafts: [...store.drafts.filter((entry) => entry.id !== draft.id), draft] });
+        // Stage replacement bytes beside the committed files and back the
+        // committed bytes up before publishing anything (#3236): a failed
+        // save must leave the last committed draft — metadata and every
+        // attachment it references — byte-for-byte unchanged, so no
+        // committed file is touched until its replacement is fully staged,
+        // and any failure after publishing restores from the backup.
+        const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const staged: Array<{ finalPath: string; stagedPath: string; backupPath: string; published: boolean; hadCommitted: boolean }> = [];
+        try {
+          for (const [index, { attachment, data }] of prepared.entries()) {
+            if (!data) continue;
+            const finalPath = attachmentPath(draftId.data, attachment.id);
+            const entry = {
+              finalPath,
+              stagedPath: `${finalPath}.tmp-${suffix}-${index}`,
+              backupPath: `${finalPath}.bak-${suffix}-${index}`,
+              published: false,
+              hadCommitted: false,
+            };
+            staged.push(entry);
+            await fsPromises.mkdir(draftFolder(draftId.data), { recursive: true });
+            await fsPromises.writeFile(entry.stagedPath, data);
+          }
+          for (const entry of staged) {
+            try {
+              const committed = await fsPromises.readFile(entry.finalPath);
+              await fsPromises.writeFile(entry.backupPath, committed);
+              entry.hadCommitted = true;
+            } catch (error) {
+              if (!isMissingFileError(error)) throw error;
+            }
+          }
+          for (const entry of staged) {
+            await fsPromises.rename(entry.stagedPath, entry.finalPath);
+            entry.published = true;
+          }
+          await writeStore({ version: 1, drafts: [...store.drafts.filter((entry) => entry.id !== draft.id), draft] });
+        } catch (error) {
+          for (const entry of [...staged].reverse()) {
+            if (!entry.published) continue;
+            if (entry.hadCommitted) await fsPromises.rename(entry.backupPath, entry.finalPath).catch(() => {});
+            else await fsPromises.unlink(entry.finalPath).catch(() => {});
+          }
+          for (const entry of staged) {
+            await fsPromises.unlink(entry.stagedPath).catch(() => {});
+            await fsPromises.unlink(entry.backupPath).catch(() => {});
+          }
+          throw error;
+        }
+        for (const entry of staged) await fsPromises.unlink(entry.backupPath).catch(() => {});
         await removeAttachmentFiles(draft.id, new Set(attachments.filter((attachment) => attachment.kind === 'data').map((attachment) => attachment.id)));
         announce();
         return res.json({ draft: toPublicDraft(draft) });

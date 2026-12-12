@@ -31,12 +31,12 @@ afterEach(() => {
   for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
 });
 
-const setup = () => {
+const setup = (wrapFs = (real) => real) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-drafts-'));
   directories.push(dataDir);
   const onChanged = vi.fn();
   const { app, call } = createApp();
-  registerSessionDraftRoutes(app, { fsPromises, path, openchamberDataDir: dataDir, onChanged, now: () => 1000 });
+  registerSessionDraftRoutes(app, { fsPromises: wrapFs(fsPromises), path, openchamberDataDir: dataDir, onChanged, now: () => 1000 });
   return { dataDir, onChanged, call };
 };
 
@@ -209,5 +209,96 @@ describe('session drafts', () => {
     expect(fs.existsSync(path.join(dataDir, 'settings.json'))).toBe(true);
     fs.writeFileSync(path.join(dataDir, 'session-drafts.json'), '{"broken"');
     expect((await call('GET', '/api/session-drafts')).statusCode).toBe(500);
+  });
+
+  // #3236: a failed save must not modify the last committed draft. The
+  // oracle is the snapshot (metadata + attachment bytes + folder listing)
+  // taken before the failed PUT.
+  const dataUrlOf = (text) => `data:text/plain;base64,${Buffer.from(text).toString('base64')}`;
+  const committedDraft = {
+    directory: '/repo', text: 'before',
+    attachments: [{ id: 'a1', filename: 'a.txt', mimeType: 'text/plain', size: 3, dataUrl: dataUrlOf('old') }],
+  };
+  const replacementDraft = {
+    directory: '/repo', text: 'after',
+    attachments: [
+      { id: 'a1', filename: 'a.txt', mimeType: 'text/plain', size: 9, dataUrl: dataUrlOf('new-bytes') },
+      { id: 'a2', filename: 'b.txt', mimeType: 'text/plain', size: 5, dataUrl: dataUrlOf('added') },
+    ],
+  };
+  const expectCommittedUnchanged = async (call, dataDir, before) => {
+    expect((await call('GET', '/api/session-drafts')).body).toEqual(before);
+    const bytes = await call('GET', '/api/session-drafts/:id/attachments/:attachmentId', { params: { id: 'd1', attachmentId: 'a1' } });
+    expect(Buffer.from(bytes.body).toString()).toBe('old');
+    // No staged/backup/new files survive the failed save.
+    expect(fs.readdirSync(path.join(dataDir, 'session-drafts', 'd1'))).toEqual(['a1']);
+  };
+
+  it('restores committed attachment bytes when the metadata temp write fails', async () => {
+    let failMetadataWrite = false;
+    const { call, dataDir } = setup((real) => ({
+      ...real,
+      writeFile: async (file, ...rest) => {
+        if (failMetadataWrite && String(file).includes('session-drafts.json.tmp-')) throw new Error('injected metadata write failure');
+        return real.writeFile(file, ...rest);
+      },
+    }));
+    await call('PUT', '/api/session-drafts/:id', { params: { id: 'd1' }, body: committedDraft });
+    const before = (await call('GET', '/api/session-drafts')).body;
+    failMetadataWrite = true;
+    const failed = await call('PUT', '/api/session-drafts/:id', { params: { id: 'd1' }, body: replacementDraft });
+    expect(failed.statusCode).toBe(500);
+    failMetadataWrite = false;
+    await expectCommittedUnchanged(call, dataDir, before);
+  });
+
+  it('restores committed attachment bytes when the metadata rename fails', async () => {
+    let failMetadataRename = false;
+    const { call, dataDir } = setup((real) => ({
+      ...real,
+      rename: async (from, to) => {
+        if (failMetadataRename && String(from).includes('session-drafts.json.tmp-')) throw new Error('injected metadata rename failure');
+        return real.rename(from, to);
+      },
+    }));
+    await call('PUT', '/api/session-drafts/:id', { params: { id: 'd1' }, body: committedDraft });
+    const before = (await call('GET', '/api/session-drafts')).body;
+    failMetadataRename = true;
+    const failed = await call('PUT', '/api/session-drafts/:id', { params: { id: 'd1' }, body: replacementDraft });
+    expect(failed.statusCode).toBe(500);
+    failMetadataRename = false;
+    await expectCommittedUnchanged(call, dataDir, before);
+  });
+
+  it('never truncates committed bytes when a staged attachment write fails partway', async () => {
+    let failStagedWrite = false;
+    const { call, dataDir } = setup((real) => ({
+      ...real,
+      writeFile: async (file, data, ...rest) => {
+        if (failStagedWrite && String(file).includes('a1.tmp-')) {
+          await real.writeFile(file, Buffer.from(data).subarray(0, 2), ...rest);
+          throw new Error('injected partial staged write');
+        }
+        return real.writeFile(file, data, ...rest);
+      },
+    }));
+    await call('PUT', '/api/session-drafts/:id', { params: { id: 'd1' }, body: committedDraft });
+    const before = (await call('GET', '/api/session-drafts')).body;
+    failStagedWrite = true;
+    const failed = await call('PUT', '/api/session-drafts/:id', { params: { id: 'd1' }, body: replacementDraft });
+    expect(failed.statusCode).toBe(500);
+    failStagedWrite = false;
+    await expectCommittedUnchanged(call, dataDir, before);
+  });
+
+  it('round-trips a successful replacement and leaves no staged or backup files', async () => {
+    const { call, dataDir } = setup();
+    await call('PUT', '/api/session-drafts/:id', { params: { id: 'd1' }, body: committedDraft });
+    const saved = await call('PUT', '/api/session-drafts/:id', { params: { id: 'd1' }, body: replacementDraft });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.body.draft.text).toBe('after');
+    const bytes = await call('GET', '/api/session-drafts/:id/attachments/:attachmentId', { params: { id: 'd1', attachmentId: 'a1' } });
+    expect(Buffer.from(bytes.body).toString()).toBe('new-bytes');
+    expect(fs.readdirSync(path.join(dataDir, 'session-drafts', 'd1')).sort()).toEqual(['a1', 'a2']);
   });
 });
