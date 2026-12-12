@@ -87,9 +87,27 @@ export const createTriggerStore = ({ fsPromises, path, dataDir, now = Date.now }
       change(entry);
       entries.set(entry.key, entry);
       await fsPromises.mkdir(dataDir, { recursive: true });
-      const temporary = `${filePath}.${process.pid}.tmp`;
-      await fsPromises.writeFile(temporary, JSON.stringify({ version: FILE_VERSION, workflows: [...entries.values()] }), { encoding: 'utf8', mode: 0o600 });
-      await fsPromises.rename(temporary, filePath);
+      const contents = JSON.stringify({ version: FILE_VERSION, workflows: [...entries.values()] });
+      // Stage under an unpredictable name created exclusively ('wx') so a
+      // planted symlink at a guessed temp path is never followed and the
+      // registry is never replaced by that symlink. A collision retries
+      // with a fresh name; other failures remove only our own temp.
+      for (let attempt = 0; ; attempt += 1) {
+        const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+        try {
+          await fsPromises.writeFile(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        } catch (error) {
+          if (hasErrorCode(error) && error.code === 'EEXIST' && attempt < 4) continue;
+          throw error;
+        }
+        try {
+          await fsPromises.rename(temporary, filePath);
+        } catch (error) {
+          await fsPromises.rm(temporary, { force: true }).catch(() => undefined);
+          throw error;
+        }
+        break;
+      }
       return entry;
     });
     writes = write.then(() => undefined, (error) => console.warn('[workflow-triggers] could not save:', error instanceof Error ? error.message : error));
