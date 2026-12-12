@@ -139,6 +139,15 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
   };
 
   const write = (document: EnvironmentDocument) => {
+    const body = `${JSON.stringify(document, null, 2)}\n`;
+    // Refuse a document the read side would reject after restart (#3240):
+    // count UTF-8 bytes of the exact serialized form, before touching the
+    // file or the cache, so the previous readable document stays intact.
+    if (Buffer.byteLength(body, 'utf8') > MAX_ENVIRONMENT_FILE_BYTES) {
+      throw new EnvironmentPatchError(
+        `environment update exceeds the ${MAX_ENVIRONMENT_FILE_BYTES} byte store limit; remove some variables or projects first`,
+      );
+    }
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     // Create the temp file exclusively ('wx') under an unpredictable name,
     // then rename it over the store. A symlink or file planted at the old
@@ -146,7 +155,6 @@ export const createEnvironmentStore = ({ filePath, savesSecrets = true }: { file
     // removed: the write either creates a fresh temp file of its own or
     // retries under another name, and only a temp file this call created
     // is renamed or cleaned up (#2761; same planted-symlink class as #2744).
-    const body = `${JSON.stringify(document, null, 2)}\n`;
     let lastExistsError: unknown;
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const temporaryPath = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
