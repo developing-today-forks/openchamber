@@ -40,7 +40,7 @@ A subagent is part of its parent's work, so it follows the parent's mode live. A
 
 - `ask`: nothing changes.
 - `auto`: `ask` becomes `allow`, without the server.
-- `safety`: shell, edit, webfetch and MCP calls (an event whose `metadata.input` is an object) always go to the server, any other action only when OpenCode would ask. The server's `allow` allows, anything else asks with the server's `message` on the request. A server that cannot be reached, a failure, an answer that is not JSON or the 6-second timeout ask.
+- `safety`: shell, edit, webfetch and MCP calls (an event whose `metadata.input` is an object) always go to the server, any other action only when OpenCode would ask. The server's `allow` allows, anything else asks with the server's `message` on the request. A server that cannot be reached, a failure, an invalid or oversized answer, or the 6-second timeout asks. The generated hook reads at most 64 KiB of the response before parsing and cancels an over-limit stream.
 
 When a session in the chain cannot be read, the mode is unknown: shell, edit, webfetch and MCP calls ask, other actions keep the configured effect.
 
@@ -49,6 +49,10 @@ The plugin forwards the event as OpenCode gave it, `source` included, to `POST /
 ### Why the plugin catches every failure and has its own timeout
 
 OpenCode gives the hook no timeout, and an error thrown in it fails the tool call. A Safety session that cannot reach its safety net asks the user instead. The timeout is 6 seconds and not the classifier's 4: the server reads the tool call (at most 1 second) before the classifier gets its own 4 seconds, and a plugin that gave up first would ask about an action the classifier allowed.
+
+### Why the hook limits callback response size
+
+The callback answer contains only an effect and optional message. The generated hook reads at most 64 KiB before JSON parsing, then cancels an over-limit stream and leaves the action at `ask`.
 
 ### Why the server reads the tool call and not the plugin
 
@@ -62,4 +66,4 @@ VS Code does not run this server. Its extension host persists an on/off policy a
 
 ## Tests
 
-`runtime.test.js`: the default on new sessions, a creating flow's mode winning, a subagent's copied mode dropped and its own kept, a fork's mode, `setSessionMode`, and the move of stored modes (booleans, sessions gone, retry on reconnect, no write while OpenCode takes none). `hook.test.js` loads the generated plugin against a fake plugin context. `modes.test.js` covers the vocabulary.
+`runtime.test.js`: the default on new sessions, a creating flow's mode winning, a subagent's copied mode dropped and its own kept, a fork's mode, `setSessionMode`, and the move of stored modes (booleans, sessions gone, retry on reconnect, no write while OpenCode takes none). `hook.test.js` loads the generated plugin against a fake plugin context and covers normal, malformed, and oversized streamed callback answers, including cancellation before the full body is consumed. `modes.test.js` covers the vocabulary.

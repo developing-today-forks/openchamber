@@ -6,6 +6,7 @@ import type { Application, ExpressFactory, Request } from '../shared/http-contra
 const PLUGIN_ID = 'openchamber-permission-hook';
 const ROUTE = '/api/openchamber/permission-evaluate';
 const HOOK_TIMEOUT_MS = 6000;
+const PERMISSION_HOOK_RESPONSE_MAX_BYTES = 64 * 1024;
 
 const ALWAYS_JUDGED_ACTIONS = ['shell', 'edit', 'webfetch'];
 
@@ -19,6 +20,7 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
 
 export const PERMISSION_HOOK_PLUGIN_HELPERS = `const PERMISSION_EVALUATE_ROUTE = ${JSON.stringify(ROUTE)}
 const PERMISSION_HOOK_TIMEOUT_MS = ${HOOK_TIMEOUT_MS}
+const PERMISSION_HOOK_RESPONSE_MAX_BYTES = ${PERMISSION_HOOK_RESPONSE_MAX_BYTES}
 const PERMISSION_MODES = new Set(["ask", "safety", "auto"])
 const ALWAYS_JUDGED_ACTIONS = new Set(${JSON.stringify(ALWAYS_JUDGED_ACTIONS)})
 
@@ -46,6 +48,34 @@ const isMcpPermission = (event) => {
 
 const isAlwaysJudged = (event) => ALWAYS_JUDGED_ACTIONS.has(event.action) || isMcpPermission(event)
 
+const readBoundedJson = async (response) => {
+  const reader = response.body?.getReader()
+  if (!reader) return null
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (total + value.byteLength > PERMISSION_HOOK_RESPONSE_MAX_BYTES) {
+        void reader.cancel().catch(() => {})
+        return null
+      }
+      total += value.byteLength
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const body = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    body.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return JSON.parse(new TextDecoder().decode(body))
+}
+
 const askSafetyNet = async (target, event) => {
   const response = await fetch(target.url, {
     method: "POST",
@@ -62,7 +92,7 @@ const askSafetyNet = async (target, event) => {
     signal: AbortSignal.timeout(PERMISSION_HOOK_TIMEOUT_MS),
   })
   if (!response.ok) return null
-  return await response.json()
+  return await readBoundedJson(response)
 }
 `;
 
