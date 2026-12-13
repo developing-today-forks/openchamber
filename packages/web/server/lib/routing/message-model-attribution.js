@@ -14,9 +14,26 @@
  * attempt rows (an OpenCode build without the routing tables, or history
  * older than the table) simply has no entry in `messages`.
  */
+import { z } from 'zod';
 import { createRouteAttemptClient, openRouteDb, resolveOpenCodeDbPath } from './model-route-stats.js';
 
 const FAILOVER_OUTCOMES = new Set(['failure', 'timeout']);
+
+const AttributionRowsSchema = z.array(z.object({
+  messageID: z.string(),
+  providerID: z.string(),
+  modelID: z.string(),
+  variant: z.string().nullable().optional(),
+  routeID: z.string().nullable().optional(),
+  selection: z.object({ mode: z.string(), reason: z.string() }).nullable().optional(),
+  failover: z.object({
+    providerID: z.string(),
+    modelID: z.string(),
+    variant: z.string().nullable(),
+    errorTag: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+  }).nullable().optional(),
+}));
 
 const sameTarget = (a, b) => a.provider_id === b.provider_id && a.model_id === b.model_id && (a.variant ?? null) === (b.variant ?? null);
 
@@ -132,8 +149,15 @@ export const queryMessageModelAttribution = async (dbPath, { sessionID } = {}) =
 export const queryMessageModelAttributionFromApi = async (client, { sessionID } = {}) => {
   if (!sessionID) throw Object.assign(new Error('sessionID is required'), { code: 'invalid-session', status: 400 });
   const rows = await client.attribution(sessionID);
+  const parsedRows = AttributionRowsSchema.safeParse(rows);
+  if (!parsedRows.success) {
+    throw Object.assign(new Error('OpenCode route attribution answered without a valid attribution payload'), {
+      code: 'invalid-attribution-response',
+      status: 502,
+    });
+  }
   const messages = {};
-  for (const row of rows) {
+  for (const row of parsedRows.data) {
     if (!row?.messageID) continue;
     messages[row.messageID] = {
       providerID: row.providerID,
@@ -179,6 +203,7 @@ export const registerMessageModelAttributionRoutes = (app, dependencies = {}) =>
         || error?.code === 'no-tables'
         || error?.code === 'no-sqlite'
         || error?.code === 'no-attribution-endpoint'
+        || error?.code === 'invalid-attribution-response'
       ) {
         return res.json({ available: false, reason: error.code });
       }

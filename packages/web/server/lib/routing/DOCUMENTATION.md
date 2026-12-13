@@ -830,8 +830,10 @@ its latest attempt's end time). The rejected alternative — keep the direct
 read as a fallback when the API fails — would silently serve a second,
 diverging semantics and a possibly stale file; an unreachable or stock
 server stays an explicit `{ available: false }` instead.
-`message-model-attribution.js` still reads the database directly: its
-per-message joins are the #2795 R2 remainder, which no API shape serves yet.
+`message-model-attribution.js` reads per-message attribution from OpenCode's
+`GET /api/experimental/route/attribution` when a client is configured. A missing
+endpoint, unreachable server, or malformed response returns `{ available: false,
+reason }`; callers without a client retain the direct database read.
 
 - `model-route-stats.js` — `GET /api/model-routes/stats`: aggregate counts,
   latencies, grouped errors and hedge win rates per target over a trailing
