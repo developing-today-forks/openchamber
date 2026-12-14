@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { formatMessage, useI18nStore } from '@/lib/i18n';
 import {
   SettingsCard,
   SettingsCardIcon,
@@ -36,6 +37,7 @@ const readErrorPayload = async (res: Response, fallback: string): Promise<string
 const MCPX_FETCH_TIMEOUT_MS = 15_000;
 
 export const McpxDashboard: React.FC = () => {
+  const dictionary = useI18nStore((state) => state.dictionary);
   const [daemonState, setDaemonState] = useState<DaemonState>('checking');
   const [namespaces, setNamespaces] = useState<McpxNamespace[]>([]);
   const [selectedNs, setSelectedNs] = useState<string | null>(null);
@@ -52,7 +54,7 @@ export const McpxDashboard: React.FC = () => {
       const res = await fetch('/api/mcpx/status', { signal: AbortSignal.timeout(MCPX_FETCH_TIMEOUT_MS) });
       if (!res.ok) {
         setDaemonState('offline');
-        setError(await readErrorPayload(res, `Failed to connect to mcpx daemon (${res.status})`));
+        setError(await readErrorPayload(res, formatMessage(useI18nStore.getState().dictionary, 'mcpx.dashboard.error.status', { status: res.status })));
         return;
       }
       const parsedStatus = statusPayloadSchema.safeParse(await res.json());
@@ -60,7 +62,7 @@ export const McpxDashboard: React.FC = () => {
       const nsRes = await fetch('/api/mcpx/namespaces', { signal: AbortSignal.timeout(MCPX_FETCH_TIMEOUT_MS) });
       if (!nsRes.ok) {
         if (nsRes.status === 502) setDaemonState('offline');
-        setError(await readErrorPayload(nsRes, `Failed to load mcpx namespaces (${nsRes.status})`));
+        setError(await readErrorPayload(nsRes, formatMessage(useI18nStore.getState().dictionary, 'mcpx.dashboard.error.namespaces', { status: nsRes.status })));
         return;
       }
       const nsData = await nsRes.json();
@@ -85,7 +87,7 @@ export const McpxDashboard: React.FC = () => {
       });
       if (requestId !== typesRequestRef.current) return;
       if (!res.ok) {
-        const message = await readErrorPayload(res, `Failed to load types (${res.status})`);
+        const message = await readErrorPayload(res, formatMessage(useI18nStore.getState().dictionary, 'mcpx.dashboard.error.types', { status: res.status }));
         if (requestId === typesRequestRef.current) setTypes(message);
         return;
       }
@@ -119,7 +121,11 @@ export const McpxDashboard: React.FC = () => {
         </div>
         <div className="flex items-center gap-2">
           <SettingsCardPill tone={daemonState === 'online' ? 'success' : daemonState === 'offline' ? 'error' : 'neutral'}>
-            {daemonState === 'online' ? 'Daemon Online' : daemonState === 'offline' ? 'Daemon Offline' : 'Checking'}
+            {daemonState === 'online'
+              ? 'Daemon Online'
+              : daemonState === 'offline'
+                ? formatMessage(dictionary, 'mcpx.dashboard.daemonOffline')
+                : 'Checking'}
           </SettingsCardPill>
           <Button variant="outline" size="sm" onClick={() => void fetchStatus()} disabled={loading}>
             <Icon name="refresh" className={`size-4 me-1 ${loading ? 'animate-spin' : ''}`} />

@@ -11,6 +11,10 @@ describe('mcpx secret prompt translations', () => {
     const english = mcpxSecretsI18n.en;
     expect(english['mcpx.unavailable.title']).toBe('mcpx is unavailable');
     expect(english['mcpx.unavailable.description']).toBe('OpenChamber is running, but mcpx tools and secret requests may not work.');
+    expect(english['mcpx.dashboard.daemonOffline']).toBe('Daemon Offline');
+    expect(english['mcpx.dashboard.error.status']).toBe('Failed to connect to mcpx daemon ({status})');
+    expect(english['mcpx.dashboard.error.namespaces']).toBe('Failed to load mcpx namespaces ({status})');
+    expect(english['mcpx.dashboard.error.types']).toBe('Failed to load types ({status})');
     // SAFETY: `english` is a const literal, so its own keys are exactly `keyof typeof english`.
     const keys = Object.keys(english) as Array<keyof typeof english>;
     for (const locale of locales) {

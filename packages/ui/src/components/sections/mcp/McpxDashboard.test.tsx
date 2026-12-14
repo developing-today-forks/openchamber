@@ -130,6 +130,15 @@ test('a 502 status response marks the daemon offline with an error instead of st
   expect(refreshButton()?.disabled).toBe(false);
 });
 
+test('a non-JSON 502 status response uses the localized fallback error while marking the daemon offline', async () => {
+  fetchHandler = async () => new Response('<html>502 Bad Gateway</html>', { status: 502 });
+
+  await renderDashboard();
+
+  expect(container.textContent).toContain('Daemon Offline');
+  expect(container.querySelector('.text-destructive')?.textContent).toBe('Failed to connect to mcpx daemon (502)');
+});
+
 test('a 502 on refresh marks the daemon offline while preserving last-good namespaces, then recovers on 200', async () => {
   let online = true;
   fetchHandler = async (url: string) => {

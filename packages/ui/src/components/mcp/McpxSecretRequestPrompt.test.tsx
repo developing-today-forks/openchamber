@@ -466,13 +466,16 @@ test('shows one warning toast during a repeated 502 outage, keeps unrelated UI a
   }
 });
 
-test('does not show the mcpx unavailable warning for 401, 403, 404, or network disconnects', async () => {
+test('does not show the mcpx unavailable warning for 401, 403, 404, non-JSON/HTML proxy 502s, or network disconnects', async () => {
   const polls = capturePollTimers();
 
   const outcomes: Array<() => Promise<Response>> = [
     () => Promise.resolve(new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 })),
     () => Promise.resolve(new Response(JSON.stringify({ error: 'enterprise_mode' }), { status: 403 })),
     () => Promise.resolve(new Response(null, { status: 404 })),
+    () => Promise.resolve(new Response('<html><body>502 Bad Gateway</body></html>', { status: 502, headers: { 'Content-Type': 'text/html' } })),
+    () => Promise.resolve(new Response(null, { status: 502 })),
+    () => Promise.resolve(new Response(JSON.stringify({ error: '   ' }), { status: 502, headers: { 'Content-Type': 'application/json' } })),
     () => Promise.reject(new TypeError('Failed to fetch')),
   ];
   fetchSpy.mockImplementation(async (input) => {
@@ -491,7 +494,7 @@ test('does not show the mcpx unavailable warning for 401, 403, 404, or network d
     await settle();
     expect(activeWarningToasts()).toHaveLength(0);
 
-    for (let index = 0; index < 3; index += 1) {
+    for (let index = 0; index < 6; index += 1) {
       await polls.fireNextPoll();
       expect(activeWarningToasts()).toHaveLength(0);
     }

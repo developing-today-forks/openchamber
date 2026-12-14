@@ -15,26 +15,39 @@ const secretRequestsSchema = z.object({
   requests: z.array(secretRequestSchema),
 });
 
+const mcpxErrorSchema = z.object({
+  error: z.string().trim().min(1),
+});
+
 export type McpxSecretRequest = z.infer<typeof secretRequestSchema>;
 
 export class McpxRequestError extends Error {
   readonly status: number;
+  readonly confirmedUnavailable: boolean;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, confirmedUnavailable = false) {
     super(message);
     this.name = 'McpxRequestError';
     this.status = status;
+    this.confirmedUnavailable = confirmedUnavailable;
   }
 }
 
 export const isMcpxUnavailableError = (error: Error | null | undefined): boolean => (
-  error instanceof McpxRequestError && error.status === 502
+  error instanceof McpxRequestError && error.confirmedUnavailable
+);
+
+const hasMcpxErrorPayload = async (response: Response): Promise<boolean> => (
+  mcpxErrorSchema.safeParse(await response.json().catch(() => null)).success
 );
 
 /** The requests the daemon still waits on, in the order it lists them. */
 export const fetchPendingSecretRequests = async (): Promise<McpxSecretRequest[]> => {
   const response = await runtimeFetch('/api/mcpx/secret-requests');
-  if (!response.ok) throw new McpxRequestError(`Failed to load secret requests (${response.status})`, response.status);
+  if (!response.ok) {
+    const confirmedUnavailable = response.status === 502 && await hasMcpxErrorPayload(response);
+    throw new McpxRequestError(`Failed to load secret requests (${response.status})`, response.status, confirmedUnavailable);
+  }
   const { requests } = secretRequestsSchema.parse(await response.json());
   return requests.filter((request) => request.status === 'pending');
 };

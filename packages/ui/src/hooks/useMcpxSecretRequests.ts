@@ -7,7 +7,7 @@ import {
   isMcpxUnavailableError,
   type McpxSecretRequest,
 } from '@/lib/mcpxSecrets';
-import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 
 const MCPX_SECRET_REQUEST_POLL_MS = 2_000;
 const MAX_POLL_BACKOFF_MS = 30_000;
@@ -162,24 +162,19 @@ export const useMcpxSecretRequests = (): McpxSecretRequestsState => {
   const pollerRef = React.useRef<SecretRequestPoller | null>(null);
 
   React.useEffect(() => {
-    const start = () => {
-      const isCurrentRuntime = captureRuntimeInstance();
-      return startSecretRequestPolling(
-        fetchPendingSecretRequests,
-        (next) => {
-          if (!isCurrentRuntime()) return;
-          setUnavailable(false);
-          setRequests(next);
-        },
-        window.setTimeout.bind(window),
-        window.clearTimeout.bind(window),
-        documentVisibility(),
-        (error) => {
-          if (!isCurrentRuntime()) return;
-          if (isMcpxUnavailableError(error)) setUnavailable(true);
-        },
-      );
-    };
+    const start = () => startSecretRequestPolling(
+      fetchPendingSecretRequests,
+      (next) => {
+        setUnavailable(false);
+        setRequests(next);
+      },
+      window.setTimeout.bind(window),
+      window.clearTimeout.bind(window),
+      documentVisibility(),
+      (error) => {
+        if (isMcpxUnavailableError(error)) setUnavailable(true);
+      },
+    );
     let poller = start();
     pollerRef.current = poller;
     // A request belongs to the runtime that reported it. A switch drops the list
