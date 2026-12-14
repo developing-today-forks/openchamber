@@ -168,11 +168,13 @@ export const registerMessageModelAttributionRoutes = (app, dependencies = {}) =>
     // here could be a stale one from another install, so read nothing.
     if (!isOpenCodeLocal()) return res.json({ available: false, reason: 'remote-opencode' });
     try {
-      res.json(
-        client
-          ? await queryMessageModelAttributionFromApi(client, { sessionID })
-          : await queryMessageModelAttribution(resolveDbPath(), { sessionID }),
-      );
+      const result = client
+        ? await queryMessageModelAttributionFromApi(client, { sessionID })
+        : await queryMessageModelAttribution(resolveDbPath(), { sessionID });
+      if (client && Object.keys(result.messages).length === 0) {
+        return res.json(await queryMessageModelAttribution(resolveDbPath(), { sessionID }));
+      }
+      res.json(result);
     } catch (error) {
       if (
         error?.code === 'no-database'
