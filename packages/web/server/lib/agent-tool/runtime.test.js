@@ -87,6 +87,14 @@ const loadTools = async (dataDir, tag, hooks = {}, removed = [], namespaces = []
 };
 
 describe('agent tool action allowlist', () => {
+  it('advertises model discovery and waits in the searchable control description', async () => {
+    const { runtime, dataDir } = await createRuntime();
+    await runtime.materializePlugin({ includeControl: true, includeWeb: false, includeMemory: false });
+    const tools = await loadTools(dataDir, 'searchable-model-actions');
+    for (const action of ['models.list', 'models.search', 'wait.start']) {
+      expect(tools.openchamber.description).toContain(action);
+    }
+  });
   it('defines a short title and agent description for every action', () => {
     expect(OPENCHAMBER_CONTROL_ACTION_DEFINITIONS.every(({ action, title, description }) => action && title && description)).toBe(true);
   });

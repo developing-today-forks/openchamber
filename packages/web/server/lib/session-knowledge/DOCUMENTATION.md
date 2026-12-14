@@ -46,6 +46,8 @@ source:
 | `openchamber.lead` | for a lead only: how a lead works (`../session-lead/`) |
 | `openchamber.lead-brief` | for a lead only: its brief, also written right after `lead.brief` saves it |
 
+Sessions another agent owns (`metadata.openchamber.kind = "operator-child"` with a nonempty `parentID`) receive noninteractive guidance: decisions and missing credentials go to the parent, not to unanswered user forms. Their guidance omits UI/HTML, secret-card and reply-command teaching, but retains linking, naming and coordination. Tools, pins, memory, checkout and extensions are unchanged. Ordinary user sessions and leads keep their interactive guidance.
+
 `sync` writes all of them right before a message goes out: the UI awaits it
 before the prompt request, the queue, scheduled tasks and dispatched sessions
 call it in process. An empty text removes the entry. A key left out of

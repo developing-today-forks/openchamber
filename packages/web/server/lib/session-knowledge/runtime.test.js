@@ -91,6 +91,41 @@ const pinnedStore = () => createMetadataStub({
 });
 
 describe('writing the knowledge into a session', () => {
+  test('operator-child context omits interactive guidance, preserving project knowledge and coordination', async () => {
+    for (const { kind, parentID, child } of [
+      { kind: 'operator-child', parentID: 'ses_parent', child: true },
+      { kind: 'operator-child', parentID: '', child: false },
+      { kind: 'operator-child', parentID: undefined, child: false },
+      { kind: 'not-a-child', parentID: 'ses_parent', child: false },
+    ]) {
+      const instructionEntries = createEntriesStub();
+      const store = createMetadataStub({ ses_a: { openchamber: { kind, parentID, project_context_pins: PINS } } });
+      const runtime = createRuntime({ ...store, instructionEntries,
+        isSessionLinkingAvailable: async () => true, isWorkNamingAvailable: async () => true,
+        isPageRenderingAvailable: async () => true, isSecretRequestAvailable: async () => true });
+      expect(await runtime.sync('ses_a', DIRECTORY)).toBe(true);
+      const guidance = instructionEntries.held.get(GUIDANCE);
+      expect(guidance).toContain(SESSION_LINK_GUIDANCE);
+      expect(guidance).toContain(WORK_NAME_GUIDANCE);
+      expect(instructionEntries.held.get(PINNED)).toContain('Pinned note body.');
+      expect(instructionEntries.held.get(PINNED)).toContain('Plan body.');
+      if (child) {
+        expect(guidance).not.toContain(UI_BLOCKS_GUIDANCE);
+        expect(guidance).not.toContain(RENDER_PAGE_GUIDANCE);
+        expect(guidance).not.toContain(directToolsGuidance(['openchamber_render', 'openchamber_secret']));
+        expect(guidance).not.toContain(REPLY_COMMAND_GUIDANCE);
+        expect(guidance).not.toContain(SECRET_REQUEST_GUIDANCE);
+        expect(guidance).toContain(DISPATCH_GUIDANCE);
+        expect(guidance).toContain('report the missing secret to the parent');
+        expect(guidance.length).toBeLessThan(3200);
+      } else {
+        expect(guidance).toContain(UI_BLOCKS_GUIDANCE);
+        expect(guidance).toContain(RENDER_PAGE_GUIDANCE);
+        expect(guidance).toContain(directToolsGuidance(['openchamber_render', 'openchamber_secret']));
+        expect(guidance).toContain(SECRET_REQUEST_GUIDANCE);
+      }
+    }
+  });
   test('puts each source under its own key and removes the empty ones', async () => {
     const instructionEntries = createEntriesStub();
     const runtime = createRuntime({ ...pinnedStore(), instructionEntries });
@@ -714,7 +749,10 @@ describe('lead', () => {
   test('tells a lead how to lead and what its brief says, and nobody else', () => {
     const lead = buildKnowledgeEntries({ ...base, linking: true, lead: { brief: '# Goal\nShip it' } });
     expect(lead[KNOWLEDGE_ENTRY_KEYS.lead]).toContain('You are a lead');
-    const leadGuidance = buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: { brief: null } })[KNOWLEDGE_ENTRY_KEYS.guidance];
+    const leadGuidance = buildKnowledgeEntries({ ...base, linking: true, workflows: true, rendering: true, secrets: true, lead: { brief: null } })[KNOWLEDGE_ENTRY_KEYS.guidance];
+    for (const interactive of [UI_BLOCKS_GUIDANCE, RENDER_PAGE_GUIDANCE, SECRET_REQUEST_GUIDANCE]) {
+      expect(leadGuidance).toContain(interactive);
+    }
     const plainGuidance = buildKnowledgeEntries({ ...base, linking: true, workflows: true, lead: null })[KNOWLEDGE_ENTRY_KEYS.guidance];
     for (const general of [DISPATCH_GUIDANCE, WAKE_REPLY_GUIDANCE, WORKFLOW_GUIDANCE]) {
       expect(leadGuidance).not.toContain(general);
