@@ -98,9 +98,16 @@ stdenv.mkDerivation {
     # renamed executable makes app.isPackaged true. Dependencies stay in
     # libexec, outside the signed bundle.
     mkdir -p $resources/app/dist-bundle
-    cp $electronSrc/package.json $electronSrc/preload.cjs $resources/app/
+    cp $electronSrc/package.json $electronSrc/preload.cjs \
+      $electronSrc/browser-panel-preload.cjs $resources/app/
     cp $electronSrc/dist-bundle/entry.mjs $electronSrc/dist-bundle/main.mjs \
-      $electronSrc/dist-bundle/early-startup.mjs $resources/app/dist-bundle/
+      $electronSrc/dist-bundle/early-startup.mjs $electronSrc/dist-bundle/service.mjs \
+      $electronSrc/dist-bundle/agent.mjs $electronSrc/dist-bundle/server-build.json \
+      $resources/app/dist-bundle/
+    # Keep this custom package aligned with Electron's declared runtime files.
+    # Omitting service.mjs made the packaged app spawn a nonexistent fallback
+    # path and exit at login; the build identity and login agent are siblings.
+    python3 ${./check-desktop-artifacts.py} "$electronSrc/package.json" "$resources/app"
     ln -s $libexec/node_modules $resources/app/node_modules
     # node_modules/@openchamber/web (built above) is a relative symlink to
     # ../../packages/web, resolved from inside node_modules -- so it needs
