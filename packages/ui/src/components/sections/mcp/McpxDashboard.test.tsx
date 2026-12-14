@@ -113,3 +113,62 @@ test('a late types response for a superseded namespace never overwrites the curr
   expect(typesCalls.length).toBe(2);
   expect(typesCalls.every((call) => call.signal instanceof AbortSignal)).toBe(true);
 });
+
+test('a 502 status response marks the daemon offline with an error instead of staying in Checking', async () => {
+  fetchHandler = async (url: string) => {
+    if (url === '/api/mcpx/status') {
+      return new Response(JSON.stringify({ error: 'mcpx daemon unreachable' }), { status: 502 });
+    }
+    return new Response(JSON.stringify({ error: 'mcpx daemon unreachable' }), { status: 502 });
+  };
+
+  await renderDashboard();
+
+  expect(container.textContent).toContain('Daemon Offline');
+  expect(container.textContent).not.toContain('Checking');
+  expect(container.querySelector('.text-destructive')?.textContent).toContain('mcpx daemon unreachable');
+  expect(refreshButton()?.disabled).toBe(false);
+});
+
+test('a non-JSON 502 status response uses the localized fallback error while marking the daemon offline', async () => {
+  fetchHandler = async () => new Response('<html>502 Bad Gateway</html>', { status: 502 });
+
+  await renderDashboard();
+
+  expect(container.textContent).toContain('Daemon Offline');
+  expect(container.querySelector('.text-destructive')?.textContent).toBe('Failed to connect to mcpx daemon (502)');
+});
+
+test('a 502 on refresh marks the daemon offline while preserving last-good namespaces, then recovers on 200', async () => {
+  let online = true;
+  fetchHandler = async (url: string) => {
+    if (!online) {
+      return new Response(JSON.stringify({ error: 'mcpx daemon unreachable' }), { status: 502 });
+    }
+    if (url === '/api/mcpx/status') return Response.json({ daemon: { running: true, pid: 42 } });
+    if (url === '/api/mcpx/namespaces') {
+      return Response.json([{ namespace: 'alpha', tools: 3 }, { namespace: 'beta', tools: 1 }]);
+    }
+    return Response.json({});
+  };
+
+  await renderDashboard();
+  expect(container.textContent).toContain('Daemon Online');
+  expect(container.textContent).toContain('alpha');
+  expect(container.textContent).toContain('beta');
+
+  online = false;
+  await act(async () => { refreshButton()?.click(); });
+
+  expect(container.textContent).toContain('Daemon Offline');
+  expect(container.textContent).not.toContain('Daemon Online');
+  expect(container.querySelector('.text-destructive')?.textContent).toContain('mcpx daemon unreachable');
+  expect(container.textContent).toContain('alpha');
+  expect(container.textContent).toContain('beta');
+
+  online = true;
+  await act(async () => { refreshButton()?.click(); });
+
+  expect(container.textContent).toContain('Daemon Online');
+  expect(container.querySelector('.text-destructive')).toBeNull();
+});

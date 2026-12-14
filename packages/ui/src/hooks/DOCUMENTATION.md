@@ -85,6 +85,7 @@ A hook here owns the lifetime of what it subscribes to. Mechanics that another m
 - Notifications read the app's control stream; a separate `EventSource` would consume another HTTP/1.1 connection slot in every browser tab.
 - A hook that only reads a store leaves catalog loading and runtime switching to the surface that owns it.
 - A search drops an answer to anything but the current request. `useConversationSearch` never shows content from an earlier key, while `useMessageSearch` keeps the previous hits visible while the next query loads so the list does not flash empty.
+- `useMcpxSecretRequests` marks mcpx unavailable only on a confirmed HTTP 502 from `/api/mcpx/secret-requests` carrying a JSON `{ error }` payload with a non-empty string, and ignores 401, 403, 404, non-JSON or HTML proxy 502s, and transport disconnects. Failures keep the last-good secret list and back off. A successful read clears the unavailable state, and a runtime switch stops the previous poller, clears requests and unavailable state, and drops late responses or failures from the retired runtime. `useMcpxUnavailableToast` shows one warning toast per outage while `McpxSecretRequestPrompt` is mounted outside enterprise mode, dismisses it on recovery, runtime switch or unmount, and waits for a pending locale dictionary load before showing it.
 
 ### Read-aloud automation
 
@@ -262,3 +263,7 @@ An empty list reads as "nothing available" and leaves a restored walkthrough pic
 ### Why one clock drives every live readout
 
 Each indicator with its own timer drew on its own schedule, and a page with many indicators produced a frame for each. One clock puts them in the same frames: a spinner beat every 250 ms, and one second for counters and blinks.
+
+### Why each mcpx outage allocates its own toast ID and not one static ID
+
+Sonner keeps a dismissed toast in its array for 200 ms, its `TIME_BEFORE_UNMOUNT` window, with `delete: true` while its exit animation runs. Calling `toast.warning` again with the same static ID during that window merges into the dying entry and the pending unmount timer removes the new warning. Allocating a fresh ID per outage lets recovery and a quick follow-up outage both render cleanly, while locale changes during the same outage still update the active ID in place.

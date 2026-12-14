@@ -21,6 +21,8 @@ Object.assign(globalThis, {
 const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 404 }));
 const { act } = await import('react');
 const { createRoot } = await import('react-dom/client');
+const { toast } = await import('@/components/ui');
+const { Toaster } = await import('@/components/ui/sonner');
 const { I18nProvider } = await import('@/lib/i18n');
 const { McpxSecretRequestDialog, McpxSecretRequestPrompt } = await import('./McpxSecretRequestPrompt');
 const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
@@ -48,7 +50,10 @@ const mount = async (element: ReactElement) => {
 };
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
+  await act(async () => {
+    toast.dismiss();
+    root?.unmount();
+  });
   root = null;
   document.body.innerHTML = '';
   fetchSpy.mockImplementation(async () => new Response(null, { status: 404 }));
@@ -59,6 +64,8 @@ const buttonNamed = (name: string) => [...document.querySelectorAll<HTMLButtonEl
   .find((button) => button.textContent?.trim() === name);
 const titleText = () => document.querySelector('[data-slot="dialog-title"]')?.textContent ?? null;
 const alertText = () => document.querySelector('[role="alert"]')?.textContent ?? null;
+const toastElements = () => [...document.querySelectorAll<HTMLElement>('[data-sonner-toast]')];
+const activeWarningToasts = () => toastElements().filter((element) => element.getAttribute('data-removed') !== 'true');
 
 const setValue = async (field: HTMLInputElement, value: string) => {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -363,6 +370,213 @@ test('turning enterprise mode on closes a prompt that is already open', async ()
     await setEnterpriseMode(true);
     await settle();
     expect(titleText()).toBeNull();
+  } finally {
+    await setEnterpriseMode(false);
+  }
+});
+
+const capturePollTimers = () => {
+  const originalSetTimeout = window.setTimeout.bind(window);
+  const originalClearTimeout = window.clearTimeout.bind(window);
+  const scheduled: Array<() => void> = [];
+  const nextPollIds = new Set<number>();
+  let syntheticId = 1_000_000;
+  // SAFETY: these tests only pass callback + numeric delay to window.setTimeout;
+  // shorter delays delegate directly to the real browser timer.
+  const timeoutSpy = spyOn(window, 'setTimeout').mockImplementation(((callback: () => void, delay?: number) => {
+    if ((delay ?? 0) >= 2_000) {
+      syntheticId += 1;
+      nextPollIds.add(syntheticId);
+      scheduled.push(callback);
+      return syntheticId;
+    }
+    return originalSetTimeout(callback, delay);
+  }) as typeof window.setTimeout);
+  // SAFETY: window.clearTimeout only receives numeric IDs from the matching spy above.
+  const clearSpy = spyOn(window, 'clearTimeout').mockImplementation(((id?: number) => {
+    if (id !== undefined && nextPollIds.delete(id)) return;
+    originalClearTimeout(id);
+  }) as typeof window.clearTimeout);
+  return {
+    fireNextPoll: async () => {
+      const next = scheduled.shift();
+      if (!next) throw new Error('Expected a scheduled mcpx poll timer');
+      await act(async () => { next(); });
+      await settle();
+    },
+    restore: () => {
+      timeoutSpy.mockRestore();
+      clearSpy.mockRestore();
+    },
+  };
+};
+
+test('shows one warning toast during a repeated 502 outage, keeps unrelated UI and last-good prompt, clears on empty recovery, and warns again on the next outage', async () => {
+  const polls = capturePollTimers();
+
+  const responses: Array<() => Response> = [
+    () => Response.json({ requests: [REQUEST] }),
+    () => new Response(JSON.stringify({ error: 'mcpx daemon unreachable' }), { status: 502 }),
+    () => new Response(JSON.stringify({ error: 'mcpx daemon unreachable' }), { status: 502 }),
+    () => Response.json({ requests: [] }),
+    () => new Response(JSON.stringify({ error: 'mcpx daemon unreachable' }), { status: 502 }),
+  ];
+  fetchSpy.mockImplementation(async (input) => {
+    if (!String(input).endsWith('/api/mcpx/secret-requests')) return new Response(null, { status: 404 });
+    const next = responses.shift();
+    return next ? next() : Response.json({ requests: [] });
+  });
+
+  try {
+    await mount(
+      <I18nProvider>
+        <Toaster />
+        <div data-testid="app-shell">OpenChamber ready</div>
+        <McpxSecretRequestPrompt />
+      </I18nProvider>,
+    );
+    await settle();
+    expect(document.querySelector('[data-testid="app-shell"]')?.textContent).toBe('OpenChamber ready');
+    expect(titleText()).toBe('github needs secrets');
+    expect(activeWarningToasts()).toHaveLength(0);
+
+    // First 502 shows one warning toast while preserving the last-good secret prompt and unrelated UI.
+    await polls.fireNextPoll();
+    expect(document.querySelector('[data-testid="app-shell"]')?.textContent).toBe('OpenChamber ready');
+    expect(titleText()).toBe('github needs secrets');
+    expect(activeWarningToasts()).toHaveLength(1);
+    expect(activeWarningToasts()[0].textContent).toContain('mcpx is unavailable');
+    expect(activeWarningToasts()[0].textContent).toContain('OpenChamber is running, but mcpx tools and secret requests may not work.');
+
+    // Repeated 502 keeps exactly one deduped warning toast.
+    await polls.fireNextPoll();
+    expect(activeWarningToasts()).toHaveLength(1);
+
+    // Empty 200 recovery clears the warning toast and replaces the stale prompt list.
+    await polls.fireNextPoll();
+    expect(activeWarningToasts()).toHaveLength(0);
+    expect(titleText()).toBeNull();
+
+    // A later 502 outage shows the warning toast again.
+    await polls.fireNextPoll();
+    expect(activeWarningToasts()).toHaveLength(1);
+    expect(activeWarningToasts()[0].textContent).toContain('mcpx is unavailable');
+  } finally {
+    polls.restore();
+  }
+});
+
+test('does not show the mcpx unavailable warning for 401, 403, 404, non-JSON/HTML proxy 502s, or network disconnects', async () => {
+  const polls = capturePollTimers();
+
+  const outcomes: Array<() => Promise<Response>> = [
+    () => Promise.resolve(new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 })),
+    () => Promise.resolve(new Response(JSON.stringify({ error: 'enterprise_mode' }), { status: 403 })),
+    () => Promise.resolve(new Response(null, { status: 404 })),
+    () => Promise.resolve(new Response('<html><body>502 Bad Gateway</body></html>', { status: 502, headers: { 'Content-Type': 'text/html' } })),
+    () => Promise.resolve(new Response(null, { status: 502 })),
+    () => Promise.resolve(new Response(JSON.stringify({ error: '   ' }), { status: 502, headers: { 'Content-Type': 'application/json' } })),
+    () => Promise.reject(new TypeError('Failed to fetch')),
+  ];
+  fetchSpy.mockImplementation(async (input) => {
+    if (!String(input).endsWith('/api/mcpx/secret-requests')) return new Response(null, { status: 404 });
+    const next = outcomes.shift();
+    return next ? next() : Response.json({ requests: [] });
+  });
+
+  try {
+    await mount(
+      <I18nProvider>
+        <Toaster />
+        <McpxSecretRequestPrompt />
+      </I18nProvider>,
+    );
+    await settle();
+    expect(activeWarningToasts()).toHaveLength(0);
+
+    for (let index = 0; index < 6; index += 1) {
+      await polls.fireNextPoll();
+      expect(activeWarningToasts()).toHaveLength(0);
+    }
+  } finally {
+    polls.restore();
+  }
+});
+
+test('a runtime switch clears an active warning and ignores a late 502 or late success from the old runtime', async () => {
+  const pending: Array<(response: Response) => void> = [];
+  let runtime = 1;
+  fetchSpy.mockImplementation(async (input) => {
+    if (!String(input).endsWith('/api/mcpx/secret-requests')) return new Response(null, { status: 404 });
+    if (runtime === 1) return new Response(JSON.stringify({ error: 'mcpx daemon unreachable' }), { status: 502 });
+    return new Promise<Response>((resolve) => { pending.push(resolve); });
+  });
+
+  await mount(
+    <I18nProvider>
+      <Toaster />
+      <McpxSecretRequestPrompt />
+    </I18nProvider>,
+  );
+  await settle();
+  expect(activeWarningToasts()).toHaveLength(1);
+
+  // Switch to runtime 2: active warning clears immediately while runtime 2 is pending.
+  runtime = 2;
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
+  });
+  await settle();
+  expect(activeWarningToasts()).toHaveLength(0);
+  expect(pending).toHaveLength(1);
+
+  // Switch to runtime 3 before runtime 2 settles, then settle runtime 2 with a late 502.
+  runtime = 3;
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
+  });
+  await settle();
+  expect(pending).toHaveLength(2);
+
+  await act(async () => {
+    pending[0](new Response(JSON.stringify({ error: 'old runtime down' }), { status: 502 }));
+  });
+  await settle();
+  expect(activeWarningToasts()).toHaveLength(0);
+
+  // Switch to runtime 4 before runtime 3 settles, then settle runtime 3 with a late success.
+  runtime = 4;
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent('openchamber:runtime-endpoint-changed', { detail: {} }));
+  });
+  await settle();
+  await act(async () => {
+    pending[1](Response.json({ requests: [REQUEST] }));
+  });
+  await settle();
+  expect(titleText()).toBeNull();
+  expect(activeWarningToasts()).toHaveLength(0);
+});
+
+test('turning enterprise mode on dismisses an active mcpx unavailable warning', async () => {
+  fetchSpy.mockImplementation(async (input) => {
+    if (!String(input).endsWith('/api/mcpx/secret-requests')) return new Response(null, { status: 404 });
+    return new Response(JSON.stringify({ error: 'mcpx daemon unreachable' }), { status: 502 });
+  });
+
+  await mount(
+    <I18nProvider>
+      <Toaster />
+      <McpxSecretRequestPrompt />
+    </I18nProvider>,
+  );
+  await settle();
+  expect(activeWarningToasts()).toHaveLength(1);
+
+  try {
+    await setEnterpriseMode(true);
+    await settle();
+    expect(activeWarningToasts()).toHaveLength(0);
   } finally {
     await setEnterpriseMode(false);
   }

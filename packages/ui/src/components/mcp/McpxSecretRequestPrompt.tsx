@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { useMcpxSecretRequests } from '@/hooks/useMcpxSecretRequests';
+import { useMcpxSecretRequests, useMcpxUnavailableToast } from '@/hooks/useMcpxSecretRequests';
 import { useI18n } from '@/lib/i18n';
 import { declineSecretRequest, putMcpxSecret, type McpxSecretRequest } from '@/lib/mcpxSecrets';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
@@ -117,7 +117,8 @@ export const McpxSecretRequestPrompt = () => {
 
 const McpxSecretRequestQueue = () => {
   const { t } = useI18n();
-  const { requests, refresh } = useMcpxSecretRequests();
+  const { requests, unavailable, runtimeRevision, refresh } = useMcpxSecretRequests();
+  useMcpxUnavailableToast(unavailable, runtimeRevision);
   const [closed, setClosed] = React.useState<ClosedRequests | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [failure, setFailure] = React.useState<{ requestId: string; message: string } | null>(null);

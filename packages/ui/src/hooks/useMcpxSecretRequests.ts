@@ -1,6 +1,12 @@
 import React from 'react';
 
-import { fetchPendingSecretRequests, type McpxSecretRequest } from '@/lib/mcpxSecrets';
+import { toast } from '@/components/ui';
+import { useI18n, useI18nStore } from '@/lib/i18n';
+import {
+  fetchPendingSecretRequests,
+  isMcpxUnavailableError,
+  type McpxSecretRequest,
+} from '@/lib/mcpxSecrets';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 
 const MCPX_SECRET_REQUEST_POLL_MS = 2_000;
@@ -45,6 +51,7 @@ export const startSecretRequestPolling = <T>(
   scheduleTimeout: ScheduleTimeout = window.setTimeout.bind(window),
   clearScheduledTimeout: ClearScheduledTimeout = window.clearTimeout.bind(window),
   visibility: PollVisibility = NEVER_HIDDEN,
+  onError?: (error: Error | null) => void,
 ): SecretRequestPoller => {
   let disposed = false;
   let timeoutId: number | undefined;
@@ -76,8 +83,9 @@ export const startSecretRequestPolling = <T>(
       const value = await load();
       failures = 0;
       if (!disposed) apply(value);
-    } catch {
+    } catch (error) {
       failures += 1;
+      if (!disposed) onError?.(error instanceof Error ? error : null);
     }
     running = false;
     satisfied.forEach((resolve) => resolve());
@@ -140,6 +148,8 @@ const documentVisibility = (): PollVisibility => ({
 type McpxSecretRequestsState = {
   /** Pending requests from the connected runtime, in the order the daemon lists them. */
   requests: McpxSecretRequest[];
+  unavailable: boolean;
+  runtimeRevision: number;
   /** Reads the list now. Resolves once that read has settled. */
   refresh: () => Promise<void>;
 };
@@ -147,15 +157,23 @@ type McpxSecretRequestsState = {
 /** Pending secret requests from the connected runtime, polled while the app is visible. */
 export const useMcpxSecretRequests = (): McpxSecretRequestsState => {
   const [requests, setRequests] = React.useState<McpxSecretRequest[]>([]);
+  const [unavailable, setUnavailable] = React.useState(false);
+  const [runtimeRevision, setRuntimeRevision] = React.useState(0);
   const pollerRef = React.useRef<SecretRequestPoller | null>(null);
 
   React.useEffect(() => {
     const start = () => startSecretRequestPolling(
       fetchPendingSecretRequests,
-      setRequests,
+      (next) => {
+        setUnavailable(false);
+        setRequests(next);
+      },
       window.setTimeout.bind(window),
       window.clearTimeout.bind(window),
       documentVisibility(),
+      (error) => {
+        if (isMcpxUnavailableError(error)) setUnavailable(true);
+      },
     );
     let poller = start();
     pollerRef.current = poller;
@@ -164,6 +182,8 @@ export const useMcpxSecretRequests = (): McpxSecretRequestsState => {
     const unsubscribe = subscribeRuntimeEndpointChanged(() => {
       poller.stop();
       setRequests([]);
+      setUnavailable(false);
+      setRuntimeRevision((current) => current + 1);
       poller = start();
       pollerRef.current = poller;
     });
@@ -175,5 +195,39 @@ export const useMcpxSecretRequests = (): McpxSecretRequestsState => {
   }, []);
 
   const refresh = React.useCallback(() => pollerRef.current?.refresh() ?? Promise.resolve(), []);
-  return { requests, refresh };
+  return { requests, unavailable, runtimeRevision, refresh };
+};
+
+export const useMcpxUnavailableToast = (unavailable: boolean, runtimeRevision: number): void => {
+  const { t } = useI18n();
+  const isLoadingLocale = useI18nStore((state) => state.loadingLocale !== null);
+  const shownRef = React.useRef<{ id: string | number; runtimeRevision: number } | null>(null);
+
+  React.useEffect(() => {
+    if (!unavailable) {
+      if (shownRef.current !== null) {
+        toast.dismiss(shownRef.current.id);
+        shownRef.current = null;
+      }
+      return;
+    }
+    if (isLoadingLocale) return;
+    if (shownRef.current !== null && shownRef.current.runtimeRevision !== runtimeRevision) {
+      toast.dismiss(shownRef.current.id);
+      shownRef.current = null;
+    }
+    const id = toast.warning(t('mcpx.unavailable.title'), {
+      id: shownRef.current?.id,
+      description: t('mcpx.unavailable.description'),
+      duration: Infinity,
+    });
+    shownRef.current = { id, runtimeRevision };
+  }, [unavailable, runtimeRevision, isLoadingLocale, t]);
+
+  React.useEffect(() => () => {
+    if (shownRef.current !== null) {
+      toast.dismiss(shownRef.current.id);
+      shownRef.current = null;
+    }
+  }, []);
 };
