@@ -830,10 +830,21 @@ its latest attempt's end time). The rejected alternative — keep the direct
 read as a fallback when the API fails — would silently serve a second,
 diverging semantics and a possibly stale file; an unreachable or stock
 server stays an explicit `{ available: false }` instead.
-`message-model-attribution.js` reads per-message attribution from OpenCode's
-`GET /api/experimental/route/attribution` when a client is configured. A missing
-endpoint, unreachable server, or malformed response returns `{ available: false,
-reason }`; callers without a client retain the direct database read.
+`message-model-attribution.js` reads per-message rows from OpenCode's
+attribution endpoint. When that endpoint returns no messages, the route checks
+the local database for the same session before reporting no attribution.
+Non-empty API results remain authoritative. Remote OpenCode never reads the
+local database.
+
+### Why empty attribution reads the local store
+
+An empty server result can mean that the session has no route-attempt rows in
+that server ledger while the local database still has them. The route checks
+the local store only after an empty API result, preserving API-first behavior
+when the server has attribution rows and keeping remote sessions isolated from
+local data. A missing endpoint, unreachable server, or malformed payload returns
+`{ available: false, reason }`; callers without a client retain the direct
+database read.
 
 - `model-route-stats.js` — `GET /api/model-routes/stats`: aggregate counts,
   latencies, grouped errors and hedge win rates per target over a trailing

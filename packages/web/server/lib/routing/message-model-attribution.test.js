@@ -285,6 +285,34 @@ describe('GET /api/model-routes/turns', () => {
     });
   });
 
+  it('falls back to the local store when the attribution API returns no rows', async () => {
+    const { dbPath, insertAttempt, db } = seedDb(tempDir());
+    insertAttempt.run(1000, 1100, 's1', 'm1', 'fast-strong', 'openai', 'gpt-6', null, 'success', null, null);
+    db.close();
+
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      resolveDbPath: () => dbPath,
+      routeAttributionClient: { attribution: async () => [] },
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      available: true,
+      messages: {
+        m1: {
+          providerID: 'openai',
+          modelID: 'gpt-6',
+          variant: null,
+          routeID: 'fast-strong',
+          selection: null,
+          failover: null,
+        },
+      },
+    });
+  });
+
   it('answers available:false naming the missing endpoint for an OpenCode without it', async () => {
     const app = express();
     registerMessageModelAttributionRoutes(app, {
