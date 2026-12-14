@@ -106,6 +106,17 @@ describe('queryMessageModelAttribution', () => {
     expect(Object.keys(result.messages)).toEqual(['m1']);
   });
 
+  it('keeps a hostile message id as an own key without changing the map prototype', async () => {
+    const { dbPath, insertAttempt, db } = seedDb(tempDir());
+    insertAttempt.run(1000, 1100, 's1', '__proto__', '', 'openai', 'gpt-6', null, 'success', null, null);
+    db.close();
+
+    const result = await queryMessageModelAttribution(dbPath, { sessionID: 's1' });
+    expect(Object.getPrototypeOf(result.messages)).toBeNull();
+    expect(Object.hasOwn(result.messages, '__proto__')).toBe(true);
+    expect(result.messages.__proto__.modelID).toBe('gpt-6');
+  });
+
   it('rejects a missing sessionID', async () => {
     await expect(queryMessageModelAttribution(path.join(tempDir(), 'opencode.db'), {})).rejects.toThrow(/sessionID/);
   });
@@ -159,6 +170,45 @@ describe('queryMessageModelAttributionFromApi', () => {
     });
     expect(result.messages.m2.routeID).toBeNull();
     expect(Object.keys(result.messages)).toEqual(['m1', 'm2']);
+  });
+
+  it.each(['__proto__', 'constructor', 'prototype'])(
+    'keeps %s as an own message key without changing the map prototype',
+    async (messageID) => {
+      const result = await queryMessageModelAttributionFromApi({
+        attribution: async () => [{ messageID, providerID: 'openai', modelID: 'gpt-6' }],
+      }, { sessionID: 's1' });
+
+      expect(Object.getPrototypeOf(result.messages)).toBeNull();
+      expect(Object.hasOwn(result.messages, messageID)).toBe(true);
+      expect(result.messages[messageID]).toEqual({
+        providerID: 'openai',
+        modelID: 'gpt-6',
+        variant: null,
+        routeID: null,
+        selection: null,
+        failover: null,
+      });
+      expect(JSON.parse(JSON.stringify(result.messages))).toEqual({
+        [messageID]: result.messages[messageID],
+      });
+    },
+  );
+
+  it.each([
+    { label: 'a non-string messageID', row: { messageID: 1, providerID: 'openai', modelID: 'gpt-6' } },
+    { label: 'a missing messageID', row: { providerID: 'openai', modelID: 'gpt-6' } },
+    { label: 'a missing providerID', row: { messageID: 'm1', modelID: 'gpt-6' } },
+    { label: 'a non-string providerID', row: { messageID: 'm1', providerID: 2, modelID: 'gpt-6' } },
+    { label: 'a missing modelID', row: { messageID: 'm1', providerID: 'openai' } },
+    { label: 'a non-string modelID', row: { messageID: 'm1', providerID: 'openai', modelID: [] } },
+  ])('rejects an attribution row with $label', async ({ row }) => {
+    await expect(queryMessageModelAttributionFromApi({
+      attribution: async () => [row],
+    }, { sessionID: 's1' })).rejects.toMatchObject({
+      code: 'invalid-attribution-response',
+      status: 502,
+    });
   });
 
   it('rejects a missing sessionID', async () => {
@@ -290,6 +340,36 @@ describe('GET /api/model-routes/turns', () => {
     });
   });
 
+  it('falls back to the local store when API rows have an empty message id', async () => {
+    const { dbPath, insertAttempt, db } = seedDb(tempDir());
+    insertAttempt.run(1000, 1100, 's1', 'm1', 'fast-strong', 'openai', 'gpt-6', null, 'success', null, null);
+    db.close();
+
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      resolveDbPath: () => dbPath,
+      routeAttributionClient: {
+        attribution: async () => [{ messageID: '', providerID: 'openai', modelID: 'gpt-6' }],
+      },
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      available: true,
+      messages: {
+        m1: {
+          providerID: 'openai',
+          modelID: 'gpt-6',
+          variant: null,
+          routeID: 'fast-strong',
+          selection: null,
+          failover: null,
+        },
+      },
+    });
+  });
+
   it('answers available:false naming the missing endpoint for an OpenCode without it', async () => {
     const app = express();
     registerMessageModelAttributionRoutes(app, {
@@ -302,6 +382,16 @@ describe('GET /api/model-routes/turns', () => {
     const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ available: false, reason: 'no-attribution-endpoint' });
+  });
+
+  it('answers available:false for an attribution row without string identifiers', async () => {
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      routeAttributionClient: { attribution: async () => [{ messageID: '__proto__' }] },
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ available: false, reason: 'invalid-attribution-response' });
   });
 
   it('reads no local database and answers remote-opencode when OpenCode is remote', async () => {

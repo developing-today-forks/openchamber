@@ -110,7 +110,7 @@ export const queryMessageModelAttribution = async (dbPath, { sessionID } = {}) =
       )
       .all(sessionID);
     const decisionsByRoute = groupDecisionsByRoute(decisions);
-    const messages = {};
+    const messages = Object.create(null);
     for (const [assistantMessageID, rows] of groupAttemptsByMessage(attempts)) {
       messages[assistantMessageID] = attributeMessage(rows, decisionsByRoute);
     }
@@ -132,9 +132,20 @@ export const queryMessageModelAttribution = async (dbPath, { sessionID } = {}) =
 export const queryMessageModelAttributionFromApi = async (client, { sessionID } = {}) => {
   if (!sessionID) throw Object.assign(new Error('sessionID is required'), { code: 'invalid-session', status: 400 });
   const rows = await client.attribution(sessionID);
-  const messages = {};
+  const messages = Object.create(null);
   for (const row of rows) {
-    if (!row?.messageID) continue;
+    if (
+      !row
+      || typeof row.messageID !== 'string'
+      || typeof row.providerID !== 'string'
+      || typeof row.modelID !== 'string'
+    ) {
+      throw Object.assign(new Error('OpenCode route attribution returned a row without string messageID, providerID, and modelID'), {
+        code: 'invalid-attribution-response',
+        status: 502,
+      });
+    }
+    if (!row.messageID) continue;
     messages[row.messageID] = {
       providerID: row.providerID,
       modelID: row.modelID,
@@ -181,6 +192,7 @@ export const registerMessageModelAttributionRoutes = (app, dependencies = {}) =>
         || error?.code === 'no-tables'
         || error?.code === 'no-sqlite'
         || error?.code === 'no-attribution-endpoint'
+        || error?.code === 'invalid-attribution-response'
       ) {
         return res.json({ available: false, reason: error.code });
       }
