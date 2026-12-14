@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { z } from 'zod';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import {
@@ -16,16 +17,17 @@ interface McpxNamespace {
   description?: string;
 }
 
-interface McpxStatus {
-  daemon?: {
-    running: boolean;
-    pid: number;
-    uptime?: string;
-    endpoint?: string;
-    socket?: string;
-  };
-  namespaces?: McpxNamespace[];
-}
+type DaemonState = 'checking' | 'online' | 'offline';
+
+const errorPayloadSchema = z.object({ error: z.string().min(1) });
+const statusPayloadSchema = z.object({
+  daemon: z.object({ running: z.boolean().optional() }).optional(),
+});
+
+const readErrorPayload = async (res: Response, fallback: string): Promise<string> => {
+  const parsed = errorPayloadSchema.safeParse(await res.json().catch(() => null));
+  return parsed.success ? parsed.data.error : fallback;
+};
 
 // The daemon is local, but a wedged daemon or a stalled socket must not
 // wedge this panel: every fetch gets the deadline the rest of the UI
@@ -34,7 +36,7 @@ interface McpxStatus {
 const MCPX_FETCH_TIMEOUT_MS = 15_000;
 
 export const McpxDashboard: React.FC = () => {
-  const [status, setStatus] = useState<McpxStatus | null>(null);
+  const [daemonState, setDaemonState] = useState<DaemonState>('checking');
   const [namespaces, setNamespaces] = useState<McpxNamespace[]>([]);
   const [selectedNs, setSelectedNs] = useState<string | null>(null);
   const [types, setTypes] = useState<string>('');
@@ -48,17 +50,24 @@ export const McpxDashboard: React.FC = () => {
     setError(null);
     try {
       const res = await fetch('/api/mcpx/status', { signal: AbortSignal.timeout(MCPX_FETCH_TIMEOUT_MS) });
-      if (res.ok) {
-        const data = await res.json();
-        setStatus(data);
+      if (!res.ok) {
+        setDaemonState('offline');
+        setError(await readErrorPayload(res, `Failed to connect to mcpx daemon (${res.status})`));
+        return;
       }
+      const parsedStatus = statusPayloadSchema.safeParse(await res.json());
+      setDaemonState(parsedStatus.success && parsedStatus.data.daemon?.running === false ? 'offline' : 'online');
       const nsRes = await fetch('/api/mcpx/namespaces', { signal: AbortSignal.timeout(MCPX_FETCH_TIMEOUT_MS) });
-      if (nsRes.ok) {
-        const nsData = await nsRes.json();
-        setNamespaces(Array.isArray(nsData) ? nsData : nsData.namespaces || []);
+      if (!nsRes.ok) {
+        if (nsRes.status === 502) setDaemonState('offline');
+        setError(await readErrorPayload(nsRes, `Failed to load mcpx namespaces (${nsRes.status})`));
+        return;
       }
+      const nsData = await nsRes.json();
+      setNamespaces(Array.isArray(nsData) ? nsData : nsData.namespaces || []);
     } catch (err) {
-      setError((err as { message?: string } | null)?.message || 'Failed to connect to mcpx daemon');
+      setDaemonState('offline');
+      setError(err instanceof Error && err.message ? err.message : 'Failed to connect to mcpx daemon');
     } finally {
       setLoading(false);
     }
@@ -75,11 +84,14 @@ export const McpxDashboard: React.FC = () => {
         signal: AbortSignal.timeout(MCPX_FETCH_TIMEOUT_MS),
       });
       if (requestId !== typesRequestRef.current) return;
-      if (res.ok) {
-        const data = await res.json();
-        if (requestId !== typesRequestRef.current) return;
-        setTypes(typeof data.types === 'string' ? data.types : JSON.stringify(data.types, null, 2));
+      if (!res.ok) {
+        const message = await readErrorPayload(res, `Failed to load types (${res.status})`);
+        if (requestId === typesRequestRef.current) setTypes(message);
+        return;
       }
+      const data = await res.json();
+      if (requestId !== typesRequestRef.current) return;
+      setTypes(typeof data.types === 'string' ? data.types : JSON.stringify(data.types, null, 2));
     } catch {
       if (requestId === typesRequestRef.current) {
         setTypes('Failed to load types');
@@ -106,8 +118,8 @@ export const McpxDashboard: React.FC = () => {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <SettingsCardPill tone={status ? 'success' : 'neutral'}>
-            {status ? 'Daemon Online' : 'Checking'}
+          <SettingsCardPill tone={daemonState === 'online' ? 'success' : daemonState === 'offline' ? 'error' : 'neutral'}>
+            {daemonState === 'online' ? 'Daemon Online' : daemonState === 'offline' ? 'Daemon Offline' : 'Checking'}
           </SettingsCardPill>
           <Button variant="outline" size="sm" onClick={() => void fetchStatus()} disabled={loading}>
             <Icon name="refresh" className={`size-4 me-1 ${loading ? 'animate-spin' : ''}`} />

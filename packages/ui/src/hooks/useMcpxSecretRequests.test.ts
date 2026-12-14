@@ -192,4 +192,39 @@ describe('startSecretRequestPolling', () => {
     expect(scheduler.timers).toEqual([]);
     await pending;
   });
+
+  test('reports errors while active and drops a late error that settles after stop', async () => {
+    const scheduler = manualScheduler();
+    const seenErrors: Array<Error | null> = [];
+    const applied: number[] = [];
+    const pendingRejections: Array<(reason: Error) => void> = [];
+    let call = 0;
+    const load = () => {
+      call += 1;
+      if (call === 1) return Promise.reject(new Error('first failure'));
+      return new Promise<number>((_resolve, reject) => {
+        pendingRejections.push(reject);
+      });
+    };
+
+    const poller = startSecretRequestPolling(
+      load,
+      (value) => { applied.push(value); },
+      scheduler.schedule,
+      scheduler.cancel,
+      visible(),
+      (error) => { seenErrors.push(error); },
+    );
+    await settle();
+    expect(seenErrors.map((entry) => entry?.message)).toEqual(['first failure']);
+    expect(applied).toEqual([]);
+    expect(scheduler.timers.map((timer) => timer.delay)).toEqual([4_000]);
+
+    scheduler.fire();
+    poller.stop();
+    pendingRejections.shift()?.(new Error('late failure after stop'));
+    await settle();
+    expect(seenErrors.map((entry) => entry?.message)).toEqual(['first failure']);
+    expect(scheduler.timers).toEqual([]);
+  });
 });

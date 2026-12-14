@@ -75,6 +75,7 @@ import { gitIdentityEditorI18n } from './git-identity-editor.i18n';
 import { environmentI18n } from './environment.i18n';
 import { providersI18n } from './providers.i18n';
 import { mcpGridI18n } from './mcp-grid.i18n';
+import { mcpxSecretsI18n } from './mcpx-secrets.i18n';
 import { pluginsGridI18n } from './plugins-grid.i18n';
 import { integrationsCatalogI18n } from './integrations-catalog.i18n';
 import { sessionGoalWriterI18n } from './session-goal-writer.i18n';
@@ -4190,13 +4191,7 @@ export const dict: Record<I18nKey, string> = {
   "settings.openchamber.visual.field.agentTerminalsPlacementHint": "Terminals the agent starts show in the terminal panel, or in the sidebar for the current session.",
   "settings.openchamber.visual.option.agentTerminalsPlacement.terminalPanel": "Terminal panel",
   "settings.openchamber.visual.option.agentTerminalsPlacement.sidebar": "Sidebar",
-  "mcpx.secrets.title": "{server} needs secrets",
-  "mcpx.secrets.description": "Enter the values below. The mcpx daemon keeps them in memory only and forgets them when it restarts. Declining makes the waiting tool call fail.",
-  "mcpx.secrets.inputAria": "Value for {name}",
-  "mcpx.secrets.save": "Save secrets",
-  "mcpx.secrets.decline": "Decline",
-  "mcpx.secrets.error.save": "Could not save {name}. The fields are cleared, so enter the values again.",
-  "mcpx.secrets.error.decline": "Could not decline the request. Try again.",
+  ...mcpxSecretsI18n.ar,
   "chat.persistentTerminals.aria": "الطرفيات",
   "chat.persistentTerminals.count": "الطرفيات: {count}",
   "chat.persistentTerminals.running": "قيد التشغيل",

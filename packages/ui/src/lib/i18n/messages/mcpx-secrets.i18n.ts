@@ -8,6 +8,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': 'Decline',
     'mcpx.secrets.error.save': 'Could not save {name}. The fields are cleared, so enter the values again.',
     'mcpx.secrets.error.decline': 'Could not decline the request. Try again.',
+    'mcpx.unavailable.title': 'mcpx is unavailable',
+    'mcpx.unavailable.description': 'OpenChamber is running, but mcpx tools and secret requests may not work.',
   },
   nl: {
     'mcpx.secrets.title': '{server} heeft geheimen nodig',
@@ -17,6 +19,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': 'Weigeren',
     'mcpx.secrets.error.save': '{name} kon niet worden opgeslagen. De velden zijn leeggemaakt, vul de waarden opnieuw in.',
     'mcpx.secrets.error.decline': 'De aanvraag kon niet worden geweigerd. Probeer het opnieuw.',
+    'mcpx.unavailable.title': 'mcpx is niet beschikbaar',
+    'mcpx.unavailable.description': 'OpenChamber draait, maar mcpx-tools en aanvragen voor geheimen werken mogelijk niet.',
   },
   uk: {
     'mcpx.secrets.title': '{server} потребує секретів',
@@ -26,6 +30,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': 'Відмовитися',
     'mcpx.secrets.error.save': 'Не вдалося зберегти {name}. Поля очищено, введіть значення знову.',
     'mcpx.secrets.error.decline': 'Не вдалося відхилити запит. Спробуйте ще раз.',
+    'mcpx.unavailable.title': 'mcpx недоступний',
+    'mcpx.unavailable.description': 'OpenChamber працює, але інструменти mcpx і запити секретів можуть не працювати.',
   },
   de: {
     'mcpx.secrets.title': '{server} braucht Geheimnisse',
@@ -35,6 +41,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': 'Ablehnen',
     'mcpx.secrets.error.save': '{name} konnte nicht gespeichert werden. Die Felder sind geleert, gib die Werte erneut ein.',
     'mcpx.secrets.error.decline': 'Die Anfrage konnte nicht abgelehnt werden. Versuch es erneut.',
+    'mcpx.unavailable.title': 'mcpx ist nicht verfügbar',
+    'mcpx.unavailable.description': 'OpenChamber läuft, aber mcpx-Tools und Geheimnisanfragen funktionieren möglicherweise nicht.',
   },
   es: {
     'mcpx.secrets.title': '{server} necesita secretos',
@@ -44,6 +52,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': 'Rechazar',
     'mcpx.secrets.error.save': 'No se pudo guardar {name}. Los campos se han vaciado, así que escribe los valores de nuevo.',
     'mcpx.secrets.error.decline': 'No se pudo rechazar la solicitud. Inténtalo de nuevo.',
+    'mcpx.unavailable.title': 'mcpx no está disponible',
+    'mcpx.unavailable.description': 'OpenChamber está en ejecución, pero las herramientas de mcpx y las solicitudes de secretos pueden no funcionar.',
   },
   fr: {
     'mcpx.secrets.title': '{server} a besoin de secrets',
@@ -53,6 +63,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': 'Refuser',
     'mcpx.secrets.error.save': 'Impossible d’enregistrer {name}. Les champs ont été vidés, saisissez à nouveau les valeurs.',
     'mcpx.secrets.error.decline': 'Impossible de refuser la demande. Réessayez.',
+    'mcpx.unavailable.title': 'mcpx est indisponible',
+    'mcpx.unavailable.description': 'OpenChamber fonctionne, mais les outils mcpx et les demandes de secrets risquent de ne pas fonctionner.',
   },
   ja: {
     'mcpx.secrets.title': '{server} にシークレットが必要です',
@@ -62,6 +74,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': '拒否',
     'mcpx.secrets.error.save': '{name} を保存できませんでした。入力欄は消去されているので、もう一度入力してください。',
     'mcpx.secrets.error.decline': 'リクエストを拒否できませんでした。もう一度お試しください。',
+    'mcpx.unavailable.title': 'mcpx を利用できません',
+    'mcpx.unavailable.description': 'OpenChamber は動作していますが、mcpx ツールとシークレットのリクエストが動作しない場合があります。',
   },
   ko: {
     'mcpx.secrets.title': '{server}에 시크릿이 필요합니다',
@@ -71,6 +85,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': '거부',
     'mcpx.secrets.error.save': '{name} 저장에 실패했습니다. 입력란을 비웠으니 값을 다시 입력하세요.',
     'mcpx.secrets.error.decline': '요청을 거부하지 못했습니다. 다시 시도하세요.',
+    'mcpx.unavailable.title': 'mcpx를 사용할 수 없습니다',
+    'mcpx.unavailable.description': 'OpenChamber는 실행 중이지만 mcpx 도구와 시크릿 요청이 작동하지 않을 수 있습니다.',
   },
   pl: {
     'mcpx.secrets.title': '{server} potrzebuje sekretów',
@@ -80,6 +96,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': 'Odrzuć',
     'mcpx.secrets.error.save': 'Nie udało się zapisać {name}. Pola zostały wyczyszczone, wpisz wartości ponownie.',
     'mcpx.secrets.error.decline': 'Nie udało się odrzucić żądania. Spróbuj ponownie.',
+    'mcpx.unavailable.title': 'mcpx jest niedostępny',
+    'mcpx.unavailable.description': 'OpenChamber działa, ale narzędzia mcpx i żądania sekretów mogą nie działać.',
   },
   'pt-BR': {
     'mcpx.secrets.title': '{server} precisa de segredos',
@@ -89,6 +107,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': 'Recusar',
     'mcpx.secrets.error.save': 'Não foi possível salvar {name}. Os campos foram limpos, digite os valores novamente.',
     'mcpx.secrets.error.decline': 'Não foi possível recusar a solicitação. Tente novamente.',
+    'mcpx.unavailable.title': 'mcpx está indisponível',
+    'mcpx.unavailable.description': 'O OpenChamber está em execução, mas as ferramentas do mcpx e as solicitações de segredos podem não funcionar.',
   },
   tr: {
     'mcpx.secrets.title': '{server} için gizli bilgiler gerekli',
@@ -98,6 +118,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': 'Reddet',
     'mcpx.secrets.error.save': '{name} kaydedilemedi. Alanlar temizlendi, değerleri yeniden girin.',
     'mcpx.secrets.error.decline': 'İstek reddedilemedi. Tekrar deneyin.',
+    'mcpx.unavailable.title': 'mcpx kullanılamıyor',
+    'mcpx.unavailable.description': 'OpenChamber çalışıyor, ancak mcpx araçları ve gizli bilgi istekleri çalışmayabilir.',
   },
   'zh-CN': {
     'mcpx.secrets.title': '{server} 需要机密信息',
@@ -107,6 +129,8 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': '拒绝',
     'mcpx.secrets.error.save': '无法保存 {name}。输入框已清空，请重新输入。',
     'mcpx.secrets.error.decline': '无法拒绝该请求，请重试。',
+    'mcpx.unavailable.title': 'mcpx 不可用',
+    'mcpx.unavailable.description': 'OpenChamber 正在运行，但 mcpx 工具和机密信息请求可能无法使用。',
   },
   'zh-TW': {
     'mcpx.secrets.title': '{server} 需要機密資訊',
@@ -116,5 +140,29 @@ export const mcpxSecretsI18n = {
     'mcpx.secrets.decline': '拒絕',
     'mcpx.secrets.error.save': '無法儲存 {name}。輸入欄已清空，請重新輸入。',
     'mcpx.secrets.error.decline': '無法拒絕此請求，請再試一次。',
+    'mcpx.unavailable.title': 'mcpx 無法使用',
+    'mcpx.unavailable.description': 'OpenChamber 正在執行，但 mcpx 工具和機密資訊請求可能無法運作。',
+  },
+  ar: {
+    'mcpx.secrets.title': '{server} يحتاج إلى أسرار',
+    'mcpx.secrets.description': 'أدخل القيم أدناه. يحتفظ برنامج mcpx الخفي بها في الذاكرة فقط وينساها عند إعادة التشغيل. يؤدي الرفض إلى فشل استدعاء الأداة المنتظر.',
+    'mcpx.secrets.inputAria': 'قيمة {name}',
+    'mcpx.secrets.save': 'حفظ الأسرار',
+    'mcpx.secrets.decline': 'رفض',
+    'mcpx.secrets.error.save': 'تعذّر حفظ {name}. تم مسح الحقول، فأدخل القيم مجددًا.',
+    'mcpx.secrets.error.decline': 'تعذّر رفض الطلب. حاول مجددًا.',
+    'mcpx.unavailable.title': 'mcpx غير متاح',
+    'mcpx.unavailable.description': 'OpenChamber يعمل، لكن أدوات mcpx وطلبات الأسرار قد لا تعمل.',
+  },
+  he: {
+    'mcpx.secrets.title': '{server} זקוק לסודות',
+    'mcpx.secrets.description': 'הזן את הערכים למטה. שירות הרקע mcpx שומר אותם בזיכרון בלבד ושוכח אותם בהפעלה מחדש. דחייה תגרום לקריאת הכלי הממתינה להיכשל.',
+    'mcpx.secrets.inputAria': 'ערך עבור {name}',
+    'mcpx.secrets.save': 'שמירת סודות',
+    'mcpx.secrets.decline': 'דחייה',
+    'mcpx.secrets.error.save': 'לא ניתן היה לשמור את {name}. השדות נוקו, יש להזין את הערכים שוב.',
+    'mcpx.secrets.error.decline': 'לא ניתן היה לדחות את הבקשה. נסה שוב.',
+    'mcpx.unavailable.title': 'mcpx אינו זמין',
+    'mcpx.unavailable.description': 'OpenChamber פועל, אבל כלי mcpx ובקשות סודות עלולים שלא לעבוד.',
   },
 } as const;
