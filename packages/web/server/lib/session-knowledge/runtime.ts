@@ -240,13 +240,22 @@ const directToolNames = ({ rendering, secrets, workflows }: Pick<GuidanceOptions
   workflows ? 'openchamber_workflow' : '',
 ].filter(Boolean);
 
-const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, lead = false }: GuidanceOptions) => {
+const OPERATOR_CHILD_GUIDANCE = 'This is an operator-child session: the parent, not the user, receives your answer.'
+  + ' Do not wait for user answers or draw choice cards. State required decisions in your final answer to the parent.'
+  + ' If a required credential is unavailable, report the missing secret to the parent; never request or print it here.';
+
+const buildGuidance = ({ linking, naming, rendering, secrets, workflows, projectActions, lead = false, operatorChild = false }: GuidanceOptions) => {
+  // A child has no user to answer UI forms or secret cards. Keep all knowledge
+  // and coordination, but do not spend its prefix teaching interactive controls.
+  rendering = rendering && !operatorChild;
+  secrets = secrets && !operatorChild;
   const directTools = directToolNames({ rendering, secrets, workflows });
   return [
     linking ? SESSION_LINK_GUIDANCE : '',
     linking && naming ? WORK_NAME_GUIDANCE : '',
     linking && !lead ? DISPATCH_GUIDANCE : '',
     linking && !lead ? WAKE_REPLY_GUIDANCE : '',
+    operatorChild ? OPERATOR_CHILD_GUIDANCE : '',
     rendering ? UI_BLOCKS_GUIDANCE : '',
     rendering ? RENDER_PAGE_GUIDANCE : '',
     rendering ? REPLY_COMMAND_GUIDANCE : '',
@@ -257,10 +266,10 @@ const buildGuidance = ({ linking, naming, rendering, secrets, workflows, project
   ].filter(Boolean).join('\n\n');
 };
 
-export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, checkout = null, responseStyleInstruction, extensions, lead }: KnowledgeInput) => {
+export const buildKnowledgeEntries = ({ notes, plans, memory, linking = false, naming = false, rendering = false, secrets = false, workflows = false, projectActions = false, checkout = null, responseStyleInstruction, extensions, lead, operatorChild = false }: KnowledgeInput) => {
   const entries: KnowledgeEntries = {
     [KNOWLEDGE_ENTRY_KEYS.memory]: truncate(buildMemoryBlock(memory)),
-    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, lead: linking && Boolean(lead) }),
+    [KNOWLEDGE_ENTRY_KEYS.guidance]: buildGuidance({ linking, naming, rendering, secrets, workflows, projectActions, lead: linking && Boolean(lead), operatorChild }),
   };
   if (notes && plans) entries[KNOWLEDGE_ENTRY_KEYS.pinned] = truncate(buildPinnedBlock({ notes, plans }));
   if (responseStyleInstruction !== undefined) {
@@ -449,11 +458,15 @@ export const createSessionKnowledgeRuntime = (dependencies: SessionKnowledgeDepe
     try {
       const session = await readStoredSession(sessionId).catch(() => null);
       const { toolHost, ...collected } = await collect(directory, session ? readPins(session) : null);
+      const metadata = session?.metadata?.openchamber;
       const entries: Partial<KnowledgeEntries> = buildKnowledgeEntries({
         ...collected,
         responseStyleInstruction,
         extensions: await readExtensionInstructions(directory).catch(() => null) ?? undefined,
         lead: await readLeadContext(sessionId, session),
+        operatorChild: isOpenChamberMetadata(metadata)
+          && metadata.kind === 'operator-child'
+          && isNonEmptyString(metadata.parentID),
       });
       if (toolHost === null) {
         for (const key of TOOL_ENTRY_KEYS) delete entries[key];

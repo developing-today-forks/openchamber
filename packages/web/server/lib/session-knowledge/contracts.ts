@@ -59,6 +59,7 @@ export interface KnowledgeInput {
   responseStyleInstruction?: string | null | undefined;
   extensions?: string | undefined;
   lead?: { brief: string | null | undefined } | null | undefined;
+  operatorChild?: boolean;
 }
 
 export interface KnowledgeEntries {
@@ -86,6 +87,7 @@ export interface GuidanceOptions {
   workflows: boolean;
   projectActions: boolean;
   lead?: boolean;
+  operatorChild?: boolean;
 }
 
 export interface SessionKnowledgeDependencies {
@@ -133,6 +135,8 @@ export interface SessionMetadata {
 
 export interface OpenChamberMetadata {
   project_context_pins?: unknown;
+  kind?: unknown;
+  parentID?: unknown;
 }
 
 export interface StoredPins {
