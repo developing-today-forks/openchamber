@@ -134,7 +134,7 @@ expect "retryable 500 is never retried" 1 1
 grep -Fq 'INPUT_DEDUPE_KEY: ${{ inputs.dedupe_key }}' "$ACTION_YML" || fail "action does not wire the dedupe_key input"
 grep -Fq "jq --arg dedupe_key \"\$INPUT_DEDUPE_KEY\" '. + {dedupe_key: \$dedupe_key}'" "$ACTION_YML" || fail "action does not include the dedupe_key in its POST payload"
 grep -Fq 'dedupe_key: main-broken-run-${{ github.event.workflow_run.id || inputs.run_id }}-dispatch' "$WATCHER_YML" || fail "watcher queue calls do not supply the per-run dedupe_key"
-grep -Fq '[ -n "$INPUT_ISSUE_NUMBER" ] || [ "$INPUT_ISSUE" != "true" ]' "$ACTION_YML" || fail "action does not restrict retries to existing-issue or no-issue requests"
+grep -Fq '[ -n "$INPUT_ISSUE_NUMBER" ] || [ "$INPUT_ISSUE" = "false" ]' "$ACTION_YML" || fail "action does not restrict retries to existing-issue or no-issue requests"
 grep -Fq 'issue_number: ${{ steps.create-issue.outputs.issue_number }}' "$WATCHER_YML" || fail "newly filed issues are not attached by issue number"
 grep -Fq 'gh api --method POST "repos/$GH_REPO/issues"' "$WATCHER_YML" || fail "watcher does not create the issue before queue dispatch"
 echo "pass: action restricts retries to existing-issue or no-issue requests"
