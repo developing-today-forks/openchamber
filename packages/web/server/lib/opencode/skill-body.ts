@@ -1,4 +1,5 @@
 import { OpenCode } from '@opencode/client';
+import { withForbiddenResponseLog } from './forbidden-response-log.js';
 import type { ListedSkill } from './skills.js';
 
 type OpenCodeClient = ReturnType<typeof OpenCode.make>;
@@ -12,7 +13,7 @@ export const createSkillClientFactory = (
   return OpenCode.make({
     baseUrl: buildOpenCodeUrl('/', '').replace(/\/$/, ''),
     headers,
-    fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(8_000) }),
+    fetch: withForbiddenResponseLog('skills', (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(8_000) })),
   });
 };
 
