@@ -397,14 +397,19 @@ describe.skipIf(!upstreamDriver)('against a real OpenCode that emits and replays
     for (let attempt = 1; ; attempt += 1) {
       upstreamPort = await attemptPort({ attempt, currentPort: upstreamPort, reusePort, freshPort: freePort });
       let childOutput = '';
+      const driverEnv = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !/^(?:OPENCODE_|OPENCHAMBER_)/.test(key)),
+      );
       const child = spawn('bun', ['run', upstreamDriver], {
         cwd: path.dirname(upstreamDriver),
         env: {
-          ...process.env,
+          ...driverEnv,
           HOME: tempHome,
           XDG_DATA_HOME: path.join(tempHome, '.local', 'share'),
           XDG_CONFIG_HOME: path.join(tempHome, '.config'),
           XDG_STATE_HOME: path.join(tempHome, '.local', 'state'),
+          XDG_CACHE_HOME: path.join(tempHome, '.cache'),
+          OPENCODE_DB: path.join(tempHome, '.local', 'share', 'opencode', 'opencode.db'),
           OC_PORT: String(upstreamPort),
           OPENCODE_PASSWORD: upstreamPassword,
         },

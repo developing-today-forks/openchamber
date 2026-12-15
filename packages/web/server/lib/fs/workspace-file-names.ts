@@ -2,6 +2,7 @@
 import { GIT_LAUNCH_DIRECTORY, gitArgsIn } from '../git/git-launch.js';
 import nodePath from 'node:path';
 import type { GitProcess, StartGit } from '../git-process/index.js';
+import { sanitizeNonServerChildEnv } from '../protected-paths.js';
 
 interface WorkspaceFileNameIndexOptions {
   spawn: StartGit;
@@ -39,6 +40,7 @@ export const createWorkspaceFileNameIndex = ({
     try {
       child = spawn(resolveGitBinary(), gitArgsIn(directory, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']), {
         cwd: GIT_LAUNCH_DIRECTORY,
+        env: sanitizeNonServerChildEnv(process.env),
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'ignore'],
       });

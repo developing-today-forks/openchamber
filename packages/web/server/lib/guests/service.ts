@@ -30,6 +30,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { ServiceContribution } from '@openchamber/sdk';
 import type { createGuestOpenCodeProvider } from './opencode-provider/index.js';
 import { hasErrorMessage, isString } from './input-guards.js';
+import { formatSandboxApplyFailure, sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 import { PROCESS_TITLES, processTitleArgs, titledExecutable } from '../process-title.js';
 
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
@@ -490,13 +491,25 @@ const startGuestService = async ({
     if (!openCodeProvider) throw new GuestServiceError('OpenCode access is unavailable on this host.', 'NO_SERVICE');
     Object.assign(env, await openCodeProvider.environmentFor({ guestId, token }));
   }
+  const cleanGuestEnv = sanitizeNonServerChildEnv(env);
   if (cancelled()) {
     openCodeProvider?.revokeGuest(guestId);
     throw stoppedError();
   }
-  const child = spawn(titledExecutable(PROCESS_TITLES.extension), [...processTitleArgs(`${PROCESS_TITLES.extension} ${guestId}`), absoluteEntry], {
+  let guestLaunch;
+  try {
+    guestLaunch = wrapNonServerChildLaunch(
+      titledExecutable(PROCESS_TITLES.extension),
+      [...processTitleArgs(`${PROCESS_TITLES.extension} ${guestId}`), absoluteEntry],
+      { env: process.env, extraAllowSubpaths: [dataDir] },
+    );
+  } catch (error) {
+    openCodeProvider?.revokeGuest(guestId);
+    throw error;
+  }
+  const child = spawn(guestLaunch.command, guestLaunch.args, {
     cwd: packageRoot,
-    env,
+    env: cleanGuestEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -518,7 +531,9 @@ const startGuestService = async ({
     const current = runtimes.get(guestId);
     if (current === runtime) {
       if (code || signal) {
-        const detail = [output.snapshot(), signal ? `Stopped by ${signal}.` : ''].filter(Boolean).join('\n');
+        const snapshot = output.snapshot();
+        const sandboxNote = formatSandboxApplyFailure(code, snapshot);
+        const detail = [sandboxNote ?? '', snapshot, signal ? `Stopped by ${signal}.` : ''].filter(Boolean).join('\n');
         lastFailures.set(guestId, { at: Date.now(), output: detail });
       }
       runtime.status = runtime.status === 'starting' ? 'failed' : 'stopped';

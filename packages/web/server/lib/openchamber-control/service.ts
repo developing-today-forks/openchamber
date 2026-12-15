@@ -1,3 +1,4 @@
+import { checkProtectedMutationTarget } from '../protected-paths.js';
 import { asNonEmptyString, isBoolean, isPlainObject, isRecord, isString } from '../shared/guards.js';
 import { projectSettingsSchema, type ControlProject, type UpdatedProject } from './project-settings.js';
 import { extractTextMessages, type MessageRecord, type TextMessage } from './session-text-messages.js';
@@ -468,19 +469,15 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
   // same settings writer, so an agent-added project is a configured project
   // in every sense, not a parallel notion of one.
   const addProject = async (input: ControlInput) => {
-    if (projectActionsUnavailable) {
-      throw new OpenChamberControlError('Adding projects is not available on this server', 503);
-    }
+    if (projectActionsUnavailable) throw new OpenChamberControlError('Adding projects is not available on this server', 503);
     const requestedPath = asNonEmptyString(input.directory);
-    if (!requestedPath) {
-      throw new OpenChamberControlError('directory is required', 400);
-    }
+    if (!requestedPath) throw new OpenChamberControlError('directory is required', 400);
     if (input.create === true) {
-      await fsPromises?.mkdir(path.resolve(requestedPath), { recursive: true });
+      const targetDir = path.resolve(requestedPath);
+      if (checkProtectedMutationTarget(targetDir, { mode: 'mkdir' }).blocked) throw new OpenChamberControlError('Refusing to create project inside a protected OpenCode/OpenChamber path', 403);
+      await fsPromises?.mkdir(targetDir, { recursive: true });
     }
-    if (!validateDirectoryPath || !createProjectIdFromPath) {
-      throw new OpenChamberControlError('Adding projects is not available on this server', 503);
-    }
+    if (!validateDirectoryPath || !createProjectIdFromPath) throw new OpenChamberControlError('Adding projects is not available on this server', 503);
     const validated = await validateDirectoryPath(requestedPath);
     if (!validated.ok) {
       throw new OpenChamberControlError(validated.error, 400);

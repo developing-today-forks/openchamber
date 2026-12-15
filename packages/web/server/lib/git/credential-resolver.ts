@@ -6,6 +6,7 @@ import os from 'node:os';
 import { constants as fsConstants } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 import { isExtensionProviderId, isProviderId, isProviderUserId } from '../source-control/provider-id.js';
 import { descriptorAllowsLoopbackHttp, isLoopbackHost } from './loopback-http.js';
 import type { BigIntStats, Stats } from 'node:fs';
@@ -186,7 +187,9 @@ export function normalizeGitRemoteEndpoint<RemoteUrl>(remoteUrl: RemoteUrl) {
 }
 
 const runFile: CredentialFileExecutor = (file: string, args: string[], { input = '', deadline = Date.now() + 30_000, controls, env }: CredentialFileOptions = {}) => new Promise<CredentialFileResult>((resolve, reject) => {
-  const child = spawn(file, args, { env: env ? { ...process.env, ...env } : process.env,
+  const rawEnv = env ? { ...process.env, ...env } : process.env;
+  const launch = wrapNonServerChildLaunch(file, args, { env: rawEnv });
+  const child = spawn(launch.command, launch.args, { env: sanitizeNonServerChildEnv(rawEnv),
     shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];

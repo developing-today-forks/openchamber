@@ -16,10 +16,18 @@
 // Usage: node scripts/run-isolated-tests.mjs <root> [...roots] [--shard k/n]
 
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
+import { assertSafeTestEnvironment, provisionIsolatedTestEnv } from './lib/test-env-guard.mjs';
+
+// Earliest test-runner check: abort before collecting or spawning if live
+// OpenCode/OpenChamber DB or data roots were inherited.
+assertSafeTestEnvironment(process.env);
+const GUARD_PRELOAD = fileURLToPath(new URL('./lib/test-env-guard-preload.mjs', import.meta.url));
 
 // `.integration.` suites are collected too: each one carries an external
 // precondition (for the theme porter suite, a sibling OpenCode checkout)
@@ -58,14 +66,14 @@ const resolveCommand = (file) => {
   // `@openchamber/web` exports its emitted build by default; tests run on its
   // sources, which CI's test job never builds.
   if (isTypeScript || /(?:from\s+|require\(\s*)['"]bun:test['"]/.test(source)) {
-    return { label: 'bun', command: bunExecutable, args: ['test', '--conditions=openchamber-source', file] };
+    return { label: 'bun', command: bunExecutable, args: ['test', '--preload', GUARD_PRELOAD, '--conditions=openchamber-source', file] };
   }
   // --test-force-exit: a browser suite that fails while Vite is still
   // transforming leaves the dev server's native work alive after close, so
   // the file sat finished but unexited until FILE_TIMEOUT_MS and its failure
   // read as a timeout. The results are already reported when it exits.
   if (/(?:from\s+|require\(\s*)['"]node:test['"]/.test(source)) {
-    return { label: 'node', command: 'node', args: ['--test', '--test-force-exit', file] };
+    return { label: 'node', command: 'node', args: ['--import', GUARD_PRELOAD, '--test', '--test-force-exit', file] };
   }
   if (EXTENSION_HOST_SUITE.test(source)) return { skip: 'runs in the VS Code extension host' };
   return null;
@@ -81,10 +89,16 @@ const OUTPUT_TAIL_BYTES = 1024 * 1024;
 const FILE_TIMEOUT_MS = 5 * 60 * 1000;
 
 const run = ({ command, args }) => new Promise((resolve) => {
+  const fileTempRoot = mkdtempSync(path.join(os.tmpdir(), 'oc-isolated-test-'));
+  const cleanupTemp = () => {
+    if (process.env.DB_PREVENTION_KEEP_PROOF_FIXTURES === '1') return;
+    try { rmSync(fileTempRoot, { recursive: true, force: true }); } catch { /* best-effort */ }
+  };
+  const { env: isolatedChildEnv } = provisionIsolatedTestEnv(fileTempRoot, process.env);
   const child = spawn(command, args, {
     // A shell that exports NODE_ENV=production makes React load a build without
     // `act`, so the DOM suites fail for a reason that is not in the code.
-    env: { ...process.env, NODE_ENV: 'test' },
+    env: { ...isolatedChildEnv, NODE_ENV: 'test' },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
@@ -98,6 +112,7 @@ const run = ({ command, args }) => new Promise((resolve) => {
     const settle = () => {
       child.stdout.destroy();
       child.stderr.destroy();
+      cleanupTemp();
       resolve({ code: 1, output: report(), dropped, timedOut });
     };
     if (child.exitCode !== null || child.signalCode !== null) {
@@ -121,10 +136,12 @@ const run = ({ command, args }) => new Promise((resolve) => {
   child.stderr.on('data', append);
   child.on('error', (error) => {
     clearTimeout(timer);
+    cleanupTemp();
     resolve({ code: 1, output: `${report()}${error.message}`, dropped, timedOut });
   });
   child.on('close', (code) => {
     clearTimeout(timer);
+    cleanupTemp();
     resolve({ code: code ?? 1, output: report(), dropped, timedOut });
   });
 });

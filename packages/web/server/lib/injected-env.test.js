@@ -38,13 +38,44 @@ describe('assignInjectedEnv', () => {
     expect(env[INJECTED_ENV_KEY]).toBe('OPENCHAMBER_RUNTIME');
   });
 
-  it('skips undefined values and writes no record when nothing changed', () => {
-    const env = { OPENCHAMBER_HOST: '0.0.0.0' };
+  it('deletes keys passed as undefined, clears their provenance, and drops the record when empty', () => {
+    const env = {
+      OPENCHAMBER_HOST: '0.0.0.0',
+      OPENCODE_DB: '/live/opencode.db',
+      OPENCHAMBER_UI_PASSWORD: 'old',
+      [INJECTED_ENV_KEY]: 'OPENCHAMBER_UI_PASSWORD',
+    };
 
-    assignInjectedEnv(env, { OPENCHAMBER_UI_PASSWORD: undefined, OPENCHAMBER_HOST: '0.0.0.0' });
+    assignInjectedEnv(env, {
+      OPENCODE_DB: undefined,
+      OPENCHAMBER_UI_PASSWORD: undefined,
+      OPENCHAMBER_HOST: '0.0.0.0',
+    });
 
     expect(env).toEqual({ OPENCHAMBER_HOST: '0.0.0.0' });
+    expect('OPENCODE_DB' in env).toBe(false);
+    expect('OPENCHAMBER_UI_PASSWORD' in env).toBe(false);
+    expect(INJECTED_ENV_KEY in env).toBe(false);
     expect(injectedEnvKeys(env).size).toBe(0);
+  });
+
+  it('keeps remaining provenance entries when only some injected keys are deleted via undefined', () => {
+    const env = assignInjectedEnv({ PATH: '/usr/bin' }, {
+      OPENCHAMBER_RUNTIME: 'desktop',
+      OPENCODE_DB: '/tmp/a.db',
+    });
+
+    assignInjectedEnv(env, { OPENCODE_DB: undefined });
+
+    expect('OPENCODE_DB' in env).toBe(false);
+    expect(env.OPENCHAMBER_RUNTIME).toBe('desktop');
+    expect(env[INJECTED_ENV_KEY]).toBe('OPENCHAMBER_RUNTIME');
+  });
+
+  it('ignores INJECTED_ENV_KEY in values so callers cannot corrupt provenance', () => {
+    const env = assignInjectedEnv({}, { OPENCHAMBER_RUNTIME: 'web' });
+    assignInjectedEnv(env, { [INJECTED_ENV_KEY]: 'SPOOFED' });
+    expect(env[INJECTED_ENV_KEY]).toBe('OPENCHAMBER_RUNTIME');
   });
 });
 

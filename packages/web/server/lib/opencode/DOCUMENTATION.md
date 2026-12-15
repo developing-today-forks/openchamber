@@ -543,12 +543,23 @@ OpenCode never looks at them again — they are simply missing from the session
 list. `topUpV1Migration()` hands OpenCode a resume cursor so its own migration
 picks them up. OpenChamber never writes session rows itself.
 
-It runs from `lifecycle.js` immediately before the MANAGED OpenCode is spawned:
-never for an external, user-started OpenCode, and never while a managed one is
-running, because the write would race OpenCode's own loop. Failure is never
-fatal to startup. It opens `<data>/opencode.db` (or `OPENCODE_DB`), resolved
-from the environment the managed process starts with, read-write through `node:sqlite` on Node or `bun:sqlite` on Bun, and skips silently on
-neither. It returns
+It runs from `lifecycle.js` immediately before a fresh managed OpenCode spawn
+(`start`, or `replace` after the unhealthy predecessor exits): never for an
+external, user-started OpenCode, and never during `adopt` or `handoff` while a
+managed one is running, because the write would race OpenCode's own loop. It
+receives the final managed child environment (`processEnv`), never raw
+`inheritedEnv`. Failure is never fatal to startup. Before opening SQLite it
+checks `lstat` on `<db>` and any `-wal`/`-shm`/`-journal` siblings (refusing
+symlinks, non-regular files, and multiply-linked hardlinks with `nlink > 1`),
+validates the 16-byte `SQLite format 3\0` header, and inspects PR #3198's
+`<db>.owner.json` (and any `<db>.owner.*.json` staging files). It then opens
+read-only first through `node:sqlite` on Node or `bun:sqlite` on Bun, checks
+`PRAGMA application_id === 0`, checks `_runtime_database_owner` (`key='server'`),
+and validates OpenCode v2 schema columns and known migration provenance
+(`migration` or `__drizzle_migrations`). Only when an update is actually
+needed does it re-verify `dev:ino`, `nlink === 1`, and owner absence before
+opening read-write for the single `UPDATE kv`. Under `NODE_ENV=test` it also
+refuses real live OpenCode/OpenChamber paths. It returns
 `{ status: 'skipped' | 'scheduled' | 'unsafe' | 'unavailable', missing, revisited, reason? }`
 and logs one line; there is no HTTP route and no UI.
 

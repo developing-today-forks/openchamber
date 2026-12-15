@@ -7,6 +7,7 @@ import {
   resolveExecutableLaunchTarget,
 } from './tunnels/executable-search.js';
 import { TUNNEL_MODE_FUNNEL, TunnelServiceError } from './tunnels/types.js';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from './protected-paths.js';
 import type { JsonValue } from './shared/json-values.js';
 
 interface TailscaleTarget {
@@ -62,13 +63,16 @@ export function resolveTailscaleTarget({
   return target ? { command: target.command, env: withCliEnv(target.env) } : null;
 }
 
-const runTailscale = (target: TailscaleTarget, args: string[], spawnSyncImpl: TailscaleSpawnSync) => spawnSyncImpl(target.command, args, {
-  encoding: 'utf8',
-  stdio: ['ignore', 'pipe', 'pipe'],
-  windowsHide: true,
-  timeout: COMMAND_TIMEOUT_MS,
-  env: target.env,
-});
+const runTailscale = (target: TailscaleTarget, args: string[], spawnSyncImpl: TailscaleSpawnSync) => {
+  const launch = wrapNonServerChildLaunch(target.command, args, { env: process.env });
+  return spawnSyncImpl(launch.command, launch.args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    timeout: COMMAND_TIMEOUT_MS,
+    env: sanitizeNonServerChildEnv(target.env),
+  });
+};
 
 const outputOf = (result: Pick<SpawnSyncReturns<string>, 'stdout' | 'stderr'> | null | undefined) => `${result?.stdout || ''}${result?.stderr || ''}`.trim();
 
@@ -142,10 +146,11 @@ export async function startTailscaleTunnel({
   spawnImpl = spawn,
   startupTimeoutMs = STARTUP_TIMEOUT_MS,
 }: TailscaleStartOptions) {
-  const child = spawnImpl(target.command, [mode, `--https=${httpsPort}`, `http://127.0.0.1:${port}`], {
+  const launch = wrapNonServerChildLaunch(target.command, [mode, `--https=${httpsPort}`, `http://127.0.0.1:${port}`], { env: process.env });
+  const child = spawnImpl(launch.command, launch.args, {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
-    env: target.env,
+    env: sanitizeNonServerChildEnv(target.env),
   });
 
   let publicUrl: string | null = null;

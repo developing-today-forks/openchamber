@@ -28,6 +28,8 @@ export const createRunCheckCommand = ({ spawn, buildEnv, platform = process.plat
     spawn,
     execEnv: await buildEnv(directory),
     commandTimeoutMs: CHECK_TIMEOUT_MS,
+    origin: 'agent',
+    platform,
   }),
   command,
 });

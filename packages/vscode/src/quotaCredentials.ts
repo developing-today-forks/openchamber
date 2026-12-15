@@ -6,6 +6,7 @@ import { fetchExeDevUsage } from './exeDevQuota';
 import { QUOTA_RESPONSE_MAX_BYTES, readBoundedResponseJson } from './bounded-response-body';
 import { renameSyncWithRetry } from './bridge-atomic-write';
 import { readCappedFileSync } from './opencodeConfig';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../../web/server/lib/protected-paths.js';
 import type { JsonObject, JsonValue } from './project-setup';
 
 export type ManagedProvider = 'exe-dev' | 'cursor' | 'zenmux' | 'opendesign';
@@ -102,7 +103,8 @@ const SQLITE_READ_TIMEOUT_MS = 5_000;
 export const importCursorCredential = ({ timeoutMs = SQLITE_READ_TIMEOUT_MS }: { timeoutMs?: number } = {}) => {
   const db = path.join(os.homedir(), 'Library', 'Application Support', 'Cursor', 'User', 'globalStorage', 'state.vscdb');
   if (process.platform !== 'darwin' || !fs.existsSync(db)) throw new Error('Cursor credential import is unavailable');
-  const rows = JSON.parse(execFileSync('sqlite3', ['-json', db, "SELECT key,value FROM ItemTable WHERE key IN ('cursorAuth/accessToken','cursorAuth/refreshToken');"], { encoding: 'utf8', timeout: timeoutMs, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }) || '[]') as Array<{ key: string; value: string }>;
+  const launch = wrapNonServerChildLaunch('sqlite3', ['-readonly', '-json', db, "SELECT key,value FROM ItemTable WHERE key IN ('cursorAuth/accessToken','cursorAuth/refreshToken');"], { env: process.env });
+  const rows = JSON.parse(execFileSync(launch.command, launch.args, { env: sanitizeNonServerChildEnv(process.env), encoding: 'utf8', timeout: timeoutMs, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }) || '[]') as Array<{ key: string; value: string }>;
   const credential = normalizeCredential('cursor', { accessToken: rows.find((row) => row.key.endsWith('accessToken'))?.value ?? null, refreshToken: rows.find((row) => row.key.endsWith('refreshToken'))?.value ?? null });
   if (!credential) throw new Error('Cursor credentials are unavailable');
   return credential;

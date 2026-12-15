@@ -227,7 +227,7 @@ const copyCredentials = async (instance, providers) => {
   const database = path.join(instance.dirs.data, 'opencode/opencode.db');
   const list = providers.map((provider) => `'${provider.replaceAll("'", '')}'`).join(',');
   for (let attempt = 0; attempt < 30; attempt += 1) {
-    const result = spawnSync('sqlite3', [database, `attach '${REAL_OPENCODE_DB}' as real; insert or ignore into credential select * from real.credential where integration_id in (${list});`], { encoding: 'utf8' });
+    const result = spawnSync('sqlite3', [database, `attach 'file:${REAL_OPENCODE_DB}?mode=ro' as real; insert or ignore into credential select * from real.credential where integration_id in (${list});`], { encoding: 'utf8' });
     if (result.status === 0) return;
     await sleep(2000);
   }

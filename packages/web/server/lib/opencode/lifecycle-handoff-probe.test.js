@@ -62,6 +62,11 @@ const createFixture = async () => {
     spawnProcess: realSpawn,
     spawnSyncProcess: realSpawnSync,
     getInstanceDir: () => instanceDir,
+    topUpV1SessionMigration: () => ({ status: 'skipped', missing: 0, revisited: 0, reason: 'fixture-stub' }),
+    getManagedOpenCodeEnv: async () => ({
+      OPENCODE_DB: path.join(root, 'fixture.db'),
+      XDG_DATA_HOME: path.join(root, 'xdg-data'),
+    }),
   });
   const spawnedPids = async () => (await fsp.readFile(markerPath, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(Number);
   const cleanup = async () => {
@@ -70,7 +75,9 @@ const createFixture = async () => {
         try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
       }
     }
-    await fsp.rm(root, { recursive: true, force: true });
+    if (process.env.DB_PREVENTION_KEEP_PROOF_FIXTURES !== '1') {
+      await fsp.rm(root, { recursive: true, force: true });
+    }
   };
   return { root, binary, instanceDir, createRuntime, spawnedPids, cleanup };
 };

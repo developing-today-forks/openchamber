@@ -50,7 +50,15 @@ This package owns the browser build, Vite plugins, development launchers and web
 - Test aliases match the application's shared-UI aliases so mock factories can resolve real exports. The `@/` alias is anchored so scoped dependencies remain resolvable.
 - Test workers leave capacity for loopback handshakes and Git subprocesses. Git operations need a timeout above Vitest's default because subprocess round trips vary with machine load.
 - UI fixtures that import Vite assets execute through Vitest because Bun's raw TypeScript loader cannot load those assets.
-- Tests use isolated configuration and loopback binds. Inherited enterprise policy, pinned endpoints and OpenCode skill-discovery switches cannot determine a test's result; cases that need those settings provide them explicitly.
+- Tests use isolated configuration and loopback binds. Earliest test entrypoints
+  (Vitest `globalSetup` and worker setup, Bun preload, and `scripts/run-isolated-tests.mjs`)
+  refuse inherited live OpenCode or OpenChamber DB, data, state, config, or
+  cache paths before any test module loads, including symlink and relative
+  escapes, and provision dedicated temporary `HOME`, all `XDG_*` roots,
+  `OPENCHAMBER_DATA_DIR`, and `OPENCHAMBER_MANAGED_PROCESS_REGISTRY` with
+  `OPENCODE_DB` and `OPENCODE_DATA_DIR` cleared. Inherited enterprise policy,
+  pinned endpoints and OpenCode skill-discovery switches cannot determine a
+  test's result; cases that need those settings provide them explicitly.
 - Vitest starts each file with empty global and system Git configuration and clears inherited `GIT_CONFIG*` overrides. Tests that exercise Git configuration supply their own.
 - The development launcher removes names recorded in `OPENCHAMBER_INJECTED_ENV`, including inline replacements, so an app-owned password, desktop runtime or asset path cannot leak into the dev instance. Removing that record from the launch environment preserves inherited values. With the inherited bind removed, the server defaults to loopback; the Vite UI has a separate allowed loopback origin.
 

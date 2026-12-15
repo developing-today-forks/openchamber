@@ -4022,6 +4022,8 @@ describe('fs stat directory error handling', () => {
         fileURLToPath(new URL('../git/redaction.ts', import.meta.url)),
         fileURLToPath(new URL('../git/git-launch.ts', import.meta.url)),
         fileURLToPath(new URL('../git-process/index.ts', import.meta.url)),
+        fileURLToPath(new URL('../protected-paths.ts', import.meta.url)),
+        fileURLToPath(new URL('../protected-paths-sandbox.ts', import.meta.url)),
          fileURLToPath(new URL('../shared/object-guards.ts', import.meta.url)),
          fileURLToPath(new URL('../path-realpath-cache.ts', import.meta.url)),
          ...['atomic-rename', 'no-replace-dir', 'traversal-budget', 'bounded-file-read', 'redaction-patterns'].map((name) => fileURLToPath(new URL(`../shared/${name}.ts`, import.meta.url))),

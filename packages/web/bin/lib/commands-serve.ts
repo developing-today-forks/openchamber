@@ -420,19 +420,21 @@ async function serveCommand(options: ServeOptions) {
       childBaseEnv.OPENCODE_BINARY = opencodeBinary;
     }
 
+    const daemonInjectedEnv: NodeJS.ProcessEnv = {
+      OPENCHAMBER_PORT: String(targetPort),
+      OPENCHAMBER_RUNTIME: 'web',
+      OPENCHAMBER_HOST: effectiveHost,
+      OPENCHAMBER_UI_PASSWORD: effectiveUiPassword || undefined,
+      OPENCHAMBER_ROTATE_MANAGED_CREDENTIALS: options.rotateCredentials === true ? 'true' : undefined,
+    };
+    if (options.apiOnly === true) daemonInjectedEnv.OPENCHAMBER_API_ONLY = 'true';
+    if (process.env.OPENCODE_SKIP_START) daemonInjectedEnv.OPENCHAMBER_SKIP_OPENCODE_START = process.env.OPENCODE_SKIP_START;
+
     const child = spawn(runtimeBin, serverArgs, {
       detached: true,
       windowsHide: true,
       stdio: ['ignore', logFd, logFd, 'ipc'],
-      env: assignInjectedEnv(childBaseEnv, {
-        OPENCHAMBER_PORT: String(targetPort),
-        OPENCHAMBER_RUNTIME: 'web',
-        OPENCHAMBER_HOST: effectiveHost,
-        OPENCHAMBER_UI_PASSWORD: effectiveUiPassword || undefined,
-        OPENCHAMBER_API_ONLY: options.apiOnly === true ? 'true' : undefined,
-        OPENCHAMBER_SKIP_OPENCODE_START: process.env.OPENCODE_SKIP_START || undefined,
-        OPENCHAMBER_ROTATE_MANAGED_CREDENTIALS: options.rotateCredentials === true ? 'true' : undefined,
-      }),
+      env: assignInjectedEnv(childBaseEnv, daemonInjectedEnv),
     });
 
     child.unref();

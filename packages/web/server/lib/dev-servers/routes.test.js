@@ -163,7 +163,9 @@ describe('dev server scanner', () => {
       { port: 7000, directory: '/' },
     ]);
     // One extra call for all processes together, never one per process.
-    expect(calls.filter((call) => call.includes('cwd'))).toEqual(['lsof -a -d cwd -p 10,11 -F pn']);
+    const cwdCalls = calls.filter((call) => call.includes('cwd'));
+    expect(cwdCalls).toHaveLength(1);
+    expect(cwdCalls[0]).toMatch(/(?:^|\s)lsof -a -d cwd -p 10,11 -F pn$/);
   });
 
   test('still lists the servers when their folders cannot be read', async () => {

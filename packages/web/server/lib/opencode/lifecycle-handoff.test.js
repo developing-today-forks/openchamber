@@ -99,6 +99,11 @@ const createFixture = async ({ busySessionIds = [] } = {}) => {
     listBusySessionIds: () => busy.current,
     spawnProcess: realSpawn,
     spawnSyncProcess: realSpawnSync,
+    topUpV1SessionMigration: () => ({ status: 'skipped', missing: 0, revisited: 0, reason: 'fixture-stub' }),
+    getManagedOpenCodeEnv: async () => ({
+      OPENCODE_DB: path.join(root, 'fixture.db'),
+      XDG_DATA_HOME: path.join(root, 'xdg-data'),
+    }),
     onOpenCodeHandoff: (predecessor) => {
       handoffs.push(predecessor);
       return () => {};
@@ -113,7 +118,9 @@ const createFixture = async ({ busySessionIds = [] } = {}) => {
         try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
       }
     }
-    await fsp.rm(root, { recursive: true, force: true });
+    if (process.env.DB_PREVENTION_KEEP_PROOF_FIXTURES !== '1') {
+      await fsp.rm(root, { recursive: true, force: true });
+    }
   };
   return { root, binary, busy, handoffs, state, createRuntime, spawnedPids, cleanup };
 };

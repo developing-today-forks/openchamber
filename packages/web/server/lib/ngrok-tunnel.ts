@@ -10,6 +10,7 @@ import { TUNNEL_PROVIDER_NGROK } from './tunnels/types.js';
 import { readBoundedResponseJson } from './shared/response-body.js';
 import { createBoundedOutputAccumulator } from './shared/bounded-output-accumulator.js';
 import { isFunction } from './shared/object-guards.js';
+import { wrapNonServerChildLaunch } from './protected-paths.js';
 
 const DEFAULT_STARTUP_TIMEOUT_MS = 30000;
 // spawnSync blocks the whole server event loop while it waits, so a hung
@@ -74,7 +75,8 @@ export async function checkNgrokAvailable({ timeoutMs = AVAILABILITY_CHECK_TIMEO
   const target = resolveExecutableLaunchTarget('ngrok');
   if (target) {
     try {
-      const result = spawnSync(target.command, ['version'], {
+      const launch = wrapNonServerChildLaunch(target.command, ['version'], { env: process.env });
+      const result = spawnSync(launch.command, launch.args, {
         encoding: 'utf8',
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
@@ -104,7 +106,8 @@ export async function checkNgrokAuthtokenConfigured(ngrokPath: string | null = n
   }
 
   try {
-    const result = spawnSync(target.command, ['config', 'check'], {
+    const launch = wrapNonServerChildLaunch(target.command, ['config', 'check'], { env: process.env });
+    const result = spawnSync(launch.command, launch.args, {
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -148,12 +151,15 @@ export async function checkNgrokApiReachability({ fetchImpl = globalThis.fetch, 
   }
 }
 
-const spawnNgrok = (args: string[], resolvedBinaryPath = 'ngrok') => spawn(resolvedBinaryPath, args, {
-  stdio: ['ignore', 'pipe', 'pipe'],
-  windowsHide: true,
-  env: createExecutableSearchEnv(),
-  killSignal: 'SIGINT',
-});
+const spawnNgrok = (args: string[], resolvedBinaryPath = 'ngrok') => {
+  const launch = wrapNonServerChildLaunch(resolvedBinaryPath, args, { env: process.env });
+  return spawn(launch.command, launch.args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: createExecutableSearchEnv(),
+    killSignal: 'SIGINT',
+  });
+};
 
 const normalizeNgrokPublicUrl = (value: string | null | undefined) => {
   if (!isText(value) || value.trim().length === 0) {

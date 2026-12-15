@@ -189,6 +189,29 @@ describe('createRouteAttemptClient.attribution', () => {
     const client = clientWith(async () => ({ status: 404, ok: false, json: async () => ({}) }));
     await expect(client.attribution('s1')).rejects.toMatchObject({ code: 'no-attribution-endpoint' });
   });
+
+  it('rejects a malformed attribution response with a named error', async () => {
+    const client = clientWith(async () => ({ status: 200, ok: true, json: async () => ({ data: { messageID: 'm1' } }) }));
+    await expect(client.attribution('s1')).rejects.toMatchObject({ code: 'invalid-attribution-response' });
+  });
+
+  it('maps invalid JSON to invalid-attribution-response', async () => {
+    const client = clientWith(async () => ({
+      status: 200,
+      ok: true,
+      json: async () => {
+        throw new SyntaxError('Unexpected token');
+      },
+    }));
+    await expect(client.attribution('s1')).rejects.toMatchObject({ code: 'invalid-attribution-response' });
+  });
+
+  it('maps a throwing fetch to no-database', async () => {
+    const client = clientWith(async () => {
+      throw new TypeError('fetch failed');
+    });
+    await expect(client.attribution('s1')).rejects.toMatchObject({ code: 'no-database' });
+  });
 });
 
 describe('GET /api/model-routes/turns', () => {
@@ -302,6 +325,82 @@ describe('GET /api/model-routes/turns', () => {
     const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ available: false, reason: 'no-attribution-endpoint' });
+  });
+
+  it('returns available:false for a malformed attribution payload', async () => {
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      routeAttributionClient: { attribution: async () => ({ messageID: 'm1' }) },
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ available: false, reason: 'invalid-attribution-response' });
+  });
+
+  it('returns available:false when an attribution row is malformed', async () => {
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      routeAttributionClient: { attribution: async () => [{ messageID: 'm1' }] },
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ available: false, reason: 'invalid-attribution-response' });
+  });
+
+  it('returns available:false when an attribution row has an invalid selection', async () => {
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      routeAttributionClient: {
+        attribution: async () => [{ messageID: 'm1', providerID: 'openai', modelID: 'gpt-6', selection: 'bad' }],
+      },
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ available: false, reason: 'invalid-attribution-response' });
+  });
+
+  it('returns available:false when an attribution row has an invalid failover', async () => {
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      routeAttributionClient: {
+        attribution: async () => [{ messageID: 'm1', providerID: 'openai', modelID: 'gpt-6', failover: [] }],
+      },
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ available: false, reason: 'invalid-attribution-response' });
+  });
+
+  it('returns available:false when the attribution fetch throws', async () => {
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      buildOpenCodeUrl: (pathname) => `http://opencode.test${pathname}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: async () => {
+        throw new TypeError('fetch failed');
+      },
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ available: false, reason: 'no-database' });
+  });
+
+  it('returns available:false when the attribution response contains invalid JSON', async () => {
+    const app = express();
+    registerMessageModelAttributionRoutes(app, {
+      buildOpenCodeUrl: (pathname) => `http://opencode.test${pathname}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: async () => ({
+        status: 200,
+        ok: true,
+        json: async () => {
+          throw new SyntaxError('Unexpected token');
+        },
+      }),
+    });
+    const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ available: false, reason: 'invalid-attribution-response' });
   });
 
   it('reads no local database and answers remote-opencode when OpenCode is remote', async () => {

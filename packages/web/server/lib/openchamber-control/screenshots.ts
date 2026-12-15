@@ -1,6 +1,7 @@
 import path from 'node:path';
 import fsPromises from 'node:fs/promises';
 import { z } from 'zod';
+import { checkProtectedMutationTarget } from '../protected-paths.js';
 import { readToolEnvelope } from './tool-envelope.js';
 
 export const SCREENSHOT_DIRECTORY = path.join('.openchamber', 'screenshots');
@@ -55,7 +56,11 @@ export const writeScreenshot = async ({
   const stem = `${screenshotSlug(label)}-${screenshotStamp(now)}`;
   const data = Buffer.from(base64, 'base64');
 
-  await fs.mkdir(path.join(directory, SCREENSHOT_DIRECTORY), { recursive: true });
+  const screenshotDir = path.join(directory, SCREENSHOT_DIRECTORY);
+  if (checkProtectedMutationTarget(screenshotDir, { mode: 'mkdir' }).blocked) {
+    throw new Error('Refusing to write screenshot inside a protected OpenCode/OpenChamber path');
+  }
+  await fs.mkdir(screenshotDir, { recursive: true });
 
   // Exclusive-create ('wx') so a capture can never truncate an existing
   // one: two captures with the same label in the same millisecond would
@@ -66,6 +71,9 @@ export const writeScreenshot = async ({
     const fileName = attempt === 1 ? `${stem}${extension}` : `${stem}-${attempt}${extension}`;
     const relativePath = path.join(SCREENSHOT_DIRECTORY, fileName);
     const absolutePath = path.join(directory, relativePath);
+    if (checkProtectedMutationTarget(absolutePath).blocked) {
+      throw new Error('Refusing to write screenshot to a protected OpenCode/OpenChamber path');
+    }
     try {
       await fs.writeFile(absolutePath, data, { flag: 'wx' });
       return { path: relativePath.split(path.sep).join('/'), absolutePath };

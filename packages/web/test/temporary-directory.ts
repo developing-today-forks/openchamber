@@ -4,7 +4,11 @@ import path from 'node:path';
 
 import type { TestProject } from 'vitest/node';
 
+import { assertSafeTestEnvironment } from '../../../scripts/lib/test-env-guard.mjs';
 import { removeTestDirectory } from './remove-test-directory.js';
+
+// Refuse inherited live OpenCode/OpenChamber DB or data roots before any suite loads.
+assertSafeTestEnvironment(process.env);
 
 const prefix = 'openchamber-web-tests-';
 const ownedName = /^openchamber-web-tests-([1-9]\d*)-[A-Za-z0-9]{6}$/;
