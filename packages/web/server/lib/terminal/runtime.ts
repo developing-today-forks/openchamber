@@ -10,7 +10,7 @@ import { sanitizeTerminalHistoryChunk } from './history.js';
 import { terminalPlainText } from './plain-text.js';
 import { consumeTerminalThemeQueries, terminalThemeModeReport } from './theme-response.js';
 import { buildTerminalShellLaunch, createTerminalShellResolver, normalizeTerminalShell, terminalShellLaunches } from './shells.js';
-import { stripAppImageArgv0Leak, stripAppImageLauncherEnv, resolvePosixPtyLaunch, stripHostInjectedEnv, sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../inherited-env.js';
+import { stripAppImageArgv0Leak, stripAppImageLauncherEnv, resolvePosixPtyLaunch, stripHostInjectedEnv, sanitizeNonServerChildEnv, wrapNonServerChildLaunch, type ChildLaunchOrigin } from '../inherited-env.js';
 import { shutdownTerminalProcesses } from './shutdown.js';
 import { bunVersionRunsBunPty } from './bun-pty-support.js';
 import { isString as isText } from '../shared/object-guards.js';
@@ -103,7 +103,7 @@ interface TerminalSpawnOptions extends Pick<TerminalShellLaunchOptions, 'mode' |
   rows: number;
   themeMode: unknown;
   shell: unknown;
-  loginShell: boolean;
+  loginShell: boolean; origin?: ChildLaunchOrigin;
 }
 
 interface TerminalStartOptions extends Omit<TerminalSpawnOptions, 'cwd' | 'themeMode'>, TerminalAppearanceInput {
@@ -152,7 +152,7 @@ interface TerminalSession extends TerminalSessionSeed {
   signal: number | null;
   mode: TerminalLaunchMode;
   command: string | null;
-  purpose: TerminalPurpose;
+  purpose: TerminalPurpose; origin: ChildLaunchOrigin;
   themeMode: TerminalThemeMode;
   terminalBackground: unknown;
   terminalForeground: unknown;
@@ -413,7 +413,7 @@ export function createTerminalRuntime({
     return ptyProviderPromise;
   };
 
-  const spawnPty = async ({ cwd, cols, rows, themeMode, shell, loginShell, mode, command }: TerminalSpawnOptions) => {
+  const spawnPty = async ({ cwd, cols, rows, themeMode, shell, loginShell, mode, command, origin = 'unknown' }: TerminalSpawnOptions) => {
     const provider = await getPtyProvider();
     const resolvedShell = await shellResolver.resolve(shell == null || isText(shell) ? shell : '', { loginShell });
     const hostEnv = { ...process.env, PATH: buildAugmentedPath() };
@@ -429,7 +429,7 @@ export function createTerminalRuntime({
         const env = sanitizeNonServerChildEnv(stripAppImageLauncherEnv(stripAppImageArgv0Leak(rawEnv)));
         const shellLaunch = buildTerminalShellLaunch(executable, { mode, command, loginShell: login });
         const posixLaunch = resolvePosixPtyLaunch(shellLaunch.executable, shellLaunch.args);
-        const launch = wrapNonServerChildLaunch(posixLaunch.executable, posixLaunch.args, { env: rawEnv });
+        const launch = wrapNonServerChildLaunch(posixLaunch.executable, posixLaunch.args, { env: rawEnv, origin });
         const options: PtyOptions = { name: 'xterm-256color', cwd, cols, rows, env };
         if (process.platform === 'win32') options.useConpty = true;
         return { process: await provider.spawn(launch.command, launch.args, options), backend: provider.backend, shell: resolvedShell.id, shellExecutable: executable, loginShell: login };
@@ -606,15 +606,15 @@ export function createTerminalRuntime({
     }
   };
 
-  const startSession = async (seed: TerminalSessionSeed, { cwd: requestedCwd, cols, rows, themeMode = 'dark', terminalBackground, terminalForeground, shell, loginShell, mode = INTERACTIVE_TERMINAL_MODE, command = null, purpose = TERMINAL_PURPOSE }: TerminalStartOptions, clear = true) => {
+  const startSession = async (seed: TerminalSessionSeed, { cwd: requestedCwd, cols, rows, themeMode = 'dark', terminalBackground, terminalForeground, shell, loginShell, mode = INTERACTIVE_TERMINAL_MODE, command = null, purpose = TERMINAL_PURPOSE, origin = 'unknown' }: TerminalStartOptions, clear = true) => {
     const cwd = await validateCwd({ cwd: requestedCwd });
-    const spawned = await spawnPty({ cwd, cols, rows, themeMode, shell, loginShell, mode, command });
+    const spawned = await spawnPty({ cwd, cols, rows, themeMode, shell, loginShell, mode, command, origin });
     if (clear) { discardOutput(seed); seed.history = newHistory(); seed.pendingHistoryControlSequence = ''; seed.pendingThemeControlSequence = ''; seed.themeModeEnabled = false; }
     const initialized: Omit<TerminalSession, keyof TerminalSessionSeed | 'lastActivity'> = {
       retired: false, cwd, cols, rows, process: spawned.process,
       backend: spawned.backend, shell: spawned.shell, loginShell: spawned.loginShell, status: 'running', exitCode: null, signal: null,
       shellExecutable: spawned.shellExecutable,
-      mode, command: mode === COMMAND_TERMINAL_MODE ? command : null, purpose,
+      mode, command: mode === COMMAND_TERMINAL_MODE ? command : null, purpose, origin,
       themeMode: themeMode === 'light' ? 'light' : 'dark', terminalBackground, terminalForeground,
     };
     const session: TerminalSession = Object.assign(seed, initialized, { lastActivity: Date.now() });
@@ -623,7 +623,7 @@ export function createTerminalRuntime({
     return { session, ptyProcess: spawned.process };
   };
 
-  const createSession = async ({ sessionId, cwd, cols = 80, rows = 24, themeMode, terminalBackground, terminalForeground, shell = 'auto', loginShell = false, mode, command, purpose }: TerminalRequestFields, agentSessionId?: string): Promise<TerminalSession> => {
+  const createSession = async ({ sessionId, cwd, cols = 80, rows = 24, themeMode, terminalBackground, terminalForeground, shell = 'auto', loginShell = false, mode, command, purpose }: TerminalRequestFields, agentSessionId?: string, origin: ChildLaunchOrigin = 'unknown'): Promise<TerminalSession> => {
     if (shutdownPromise) throw new Error('Terminal runtime is shutting down');
     if (!validateSize(cols, 1000) || !validateSize(rows, 500)) throw new Error('Invalid terminal dimensions');
     if (!isBoolean(loginShell)) throw new Error('Invalid terminal login mode');
@@ -676,7 +676,7 @@ export function createTerminalRuntime({
     const pendingEntry: PendingCreate = { cwd: resolvedCwd, shell: normalizedShell, loginShell, mode: launchMode.mode, command: launchMode.command, purpose: normalizedPurpose, cancelled: false, promise: null };
     const creation = (async () => {
       const seed: TerminalSessionSeed = existing ?? { id, sequence: 0, history: newHistory(), pendingHistoryControlSequence: '', pendingThemeControlSequence: '', eventQueue: [], draining: false, createdAt: Date.now() };
-      const { session, ptyProcess } = await startSession(seed, { cwd, cols, rows, themeMode, terminalBackground, terminalForeground, shell: normalizedShell, loginShell, mode: launchMode.mode, command: launchMode.command, purpose: normalizedPurpose });
+      const { session, ptyProcess } = await startSession(seed, { cwd, cols, rows, themeMode, terminalBackground, terminalForeground, shell: normalizedShell, loginShell, mode: launchMode.mode, command: launchMode.command, purpose: normalizedPurpose, origin: agentSessionId ? 'agent' : origin });
       if (pendingEntry.cancelled) {
         session.retired = true;
         discardOutput(session);
@@ -836,7 +836,7 @@ export function createTerminalRuntime({
   });
   app.post('/api/terminal/create', async (req, res) => {
     try {
-      const session = await createSession(hasRequestFields(req.body) ? req.body : {});
+      const session = await createSession(hasRequestFields(req.body) ? req.body : {}, undefined, 'user');
       res.json({
         sessionId: session.id,
         cols: session.cols,
@@ -885,7 +885,7 @@ export function createTerminalRuntime({
       if (!validateSize(cols, 1000) || !validateSize(rows, 500)) throw new Error('Invalid terminal dimensions');
       if (!isBoolean(loginShell)) throw new Error('Invalid terminal login mode');
       const oldProcess = session.process;
-      const spawned = await spawnPty({ cwd, cols, rows, themeMode, shell, loginShell });
+      const spawned = await spawnPty({ cwd, cols, rows, themeMode, shell, loginShell, origin: session.origin });
       if (shutdownPromise || sessions.get(session.id) !== session) {
         await terminateProcess(spawned.process, true);
         throw new Error('Terminal session was closed during restart');
@@ -979,5 +979,5 @@ export function createTerminalRuntime({
     if (!shutdownPromise) shutdownPromise = stop();
     return shutdownPromise;
   };
-  return { shutdown, wsServer, listTerminals, readTerminal, closeTerminal, createSession: (fields: TerminalRequestFields, agentSessionId?: string) => createSession(fields, agentSessionId).then(({ id }) => id) };
+  return { shutdown, wsServer, listTerminals, readTerminal, closeTerminal, createSession: (fields: TerminalRequestFields, agentSessionId?: string) => createSession(fields, agentSessionId, agentSessionId ? 'agent' : 'unknown').then(({ id }) => id) };
 }

@@ -585,6 +585,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
           ? await environmentRuntime.applyToDirectory(resolvedCwd, { ...process.env, PATH: buildAugmentedPath() }, { refresh: !gitRead })
           : { ...process.env, PATH: buildAugmentedPath() },
         commandTimeoutMs,
+        origin: 'unknown',
       });
     };
     if (!gitRead || gitReadCacheTtlMs <= 0) return run();

@@ -331,7 +331,7 @@ const runOnce = async (
   try {
     const rawEnv = { ...process.env, ...values };
     const cleanEnv = sanitizeNonServerChildEnv(rawEnv);
-    const launch = wrapLaunch(program, args, { env: rawEnv });
+    const launch = wrapLaunch(program, args, { env: rawEnv, origin: 'agent' });
     const { code, stdout, stderr } = await run(launch.command, launch.args, {
       cwd: directory,
       env: cleanEnv,

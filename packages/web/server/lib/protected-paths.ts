@@ -25,6 +25,7 @@ const OPENCODE_DATA_SERVER_DIRS = Object.freeze([
   'log',
   'repos',
   'files',
+  '.opencode.db-litestream',
 ]);
 
 const OPENCODE_DATA_DB_FILENAME = /^(?:opencode[^/]*\.db[^/]*|[^/]+\.(?:db|sqlite|sqlite3)(?:[.-][^/]*)?)$/i;
@@ -272,13 +273,13 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
   };
 
   const shouldWalkSymlinks = options.includeSymlinkWalk !== false;
-  const addStrictDenyDir = (dir: string) => {
+  const addStrictDenyDir = (dir: string, walkSymlinks = false) => {
     for (const form of collectSafeDirForms(dir, accountHome)) strictDenyDirs.add(form);
-    if (shouldWalkSymlinks) addSymlinkedConfigFileTargets(dir, denyFiles);
+    if (shouldWalkSymlinks && walkSymlinks) addSymlinkedConfigFileTargets(dir, denyFiles);
   };
-  const addOpenChamberDenyDir = (dir: string) => {
+  const addOpenChamberDenyDir = (dir: string, walkSymlinks = false) => {
     for (const form of collectSafeDirForms(dir, accountHome)) openChamberDenyDirs.add(form);
-    if (shouldWalkSymlinks) addSymlinkedConfigFileTargets(dir, denyFiles);
+    if (shouldWalkSymlinks && walkSymlinks) addSymlinkedConfigFileTargets(dir, denyFiles);
   };
 
   const queueAllowDir = (dir: string, allowedParentRoots?: string[]) => {
@@ -288,13 +289,15 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
   for (const home of homes) {
     addOpenCodeDataDir(path.join(home, '.local', 'share', 'opencode'));
     addStrictDenyDir(path.join(home, '.local', 'state', 'opencode'));
-    addStrictDenyDir(path.join(home, '.config', 'opencode'));
+    addStrictDenyDir(path.join(home, '.local', 'state', 'opencode-db-guard'));
+    addStrictDenyDir(path.join(home, '.local', 'state', 'opencode-litestream'));
+    addStrictDenyDir(path.join(home, '.config', 'opencode'), true);
     const chamberDir = path.join(home, '.config', 'openchamber');
     const chamberDevDir = path.join(home, '.config', 'openchamber-dev');
-    addOpenChamberDenyDir(chamberDir);
-    addOpenChamberDenyDir(chamberDevDir);
+    addOpenChamberDenyDir(chamberDir, true);
+    addOpenChamberDenyDir(chamberDevDir, true);
     addOpenChamberDenyDir(path.join(home, '.local', 'share', 'openchamber'));
-    addStrictDenyDir(path.join(home, '.local', 'state', 'openchamber'));
+    addStrictDenyDir(path.join(home, '.local', 'state', 'openchamber'), true);
     addStrictDenyDir(path.join(home, '.openchamber'));
     queueAllowDir(path.join(chamberDir, 'chats'), collectSafeDirForms(chamberDir, accountHome));
     queueAllowDir(path.join(chamberDevDir, 'chats'), collectSafeDirForms(chamberDevDir, accountHome));
@@ -327,6 +330,8 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
   const xdgState = (env.XDG_STATE_HOME ?? '').trim();
   if (xdgState) {
     addStrictDenyDir(path.join(xdgState, 'opencode'));
+    addStrictDenyDir(path.join(xdgState, 'opencode-db-guard'));
+    addStrictDenyDir(path.join(xdgState, 'opencode-litestream'));
     addStrictDenyDir(path.join(xdgState, 'openchamber'));
   }
   const explicitOcState = (env.OPENCODE_STATE_DIR ?? '').trim();
@@ -334,13 +339,13 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
 
   const xdgConfig = (env.XDG_CONFIG_HOME ?? '').trim();
   if (xdgConfig) {
-    addStrictDenyDir(path.join(xdgConfig, 'opencode'));
+    addStrictDenyDir(path.join(xdgConfig, 'opencode'), true);
     const xdgChamber = path.join(xdgConfig, 'openchamber');
-    addOpenChamberDenyDir(xdgChamber);
+    addOpenChamberDenyDir(xdgChamber, true);
     queueAllowDir(path.join(xdgChamber, 'chats'), collectSafeDirForms(xdgChamber, accountHome));
   }
   const explicitOcConfigDir = (env.OPENCODE_CONFIG_DIR ?? '').trim();
-  if (explicitOcConfigDir) addStrictDenyDir(explicitOcConfigDir);
+  if (explicitOcConfigDir) addStrictDenyDir(explicitOcConfigDir, true);
   const explicitOcConfigFile = (env.OPENCODE_CONFIG ?? '').trim();
   if (explicitOcConfigFile) {
     for (const form of collectExactFileForms(explicitOcConfigFile)) denyFiles.add(form);
@@ -364,7 +369,10 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
   }
 
   const activeDb = resolveActiveDbPath(env, accountHome);
-  if (activeDb) addDbAndSiblings(activeDbLiterals, activeDb);
+  if (activeDb) {
+    addDbAndSiblings(activeDbLiterals, activeDb);
+    for (const form of collectExactFileForms(activeDb)) addStrictDenyDir(path.join(path.dirname(form), `.${path.basename(form)}-litestream`));
+  }
 
   for (const allowDir of options.extraAllowSubpaths ?? []) {
     if (allowDir.trim()) queueAllowDir(allowDir);
@@ -680,7 +688,12 @@ export type FdCloserSpec =
   | { kind: 'python3'; executable: string }
   | { kind: 'posix-sh'; executable: string };
 
+export type ChildLaunchOrigin = 'user' | 'agent' | 'unknown';
+
+export const shouldSandboxLaunchOrigin = (origin?: ChildLaunchOrigin): boolean => origin !== 'user';
+
 export interface NonServerLaunchOptions extends ProtectedPolicyOptions {
+  origin?: ChildLaunchOrigin;
   sandbox?: boolean;
   closeExtraFds?: boolean;
   keepFds?: readonly number[];
@@ -752,7 +765,8 @@ export const wrapNonServerChildLaunch = (
     }
   }
 
-  if (platform === 'darwin' && options.sandbox !== false) {
+  const sandboxEnabled = options.sandbox !== undefined ? options.sandbox : shouldSandboxLaunchOrigin(options.origin);
+  if (platform === 'darwin' && sandboxEnabled) {
     const sandboxBin = options.sandboxExecPath ?? SANDBOX_EXEC_PATH;
     try {
       fs.accessSync(sandboxBin, fs.constants.X_OK);

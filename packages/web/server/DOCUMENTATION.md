@@ -99,29 +99,54 @@ it imports.
   Unchanged inherited credentials stay user-owned, so startup helpers can
   distinguish user exports from OpenChamber configuration without a separate
   list of variable names.
-- Non-server tool, terminal, action, Git/hook, search, tunnel, upgrade/installer,
-  diagnostic, quota, and extension child processes at the following wrapped
-  boundaries strip `OPENCODE_DB`, `OPENCODE_DATA_DIR`, `BASH_ENV`, `ENV`,
-  `BASH_FUNC_*`, and other protected OpenCode/OpenChamber environment variables
-  after all user and project overlays, close inherited non-stdio file
-  descriptors (using `/bin/bash -p` on macOS and Linux, `python3 -I` on
-  dash-only Linux when available, or single-digit POSIX sh fallback), and on
-  macOS fail closed under a Seatbelt deny-write profile (`lib/protected-paths.ts`)
-  mirroring Core's precise protected-path set, ancestor rename/unlink locks, and
-  allow-root entry locks: `terminal/runtime.ts`, `fs/exec-command.ts`,
-  `scheduled-tasks/run-check.ts`, `openchamber-control/secret-run.ts`,
-  `environment/runtime.ts`, `git-process/index.ts`, `git/service.ts`
-  (`runWorktreeStartCommand`), `git/credential-resolver.ts`,
-  `git/ssh-auth-sock.ts`, `git/ssh-host-alias.ts`, `guests/service.ts`,
-  `fs/content-search.ts`, `ngrok-tunnel.ts`, `cloudflare-tunnel.ts`,
-  `tailscale-tunnel.ts`, `opencode/cli-upgrade.ts`, `opencode/v2-install.ts`,
-  `dev-servers/routes.ts`, `diagnostics/opencode-load.ts`,
-  `quota/providers/cursor.ts`, and VS Code `gitService.ts` (worktree start and
-  post-checkout hook), `bridge-git-process-runtime.ts`, `skillsCatalog.ts`, and
-  `quotaCredentials.ts`. Managed real-server launch remains the sole intended
-  live DB environment consumer. Direct FS mutation and agent-control file-write
-  routes enforce the same canonical protected-path, ancestor, and fail-closed
-  hardlink (`nlink > 1`) refusal.
+- Non-server child processes at the wrapped boundaries below strip
+  `OPENCODE_DB`, `OPENCODE_DATA_DIR`, `BASH_ENV`, `ENV`, `BASH_FUNC_*`, and
+  other protected OpenCode/OpenChamber environment variables after all user and
+  project overlays, and close inherited non-stdio file descriptors (using
+  `/bin/bash -p` on macOS and Linux, `python3 -I` on dash-only Linux when
+  available, or single-digit POSIX sh fallback). On macOS, Seatbelt deny-write
+  sandboxing (`lib/protected-paths.ts`, mirroring Core's precise protected-path
+  set, ancestor rename/unlink locks, and allow-root entry locks) is decided by
+  explicit launch origin (`'user' | 'agent' | 'unknown'`, fail-closed to
+  sandboxed whenever origin is `'agent'`, `'unknown'`, or omitted, with no
+  environment-variable switch):
+  - **Unsandboxed (`origin: 'user'`, env stripped and extra FDs closed):** the
+    user's own interactive terminal panel sessions (`POST /api/terminal/create`,
+    `POST /api/terminal/:sessionId/restart` for user-created sessions) and
+    user-clicked project actions (`POST /api/terminal/create` command mode from
+    the UI). Keeping user terminals outside Seatbelt lets users run nested
+    sandboxes (such as Claude Code), edit OpenCode configuration, and run the
+    `opencode` CLI directly. Known residual: user-origin terminals are decided
+    by which route created them (`POST /api/terminal/create` and
+    `POST /api/terminal/:sessionId/restart` for sessions created there). The
+    macOS sandbox blocks writes, not local network access, so an agent that
+    deliberately calls a user-terminal route over the local API receives an
+    unsandboxed shell; env stripping (no `OPENCODE_DB` or data-dir variables),
+    extra-FD closing, and the in-process write guards still apply. Follow-up:
+    `developing-today-forks/opencode#3227`.
+  - **Sandboxed on macOS (fail-closed `origin: 'agent'` or `'unknown'`):**
+    protects OpenCode data/config/state dirs, OpenChamber data/config/state
+    dirs, and the machine-guard/Litestream subtrees
+    (`~/.local/state/opencode-db-guard/`, `~/.local/state/opencode-litestream/`,
+    `<data>/.opencode.db-litestream/`, and `<db-dir>/.<db-basename>-litestream/`
+    for the active DB; reads stay allowed). Applies to agent-triggered project
+    actions (`openchamber-control/project-actions.ts` via in-process
+    `terminal/runtime.ts` `createSession(fields, agentSessionId)`),
+    `fs/exec-command.ts` (`POST /api/fs/exec` with `origin: 'unknown'`, and
+    `scheduled-tasks/run-check.ts` with `origin: 'agent'`),
+    `openchamber-control/secret-run.ts`, `environment/runtime.ts`,
+    `git-process/index.ts`, `git/service.ts` (`runWorktreeStartCommand`,
+    worktree setup/teardown), `git/credential-resolver.ts`,
+    `git/ssh-auth-sock.ts`, `git/ssh-host-alias.ts`, `guests/service.ts`,
+    `fs/content-search.ts`, `ngrok-tunnel.ts`, `cloudflare-tunnel.ts`,
+    `tailscale-tunnel.ts`, `opencode/cli-upgrade.ts`, `opencode/v2-install.ts`,
+    `dev-servers/routes.ts`, `diagnostics/opencode-load.ts`,
+    `quota/providers/cursor.ts`, and VS Code `gitService.ts` (worktree start and
+    post-checkout hook), `bridge-git-process-runtime.ts`, `skillsCatalog.ts`, and
+    `quotaCredentials.ts`. Managed real-server launch remains the sole intended
+    live DB environment consumer. Direct FS mutation and agent-control file-write
+    routes enforce the same canonical protected-path, ancestor, and fail-closed
+    hardlink (`nlink > 1`) refusal.
 - Documented unwrapped residuals outside the child sandbox above: external
   already-running daemons (`mcpx`), in-process OpenCode plugins, OS GUI
   launchers (`open`/Explorer/`linux-app-discovery.mjs`), credential CLIs

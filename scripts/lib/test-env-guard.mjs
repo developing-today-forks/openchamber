@@ -74,6 +74,8 @@ export const buildProtectedLiveRoots = ({ accountHome = resolveRealAccountHome()
     for (const dir of [
       path.join(home, '.local', 'share', 'opencode'),
       path.join(home, '.local', 'state', 'opencode'),
+      path.join(home, '.local', 'state', 'opencode-db-guard'),
+      path.join(home, '.local', 'state', 'opencode-litestream'),
       path.join(home, '.config', 'opencode'),
       path.join(home, '.cache', 'opencode'),
       path.join(home, '.opencode'),

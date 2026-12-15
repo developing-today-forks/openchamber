@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { spawn as nodeSpawn, ChildProcess } from 'node:child_process';
 import type { CommandResult } from './exec-jobs.js';
 import { createExecOutput } from './exec-output.js';
-import { formatSandboxApplyFailure, sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
+import { formatSandboxApplyFailure, sanitizeNonServerChildEnv, wrapNonServerChildLaunch, type ChildLaunchOrigin } from '../protected-paths.js';
 
 export interface CommandOptions {
   shell: string;
@@ -87,11 +87,13 @@ export const stopActiveCommands = async () => {
   await Promise.all(kills);
 };
 
-export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, maxOutputBytes, spawn, execEnv, commandTimeoutMs, windowsVerbatimArguments = false, wrapLaunch = wrapNonServerChildLaunch }: CommandOptions & {
+export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, maxOutputBytes, spawn, execEnv, commandTimeoutMs, windowsVerbatimArguments = false, origin = 'unknown', platform, wrapLaunch = wrapNonServerChildLaunch }: CommandOptions & {
   spawn: typeof nodeSpawn;
   execEnv: NodeJS.ProcessEnv;
   commandTimeoutMs: number;
   windowsVerbatimArguments?: boolean;
+  origin?: ChildLaunchOrigin;
+  platform?: NodeJS.Platform;
   wrapLaunch?: typeof wrapNonServerChildLaunch;
 }) => {
   if (admissionClosed) {
@@ -111,7 +113,9 @@ export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, 
     const cleanEnv = sanitizeNonServerChildEnv(execEnv);
     let launch: { command: string; args: string[] };
     try {
-      launch = wrapLaunch(shell, [shellFlag, command], { env: execEnv });
+      const wrapOptions: Parameters<typeof wrapLaunch>[2] = { env: execEnv, origin };
+      if (platform !== undefined) wrapOptions.platform = platform;
+      launch = wrapLaunch(shell, [shellFlag, command], wrapOptions);
     } catch (error) {
       resolve({
         command,

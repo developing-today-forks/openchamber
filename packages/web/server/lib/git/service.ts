@@ -1926,7 +1926,7 @@ const runWorktreeStartCommand = async (directory: string, command: string | unde
   const rawEnv = { ...(await buildGitEnv(directory)), ...extraEnv };
   const cleanEnv = sanitizeNonServerChildEnv(rawEnv);
   let launch;
-  try { launch = wrapNonServerChildLaunch(windows ? 'cmd' : 'bash', windows ? ['/c', text] : ['-lc', text], { env: rawEnv }); }
+  try { launch = wrapNonServerChildLaunch(windows ? 'cmd' : 'bash', windows ? ['/c', text] : ['-lc', text], { env: rawEnv, origin: 'agent' }); }
   catch (error) { return { success: false, message: parseGitErrorText(error) }; }
   return new Promise<StartCommandResult>((resolve) => {
     const child = spawn(launch.command, launch.args, { cwd: directory, env: cleanEnv, windowsHide: true, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'] });

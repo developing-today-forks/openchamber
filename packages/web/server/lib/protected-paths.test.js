@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import {
   ProtectedPathError,
   ProtectedSandboxError,
@@ -14,9 +16,11 @@ import {
   formatSandboxApplyFailure,
   resolveFdCloser,
   sanitizeNonServerChildEnv,
+  shouldSandboxLaunchOrigin,
   wrapNonServerChildLaunch,
 } from './protected-paths.js';
 import { runCommandInDirectory } from './fs/exec-command.js';
+import { createRunCheckCommand } from './scheduled-tasks/run-check.js';
 
 const SENTINEL = 'SENTINEL-BYTES-DO-NOT-CLOBBER-2026-12-15';
 const createdRoots = [];
@@ -619,5 +623,143 @@ describe('POSIX FD-closure, SBPL profile generation, and fail-closed / nested-sa
       ['-e', 'process.exit(0)'],
       { accountHome: mirror.home, env: mirror.env, sandboxExecPath: path.join(mirror.root, 'missing-sandbox-exec') },
     )).toThrow(ProtectedSandboxError);
+  });
+
+  it.skipIf(process.platform !== 'darwin')('enforces launch origin on wrapNonServerChildLaunch, runCommandInDirectory, and scheduled-tasks run-check', async () => {
+    const mirror = createTempMirrorHome();
+    expect(shouldSandboxLaunchOrigin('user')).toBe(false);
+    expect(shouldSandboxLaunchOrigin('agent')).toBe(true);
+    expect(shouldSandboxLaunchOrigin('unknown')).toBe(true);
+    expect(shouldSandboxLaunchOrigin(undefined)).toBe(true);
+
+    // Direct wrapper origin checks (a: user unsandboxed + FD closed; b: agent sandboxed; c: unknown/missing sandboxed).
+    const userWrapped = wrapNonServerChildLaunch('/bin/sh', ['-c', 'true'], { accountHome: mirror.home, env: mirror.env, platform: 'darwin', origin: 'user' });
+    expect(userWrapped.command).not.toBe('/usr/bin/sandbox-exec');
+    expect(userWrapped.command).toBe('/bin/bash');
+    expect(userWrapped.args[0]).toBe('-p');
+
+    const agentWrapped = wrapNonServerChildLaunch('/bin/sh', ['-c', 'true'], { accountHome: mirror.home, env: mirror.env, platform: 'darwin', origin: 'agent' });
+    expect(agentWrapped.command).toBe('/usr/bin/sandbox-exec');
+
+    const unknownWrapped = wrapNonServerChildLaunch('/bin/sh', ['-c', 'true'], { accountHome: mirror.home, env: mirror.env, platform: 'darwin', origin: 'unknown' });
+    expect(unknownWrapped.command).toBe('/usr/bin/sandbox-exec');
+
+    const missingWrapped = wrapNonServerChildLaunch('/bin/sh', ['-c', 'true'], { accountHome: mirror.home, env: mirror.env, platform: 'darwin' });
+    expect(missingWrapped.command).toBe('/usr/bin/sandbox-exec');
+
+    // Shared runCommandInDirectory: test (a) user, (b) agent, (c) unknown and missing origins.
+    const captured = [];
+    const fakeSpawn = (file, args, opts) => {
+      captured.push({ file, args, env: opts.env });
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.pid = 4242;
+      queueMicrotask(() => {
+        child.stdout.end('ok\n');
+        child.stderr.end();
+        child.emit('close', 0, null);
+      });
+      return child;
+    };
+    const dirtyEnv = {
+      ...mirror.env,
+      PATH: '/usr/bin:/bin',
+      OPENCODE_DB: path.join(mirror.ocData, 'opencode.db'),
+      OPENCODE_DATA_DIR: mirror.ocData,
+      OPENCHAMBER_DATA_DIR: mirror.chamberConfig,
+    };
+
+    for (const origin of ['user', 'agent', 'unknown', undefined]) {
+      const runOptions = {
+        shell: '/bin/sh',
+        shellFlag: '-c',
+        command: 'echo ok',
+        resolvedCwd: mirror.workspace,
+        maxOutputBytes: 4096,
+        spawn: fakeSpawn,
+        execEnv: dirtyEnv,
+        commandTimeoutMs: 5000,
+        platform: 'darwin',
+      };
+      if (origin !== undefined) runOptions.origin = origin;
+      await runCommandInDirectory(runOptions);
+    }
+
+    // (a) user-origin: not wrapped in sandbox-exec, still strips OPENCODE_DB/OPENCODE_DATA_DIR/OPENCHAMBER_DATA_DIR
+    expect(captured[0].file).not.toBe('/usr/bin/sandbox-exec');
+    expect(captured[0].env).not.toHaveProperty('OPENCODE_DB');
+    expect(captured[0].env).not.toHaveProperty('OPENCODE_DATA_DIR');
+    expect(captured[0].env).not.toHaveProperty('OPENCHAMBER_DATA_DIR');
+
+    // (b) agent-origin: wrapped in sandbox-exec + env stripped
+    expect(captured[1].file).toBe('/usr/bin/sandbox-exec');
+    expect(captured[1].env).not.toHaveProperty('OPENCODE_DB');
+    expect(captured[1].env).not.toHaveProperty('OPENCODE_DATA_DIR');
+
+    // (c) explicit unknown and missing origin: fail closed to sandbox-exec + env stripped
+    expect(captured[2].file).toBe('/usr/bin/sandbox-exec');
+    expect(captured[3].file).toBe('/usr/bin/sandbox-exec');
+    expect(captured[3].env).not.toHaveProperty('OPENCODE_DB');
+
+    // Scheduled-task pre-check stays agent-origin (sandboxed on darwin)
+    const runCheck = createRunCheckCommand({
+      spawn: fakeSpawn,
+      buildEnv: async () => dirtyEnv,
+      platform: 'darwin',
+      shell: '/bin/sh',
+    });
+    await runCheck('echo ready', mirror.workspace);
+    expect(captured[4].file).toBe('/usr/bin/sandbox-exec');
+    expect(captured[4].env).not.toHaveProperty('OPENCODE_DB');
+  });
+
+  it('protects machine-guard state and Litestream subtrees in both the in-process guard and emitted SBPL profile', () => {
+    const mirror = createTempMirrorHome();
+    const customDbDir = path.join(mirror.root, 'custom-db-dir');
+    const customDb = path.join(customDbDir, 'custom-live.db');
+    const stateGuardDir = path.join(mirror.home, '.local', 'state', 'opencode-db-guard');
+    const stateLitestreamDir = path.join(mirror.home, '.local', 'state', 'opencode-litestream');
+    const defaultLitestreamDir = path.join(mirror.ocData, '.opencode.db-litestream', 'ltx');
+    const activeLitestreamDir = path.join(customDbDir, '.custom-live.db-litestream', 'ltx');
+    for (const dir of [stateGuardDir, stateLitestreamDir, defaultLitestreamDir, activeLitestreamDir]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(customDb, SENTINEL);
+
+    const guardFiles = [
+      path.join(stateGuardDir, 'QUARANTINE'),
+      path.join(stateGuardDir, 'watermark'),
+      path.join(stateGuardDir, 'alert-2026-12-15.json'),
+      path.join(stateLitestreamDir, 'replica-meta.json'),
+      path.join(defaultLitestreamDir, '00000001.ltx'),
+      path.join(activeLitestreamDir, '00000001.ltx'),
+    ];
+    for (const file of guardFiles) fs.writeFileSync(file, SENTINEL);
+
+    const opts = {
+      accountHome: mirror.home,
+      env: { ...mirror.env, OPENCODE_DB: customDb },
+      platform: 'darwin',
+    };
+    const policy = buildProtectedPolicy(opts);
+    const profile = buildMacOsSandboxProfile(policy);
+
+    for (const file of guardFiles) {
+      const verdict = checkProtectedMutationTarget(file, opts);
+      expect(verdict.blocked).toBe(true);
+      expect(() => assertNotProtectedMutationTarget(file, opts)).toThrow(ProtectedPathError);
+      expect(fs.readFileSync(file, 'utf8')).toBe(SENTINEL);
+    }
+
+    for (const dir of [
+      fs.realpathSync(stateGuardDir),
+      fs.realpathSync(stateLitestreamDir),
+      fs.realpathSync(path.join(mirror.ocData, '.opencode.db-litestream')),
+      fs.realpathSync(path.join(customDbDir, '.custom-live.db-litestream')),
+    ]) {
+      expect(profile).toContain(`(deny file-write* (subpath "${dir}"))`);
+    }
+    expect(profile).not.toContain('deny file-read');
   });
 });

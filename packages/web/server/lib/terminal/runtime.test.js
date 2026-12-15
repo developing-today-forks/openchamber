@@ -31,6 +31,21 @@ function manualUpgradeRequest(port) {
   };
 }
 
+function unwrapUserTerminalLaunch(spawned) {
+  expect(spawned.shell).not.toBe('/usr/bin/sandbox-exec');
+  if (process.platform === 'win32') return { shell: spawned.shell, args: spawned.args };
+  if (spawned.shell.endsWith('/bash') && spawned.args[0] === '-p' && spawned.args[1] === '-c') {
+    return { shell: spawned.args[3], args: spawned.args.slice(4) };
+  }
+  if (spawned.shell.endsWith('/python3') && spawned.args[0] === '-I' && spawned.args[1] === '-c') {
+    return { shell: spawned.args[3], args: spawned.args.slice(4) };
+  }
+  if (spawned.shell.endsWith('/sh') && spawned.args[0] === '-c') {
+    return { shell: spawned.args[2], args: spawned.args.slice(3) };
+  }
+  return { shell: spawned.shell, args: spawned.args };
+}
+
 function createResponse() {
   return {
     statusCode: 200,
@@ -438,8 +453,9 @@ describe('terminal runtime', () => {
       expect(harness.processes[0].options.env).not.toHaveProperty('ARGV0');
       expect(harness.processes[0].options.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE');
       if (process.platform !== 'win32') {
-        expect(harness.processes[0].shell).toMatch(/\/env$/);
-        expect(harness.processes[0].args.slice(0, 5)).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', expect.any(String)]);
+        const inner = unwrapUserTerminalLaunch(harness.processes[0]);
+        expect(inner.shell).toMatch(/\/env$/);
+        expect(inner.args.slice(0, 5)).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', expect.any(String)]);
       }
       harness.processes[0].emitData('\u001b[?2031h\u001b]10;?\u0007\u001b]11;?\u0007\u001b[0c');
       expect(harness.processes[0].writes).toEqual(['\u001b]10;rgb:1b1b/1b1b/1b1b\u001b\\', '\u001b]11;rgb:fafa/f8f8/f0f0\u001b\\', '\u001b[?1;2c']);
@@ -470,9 +486,10 @@ describe('terminal runtime', () => {
       expect(response.statusCode).toBe(200);
       expect(harness.processes[0].options.env).not.toHaveProperty('ARGV0');
       if (process.platform !== 'win32') {
-        expect(harness.processes[0].shell).toMatch(/\/env$/);
-        expect(harness.processes[0].args[0]).toBe('-u');
-        expect(harness.processes[0].args[1]).toBe('ARGV0');
+        const inner = unwrapUserTerminalLaunch(harness.processes[0]);
+        expect(inner.shell).toMatch(/\/env$/);
+        expect(inner.args[0]).toBe('-u');
+        expect(inner.args[1]).toBe('ARGV0');
       }
     } finally {
       if (previousArgv0 === undefined) delete process.env.ARGV0;
@@ -528,8 +545,9 @@ describe('terminal runtime', () => {
       await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-shell', cwd: '/repo', shell: 'zsh', loginShell: true } }, created);
       expect(created.statusCode).toBe(200);
       if (process.platform !== 'win32') {
-        expect(harness.processes[0].shell).toMatch(/\/env$/);
-        expect(harness.processes[0].args).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '/bin/zsh', '-l']);
+        const inner = unwrapUserTerminalLaunch(harness.processes[0]);
+        expect(inner.shell).toMatch(/\/env$/);
+        expect(inner.args).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '/bin/zsh', '-l']);
       } else {
         expect(harness.processes[0].shell).toBe('/bin/zsh');
         expect(harness.processes[0].args).toEqual(['-l']);
@@ -539,8 +557,9 @@ describe('terminal runtime', () => {
       await harness.routes.post.get('/api/terminal/:sessionId/restart')({ params: { sessionId: 'term-shell' }, body: { shell: 'bash', loginShell: true } }, restarted);
       expect(restarted.statusCode).toBe(200);
       if (process.platform !== 'win32') {
-        expect(harness.processes[1].shell).toMatch(/\/env$/);
-        expect(harness.processes[1].args).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '/bin/bash', '-l']);
+        const inner = unwrapUserTerminalLaunch(harness.processes[1]);
+        expect(inner.shell).toMatch(/\/env$/);
+        expect(inner.args).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '/bin/bash', '-l']);
       } else {
         expect(harness.processes[1].shell).toBe('/bin/bash');
         expect(harness.processes[1].args).toEqual(['-l']);
@@ -612,8 +631,8 @@ describe('terminal runtime', () => {
       searchPathFor: (name) => executables.has(`/bin/${name}`) ? `/bin/${name}` : null,
       isExecutable: (candidate) => executables.has(candidate),
     });
-    const shellOf = (spawned) => process.platform === 'win32' ? spawned.shell : spawned.args[4];
-    const argsOf = (spawned) => process.platform === 'win32' ? spawned.args : spawned.args.slice(5);
+    const shellOf = (spawned) => process.platform === 'win32' ? spawned.shell : unwrapUserTerminalLaunch(spawned).args[4];
+    const argsOf = (spawned) => process.platform === 'win32' ? spawned.args : unwrapUserTerminalLaunch(spawned).args.slice(5);
     try {
       const created = createResponse();
       await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'term-auto-login', cwd: '/repo', shell: 'auto', loginShell: true } }, created);
@@ -1258,12 +1277,85 @@ describe('terminal runtime', () => {
       expect(response.statusCode).toBe(200);
       expect(response.body).toEqual({ sessionId: 'term-command', cols: 80, rows: 24, status: 'running', mode: 'command', purpose: { type: 'terminal' } });
       if (process.platform !== 'win32') {
-        expect(harness.processes[0].shell).toMatch(/\/env$/);
-        expect(harness.processes[0].args).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '/bin/bash', '-l', '-i', '-c', 'printf ready']);
+        const inner = unwrapUserTerminalLaunch(harness.processes[0]);
+        expect(inner.shell).toMatch(/\/env$/);
+        expect(inner.args).toEqual(['-u', 'ARGV0', '-u', 'NODE_CHANNEL_FD', '/bin/bash', '-l', '-i', '-c', 'printf ready']);
       } else {
         expect(harness.processes[0].args).toEqual(['-l', '-i', '-c', 'printf ready']);
       }
     } finally { await harness.runtime.shutdown(); }
+  });
+
+  it('decides macOS sandboxing by launch origin: user HTTP routes unsandboxed with env stripped, in-process agent and unknown origins sandboxed', async () => {
+    const prevDb = process.env.OPENCODE_DB;
+    const prevDataDir = process.env.OPENCODE_DATA_DIR;
+    process.env.OPENCODE_DB = '/tmp/live-leak/opencode.db';
+    process.env.OPENCODE_DATA_DIR = '/tmp/live-leak';
+    const harness = createHarness();
+    try {
+      // (a) User-origin interactive terminal and user-clicked project action via HTTP POST /api/terminal/create
+      const userInteractive = createResponse();
+      await harness.routes.post.get('/api/terminal/create')({ body: { sessionId: 'user-term', cwd: '/repo' } }, userInteractive);
+      expect(userInteractive.statusCode).toBe(200);
+      expect(harness.processes[0].shell).not.toBe('/usr/bin/sandbox-exec');
+      expect(harness.processes[0].options.env).not.toHaveProperty('OPENCODE_DB');
+      expect(harness.processes[0].options.env).not.toHaveProperty('OPENCODE_DATA_DIR');
+
+      const userAction = createResponse();
+      await harness.routes.post.get('/api/terminal/create')({
+        body: {
+          sessionId: 'user-action',
+          cwd: '/repo',
+          mode: 'command',
+          command: 'printf user-action',
+          purpose: { type: 'project-action', actionId: 'dev', executionId: 'user-exec-1' },
+        },
+      }, userAction);
+      expect(userAction.statusCode).toBe(200);
+      expect(harness.processes[1].shell).not.toBe('/usr/bin/sandbox-exec');
+      expect(harness.processes[1].options.env).not.toHaveProperty('OPENCODE_DB');
+      expect(harness.processes[1].options.env).not.toHaveProperty('OPENCODE_DATA_DIR');
+
+      // Restart of user-origin interactive terminal preserves user origin (unsandboxed, env stripped).
+      const restarted = createResponse();
+      await harness.routes.post.get('/api/terminal/:sessionId/restart')({ params: { sessionId: 'user-term' }, body: {} }, restarted);
+      expect(restarted.statusCode).toBe(200);
+      expect(harness.processes[2].shell).not.toBe('/usr/bin/sandbox-exec');
+      expect(harness.processes[2].options.env).not.toHaveProperty('OPENCODE_DB');
+
+      // (b) Agent-origin project action via in-process runtime.createSession(fields, agentSessionId)
+      const agentId = await harness.runtime.createSession({
+        sessionId: 'agent-action',
+        cwd: '/repo',
+        mode: 'command',
+        command: 'printf agent-action',
+        purpose: { type: 'project-action', actionId: 'build', executionId: 'agent-exec-1' },
+      }, 'ses_agent_123');
+      expect(agentId).toBe('agent-action');
+      expect(harness.processes[3].options.env).not.toHaveProperty('OPENCODE_DB');
+      expect(harness.processes[3].options.env).not.toHaveProperty('OPENCODE_DATA_DIR');
+      if (process.platform === 'darwin') {
+        expect(harness.processes[3].shell).toBe('/usr/bin/sandbox-exec');
+      }
+
+      // (c) Unknown/missing-origin in-process createSession (no agentSessionId) fails closed to sandboxed
+      const unknownId = await harness.runtime.createSession({
+        sessionId: 'unknown-origin-term',
+        cwd: '/repo',
+      });
+      expect(unknownId).toBe('unknown-origin-term');
+      expect(harness.processes[4].options.env).not.toHaveProperty('OPENCODE_DB');
+      expect(harness.processes[4].options.env).not.toHaveProperty('OPENCODE_DATA_DIR');
+      if (process.platform === 'darwin') {
+        expect(harness.processes[4].shell).toBe('/usr/bin/sandbox-exec');
+      }
+    } finally {
+      if (prevDb === undefined) delete process.env.OPENCODE_DB;
+      else process.env.OPENCODE_DB = prevDb;
+      if (prevDataDir === undefined) delete process.env.OPENCODE_DATA_DIR;
+      else process.env.OPENCODE_DATA_DIR = prevDataDir;
+      await harness.runtime.shutdown();
+    }
   });
 
   it('rejects invalid terminal mode and command combinations', async () => {
