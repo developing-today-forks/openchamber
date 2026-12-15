@@ -76,13 +76,25 @@ export const isStoredFolderSnapshot = (snapshot: unknown): snapshot is StoredFol
 
 const EMPTY_SNAPSHOT: FolderSnapshot = Object.freeze({ version: 1, foldersMap: {}, collapsedFolderIds: [], updatedAt: 0 });
 
+const hasTombstone = (deletedFolderIds: FolderTombstones, folderId: string): boolean => (
+  Object.prototype.hasOwnProperty.call(deletedFolderIds, folderId)
+);
+
 const mergeTombstones = (current: FolderTombstones | undefined, incoming: FolderTombstones | undefined, now: number) => {
   const merged: FolderTombstones = {};
   for (const source of [current, incoming]) {
     if (source === undefined) continue;
     for (const [folderId, deletedAt] of Object.entries(source)) {
       if (now - deletedAt > TOMBSTONE_TTL_MS) continue;
-      merged[folderId] = Math.max(merged[folderId] ?? 0, deletedAt);
+      // Tombstone ids are data: a plain read for `constructor` returns an
+      // inherited member (#3307) and a plain assignment for `__proto__`
+      // invokes the prototype setter instead of recording the deletion.
+      Object.defineProperty(merged, folderId, {
+        value: Math.max((hasTombstone(merged, folderId) ? merged[folderId] : undefined) ?? 0, deletedAt),
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
     }
   }
   return merged;
@@ -132,7 +144,7 @@ const mergeSnapshots = (current: StoredFolderSnapshot, incoming: StoredFolderSna
     setScopeFolders(mergedScopes, scope, [...foldersById.values()]);
   }
   for (const [scope, folders] of Object.entries(mergedScopes)) {
-    const kept = folders.filter((folder) => deletedFolderIds[folder.id] === undefined);
+    const kept = folders.filter((folder) => !hasTombstone(deletedFolderIds, folder.id));
     if (kept.length > 0) {
       setScopeFolders(mergedScopes, scope, kept);
     } else {
@@ -149,7 +161,7 @@ const mergeSnapshots = (current: StoredFolderSnapshot, incoming: StoredFolderSna
       ...incomingCollapsed,
       ...currentCollapsed.filter((folderId) => !incomingFolderIds.has(folderId)),
     ]),
-  ].filter((folderId) => deletedFolderIds[folderId] === undefined);
+  ].filter((folderId) => !hasTombstone(deletedFolderIds, folderId));
   const updatedAt = Math.max(
     hasFiniteRevision(current.updatedAt) ? current.updatedAt : 0,
     hasFiniteRevision(incoming.updatedAt) ? incoming.updatedAt : 0,

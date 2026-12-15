@@ -74,6 +74,27 @@ const setScopeFolders = (foldersMap: SessionFoldersMap, scopeKey: string, folder
   Object.defineProperty(foldersMap, scopeKey, { value: folders, writable: true, enumerable: true, configurable: true });
 };
 
+/**
+ * Tombstone membership is about own entries only. A plain read of a
+ * tombstone map for an id like `constructor` or `toString` returns an
+ * inherited Object.prototype member and looks like a deletion that
+ * never happened, so imported folders with those ids were dropped
+ * (#3307); a plain assignment for `__proto__` invokes the prototype
+ * setter and records nothing. Read and write tombstones as data, the
+ * same way scope keys are handled above.
+ */
+const hasTombstone = (deletedFolderIds: FolderTombstones, folderId: string): boolean => (
+  Object.prototype.hasOwnProperty.call(deletedFolderIds, folderId)
+);
+
+const tombstoneAt = (deletedFolderIds: FolderTombstones, folderId: string): number | undefined => (
+  hasTombstone(deletedFolderIds, folderId) ? deletedFolderIds[folderId] : undefined
+);
+
+const setTombstone = (deletedFolderIds: FolderTombstones, folderId: string, deletedAt: number) => {
+  Object.defineProperty(deletedFolderIds, folderId, { value: deletedAt, writable: true, enumerable: true, configurable: true });
+};
+
 const sameName = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase();
 
 const withoutSessions = (folders: SessionFolder[], sessionIds: Set<string>) => {
@@ -118,16 +139,16 @@ const descendantIds = (folders: SessionFolder[], rootIds: string[]) => {
 const importFolders = (foldersMap: SessionFoldersMap, deletedFolderIds: FolderTombstones, incomingMap: SessionFoldersMap, incomingDeletions: FolderTombstones | undefined, now: number) => {
   for (const [folderId, deletedAt] of Object.entries(incomingDeletions ?? {})) {
     if (now - deletedAt > TOMBSTONE_TTL_MS) continue;
-    deletedFolderIds[folderId] = Math.max(deletedFolderIds[folderId] ?? 0, deletedAt);
+    setTombstone(deletedFolderIds, folderId, Math.max(tombstoneAt(deletedFolderIds, folderId) ?? 0, deletedAt));
   }
   for (const [scopeKey, incomingFolders] of Object.entries(incomingMap)) {
-    const folders = [...(getScopeFolders(foldersMap, scopeKey) ?? [])].filter((folder) => deletedFolderIds[folder.id] === undefined);
+    const folders = [...(getScopeFolders(foldersMap, scopeKey) ?? [])].filter((folder) => !hasTombstone(deletedFolderIds, folder.id));
     const folderIdsInOtherScopes = new Set(Object.entries(foldersMap)
       .filter(([storedScopeKey]) => storedScopeKey !== scopeKey)
       .flatMap(([, storedFolders]) => storedFolders.map((folder) => folder.id)));
     const filed = new Set(folders.flatMap((folder) => folder.sessionIds));
     const idMap = new Map<string, string>();
-    const pending = incomingFolders.filter((folder) => deletedFolderIds[folder.id] === undefined
+    const pending = incomingFolders.filter((folder) => !hasTombstone(deletedFolderIds, folder.id)
       && folder.id && folder.name.trim());
     const incomingIds = new Set(pending.map((folder) => folder.id));
     while (pending.length > 0) {
@@ -167,7 +188,7 @@ const importFolders = (foldersMap: SessionFoldersMap, deletedFolderIds: FolderTo
     setScopeFolders(foldersMap, scopeKey, folders);
   }
   for (const [scopeKey, folders] of Object.entries(foldersMap)) {
-    const kept = folders.filter((folder) => deletedFolderIds[folder.id] === undefined);
+    const kept = folders.filter((folder) => !hasTombstone(deletedFolderIds, folder.id));
     if (kept.length > 0) setScopeFolders(foldersMap, scopeKey, kept);
     else delete foldersMap[scopeKey];
   }
@@ -179,7 +200,7 @@ export const applyFolderChanges = (snapshot: StoredFolderSnapshot, changes: Fold
   const foldersMap = { ...snapshot.foldersMap };
   const deletedFolderIds: FolderTombstones = {};
   for (const [folderId, deletedAt] of Object.entries(snapshot.deletedFolderIds ?? {})) {
-    if (now - deletedAt <= TOMBSTONE_TTL_MS) deletedFolderIds[folderId] = deletedAt;
+    if (now - deletedAt <= TOMBSTONE_TTL_MS) setTombstone(deletedFolderIds, folderId, deletedAt);
   }
   let collapsedFolderIds = snapshot.collapsedFolderIds ?? [];
   const before = JSON.stringify([foldersMap, deletedFolderIds]);
@@ -191,7 +212,7 @@ export const applyFolderChanges = (snapshot: StoredFolderSnapshot, changes: Fold
   const removeFolders = (scopeKey: string, folderIds: string[]) => {
     const folders = getScopeFolders(foldersMap, scopeKey) ?? [];
     const removed = descendantIds(folders, folderIds);
-    for (const folderId of removed) deletedFolderIds[folderId] = now;
+    for (const folderId of removed) setTombstone(deletedFolderIds, folderId, now);
     setScope(scopeKey, folders.filter((folder) => !removed.has(folder.id)));
   };
 

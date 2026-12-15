@@ -992,6 +992,61 @@ describe('session folders routes', () => {
       expect(response.body.foldersMap).toEqual({});
       expect(Object.keys(response.body.deletedFolderIds).sort()).toEqual(['gone', 'keep']);
     });
+
+    it('imports folders whose ids match inherited object properties when no tombstone exists (#3307)', async () => {
+      const routes = createPersistingRoutes(undefined, { now: () => 1_000 });
+
+      const response = await routes.patch(imported({
+        '/repo': [
+          folder('constructor', 'Constructor', ['s1']),
+          folder('toString', 'To String', ['s2']),
+          folder('__proto__', 'Proto', ['s3']),
+          folder('hasOwnProperty', 'Has Own', ['s4']),
+        ],
+      }));
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body.foldersMap['/repo'].map((entry) => [entry.id, entry.sessionIds])).toEqual([
+        ['constructor', ['s1']],
+        ['toString', ['s2']],
+        ['__proto__', ['s3']],
+        ['hasOwnProperty', ['s4']],
+      ]);
+    });
+
+    it('still suppresses imported folders whose ids carry a real tombstone (#3307)', async () => {
+      const now = Date.now();
+      const routes = createPersistingRoutes({
+        ...folderPayload(20),
+        foldersMap: { '/repo': [folder('keep', 'Keep', [])] },
+        deletedFolderIds: JSON.parse(`{"__proto__":${now - 1_000},"constructor":${now - 1_000}}`),
+      });
+
+      const response = await routes.patch(imported({
+        '/repo': [folder('__proto__', 'Proto', ['s1']), folder('constructor', 'Constructor', ['s2']), folder('toString', 'To String', ['s3'])],
+      }));
+
+      expect(response.body.foldersMap['/repo'].map((entry) => entry.id)).toEqual(['keep', 'toString']);
+      expect(Object.keys(response.body.deletedFolderIds).sort()).toEqual(['__proto__', 'constructor']);
+    });
+
+    it('keeps inherited-property folder ids in a legacy POST merge unless a real tombstone names them (#3307)', async () => {
+      const now = Date.now();
+      const routes = createPersistingRoutes({
+        ...folderPayload(10),
+        foldersMap: { '/repo': [folder('keep', 'Keep', [])] },
+      });
+
+      await routes.post({
+        ...folderPayload(20),
+        foldersMap: { '/repo': [folder('constructor', 'Constructor', ['s1']), folder('__proto__', 'Proto', ['s2'])] },
+        deletedFolderIds: JSON.parse(`{"__proto__":${now}}`),
+      });
+
+      const snapshot = await routes.get();
+      expect(snapshot.foldersMap['/repo'].map((entry) => entry.id)).toEqual(['keep', 'constructor']);
+      expect(Object.keys(snapshot.deletedFolderIds)).toEqual(['__proto__']);
+    });
   });
 
   it('keeps a deleted folder deleted when a stale device sends it again', async () => {
