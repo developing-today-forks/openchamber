@@ -17,7 +17,7 @@ credentials, the provider dispatch and the token refresh. Routes live under
 Folder-trust refusals from the guarded OpenCode fetch retain their directory
 and reach the generation and preview routes as a 403 with instructions to trust the folder.
 The SDK otherwise discards the body of undeclared 403 responses; unrelated
-403s keep their normal error handling.
+403s keep their normal error handling. The 403 clone is capped at 8192 bytes and decoded into a literal trust code plus a trimmed, non-empty directory. Extra JSON fields are allowed. Invalid or oversized bodies leave the original response untouched. Clone cancellation is started without awaiting it, since a tee's cancellation waits for the caller's original branch to finish too.
 
 ### Why trust handling returns the underlying error
 

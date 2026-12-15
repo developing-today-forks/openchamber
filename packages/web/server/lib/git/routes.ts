@@ -201,7 +201,7 @@ export function registerGitRoutes(app: Application, {
   // Handler-capture test registries implement only the route verbs and
   // have no use(); they populate req.body themselves, so mounting is
   // skipped for them.
-  if (typeof app.use === 'function') {
+  if (app.use) {
     const handleGitJsonBodyError: ErrorRequestHandler = (error, _req, res, next) => {
       const status = statusOf(error);
       if (status === 400 || status === 413) {

@@ -47,7 +47,6 @@ export function parityHtml(node: Node): string {
 
 export class ParityHarness {
     readonly hub = new IslandHub();
-    readonly oracle = document.createElement('div');
     readonly native = document.createElement('div');
     private readonly reactRoot = document.createElement('div');
     private root: Root | null = null;

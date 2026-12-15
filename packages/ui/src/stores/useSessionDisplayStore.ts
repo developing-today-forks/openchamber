@@ -355,8 +355,3 @@ export type {
   ProjectSortOrder,
   WorktreeSortOrder
 };
-
-export const useSidebarRowDisplay = (): Pick<SessionDisplayStore, 'showChatsSection' | 'showSubagentSessions'> => ({
-  showChatsSection: useSessionDisplayStore((state) => state.showChatsSection),
-  showSubagentSessions: useSessionDisplayStore((state) => state.showSubagentSessions),
-});

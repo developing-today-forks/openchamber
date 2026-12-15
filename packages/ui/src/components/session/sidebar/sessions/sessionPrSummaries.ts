@@ -100,12 +100,12 @@ const ISSUE_STATE_LOOK = {
   completed: { color: 'var(--pr-merged)', statusKey: 'sessions.sidebar.group.issue.status.completed', priority: 2 },
   not_planned: { color: 'var(--pr-closed)', statusKey: 'sessions.sidebar.group.issue.status.notPlanned', priority: 3 },
 } satisfies Record<IssueLiveSummary['state'], { color: string; statusKey: IssueStatusLabelKey; priority: number }>;
-export interface IssueStateLook {
+interface IssueStateLook {
   color: string;
   statusKey: IssueStatusLabelKey;
 }
 
-export interface TrackerItemStateLook {
+interface TrackerItemStateLook {
   color: string;
   priority: number;
 }

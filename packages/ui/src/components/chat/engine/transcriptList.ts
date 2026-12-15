@@ -239,10 +239,6 @@ export class TranscriptList {
         return slot.carrier;
     }
 
-    nodeForKey(key: string): HTMLDivElement | null {
-        return this.slotByKey.get(key)?.node ?? null;
-    }
-
     hold(keys: readonly string[]): () => void {
         const held = [...keys];
         let built = false;

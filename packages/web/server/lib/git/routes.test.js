@@ -1629,7 +1629,8 @@ describe('batched project reads', () => {
       { directory: '/repo', isGitRepository: true },
       { directory: '/plain', isGitRepository: true },
     ] });
-    expect(gitLibraries.isGitRepository.mock.calls.map(([directory]) => directory)).toEqual(['/repo', '/plain']);
+    // Probes run concurrently; only the response above preserves input order.
+    expect(gitLibraries.isGitRepository.mock.calls.map(([directory]) => directory).sort()).toEqual(['/plain', '/repo']);
   });
 
   it('isolates a failing status to its own directory', async () => {

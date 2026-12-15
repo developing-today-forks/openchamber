@@ -2,7 +2,7 @@
 
 ## Ownership
 
-What the author sees of a page the agent shared with other people (`openchamber_render` with `share`): the card drawn in place of the call (`SharedPageCard.tsx`), the document it builds for the recipients (`shareDocument.ts`, with the `ui` renderer from `share-document/`), and the questions it lists (`questions.ts`). The server keeps the group, the links, PINs, openings and answers (`packages/web/server/lib/share-pages`); the answer's row in the timeline is `lib/share-pages/answer.ts` and `TimelineNotice`.
+What the author sees of a page the agent shared with other people (`openchamber_render` with `share`): the card drawn in place of the call (`SharedPageCard.tsx`), the document it builds for the recipients (`shareDocument.ts`, with the `ui` renderer from `share-document/`), and the questions it lists (`questions.ts`). The server keeps the group, the links, PINs, openings and answers (`packages/web/server/lib/share-pages`); the answer's row in the timeline is `lib/share-pages/answer.ts` and `engine/native/rows/timelineNotice.ts`.
 
 ## Invariants
 

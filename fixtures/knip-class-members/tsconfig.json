@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "paths": {
+      "react": ["../../node_modules/@types/react/index.d.ts"]
+    }
+  }
+}

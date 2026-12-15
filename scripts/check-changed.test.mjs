@@ -156,7 +156,7 @@ test('Knip keeps package exports and real findings identical beneath .local', ()
     writeFileSync(target, content);
   };
   const knip = (cwd) => {
-    const result = spawnSync(resolveBunExecutable(), ['x', 'knip@5.80.0', '--include', 'files,exports,nsExports,types,nsTypes,enumMembers,duplicates', '--reporter', 'json'], {
+    const result = spawnSync(resolveBunExecutable(), ['x', 'knip@5.80.0', '--include', 'files,exports,nsExports,types,nsTypes,enumMembers,duplicates,classMembers', '--reporter', 'json'], {
       cwd, encoding: 'utf8', timeout: 30_000,
     });
     assert.ifError(result.error);
@@ -170,17 +170,36 @@ test('Knip keeps package exports and real findings identical beneath .local', ()
       put(root, 'knip.json', JSON.stringify({ workspaces: {
         '.': { entry: ['main.js'], project: ['*.js'] },
         'packages/web': { entry: ['main.js'], project: ['**/*.js'] },
+        'packages/ui': { entry: ['src/index.ts'], project: ['src/**/*.ts'] },
       } }));
       put(root, 'main.js', "import { used } from './util.js'; console.log(used);\n");
       put(root, 'util.js', 'export const used = 1;\n');
       put(root, 'packages/web/package.json', JSON.stringify({ name: '@fixture/web', type: 'module', exports: {
         './server/*': { 'openchamber-source': './server/*', default: './build/server/*' },
       } }));
-      put(root, 'packages/web/main.js', "import { api } from './server/public.js'; console.log(api);\n");
+      put(root, 'packages/web/main.js', "import { api } from './server/public.js'; import { readRef } from '@fixture/ui'; console.log(api, readRef);\n");
+      put(root, 'packages/ui/package.json', JSON.stringify({ name: '@fixture/ui', type: 'module', exports: './src/index.ts' }));
+      const uiConfig = JSON.stringify({ compilerOptions: {
+        module: 'ESNext', moduleResolution: 'bundler',
+        paths: root === visible ? { react: ['../../node_modules/@types/react/index.d.ts'] } : {},
+      }, files: [], references: [{ path: './tsconfig.build.json' }] });
+      put(root, 'packages/ui/tsconfig.json', root === hidden ? `// UI tsconfig permits JSONC\n${uiConfig.slice(0, -1)},}\n` : uiConfig);
+      put(root, 'packages/ui/tsconfig.build.json', '{"extends":"./tsconfig.json","compilerOptions":{"composite":true},"include":["src"]}');
+      put(root, 'packages/ui/src/index.ts', "import { useRef } from 'react'; import { Badge } from './Badge.js'; console.log(new Badge().render()); export const readRef = () => useRef(new Badge()).current.usedThroughRef();\n");
+      put(root, 'packages/ui/src/Badge.ts', "export class Badge { render() { return 'badge'; } usedThroughRef() { return 'ref'; } }\n");
       put(root, 'packages/web/server/public.js', 'export const api = 1;\nexport const publicApi = 2;\n');
       if (process.platform !== 'win32') symlinkSync('packages/web/server', path.join(root, 'linked-source'), 'dir');
       put(root, 'node_modules/dependency/marker', 'root dependency');
+      put(root, 'node_modules/.package-lock.json', '{"lockfileVersion":3}');
+      put(root, 'node_modules/react/package.json', '{"name":"react","main":"index.js"}');
+      put(root, 'node_modules/react/index.js', 'exports.useRef = current => ({ current });');
+      put(root, 'node_modules/@types/react/package.json', '{"name":"@types/react","types":"index.d.ts"}');
+      put(root, 'node_modules/@types/react/index.d.ts', 'export declare function useRef<T>(current: T): { current: T };');
       put(root, 'packages/web/node_modules/dependency/marker', 'workspace dependency');
+      for (const dir of ['node_modules', 'packages/web/node_modules']) {
+        mkdirSync(path.join(root, dir, '@fixture'), { recursive: true });
+        symlinkSync(path.join(root, 'packages/ui'), path.join(root, dir, '@fixture/ui'), process.platform === 'win32' ? 'junction' : 'dir');
+      }
       for (const file of ['tmp/verify/artifact', 'packages/ui/dist/bundle.js', 'packages/web/build/server/public.js', 'browser-profiles/profile']) {
         put(root, file, 'ignored output');
       }
@@ -204,18 +223,49 @@ test('Knip keeps package exports and real findings identical beneath .local', ()
         assert.equal(existsSync(path.join(cwd, dir)), false, `${dir} must not be copied`);
       }
       assert.equal(readFileSync(path.join(cwd, 'node_modules/dependency/marker'), 'utf8'), 'root dependency');
+      assert.equal(lstatSync(path.join(cwd, 'node_modules/.package-lock.json')).isSymbolicLink(), false);
+      assert.equal(readFileSync(path.join(cwd, 'node_modules/.package-lock.json'), 'utf8'), '{"lockfileVersion":3}');
       assert.equal(readFileSync(path.join(cwd, 'packages/web/node_modules/dependency/marker'), 'utf8'), 'workspace dependency');
+      // Oracle: each workspace import resolves to the same snapshot source
+      // Knip enumerates, never a second copy in the original hidden checkout.
+      for (const dir of ['node_modules', 'packages/web/node_modules']) {
+        assert.equal(realpathSync(path.join(cwd, dir, '@fixture/ui')), realpathSync(path.join(cwd, 'packages/ui')));
+      }
       return knip(cwd);
     };
+    const hiddenConfig = path.join(hidden, 'packages/ui/tsconfig.json');
+    const hiddenOriginal = readFileSync(hiddenConfig, 'utf8');
     assert.deepEqual(withKnipSnapshot(hidden, analyze), clean);
     assert.equal(existsSync(snapshotPath), false);
+    assert.equal(readFileSync(hiddenConfig, 'utf8'), hiddenOriginal);
 
-    for (const root of [visible, hidden]) put(root, 'util.js', 'export const used = 1;\nexport const deliberatelyUnused = 2;\n');
+    const visibleConfig = path.join(visible, 'packages/ui/tsconfig.json');
+    const typed = readFileSync(visibleConfig, 'utf8');
+    const untyped = JSON.parse(typed);
+    delete untyped.compilerOptions.paths.react;
+    writeFileSync(visibleConfig, JSON.stringify(untyped));
+    assert.equal(knip(visible).status, 1, 'an untyped React ref must reproduce the false positive');
+    assert.deepEqual(withKnipSnapshot(visible, analyze, { force: true }), clean);
+    assert.equal(readFileSync(visibleConfig, 'utf8'), JSON.stringify(untyped));
+    assert.equal(existsSync(snapshotPath), false);
+    writeFileSync(visibleConfig, typed);
+
+    for (const root of [visible, hidden]) {
+      put(root, 'util.js', 'export const used = 1;\nexport const deliberatelyUnused = 2;\n');
+      put(root, 'packages/ui/src/Badge.ts', "export class Badge { render() { return 'badge'; } usedThroughRef() { return 'ref'; } deliberatelyUnusedMember() { return 'dead'; } }\n");
+    }
     const dirty = knip(visible);
     assert.equal(dirty.status, 1);
     assert.match(JSON.stringify(dirty.report), /deliberatelyUnused/);
+    assert.match(JSON.stringify(dirty.report), /deliberatelyUnusedMember/);
     assert.deepEqual(withKnipSnapshot(hidden, analyze), dirty);
     assert.equal(existsSync(snapshotPath), false);
+
+    const declarations = path.join(hidden, 'node_modules/@types/react/index.d.ts');
+    const declarationText = readFileSync(declarations, 'utf8');
+    rmSync(declarations);
+    assert.throws(() => withKnipSnapshot(hidden, () => assert.fail('missing types must stop analysis')), { code: 'ENOENT' });
+    writeFileSync(declarations, declarationText);
 
     assert.throws(() => withKnipSnapshot(hidden, (cwd) => {
       snapshotPath = cwd;
@@ -223,6 +273,26 @@ test('Knip keeps package exports and real findings identical beneath .local', ()
     }), /analysis failed/);
     assert.equal(existsSync(snapshotPath), false);
     assert.equal(readFileSync(path.join(hidden, 'node_modules/dependency/marker'), 'utf8'), 'root dependency');
+    if (process.platform !== 'win32') {
+      // Source symlinks are supported, but patching a copied config must not
+      // write through one into the checkout or another original directory.
+      const sharedConfig = path.join(temp, 'shared-ui-config.json');
+      writeFileSync(sharedConfig, hiddenOriginal);
+      rmSync(hiddenConfig);
+      symlinkSync(sharedConfig, hiddenConfig);
+      withKnipSnapshot(hidden, (cwd) => {
+        assert.equal(lstatSync(path.join(cwd, 'packages/ui/tsconfig.json')).isSymbolicLink(), false);
+      });
+      assert.equal(readFileSync(sharedConfig, 'utf8'), hiddenOriginal);
+
+      const sharedUi = path.join(temp, 'external-ui');
+      mkdirSync(sharedUi);
+      writeFileSync(path.join(sharedUi, 'tsconfig.json'), hiddenOriginal);
+      rmSync(path.join(hidden, 'packages/ui'), { recursive: true, force: true });
+      symlinkSync(sharedUi, path.join(hidden, 'packages/ui'), 'dir');
+      assert.throws(() => withKnipSnapshot(hidden, () => assert.fail('escaped config must stop analysis')), /escapes the analysis snapshot/);
+      assert.equal(readFileSync(path.join(sharedUi, 'tsconfig.json'), 'utf8'), hiddenOriginal);
+    }
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

@@ -1,5 +1,5 @@
 /** Routing failures shared by the generated client and narrow SDK-gap adapters. */
-export class RuntimeRoutingResponseError extends Error {
+class RuntimeRoutingResponseError extends Error {
   constructor(readonly status: number, message: string) {
     super(message)
     this.name = 'RuntimeRoutingResponseError'

@@ -548,7 +548,7 @@ const getAuthoritativeSessionDirectory = (sessionId: string): string | null => {
   return owningDirectory ? normalizePath(owningDirectory) : null
 }
 
-export type RememberedSessionDirectory = {
+type RememberedSessionDirectory = {
   runtime: string | null
   persisted: string | null
 }

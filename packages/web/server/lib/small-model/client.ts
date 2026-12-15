@@ -1,4 +1,5 @@
 import { OpenCode } from '@opencode/client';
+import { z } from 'zod';
 import type { ModelInfo, OpenCodeClient } from '@opencode/client';
 import type { SmallModelClient } from './contracts.js';
 import { asNonEmptyString } from '../shared/guards.js';
@@ -35,8 +36,10 @@ const hasModelId = <T>(value: T): value is T & { id: string } =>
   Boolean(value) && typeof value === 'object' && value !== null
   && 'id' in value && typeof value.id === 'string';
 
-const isTrustResponse = (value: unknown): value is { code?: unknown; directory?: unknown } =>
-  value !== null && (typeof value === 'object' || typeof value === 'function');
+const TrustRefusalResponse = z.object({
+  code: z.literal('opencode_trust_required'),
+  directory: z.string().trim().min(1),
+});
 
 /**
  * Cap for a 403 trust-refusal error body. The refusal payload is a small
@@ -49,7 +52,7 @@ const isTrustResponse = (value: unknown): value is { code?: unknown; directory?:
  */
 export const TRUST_REFUSAL_BODY_MAX_BYTES = 8_192;
 
-async function readBoundedJson(response: Response): Promise<unknown> {
+async function readTrustRefusal(response: Response) {
   try {
     const clone = response.clone();
     const reader = clone.body?.getReader();
@@ -62,7 +65,9 @@ async function readBoundedJson(response: Response): Promise<unknown> {
       if (!value) continue;
       total += value.byteLength;
       if (total > TRUST_REFUSAL_BODY_MAX_BYTES) {
-        await reader.cancel().catch(() => {});
+        // A cloned body's tee waits for both branches to cancel. Let the
+        // caller consume the untouched original instead of waiting on it here.
+        void reader.cancel().catch(() => {});
         return null;
       }
       chunks.push(value);
@@ -73,7 +78,8 @@ async function readBoundedJson(response: Response): Promise<unknown> {
       bytes.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    return JSON.parse(new TextDecoder().decode(bytes));
+    const parsed = TrustRefusalResponse.safeParse(JSON.parse(new TextDecoder().decode(bytes)));
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
@@ -113,9 +119,9 @@ export function getSmallModelClient(directory?: string | null): SmallModelClient
       if (scope) scopedHeaders.set('x-opencode-directory', encodeURIComponent(scope));
       const response = await globalThis.fetch(input, { ...init, headers: scopedHeaders });
       if (response.status === 403) {
-        const body: unknown = await readBoundedJson(response);
-        const directory = asNonEmptyString(isTrustResponse(body) ? body.directory : undefined);
-        if (isTrustResponse(body) && body.code === 'opencode_trust_required' && directory) {
+        const body = await readTrustRefusal(response);
+        if (body) {
+          const directory = body.directory;
           throw Object.assign(
             new Error(`OpenCode is paused for ${directory}. Open the folder in OpenChamber and trust its configuration before trying again.`),
             { statusCode: 403, code: body.code, directory },

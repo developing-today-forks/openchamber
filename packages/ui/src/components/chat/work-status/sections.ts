@@ -119,7 +119,7 @@ export const areAllWorkStatusSectionsHidden = (
   && WORK_STATUS_SECTION_IDS.every((id) => unavailable.includes(id) || hidden.includes(id))
   && extensionIds.every((id) => hidden.includes(id));
 
-export interface WorkStatusPanelPresentation {
+interface WorkStatusPanelPresentation {
   interactive: boolean;
   showEmptyState: boolean;
 }

@@ -43,7 +43,7 @@ type DesktopClipboardBridge = {
   writeSelection?: (text: string) => Promise<boolean>;
 };
 
-export type DesktopInvokeArgValue =
+type DesktopInvokeArgValue =
   | string
   | number
   | boolean
@@ -189,7 +189,7 @@ export const clearDesktopSessionNotifications = (sessionId: string): void => {
   void invokeDesktop('desktop_clear_session_notifications', { sessionId }).catch(() => {});
 };
 
-export type MiniChatRuntimeArgs = {
+type MiniChatRuntimeArgs = {
   apiBaseUrl: string;
   clientToken: string | null;
   runtimeKey: string;

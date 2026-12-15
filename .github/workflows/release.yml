@@ -295,10 +295,8 @@ jobs:
             exit 1
           fi
 
-          # Require notary ticket stapled — only when the build was
-          # notarized, i.e. when the Apple notarization credentials are
-          # provisioned (electron-builder.config.cjs enables notarize only
-          # then). Without them the build is signed but not notarized.
+          # Require a stapled notary ticket when credentials were provided.
+          # The packaging configuration remains in packages/electron/package.json.
           if [ -n "${APPLE_ID:-}" ]; then
             # stapler validate looks the ticket up in Apple CloudKit, which drops
             # connections now and then (error 68); retry before failing the build.
