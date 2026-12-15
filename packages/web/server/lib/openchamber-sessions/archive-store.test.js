@@ -95,6 +95,26 @@ describe('createArchiveStore', () => {
     await expect(store.entry('ses_1')).resolves.toBe(7);
   });
 
+  it.each([
+    ['explicit-null', { ses_a: null }],
+    ['timestamp', { ses_a: 1700 }],
+  ])('reports a cold-store forget as failed when the %s overlay cannot be read, then clears it on retry (#3306)', async (_kind, overlay) => {
+    const dataDir = makeDataDir();
+    writeFile(dataDir, overlay);
+    const readFileOnce = vi.fn(fs.promises.readFile).mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = createArchiveStore({ dataDir, fsPromises: { ...fs.promises, readFile: readFileOnce } });
+
+    // The overlay was never loaded, so the target cannot be claimed cleared.
+    await expect(store.forget(['ses_a'])).resolves.toEqual({ failedIds: ['ses_a'] });
+    expect(JSON.parse(readFile(dataDir))).toEqual(overlay);
+
+    // After access recovers, a retry durably removes the stale overlay.
+    await expect(store.forget(['ses_a'])).resolves.toEqual({ failedIds: [] });
+    expect(JSON.parse(readFile(dataDir))).toEqual({});
+    await expect(createArchiveStore({ dataDir }).getAll()).resolves.toEqual({});
+  });
+
   it('treats an empty file as missing: empty store, no preservation copy', async () => {
     const dataDir = makeDataDir();
     fs.writeFileSync(path.join(dataDir, 'sessions-archive.json'), '', 'utf8');
