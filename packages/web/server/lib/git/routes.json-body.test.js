@@ -69,6 +69,48 @@ describe('Git route JSON body parsing (#3272)', () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
+  it('leaves a space-addressed body untouched for the downstream dispatcher (#3275)', async () => {
+    // Production composition for isolated spaces: the Git parser runs
+    // during route registration and the spaces dispatcher sees the request
+    // afterwards; it rejects any request whose body the host already read
+    // (space_request_body_consumed). The parser must therefore skip every
+    // request the host's skipBodyParsing predicate selects, so the raw
+    // body reaches the dispatcher unchanged.
+    const commit = vi.fn(async () => ({ sha: 'abc123' }));
+    const app = express();
+    registerGitRoutes(app, {
+      gitLibraryService: { commit, stageFiles: vi.fn() },
+      jsonBodyLimit: '1kb',
+      skipBodyParsing: (req) => String(req.query?.directory ?? '').startsWith('/spaces/'),
+    });
+    app.use((req, res) => {
+      if (req.readableEnded) return res.json({ raw: '', consumedOnEntry: true });
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => res.json({ raw: Buffer.concat(chunks).toString('utf8'), consumedOnEntry: false }));
+    });
+
+    const payload = JSON.stringify({ message: 'Add a thing', addAll: true });
+    const forwarded = await request(app)
+      .post('/api/git/space-boundary-echo')
+      .query({ directory: '/spaces/space1/repo' })
+      .set('Content-Type', 'application/json')
+      .send(payload)
+      .expect(200);
+    expect(forwarded.body).toEqual({ raw: payload, consumedOnEntry: false });
+    expect(commit).not.toHaveBeenCalled();
+
+    // A host (non-space) request to the same path is still parsed by the
+    // Git parser, so the downstream reader sees no raw JSON body.
+    const hosted = await request(app)
+      .post('/api/git/space-boundary-echo')
+      .query({ directory: '/repo' })
+      .set('Content-Type', 'application/json')
+      .send(payload)
+      .expect(200);
+    expect(hosted.body.raw).toBe('');
+  });
+
   it('rejects oversized JSON as a client error without invoking the service', async () => {
     const commit = vi.fn(async () => ({ sha: 'abc123' }));
     const app = createApp({ commit, stageFiles: vi.fn() });

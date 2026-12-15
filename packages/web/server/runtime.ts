@@ -3062,6 +3062,7 @@ async function main(options: WebUiServerOptions = {}) {
     },
   });
   await featureRoutesRuntime.registerRoutes(app, {
+    skipBodyParsing: (req) => spacesHost?.skipsBodyParsing(req) === true,
     settingsRuntime,
     environmentStore,
     environmentRuntime,

@@ -46,6 +46,10 @@ export interface GitRouteDependencies {
   gitLibraryService?: GitLibraries;
   // A test seam: the JSON body-size limit for Git mutation routes.
   jsonBodyLimit?: string;
+  // Requests the isolated-spaces host will forward untouched: their bodies
+  // must stream through, so the Git JSON parser skips them (#3275). The
+  // host's dispatcher rejects a body the host already consumed.
+  skipBodyParsing?: (req: Request) => boolean;
 }
 type InstanceDisposerDependencies = {
   buildOpenCodeUrl: (path: string, prefix: string) => string;
@@ -178,7 +182,7 @@ export function registerGitRoutes(app: Application, {
   backfillIdentities,
   createHttpsCredentialReference, resolveSourceControlAccount, errorRedactionSecrets = [], worktreeBootstrapStore,
   emitWorktreeChanged, buildOpenCodeUrl, getOpenCodeAuthHeaders, onBranchRewritten, gitLibraryService: injectedGitLibraryService,
-  jsonBodyLimit,
+  jsonBodyLimit, skipBodyParsing,
 }: GitRouteDependencies = {}) {
   let gitLibraries: GitLibraries | null = injectedGitLibraryService ?? null;
   let worktreeChangesSubscribed = false;
@@ -213,7 +217,11 @@ export function registerGitRoutes(app: Application, {
       }
       next(error);
     };
-    app.use('/api/git', express.json({ limit: jsonBodyLimit ?? '50mb' }));
+    const gitJsonParser = express.json({ limit: jsonBodyLimit ?? '50mb' });
+    app.use('/api/git', (req: Request, res: Response, next: NextFunction) => {
+      if (skipBodyParsing?.(req)) return next();
+      return gitJsonParser(req, res, next);
+    });
     app.use('/api/git', handleGitJsonBodyError);
   }
 
