@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { sanitizeNonServerChildEnv } from '../protected-paths.js';
 
 export interface ExecutableSearchOptions {
   env?: NodeJS.ProcessEnv;
@@ -71,7 +72,7 @@ export function getExecutableSearchDirectories({ env = process.env, platform = p
 export function createExecutableSearchEnv({ env = process.env, platform = process.platform }: ExecutableSearchOptions = {}) {
   const delimiter = platform === 'win32' ? ';' : ':';
   const pathValue = getExecutableSearchDirectories({ env, platform }).join(delimiter);
-  const nextEnv: NodeJS.ProcessEnv = { ...env };
+  const nextEnv: NodeJS.ProcessEnv = sanitizeNonServerChildEnv({ ...env }, { platform });
 
   if (platform === 'win32') {
     nextEnv.PATH = pathValue;

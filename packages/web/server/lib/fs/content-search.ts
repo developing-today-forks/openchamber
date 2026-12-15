@@ -5,6 +5,7 @@ import type { spawn as nodeSpawn, ChildProcessByStdio } from 'node:child_process
 import type { Readable } from 'node:stream';
 
 import { isRecord, isString } from '../shared/guards.js';
+import { sanitizeNonServerChildEnv } from '../protected-paths.js';
 
 interface RipgrepText {
   text?: unknown;
@@ -222,6 +223,7 @@ export const createContentSearchRuntime = ({
       try {
         child = spawn(binary, ripgrepArguments(options), {
           cwd: rootPath,
+          env: sanitizeNonServerChildEnv(process.env),
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
         });

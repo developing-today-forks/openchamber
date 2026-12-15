@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { requireOpenCodeV2 } from './compatibility.js';
+import { sanitizeNonServerChildEnv } from '../protected-paths.js';
 import { readBoundedResponseBytes, readBoundedResponseText } from '../shared/response-body.js';
 
 const INSTALL_TIMEOUT_MS = 5 * 60_000;
@@ -66,7 +67,7 @@ export const supportsOpenCodeV2Install = (platform = process.platform) =>
 
 const runInstaller = (script: string, version: string, env: NodeJS.ProcessEnv) => new Promise<void>((resolve, reject) => {
   const child = spawn('bash', [script, '--version', version, '--no-modify-path'], {
-    env, cwd: os.tmpdir(), detached: true, stdio: 'ignore',
+    env: sanitizeNonServerChildEnv(env), cwd: os.tmpdir(), detached: true, stdio: 'ignore',
   });
   const terminate = () => {
     if (!child.pid) return;

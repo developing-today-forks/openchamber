@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { injectedEnvKeys } from './injected-env.js';
+export { sanitizeNonServerChildEnv, wrapNonServerChildLaunch, formatSandboxApplyFailure } from './protected-paths.js';
 
 const POSIX_ENV_BINARIES = ['/usr/bin/env', '/bin/env'];
 const PTY_HOST_PRIVATE_VARIABLES = Object.freeze(['ARGV0', 'NODE_CHANNEL_FD']);

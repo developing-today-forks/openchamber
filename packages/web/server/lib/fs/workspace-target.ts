@@ -1,6 +1,7 @@
 import type nodeFsPromises from 'node:fs/promises';
 import type nodePath from 'node:path';
 
+import { checkProtectedMutationTarget } from '../protected-paths.js';
 import { canonicalDirectoryPath } from './canonical-path.js';
 
 type PathModule = typeof nodePath;
@@ -56,11 +57,15 @@ export const containedPathOrChatFolder = async (resolved: ResolvedTarget, chatsR
   await containedPath(resolved, deps) ?? containedChatSessionFolder(resolved.resolved, chatsRoots, deps)
 );
 
-export const containedMkdirPath = async (resolved: ResolvedTarget, chatsRoots: string[], deps: TargetDeps) => (
-  deps.path.resolve(resolved.resolved) === deps.path.resolve(resolved.base)
-    ? canonicalBasePath(resolved.base, deps.fsPromises, deps.path)
-    : containedPathOrChatFolder(resolved, chatsRoots, deps)
-);
+export const isProtectedFsMutationTarget = (targetPath: string, mode: 'write' | 'mkdir' = 'write') =>
+  checkProtectedMutationTarget(targetPath, { mode }).blocked;
+
+export const containedMkdirPath = async (resolved: ResolvedTarget, chatsRoots: string[], deps: TargetDeps) => {
+  const target = deps.path.resolve(resolved.resolved) === deps.path.resolve(resolved.base)
+    ? await canonicalBasePath(resolved.base, deps.fsPromises, deps.path)
+    : await containedPathOrChatFolder(resolved, chatsRoots, deps);
+  return target && !isProtectedFsMutationTarget(target, 'mkdir') ? target : null;
+};
 
 export const containedWritePath = async (resolved: ResolvedTarget, { fsPromises, path, os }: TargetDeps) => {
   const canonicalBase = await canonicalBasePath(resolved.base, fsPromises, path);
@@ -70,7 +75,9 @@ export const containedWritePath = async (resolved: ResolvedTarget, { fsPromises,
     }
     throw error;
   });
-  return isPathWithinRoot(writePath, canonicalBase, path, os) ? writePath : null;
+  if (!isPathWithinRoot(writePath, canonicalBase, path, os)) return null;
+  if (isProtectedFsMutationTarget(resolved.resolved) || isProtectedFsMutationTarget(writePath)) return null;
+  return writePath;
 };
 
 export const containedRenamePaths = async (source: ResolvedTarget, destination: ResolvedTarget, deps: TargetDeps) => {
@@ -78,5 +85,14 @@ export const containedRenamePaths = async (source: ResolvedTarget, destination: 
     containedPath(source, deps),
     containedPath(destination, deps),
   ]);
-  return sourcePath && destinationPath ? { sourcePath, destinationPath } : null;
+  if (!sourcePath || !destinationPath) return null;
+  if (
+    isProtectedFsMutationTarget(source.resolved)
+    || isProtectedFsMutationTarget(sourcePath)
+    || isProtectedFsMutationTarget(destination.resolved)
+    || isProtectedFsMutationTarget(destinationPath)
+  ) {
+    return null;
+  }
+  return { sourcePath, destinationPath };
 };

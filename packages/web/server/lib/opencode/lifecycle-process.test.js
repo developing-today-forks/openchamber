@@ -28,6 +28,11 @@ const createRuntime = (waitForReady, state, dataDirOrOverrides = {}) => {
     setOpenCodePort() {}, setDetectedOpenCodeApiPrefix() {},
     waitForReady,
     managedStartupTimeoutMs: 1500,
+    topUpV1SessionMigration: () => ({ status: 'skipped', missing: 0, revisited: 0, reason: 'fixture-stub' }),
+    getManagedOpenCodeEnv: async () => ({
+      OPENCODE_DB: path.join(state.openCodeWorkingDirectory, 'fixture.db'),
+      XDG_DATA_HOME: path.join(state.openCodeWorkingDirectory, 'xdg-data'),
+    }),
     ...overrides,
   });
 };
@@ -91,7 +96,9 @@ describe('managed process lifecycle with real children', () => {
           if (!alive(pid)) continue;
           try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
         }
-        await fs.rm(root, { recursive: true, force: true });
+        if (process.env.DB_PREVENTION_KEEP_PROOF_FIXTURES !== '1') {
+          await fs.rm(root, { recursive: true, force: true });
+        }
       }
     }, 15_000);
   }
@@ -324,7 +331,9 @@ describe.skipIf(process.platform !== 'linux')('surviving managed OpenCode server
       } finally {
         await Promise.all(states.slice(1).map(state => state.openCodeProcess?.close()));
         await original?.close();
-        await fs.rm(root, { recursive: true, force: true });
+        if (process.env.DB_PREVENTION_KEEP_PROOF_FIXTURES !== '1') {
+          await fs.rm(root, { recursive: true, force: true });
+        }
       }
     }, 15_000);
   }

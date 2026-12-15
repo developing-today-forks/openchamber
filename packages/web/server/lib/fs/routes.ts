@@ -2,7 +2,7 @@ import { createRealpathCache } from '../path-realpath-cache.js';
 import { whileReachable } from '../directory-reachability/while-reachable.js';
 import { canonicalDirectoryPath } from './canonical-path.js';
 import { findGitDirectories } from './git-directories.js';
-import { containedMkdirPath, containedPathOrChatFolder, containedRenamePaths, isPathWithinRoot } from './workspace-target.js';
+import { containedMkdirPath, containedPathOrChatFolder, containedRenamePaths, isPathWithinRoot, isProtectedFsMutationTarget } from './workspace-target.js';
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
 import { registerTextFileRoutes } from './text-file-routes.js';
@@ -1431,9 +1431,8 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         throw error;
       });
       const writePath = existingPath || path.join(canonicalParent, path.basename(resolved.resolved));
-      if (!isPathWithinRoot(writePath, canonicalBase, path, os)) {
-        return res.status(403).json({ error: 'Access denied', reason: 'outside-workspace' });
-      }
+      if (!isPathWithinRoot(writePath, canonicalBase, path, os)) return res.status(403).json({ error: 'Access denied', reason: 'outside-workspace' });
+      if (isProtectedFsMutationTarget(resolved.resolved) || isProtectedFsMutationTarget(writePath)) return res.status(403).json({ error: 'Access denied', reason: 'protected-path' });
 
       // On an explicit overwrite the replacement must keep the existing
       // file's permission mode (#2249): the temp file is created with the
@@ -1551,7 +1550,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
       const deletePath = isPathWithinRoot(canonicalParent, canonicalBase, path, os)
         ? path.join(canonicalParent, path.basename(resolved.resolved))
         : await containedPathOrChatFolder(resolved, chatsRoots, { fsPromises, path, os });
-      if (!deletePath) {
+      if (!deletePath || isProtectedFsMutationTarget(resolved.resolved) || isProtectedFsMutationTarget(deletePath)) {
         return res.status(403).json({ error: 'Access denied' });
       }
 

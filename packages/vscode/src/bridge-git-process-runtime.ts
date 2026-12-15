@@ -5,6 +5,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { StringDecoder } from 'node:string_decoder';
 import { spawnOwnedProcess } from './owned-process';
+import { sanitizeNonServerChildEnv } from '../../web/server/lib/protected-paths.js';
 
 const execFileAsync = promisify(execFile);
 const gpgconfCandidates = ['gpgconf', '/opt/homebrew/bin/gpgconf', '/usr/local/bin/gpgconf'];
@@ -133,7 +134,7 @@ export const execGit = async (
   const maxOutputBytes = options.maxOutputBytes !== undefined && options.maxOutputBytes > 0
     ? options.maxOutputBytes
     : createGitExecMaxOutputBytes();
-  const env = { ...(await buildGitEnv()), ...options.env };
+  const env = sanitizeNonServerChildEnv({ ...(await buildGitEnv()), ...options.env });
   if (shutdown) return { stdout: '', stderr: 'Git runtime is shutting down', exitCode: 1 };
   const process = spawnOwnedProcess(options.binary ?? 'git', args, { cwd, env, input: options.input });
   activeProcesses.add(process);

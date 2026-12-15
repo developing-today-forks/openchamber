@@ -1,0 +1,424 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+  ProtectedPathError,
+  ProtectedSandboxError,
+  assertNotProtectedMutationTarget,
+  buildMacOsSandboxProfile,
+  buildProtectedPolicy,
+  formatSandboxApplyFailure,
+  sanitizeNonServerChildEnv,
+  wrapNonServerChildLaunch,
+} from './protected-paths.js';
+import { runCommandInDirectory } from './fs/exec-command.js';
+
+const SENTINEL = 'SENTINEL-BYTES-DO-NOT-CLOBBER-2026-12-15';
+const createdRoots = [];
+
+const createTempMirrorHome = () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-protected-mirror-'));
+  createdRoots.push(root);
+  const home = path.join(root, 'account-home');
+  const ocData = path.join(home, '.local', 'share', 'opencode');
+  const ocState = path.join(home, '.local', 'state', 'opencode');
+  const ocConfig = path.join(home, '.config', 'opencode');
+  const chamberData = path.join(home, '.config', 'openchamber');
+  const chamberChats = path.join(chamberData, 'chats', '2026-12-15', 'session-1');
+  const workspace = path.join(root, 'workspace');
+
+  for (const dir of [
+    ocData,
+    path.join(ocData, 'worktree', 'demo'),
+    path.join(ocData, 'tmp'),
+    path.join(ocData, 'lead'),
+    path.join(ocData, 'private'),
+    path.join(ocData, 'backup'),
+    path.join(home, '.cache', 'opencode'),
+    ocState,
+    ocConfig,
+    path.join(chamberData, 'managed-opencode'),
+    chamberChats,
+    workspace,
+  ]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  const dbPath = path.join(ocData, 'opencode.db');
+  const ownerPath = `${dbPath}.owner.json`;
+  const authPath = path.join(ocData, 'auth.json');
+  const feedbackPath = path.join(ocData, 'route-feedback.jsonl');
+  const settingsPath = path.join(chamberData, 'settings.json');
+  const jwtPath = path.join(chamberData, 'jwt-secret');
+  const configPath = path.join(ocConfig, 'opencode.json');
+
+  for (const file of [dbPath, ownerPath, authPath, feedbackPath, settingsPath, jwtPath, configPath]) {
+    fs.writeFileSync(file, SENTINEL, 'utf8');
+  }
+
+  return {
+    root,
+    home,
+    ocData,
+    ocState,
+    ocConfig,
+    chamberData,
+    chamberChats,
+    workspace,
+    dbPath,
+    ownerPath,
+    authPath,
+    feedbackPath,
+    settingsPath,
+    jwtPath,
+    configPath,
+    env: {
+      HOME: home,
+      XDG_DATA_HOME: path.join(home, '.local', 'share'),
+      XDG_STATE_HOME: path.join(home, '.local', 'state'),
+      XDG_CONFIG_HOME: path.join(home, '.config'),
+      XDG_CACHE_HOME: path.join(home, '.cache'),
+      OPENCHAMBER_DATA_DIR: chamberData,
+      OPENCODE_DB: dbPath,
+    },
+  };
+};
+
+afterEach(() => {
+  // Keep evidence artifacts if requested; otherwise no live paths are ever touched.
+  createdRoots.length = 0;
+});
+
+describe('protected-paths direct mutation guard', () => {
+  it('blocks writes to protected DB, sidecars, state, config, and OpenChamber files while allowing chats and worktree/tmp/lead/private', () => {
+    const mirror = createTempMirrorHome();
+    const opts = { accountHome: mirror.home, env: mirror.env };
+
+    for (const denied of [
+      mirror.dbPath,
+      `${mirror.dbPath}-wal`,
+      mirror.ownerPath,
+      mirror.authPath,
+      mirror.feedbackPath,
+      path.join(mirror.ocData, 'plans.json'),
+      path.join(mirror.ocData, 'backup', 'snap.db'),
+      path.join(mirror.ocState, 'service.json'),
+      mirror.configPath,
+      mirror.settingsPath,
+      mirror.jwtPath,
+      path.join(mirror.chamberData, 'managed-opencode', 'store.json'),
+    ]) {
+      expect(() => assertNotProtectedMutationTarget(denied, opts)).toThrow(ProtectedPathError);
+    }
+
+    for (const allowed of [
+      path.join(mirror.ocData, 'worktree', 'demo', 'file.txt'),
+      path.join(mirror.ocData, 'tmp', 'scratch.txt'),
+      path.join(mirror.ocData, 'lead', 'note.md'),
+      path.join(mirror.ocData, 'private', 'draft.txt'),
+      path.join(mirror.home, '.cache', 'opencode', 'bin-cache'),
+      path.join(mirror.chamberChats, 'scratch.txt'),
+      path.join(mirror.workspace, 'index.ts'),
+    ]) {
+      expect(() => assertNotProtectedMutationTarget(allowed, opts)).not.toThrow();
+    }
+  });
+
+  it('refuses mutating an ancestor directory containing protected paths', () => {
+    const mirror = createTempMirrorHome();
+    const opts = { accountHome: mirror.home, env: mirror.env };
+
+    expect(() => assertNotProtectedMutationTarget(mirror.ocData, opts)).toThrow(ProtectedPathError);
+    expect(() => assertNotProtectedMutationTarget(path.join(mirror.home, '.local', 'share'), opts)).toThrow(ProtectedPathError);
+    expect(() => assertNotProtectedMutationTarget(path.join(mirror.home, '.config'), opts)).toThrow(ProtectedPathError);
+    expect(() => assertNotProtectedMutationTarget(mirror.chamberData, opts)).toThrow(ProtectedPathError);
+
+    // mkdir mode allows an untouched ancestor (e.g. project rooted at ~) while still blocking protected dirs.
+    expect(() => assertNotProtectedMutationTarget(mirror.home, { ...opts, mode: 'mkdir' })).not.toThrow();
+    expect(() => assertNotProtectedMutationTarget(path.join(mirror.ocConfig, 'sub'), { ...opts, mode: 'mkdir' })).toThrow(ProtectedPathError);
+  });
+
+  it('refuses mutating a pre-existing hardlink alias inside the workspace pointing to a protected DB or auth file', () => {
+    const mirror = createTempMirrorHome();
+    const opts = { accountHome: mirror.home, env: mirror.env };
+    const before = fs.statSync(mirror.dbPath);
+
+    const aliasInWorkspace = path.join(mirror.workspace, 'innocent-looking.txt');
+    fs.linkSync(mirror.dbPath, aliasInWorkspace);
+
+    expect(() => assertNotProtectedMutationTarget(aliasInWorkspace, opts)).toThrow(ProtectedPathError);
+
+    const after = fs.statSync(mirror.dbPath);
+    expect(after.ino).toBe(before.ino);
+    expect(fs.readFileSync(mirror.dbPath, 'utf8')).toBe(SENTINEL);
+  });
+
+  it('refuses a symlink inside chats/ escaping to a protected file', () => {
+    const mirror = createTempMirrorHome();
+    const opts = { accountHome: mirror.home, env: mirror.env };
+    const escapeLink = path.join(mirror.chamberChats, 'escape.json');
+    fs.symlinkSync(mirror.settingsPath, escapeLink);
+
+    expect(() => assertNotProtectedMutationTarget(escapeLink, opts)).toThrow(ProtectedPathError);
+  });
+
+  it('protects exact physical Nix-linked config/DB targets while leaving sibling Nix source files writable', () => {
+    const mirror = createTempMirrorHome();
+    const nixHome = path.join(mirror.home, '.config', 'nix', 'home');
+    fs.mkdirSync(nixHome, { recursive: true });
+    const nixLinkedConfig = path.join(nixHome, 'opencode.json');
+    const nixSibling = path.join(nixHome, 'sibling.nix');
+    fs.writeFileSync(nixLinkedConfig, SENTINEL, 'utf8');
+    fs.writeFileSync(nixSibling, 'sibling-ok', 'utf8');
+
+    // Replace opencode.json with a symlink into ~/.config/nix/home/opencode.json
+    fs.rmSync(mirror.configPath);
+    fs.symlinkSync(nixLinkedConfig, mirror.configPath);
+
+    const opts = { accountHome: mirror.home, env: mirror.env };
+    expect(() => assertNotProtectedMutationTarget(mirror.configPath, opts)).toThrow(ProtectedPathError);
+    expect(() => assertNotProtectedMutationTarget(nixLinkedConfig, opts)).toThrow(ProtectedPathError);
+    expect(() => assertNotProtectedMutationTarget(nixSibling, opts)).not.toThrow();
+
+    const policy = buildProtectedPolicy({ ...opts, platform: 'darwin' });
+    const profile = buildMacOsSandboxProfile(policy);
+    expect(profile).toContain(`(deny file-write* (literal "${fs.realpathSync(nixLinkedConfig)}"))`);
+    expect(profile).not.toContain(`(deny file-write* (subpath "${fs.realpathSync(path.join(mirror.home, '.config', 'nix'))}"))`);
+  });
+
+  it('protects broad no-slash opencode*.db* suffix family (representative and generated suffixes)', () => {
+    const mirror = createTempMirrorHome();
+    const opts = { accountHome: mirror.home, env: mirror.env };
+    const suffixes = [
+      'opencode.db',
+      'opencode.db.tmp',
+      'opencode.db.bak',
+      'opencode.db~',
+      'opencode.db-wal',
+      'opencode.db-shm',
+      'opencode.db-journal',
+      'opencode.db.owner.json',
+      'opencode.db.owner.550e8400-e29b-41d4-a716-446655440000.json.tmp',
+      'opencode-canary.db.tmp',
+      'opencode-v2.db.custom-suffix-99',
+      'other.sqlite.tmp',
+      'custom.db.bak',
+    ];
+    for (const suffix of suffixes) {
+      expect(() => assertNotProtectedMutationTarget(path.join(mirror.ocData, suffix), opts)).toThrow(ProtectedPathError);
+    }
+    // Property-generated suffixes under active custom DB path
+    for (let i = 0; i < 20; i += 1) {
+      const gen = `${mirror.dbPath}.gen-${i}-${(i * 7919).toString(36)}.tmp`;
+      expect(() => assertNotProtectedMutationTarget(gen, opts)).toThrow(ProtectedPathError);
+    }
+  });
+});
+
+describe('sanitizeNonServerChildEnv', () => {
+  it('strips all protected DB/config/state/data env vars and protected-pointing XDG vars after final overlay', () => {
+    const mirror = createTempMirrorHome();
+    const polluted = {
+      PATH: '/usr/bin:/bin',
+      USER_CUSTOM: 'keep-me',
+      OPENCODE_DB: mirror.dbPath,
+      OPENCODE_DATA_DIR: mirror.ocData,
+      OPENCODE_CONFIG_DIR: mirror.ocConfig,
+      OPENCODE_CONFIG: mirror.configPath,
+      OPENCODE_CONFIG_CONTENT: '{}',
+      OPENCODE_STATE_DIR: mirror.ocState,
+      OPENCODE_CACHE_DIR: path.join(mirror.home, '.cache', 'opencode'),
+      OPENCHAMBER_DATA_DIR: mirror.chamberData,
+      OPENCHAMBER_INJECTED_ENV: 'OPENCHAMBER_RUNTIME',
+      OPENCHAMBER_MANAGED_PROCESS_REGISTRY: path.join(mirror.chamberData, 'managed-opencode'),
+      XDG_DATA_HOME: mirror.ocData,
+      XDG_CONFIG_HOME: '/tmp/unrelated-xdg-config',
+      UNDEFINED_KEY: undefined,
+    };
+
+    const clean = sanitizeNonServerChildEnv(polluted, { accountHome: mirror.home });
+    expect(clean.PATH).toBe('/usr/bin:/bin');
+    expect(clean.USER_CUSTOM).toBe('keep-me');
+    expect(clean.XDG_CONFIG_HOME).toBe('/tmp/unrelated-xdg-config');
+    expect(clean).not.toHaveProperty('XDG_DATA_HOME');
+    expect(clean).not.toHaveProperty('UNDEFINED_KEY');
+    for (const stripped of [
+      'OPENCODE_DB',
+      'OPENCODE_DATA_DIR',
+      'OPENCODE_CONFIG_DIR',
+      'OPENCODE_CONFIG',
+      'OPENCODE_CONFIG_CONTENT',
+      'OPENCODE_STATE_DIR',
+      'OPENCODE_CACHE_DIR',
+      'OPENCHAMBER_DATA_DIR',
+      'OPENCHAMBER_INJECTED_ENV',
+      'OPENCHAMBER_MANAGED_PROCESS_REGISTRY',
+    ]) {
+      expect(clean).not.toHaveProperty(stripped);
+    }
+  });
+});
+
+describe('POSIX FD-closure, SBPL profile generation, and fail-closed / nested-sandbox diagnostics', () => {
+  it('closes inherited writable fds (3, 70, 100, 255) before executing the child so fd-leak bypass fails', () => {
+    const mirror = createTempMirrorHome();
+    const policyOpts = { accountHome: mirror.home, env: mirror.env, sandbox: false, closeExtraFds: true };
+    const before = fs.statSync(mirror.dbPath);
+
+    const fd = fs.openSync(mirror.dbPath, 'r+');
+    try {
+      const stdio = new Array(256).fill('ignore');
+      stdio[1] = 'pipe';
+      stdio[2] = 'pipe';
+      stdio[3] = fd;
+      stdio[70] = fd;
+      stdio[100] = fd;
+      stdio[255] = fd;
+      const highFdWrapped = wrapNonServerChildLaunch(
+        process.execPath,
+        ['-e', 'const fs=require("node:fs"); const leaked=[]; for (const n of [3, 70, 100, 255]) { try { fs.writeSync(n, "LEAKED"); leaked.push(n); } catch (e) { if (!["EBADF","ENXIO","EINVAL"].includes(e.code)) throw e; } } if (leaked.length) { console.error("LEAKED:" + leaked.join(",")); process.exit(2); }'],
+        policyOpts,
+      );
+      const res = spawnSync(highFdWrapped.command, highFdWrapped.args, {
+        encoding: 'utf8',
+        stdio,
+      });
+      expect(res.status).toBe(0);
+      expect(res.stderr).toBe('');
+    } finally {
+      fs.closeSync(fd);
+    }
+    expect(fs.readFileSync(mirror.dbPath, 'utf8')).toBe(SENTINEL);
+    expect(fs.statSync(mirror.dbPath).ino).toBe(before.ino);
+
+    // Control without closeExtraFds: proves an unclosed fd 3 DOES write through to a scratch file.
+    const scratch = path.join(mirror.workspace, 'fd3-control.txt');
+    fs.writeFileSync(scratch, 'BEFORE');
+    const unguarded = wrapNonServerChildLaunch(
+      process.execPath,
+      ['-e', `const fs=require('node:fs'); fs.writeSync(3, 'AFTER ', 0);`],
+      { ...policyOpts, closeExtraFds: false },
+    );
+    const controlFd = fs.openSync(scratch, 'r+');
+    try {
+      const controlRes = spawnSync(unguarded.command, unguarded.args, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe', controlFd],
+      });
+      expect(controlRes.status).toBe(0);
+    } finally {
+      fs.closeSync(controlFd);
+    }
+    expect(fs.readFileSync(scratch, 'utf8')).toBe('AFTER ');
+  });
+
+  it('builds a valid POSIX-ERE SBPL profile with chats allowlist, final active-DB deny, ancestor unlink/create locks, and no /nix denies', () => {
+    const mirror = createTempMirrorHome();
+    const policy = buildProtectedPolicy({ accountHome: mirror.home, env: mirror.env, platform: 'darwin' });
+    const profile = buildMacOsSandboxProfile(policy);
+
+    expect(profile).not.toContain('(?:');
+    expect(profile).not.toContain('"/nix"');
+    expect(profile).not.toContain(`${path.join(mirror.home, '.config', 'nix')}"`);
+    expect(profile).toContain(`(allow file-write* (subpath "${path.join(mirror.chamberData, 'chats')}"))`);
+    expect(profile).toContain(`(deny file-write-unlink (literal "${mirror.ocData}"))`);
+    expect(profile).toContain(`(deny file-write-create (literal "${mirror.ocData}"))`);
+
+    const allowIdx = profile.indexOf('(allow file-write*');
+    const activeDbIdx = profile.indexOf(`(deny file-write* (literal "${mirror.dbPath}"))`);
+    const ancestorIdx = profile.indexOf(`(deny file-write-unlink (literal "${mirror.ocData}"))`);
+    expect(allowIdx).toBeGreaterThan(-1);
+    expect(activeDbIdx).toBeGreaterThan(allowIdx);
+    expect(ancestorIdx).toBeGreaterThan(allowIdx);
+  });
+
+  it('surfaces an explicit actionable diagnostic when nested macOS sandbox_apply fails with exit 71', async () => {
+    const direct = formatSandboxApplyFailure(71, 'sandbox-exec: sandbox_apply: Operation not permitted\n');
+    expect(direct).toMatch(/sandbox_apply/);
+    expect(direct).toMatch(/nested-profile restriction/i);
+    expect(formatSandboxApplyFailure(1, 'EPERM')).toBeNull();
+
+    if (process.platform === 'darwin') {
+      const mirror = createTempMirrorHome();
+      const { spawn } = await import('node:child_process');
+      const result = await runCommandInDirectory({
+        shell: '/bin/sh',
+        shellFlag: '-c',
+        command: 'echo hi',
+        resolvedCwd: mirror.workspace,
+        maxOutputBytes: 16_384,
+        spawn,
+        execEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', ...mirror.env },
+        commandTimeoutMs: 5_000,
+      });
+      // Inside sandbox-run.mjs (outer Seatbelt active), macOS rejects the nested
+      // different child profile with exit 71 and the actionable diagnostic fires.
+      if (result.exitCode === 71) {
+        expect(result.success).toBe(false);
+        expect(result.error).toMatch(/sandbox_apply/);
+        expect(result.error).toMatch(/nested-profile restriction/i);
+      } else {
+        expect(result.success).toBe(true);
+      }
+    }
+  });
+
+  it('escapes quotes in SBPL literals and regexes and fails closed on newline/control characters in paths', () => {
+    const mirror = createTempMirrorHome();
+    const quotedFile = path.join(mirror.workspace, 'weird"name.db');
+    const policy = buildProtectedPolicy({
+      accountHome: mirror.home,
+      env: mirror.env,
+      platform: 'darwin',
+      extraProtectedFiles: [quotedFile],
+    });
+    const profile = buildMacOsSandboxProfile(policy);
+    expect(profile).toContain('weird\\"name.db');
+
+    const badPolicy = buildProtectedPolicy({
+      accountHome: mirror.home,
+      env: mirror.env,
+      platform: 'darwin',
+      extraProtectedFiles: [path.join(mirror.workspace, 'bad\nname.db')],
+    });
+    expect(() => buildMacOsSandboxProfile(badPolicy)).toThrow(ProtectedSandboxError);
+  });
+
+  it.skipIf(!fs.existsSync('/bin/dash'))('linux /bin/sh (dash) FD-closure script never fails with exit 127 on FDs >= 10', () => {
+    const mirror = createTempMirrorHome();
+    const wrapped = wrapNonServerChildLaunch(
+      '/bin/echo',
+      ['dash-ok'],
+      { accountHome: mirror.home, env: mirror.env, platform: 'linux', sandbox: false, closeExtraFds: true },
+    );
+    // Run the generated script directly under /bin/dash with an open FD >= 10 to prove
+    // dash never hits `exec: 10: not found` (exit 127).
+    const dashSafeScript = wrapped.args[1].replace('/proc/self/fd', '/dev/fd').replace('if [ "$n" = "0" ]', '[ "$n" -le 9 ] || continue; if [ "$n" = "0" ]');
+    const scratch = path.join(mirror.workspace, 'dash-fd10.txt');
+    fs.writeFileSync(scratch, 'SENTINEL');
+    const fd = fs.openSync(scratch, 'r+');
+    const stdio = new Array(12).fill('ignore');
+    stdio[1] = 'pipe';
+    stdio[2] = 'pipe';
+    stdio[10] = fd;
+    try {
+      const res = spawnSync('/bin/dash', ['-c', dashSafeScript, ...wrapped.args.slice(2)], { encoding: 'utf8', stdio });
+      expect(res.status).toBe(0);
+      expect(res.stdout.trim()).toBe('dash-ok');
+    } finally {
+      fs.closeSync(fd);
+    }
+  });
+
+  it.skipIf(process.platform !== 'darwin')('fails closed when sandbox-exec binary is unavailable on macOS', () => {
+    const mirror = createTempMirrorHome();
+    expect(() => wrapNonServerChildLaunch(
+      process.execPath,
+      ['-e', 'process.exit(0)'],
+      { accountHome: mirror.home, env: mirror.env, sandboxExecPath: path.join(mirror.root, 'missing-sandbox-exec') },
+    )).toThrow(ProtectedSandboxError);
+  });
+});

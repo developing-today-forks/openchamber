@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { sanitizeNonServerChildEnv } from '../protected-paths.js';
 
 // The resolved launch target can be a native CLI or a runtime plus script.
 // No request-supplied command, version, or installer method reaches this process.
@@ -16,7 +17,7 @@ export const runOpenCodeCliUpgrade = (
 ) => new Promise<void>((resolve, reject) => {
   const child = execFile(launch.binary, [...launch.args, 'upgrade'], {
     cwd: options.cwd,
-    env: options.env,
+    env: sanitizeNonServerChildEnv(options.env ?? process.env),
     windowsHide: true,
     maxBuffer: 1024 * 1024,
     timeout: options.timeoutMs ?? DEFAULT_UPGRADE_TIMEOUT_MS,

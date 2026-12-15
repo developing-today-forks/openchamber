@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { z } from 'zod';
 
+import { checkProtectedMutationTarget } from '../protected-paths.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { OpenChamberControlError, controlErrorFields } from './error.js';
 import type fs from 'node:fs/promises';
@@ -188,7 +189,13 @@ export const createImageGenerationAction = ({
     const sources = parsedSources.data;
     const requestedPath = asNonEmptyString(input.path);
     const workDirectory = asNonEmptyString(directory);
-    if (requestedPath) resolvePath(requestedPath, workDirectory);
+    if (requestedPath) {
+      const checkedTarget = resolvePath(requestedPath, workDirectory);
+      const verdict = checkProtectedMutationTarget(checkedTarget);
+      if (verdict.blocked) {
+        throw new OpenChamberControlError(`Refusing to write image to protected path: ${verdict.reason}`, 403);
+      }
+    }
     const images = await Promise.all(sources.map((source) => readSourceImage(fsPromises, source, workDirectory)));
 
     const client = await getClient();
@@ -220,6 +227,10 @@ export const createImageGenerationAction = ({
     for (const [index, image] of generated.entries()) {
       const file = targetPath({ requested: requestedPath, directory: workDirectory, index, count: generated.length, mime: image.mime, now: moment, random: randomSuffix() });
       if (requestedPath) {
+        const verdict = checkProtectedMutationTarget(file);
+        if (verdict.blocked) {
+          throw new OpenChamberControlError(`Refusing to write image to protected path: ${verdict.reason}`, 403);
+        }
         await fsPromises.mkdir(path.dirname(file), { recursive: true });
         await fsPromises.writeFile(file, Buffer.from(image.data, 'base64'));
       } else {

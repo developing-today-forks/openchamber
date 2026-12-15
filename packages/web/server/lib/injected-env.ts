@@ -14,11 +14,16 @@ export function withoutInjectedEnv(env: NodeJS.ProcessEnv) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !injected.has(key)));
 }
 
-export function withUserEnv<Value extends JsonValue>(env: NodeJS.ProcessEnv, values: Record<string, Value>) {
-  const next = { ...env, ...values };
+export function withUserEnv<Value extends JsonValue>(env: NodeJS.ProcessEnv, values: Record<string, Value | undefined>) {
+  const next: NodeJS.ProcessEnv = { ...env };
   const recorded = injectedEnvKeys(env);
   recorded.delete(INJECTED_ENV_KEY);
-  for (const key of Object.keys(values)) recorded.delete(key);
+  for (const [key, value] of Object.entries(values)) {
+    if (key === INJECTED_ENV_KEY) continue;
+    if (value === undefined) delete next[key];
+    else next[key] = String(value);
+    recorded.delete(key);
+  }
   if (recorded.size > 0) next[INJECTED_ENV_KEY] = [...recorded].join(',');
   else delete next[INJECTED_ENV_KEY];
   return next;
@@ -28,12 +33,20 @@ export function assignInjectedEnv(env: NodeJS.ProcessEnv, values: NodeJS.Process
   const recorded = injectedEnvKeys(env);
   recorded.delete(INJECTED_ENV_KEY);
   for (const [key, value] of Object.entries(values)) {
-    if (value === undefined || env[key] === value) continue;
+    if (key === INJECTED_ENV_KEY) continue;
+    if (value === undefined) {
+      delete env[key];
+      recorded.delete(key);
+      continue;
+    }
+    if (env[key] === value) continue;
     env[key] = value;
     recorded.add(key);
   }
   if (recorded.size > 0) {
     env[INJECTED_ENV_KEY] = [...recorded].join(',');
+  } else {
+    delete env[INJECTED_ENV_KEY];
   }
   return env;
 }

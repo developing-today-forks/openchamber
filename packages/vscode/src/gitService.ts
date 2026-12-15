@@ -8,6 +8,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { execGit as executeGit } from './bridge-git-process-runtime';
 import { spawnOwnedProcess } from './owned-process';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../../web/server/lib/protected-paths.js';
 import { readWorktreeDirectorySetting } from '../../web/server/lib/opencode/config-files.js';
 import { listWorktreeRows } from './gitWorktreeRows';
 import { createWorktreeRegistry } from '../../web/server/lib/git/worktree-registry.js';
@@ -1358,21 +1359,14 @@ const runWorktreeStartCommand = async (
   { timeoutMs = 0, env: extraEnv }: { timeoutMs?: number; env?: Record<string, string> } = {},
 ): Promise<{ success: boolean; message?: string; stdout?: string; stderr?: string }> => {
   const text = String(command || '').trim();
-  if (!text) {
-    return { success: true };
-  }
-  // A caller's own timeout wins; otherwise the environment's bound applies.
+  if (!text) return { success: true };
   const effectiveTimeoutMs = timeoutMs > 0 ? timeoutMs : worktreeStartCommandTimeoutMs();
-  const env = { ...(await buildGitEnv()), ...extraEnv };
-
-  // The command runs as an owned process (its own POSIX group, taskkill tree
-  // on Windows) so a timeout ends the whole tree: killing only the shell left
-  // the command's descendants running after the bootstrap moved on (#868).
-  // Termination is awaited, so the failure result returns only once the tree
-  // is gone.
-  const { child, closed, terminate } = process.platform === 'win32'
-    ? spawnOwnedProcess('cmd', ['/c', text], { cwd: directory, env })
-    : spawnOwnedProcess('bash', ['-lc', text], { cwd: directory, env });
+  const rawEnv = { ...(await buildGitEnv()), ...extraEnv };
+  const env = sanitizeNonServerChildEnv(rawEnv);
+  let launch;
+  try { launch = wrapNonServerChildLaunch(process.platform === 'win32' ? 'cmd' : 'bash', process.platform === 'win32' ? ['/c', text] : ['-lc', text], { env: rawEnv }); }
+  catch (error) { return { success: false, message: error instanceof Error ? error.message : String(error) }; }
+  const { child, closed, terminate } = spawnOwnedProcess(launch.command, launch.args, { cwd: directory, env });
   child.stdin?.end();
   const stdoutChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];

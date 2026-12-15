@@ -7,7 +7,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { fingerprintRemoteUrl } from '../source-control/url-redaction.js';
 import { requestedRevertScopeSchema, resolveRevertScope, unstageForRevert } from './revert-scope.js';
 import { readIndexEntries, restoreIndexEntries, unstageIndexEntries, type IndexEntrySnapshot } from './index-snapshot.js';
-import { stripAppImageLauncherEnv } from '../inherited-env.js';
+import { formatSandboxApplyFailure, sanitizeNonServerChildEnv, stripAppImageLauncherEnv, wrapNonServerChildLaunch } from '../inherited-env.js';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -511,10 +511,8 @@ const buildGitEnv = async (directory: string) => {
       env.SSH_AUTH_SOCK = resolved;
     }
   }
-  if (env.GIT_TERMINAL_PROMPT === undefined || variables?.GIT_TERMINAL_PROMPT !== undefined) {
-    env.GIT_TERMINAL_PROMPT = '0';
-  }
-  return env;
+  if (env.GIT_TERMINAL_PROMPT === undefined || variables?.GIT_TERMINAL_PROMPT !== undefined) env.GIT_TERMINAL_PROMPT = '0';
+  return sanitizeNonServerChildEnv(env);
 };
 
 const simpleGitEnvOptions = (env: NodeJS.ProcessEnv) => {
@@ -1920,24 +1918,18 @@ const killWorktreeCommand = (child: ChildProcess) => {
 
 const runWorktreeStartCommand = async (directory: string, command: string | undefined, { timeoutMs = 0, signal, env: extraEnv }: StartCommandOptions = {}): Promise<StartCommandResult> => {
   const text = String(command || '').trim();
-  if (!text) {
-    return { success: true };
-  }
-  const env = { ...(await buildGitEnv(directory)), ...extraEnv };
+  if (!text) return { success: true };
   if (await directoryReachability.isUnreachable(directory)) return { success: false, message: directoryUnreachableError(directory).message };
-  if (signal?.aborted) {
-    return { success: false, message: `${text} was cancelled` };
-  }
+  if (signal?.aborted) return { success: false, message: `${text} was cancelled` };
 
   const windows = process.platform === 'win32';
+  const rawEnv = { ...(await buildGitEnv(directory)), ...extraEnv };
+  const cleanEnv = sanitizeNonServerChildEnv(rawEnv);
+  let launch;
+  try { launch = wrapNonServerChildLaunch(windows ? 'cmd' : 'bash', windows ? ['/c', text] : ['-lc', text], { env: rawEnv }); }
+  catch (error) { return { success: false, message: parseGitErrorText(error) }; }
   return new Promise<StartCommandResult>((resolve) => {
-    const child = spawn(windows ? 'cmd' : 'bash', windows ? ['/c', text] : ['-lc', text], {
-      cwd: directory,
-      env,
-      windowsHide: true,
-      detached: !windows,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const child = spawn(launch.command, launch.args, { cwd: directory, env: cleanEnv, windowsHide: true, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'] });
     // Register the tree with the server's live-tree cleanup (#1084): the
     // child leads a detached process group, so without this a start command
     // still running at server shutdown survived the server.
@@ -1973,9 +1965,10 @@ const runWorktreeStartCommand = async (directory: string, command: string | unde
     };
     child.once('error', (error) => finish({ success: false, message: parseGitErrorText(error) }));
     child.once('close', (code) => {
+      const sandboxFailure = formatSandboxApplyFailure(code, output.stderr);
       if (stopReason) finish({ success: false, message: stopReason });
       else if (code === 0) finish({ success: true });
-      else finish({ success: false, message: parseGitErrorText({ ...output, message: `Command failed: ${text}\n${output.stderr}` }) });
+      else finish({ success: false, message: sandboxFailure ?? parseGitErrorText({ ...output, message: `Command failed: ${text}\n${output.stderr}` }) });
     });
   });
 };

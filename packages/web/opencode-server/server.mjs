@@ -2,6 +2,7 @@
 import './plugin-runtime.mjs';
 
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { NodeRuntime, NodeServices } from '@effect/platform-node';
 import { Effect, Schema } from 'effect';
@@ -18,9 +19,22 @@ const OPENCODE_ARTIFACT = 'openchamber';
 
 const truthy = (value) => value === '1' || value?.toLowerCase() === 'true';
 
+const assertSafeDatabaseFile = (target) => {
+  for (const candidate of [target, `${target}-wal`, `${target}-shm`, `${target}-journal`, `${target}.owner.json`]) {
+    const stat = fs.lstatSync(candidate, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (stat.isSymbolicLink()) throw new Error(`Refusing symlink OpenCode database path: ${candidate}`);
+    if (!stat.isFile()) throw new Error(`Refusing non-regular OpenCode database path: ${candidate}`);
+    if (stat.nlink > 1) throw new Error(`Refusing multiply-linked OpenCode database path (nlink=${stat.nlink}): ${candidate}`);
+  }
+};
+
 const databasePath = (data) => {
   const filename = process.env.OPENCODE_DB ?? 'opencode.db';
-  return filename === ':memory:' ? filename : path.resolve(data, filename);
+  if (filename === ':memory:') return filename;
+  const resolved = path.resolve(data, filename);
+  assertSafeDatabaseFile(resolved);
+  return resolved;
 };
 
 const waitForStdinClose = () => Effect.callback((resume) => {

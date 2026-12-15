@@ -94,9 +94,27 @@ it imports.
   exist before the UI attempts its first workspace read. A relocated chats
   root permits a separate OpenCode user that cannot traverse the server's home.
 - Injected environment names are recorded only when OpenChamber changes a
-  value. Unchanged inherited credentials stay user-owned, so startup helpers
-  can distinguish user exports from OpenChamber configuration without a
-  separate list of variable names.
+  value, and passing `undefined` explicitly deletes the inherited key and
+  removes it from `OPENCHAMBER_INJECTED_ENV` (deleting the record when empty).
+  Unchanged inherited credentials stay user-owned, so startup helpers can
+  distinguish user exports from OpenChamber configuration without a separate
+  list of variable names.
+- Non-server tool, terminal, action, hook, and extension spawns (`terminal/runtime.ts`,
+  `fs/exec-command.ts`, `scheduled-tasks/run-check.ts`, `openchamber-control/secret-run.ts`,
+  `environment/runtime.ts`, `git/service.ts` `runWorktreeStartCommand`, `guests/service.ts`,
+  and VS Code `gitService.ts` `runWorktreeStartCommand`) strip `OPENCODE_DB`, `OPENCODE_DATA_DIR`,
+  and other protected OpenCode/OpenChamber environment variables after all user and project
+  overlays, close inherited non-stdio file descriptors, and on macOS fail closed under a
+  Seatbelt deny-write profile (`lib/protected-paths.ts`) mirroring Core's precise protected-path
+  set and ancestor rename/unlink locks. Auxiliary non-server spawns (`git-process/index.ts`,
+  `tunnels/executable-search.ts`, `opencode/cli-upgrade.ts`, `opencode/v2-install.ts`,
+  `fs/content-search.ts`, `fs/search.ts`, `fs/workspace-file-names.ts`, and VS Code
+  `bridge-git-process-runtime.ts`) strip the same protected environment variables without
+  wrapping Git/tunnel/installer binaries in Seatbelt. Managed real-server launch remains the
+  sole consumer of live DB environment variables. Direct FS mutation and agent-control
+  file-write routes enforce the same canonical protected-path, ancestor, and fail-closed
+  hardlink (`nlink > 1`) refusal. External already-running daemons and in-process OpenCode
+  plugins stay outside child-sandbox coverage.
 - AppImage list cleanup removes launcher entries and launcher-created empty
   entries, while preserving the user's empty PATH entries. Outbound proxy
   configuration always bypasses loopback and writes that bypass into the

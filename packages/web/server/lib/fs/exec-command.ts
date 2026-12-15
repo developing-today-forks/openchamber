@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { spawn as nodeSpawn, ChildProcess } from 'node:child_process';
 import type { CommandResult } from './exec-jobs.js';
 import { createExecOutput } from './exec-output.js';
+import { formatSandboxApplyFailure, sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 
 export interface CommandOptions {
   shell: string;
@@ -86,8 +87,12 @@ export const stopActiveCommands = async () => {
   await Promise.all(kills);
 };
 
-export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, maxOutputBytes, spawn, execEnv, commandTimeoutMs, windowsVerbatimArguments = false }: CommandOptions & {
-  spawn: typeof nodeSpawn; execEnv: NodeJS.ProcessEnv; commandTimeoutMs: number; windowsVerbatimArguments?: boolean;
+export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, maxOutputBytes, spawn, execEnv, commandTimeoutMs, windowsVerbatimArguments = false, wrapLaunch = wrapNonServerChildLaunch }: CommandOptions & {
+  spawn: typeof nodeSpawn;
+  execEnv: NodeJS.ProcessEnv;
+  commandTimeoutMs: number;
+  windowsVerbatimArguments?: boolean;
+  wrapLaunch?: typeof wrapNonServerChildLaunch;
 }) => {
   if (admissionClosed) {
     return Promise.resolve<CapturedCommandResult>({
@@ -103,9 +108,24 @@ export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, 
     let settled = false;
     let timeout: ReturnType<typeof setTimeout> | null = null;
 
-    const child = spawn(shell, [shellFlag, command], {
+    const cleanEnv = sanitizeNonServerChildEnv(execEnv);
+    let launch: { command: string; args: string[] };
+    try {
+      launch = wrapLaunch(shell, [shellFlag, command], { env: execEnv });
+    } catch (error) {
+      resolve({
+        command,
+        success: false,
+        exitCode: undefined,
+        error: error instanceof Error ? error.message : String(error),
+        ...output.finish(),
+      });
+      return;
+    }
+
+    const child = spawn(launch.command, launch.args, {
       cwd: resolvedCwd,
-      env: execEnv,
+      env: cleanEnv,
       windowsHide: true,
       windowsVerbatimArguments,
       detached: process.platform !== 'win32',
@@ -149,11 +169,19 @@ export const runCommandInDirectory = ({ shell, shellFlag, command, resolvedCwd, 
     child.on('close', (code) => {
       activeCommands.delete(child);
       const exitCode = code === null ? undefined : code;
-      finish({
+      if (settled) return;
+      settled = true;
+      if (timeout) clearTimeout(timeout);
+      const captured = output.finish();
+      const sandboxFailure = formatSandboxApplyFailure(exitCode, captured.stderr);
+      const outcome: CapturedCommandResult = {
         command,
         success: exitCode === 0,
         exitCode,
-      });
+        ...captured,
+      };
+      if (sandboxFailure) outcome.error = sandboxFailure;
+      resolve(outcome);
     });
   });
 };

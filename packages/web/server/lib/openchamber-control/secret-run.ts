@@ -1,4 +1,5 @@
 import { isRecord, isString } from '../shared/guards.js';
+import { formatSandboxApplyFailure, sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 import { runCommand } from '../spaces/run-command.js';
 import { OpenChamberControlError, controlErrorFields } from './error.js';
 import type { PageWaitOptions, createPageAnswers } from './render-page.js';
@@ -317,17 +318,33 @@ const shownOutput = (raw: string, values: SecretValues) => {
 
 const lastChars = (text: string) => (text.length > OUTPUT_LIMIT ? { text: text.slice(-OUTPUT_LIMIT), truncated: true } : { text, truncated: false });
 
-const runOnce = async ({ program, args, timeoutMs }: Pick<ReturnType<typeof normalizeSecretRun>, 'program' | 'args' | 'timeoutMs'>, { values, directory, signal, run }: { values: SecretValues; directory: string; signal: AbortSignal | undefined; run: CommandRunner }): Promise<SecretCommandResult> => {
+const runOnce = async (
+  { program, args, timeoutMs }: Pick<ReturnType<typeof normalizeSecretRun>, 'program' | 'args' | 'timeoutMs'>,
+  { values, directory, signal, run, wrapLaunch = wrapNonServerChildLaunch }: {
+    values: SecretValues;
+    directory: string;
+    signal: AbortSignal | undefined;
+    run: CommandRunner;
+    wrapLaunch?: typeof wrapNonServerChildLaunch;
+  },
+): Promise<SecretCommandResult> => {
   try {
-    const { code, stdout, stderr } = await run(program, args, {
+    const rawEnv = { ...process.env, ...values };
+    const cleanEnv = sanitizeNonServerChildEnv(rawEnv);
+    const launch = wrapLaunch(program, args, { env: rawEnv });
+    const { code, stdout, stderr } = await run(launch.command, launch.args, {
       cwd: directory,
-      env: { ...process.env, ...values },
+      env: cleanEnv,
       timeoutMs,
       signal,
       killTree: true,
       keepTail: true,
       maxOutputBytes: CAPTURE_BYTES,
     });
+    const sandboxFailure = formatSandboxApplyFailure(code, stderr);
+    if (sandboxFailure) {
+      return { outcome: 'exited', exitCode: code, stdout, stderr, error: sandboxFailure };
+    }
     return { outcome: 'exited', exitCode: code, stdout, stderr };
   } catch (error) {
     if (signal?.aborted) throw new OpenChamberControlError('The call stopped while the command was running, and the command was stopped', 499);
