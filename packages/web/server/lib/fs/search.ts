@@ -7,6 +7,7 @@ import type nodeFsPromises from 'node:fs/promises';
 import type nodePath from 'node:path';
 import type { GitProcess, StartGit } from '../git-process/index.js';
 import { isString } from '../shared/object-guards.js';
+import { sanitizeNonServerChildEnv } from '../protected-paths.js';
 
 interface FsSearchOptions {
   fsPromises: Pick<typeof nodeFsPromises, 'readdir'>;
@@ -157,6 +158,7 @@ export const createFsSearchRuntime = ({ fsPromises, path, spawn, resolveGitBinar
           : ['check-ignore', '--stdin', '-z'];
         const child = spawn(resolveGitBinaryForSpawn(), gitArgsIn(directory, args), {
           cwd: GIT_LAUNCH_DIRECTORY,
+          env: sanitizeNonServerChildEnv(process.env),
           windowsHide: true,
           stdio: [workspaceSearch ? 'ignore' : 'pipe', 'pipe', 'ignore'],
         });

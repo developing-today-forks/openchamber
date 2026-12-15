@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { isString } from '../shared/guards.js';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 import type { ChildProcessByStdio } from 'node:child_process';
 import type { Readable } from 'node:stream';
 
@@ -57,7 +58,9 @@ const readHost = (host: string, user: string, configFile: string | undefined) =>
   };
   let child: ChildProcessByStdio<null, Readable, null>;
   try {
-    child = spawn('ssh', ['-G', ...(configFile ? ['-F', configFile] : []), ...(user ? ['-l', user] : []), host], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    const sshArgs = ['-G', ...(configFile ? ['-F', configFile] : []), ...(user ? ['-l', user] : []), host];
+    const launch = wrapNonServerChildLaunch('ssh', sshArgs, { env: process.env });
+    child = spawn(launch.command, launch.args, { env: sanitizeNonServerChildEnv(process.env), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   } catch {
     finish(null);
     return;

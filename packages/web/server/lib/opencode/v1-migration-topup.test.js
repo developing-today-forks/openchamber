@@ -27,13 +27,16 @@ const openDb = () => new sqlite.DatabaseSync(dbPath);
  * Build a database with the tables the top-up reads, in OpenCode's shape.
  * `options.tables` drops tables to cover half-built databases.
  */
-const createDatabase = ({ tables = ['session', 'session_v2', 'session_message', 'kv', 'event'] } = {}) => {
+const createDatabase = ({ tables = ['project', 'session', 'session_v2', 'session_message', 'kv', 'event', 'migration'] } = {}) => {
   const db = openDb();
+  if (tables.includes('project')) {
+    db.exec('CREATE TABLE project (id TEXT PRIMARY KEY, worktree TEXT, time_created INTEGER, time_updated INTEGER, sandboxes TEXT)');
+  }
   if (tables.includes('session')) {
-    db.exec('CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT, time_created INTEGER, time_updated INTEGER)');
+    db.exec('CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT, slug TEXT, directory TEXT, version TEXT, time_created INTEGER, time_updated INTEGER)');
   }
   if (tables.includes('session_v2')) {
-    db.exec('CREATE TABLE session_v2 (id TEXT PRIMARY KEY, time_created INTEGER, time_updated INTEGER)');
+    db.exec('CREATE TABLE session_v2 (id TEXT PRIMARY KEY, project_id TEXT, slug TEXT, directory TEXT, version TEXT, time_created INTEGER, time_updated INTEGER)');
   }
   if (tables.includes('session_message')) {
     db.exec(
@@ -45,6 +48,9 @@ const createDatabase = ({ tables = ['session', 'session_v2', 'session_message', 
   }
   if (tables.includes('event')) {
     db.exec('CREATE TABLE event (id TEXT PRIMARY KEY, payload TEXT)');
+  }
+  if (tables.includes('migration')) {
+    db.exec("CREATE TABLE migration (id TEXT PRIMARY KEY, time_completed INTEGER); INSERT INTO migration VALUES ('20260127222353_familiar_lady_ursula', 1)");
   }
   db.close();
 };
@@ -285,6 +291,65 @@ describe.skipIf(!sqlite)('topUpV1Migration', () => {
     );
     db.close();
 
-    expect(run()).toEqual({ status: 'skipped', missing: 0, revisited: 0, reason: 'nothing-missing' });
+    const result = run();
+    expect(result).toEqual({ status: 'skipped', missing: 0, revisited: 0, reason: 'nothing-missing' });
+  });
+
+  it('refuses a foreign database lacking OpenCode migration provenance without mutating it', () => {
+    createDatabase({ tables: ['project', 'session', 'session_v2', 'session_message', 'kv', 'event'] });
+    seed({ v1: ['ses_a'] });
+    const before = fs.readFileSync(dbPath);
+    const statBefore = fs.statSync(dbPath);
+
+    expect(run()).toEqual({ status: 'unsafe', missing: 0, revisited: 0, reason: 'missing-migration-provenance' });
+    expect(fs.statSync(dbPath).ino).toBe(statBefore.ino);
+    expect(fs.readFileSync(dbPath).equals(before)).toBe(true);
+    expect(readMigrationRow()).toEqual({ state: { phase: 'completed' }, timeUpdated: COMPLETED_AT });
+  });
+
+  it('refuses a synthetic active-owner temp database (PR #3198 sidecar or _runtime_database_owner row) without mutating cursor or timestamp', () => {
+    createDatabase();
+    seed({ v1: ['ses_a'] });
+    const sidecar = `${dbPath}.owner.json`;
+    fs.writeFileSync(sidecar, JSON.stringify({ token: 'tok-live', host: os.hostname(), pid: process.pid, continuity: 'core' }));
+
+    expect(run().status).toBe('unsafe');
+    expect(readMigrationRow()).toEqual({ state: { phase: 'completed' }, timeUpdated: COMPLETED_AT });
+
+    fs.rmSync(sidecar);
+    const db = openDb();
+    db.exec('CREATE TABLE _runtime_database_owner (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)');
+    db.prepare('INSERT INTO _runtime_database_owner (key, value) VALUES (?, ?)').run(
+      'server',
+      JSON.stringify({ token: 'tok-live', host: os.hostname(), pid: process.pid, continuity: 'core' }),
+    );
+    db.close();
+
+    expect(run().status).toBe('unsafe');
+    expect(readMigrationRow()).toEqual({ state: { phase: 'completed' }, timeUpdated: COMPLETED_AT });
+  });
+
+  it('refuses a symlinked or multiply-linked (nlink > 1) database without mutating sentinel bytes or cursor', () => {
+    createDatabase();
+    seed({ v1: ['ses_a'] });
+    const hardlink = path.join(dir, 'alias.db');
+    fs.linkSync(dbPath, hardlink);
+    expect(run()).toEqual({ status: 'unsafe', missing: 0, revisited: 0, reason: 'db_hardlinked' });
+    expect(readMigrationRow()).toEqual({ state: { phase: 'completed' }, timeUpdated: COMPLETED_AT });
+
+    fs.rmSync(hardlink);
+    const sym = path.join(dir, 'sym.db');
+    fs.symlinkSync(dbPath, sym);
+    expect(topUpV1Migration({ dbPath: sym, logger: { log: () => {}, warn: () => {} }, now: () => 2_000_000 }))
+      .toEqual({ status: 'unsafe', missing: 0, revisited: 0, reason: 'db_symlink' });
+    expect(readMigrationRow()).toEqual({ state: { phase: 'completed' }, timeUpdated: COMPLETED_AT });
+  });
+
+  it('refuses a non-SQLite sentinel file before opening SQLite', () => {
+    fs.writeFileSync(dbPath, 'NOT-SQLITE-SENTINEL', 'utf8');
+    const statBefore = fs.statSync(dbPath);
+    expect(run()).toEqual({ status: 'unsafe', missing: 0, revisited: 0, reason: 'db_invalid_header' });
+    expect(fs.statSync(dbPath).ino).toBe(statBefore.ino);
+    expect(fs.readFileSync(dbPath, 'utf8')).toBe('NOT-SQLITE-SENTINEL');
   });
 });

@@ -6,6 +6,7 @@ import type { DevServerExclusions, DevServerListener } from './parse.js';
 import type { DevServerPageProbe, DevServerPageProber } from './page-probe.js';
 
 import { createDevServerPageProber } from './page-probe.js';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 
 import {
   parseLsofCwds,
@@ -60,7 +61,8 @@ export interface DevServerRouteApp {
 const runCommand = (spawn: typeof nodeSpawn, command: string, args: string[], timeoutMs: number) => new Promise<string | null>((resolve) => {
   let child: ChildProcess;
   try {
-    child = spawn(command, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const launch = wrapNonServerChildLaunch(command, args, { env: process.env });
+    child = spawn(launch.command, launch.args, { env: sanitizeNonServerChildEnv(process.env), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     resolve(null);
     return;

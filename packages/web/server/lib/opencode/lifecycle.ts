@@ -1533,7 +1533,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       console.log('[OpenCode] Rotating managed credentials for this start; the saved password and agent tool token will not be reused');
     }
     const openCodePassword = await ensureLocalOpenCodeServerPassword({ rotateManaged: true, reusePassword: rotateCredentials ? null : (savedState?.password ?? null) });
-    const { processEnv, inheritedEnv, managedOpenCodeEnv, shellEnvKeysCount } = await prepareManagedEnvironment(openCodePassword, {
+    const { processEnv, managedOpenCodeEnv, shellEnvKeysCount } = await prepareManagedEnvironment(openCodePassword, {
       agentToolToken: rotateCredentials ? null : (savedState?.agentToolToken ?? null),
     });
     recordStartupPerformanceEvent('opencode.environment.ready', {
@@ -1542,15 +1542,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       totalDurationMs: performance.now() - attemptStartedAt,
     });
     phaseStartedAt = performance.now();
-
-    try {
-      const topUp = topUpV1SessionMigration({ env: inheritedEnv });
-      if (topUp && topUp.status !== 'skipped') {
-        console.log('[OpenCode] V1 session migration top-up:', topUp);
-      }
-    } catch (error) {
-      console.warn('[OpenCode] V1 session migration top-up failed:', error instanceof Error ? error.message : error);
-    }
 
     managedProcessEnv = processEnv;
 
@@ -1615,6 +1606,12 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
             spawnPort = await resolveManagedOpenCodePort(desiredPort, hostname);
             launchFingerprint = computeLaunchFingerprint({ binary: binaryIdentity, hostname, port: spawnPort, cwd, password: openCodePassword, managedEnv: managedOpenCodeEnv });
           }
+        }
+        try {
+          const topUp = topUpV1SessionMigration({ env: processEnv });
+          if (topUp && topUp.status !== 'skipped') console.log('[OpenCode] V1 session migration top-up:', topUp);
+        } catch (error) {
+          console.warn('[OpenCode] V1 session migration top-up failed:', error instanceof Error ? error.message : error);
         }
         serverInstance = await createManagedOpenCodeServerProcess({
           resolvedBinary,

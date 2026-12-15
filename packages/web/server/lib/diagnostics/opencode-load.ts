@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 import { readBoundedResponseJson } from '../shared/response-body.js';
 import type { OpenCodeLoad, OpenCodeLoadOptions, OpenCodeProcessInfo, ProcessEntry, ProcessSummary } from './contracts.js';
 
@@ -16,7 +17,8 @@ const hasOpenCodePid = (value: unknown): value is OpenCodeProcessInfo => value !
   && typeof value.pid === 'number' && Number.isInteger(value.pid);
 
 const listProcessesWithPs = () => new Promise<string>((resolve, reject) => {
-  execFile('ps', ['-A', '-o', 'pid=,ppid=,rss=,comm='], { timeout: PS_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
+  const launch = wrapNonServerChildLaunch('ps', ['-A', '-o', 'pid=,ppid=,rss=,comm='], { env: process.env });
+  execFile(launch.command, launch.args, { env: sanitizeNonServerChildEnv(process.env), timeout: PS_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
     if (error) reject(error);
     else resolve(stdout);
   });

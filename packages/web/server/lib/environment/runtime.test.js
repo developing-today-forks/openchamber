@@ -69,8 +69,8 @@ describe('environment runtime', () => {
       ONLY_USER: 'u',
       FROM_COMMAND: '1',
     });
-    const [command, options] = spawn.mock.calls[0];
-    expect(command).toBe('direnv export json');
+    const [, args, options] = spawn.mock.calls[0];
+    expect(args.at(-1)).toBe('direnv export json');
     expect(options.cwd).toBe(projectPath);
     expect(options.env).toMatchObject({ PATH: '/usr/bin', SHARED: 'user' });
     expect(runtime.projectStatus('path_project')).toMatchObject({ state: 'applied', count: 2 });
@@ -98,7 +98,7 @@ describe('environment runtime', () => {
     const runtime = createRuntime({ spawn });
 
     expect(await runtime.forDirectory(worktree, USER_ACTION)).toEqual({ B: '2', FROM_COMMAND: '1' });
-    expect(spawn.mock.calls[0][1].cwd).toBe(worktree);
+    expect(spawn.mock.calls[0][2].cwd).toBe(worktree);
   });
 
   it('reports a failing command, applies nothing from it and logs no output', async () => {
@@ -298,7 +298,7 @@ describe('environment runtime', () => {
     await store.updateProject('path_project', { command: 'new command' });
     const reloading = runtime.reloadProject('path_project', projectPath);
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
-    expect(spawn.mock.calls[1][0]).toBe('new command');
+    expect(spawn.mock.calls[1][1].at(-1)).toBe('new command');
 
     releaseFirst();
     await expect(reloading).resolves.toMatchObject({ state: 'applied', count: 1 });
@@ -346,7 +346,7 @@ describe('environment runtime', () => {
 
     await runtime.forDirectory(projectPath, USER_ACTION);
 
-    const [, options] = spawn.mock.calls[0];
+    const [, , options] = spawn.mock.calls[0];
     expect(options.env).toMatchObject({ GITHUB_TOKEN: 'ghp_secret', PLAIN: 'p' });
     expect(JSON.stringify(options.env)).not.toContain('op://');
     expect(resolve).toHaveBeenCalledWith({ GITHUB_TOKEN: 'op://Vertex SRE/github_token/credential', PLAIN: 'p' }, { refresh: true });
@@ -361,7 +361,7 @@ describe('environment runtime', () => {
 
     await runtime.forDirectory(projectPath, USER_ACTION);
 
-    const [, options] = spawn.mock.calls[0];
+    const [, , options] = spawn.mock.calls[0];
     expect(options.env).toMatchObject({ PLAIN: 'p' });
     expect(options.env).not.toHaveProperty('GITHUB_TOKEN');
     expect(JSON.stringify(options.env)).not.toContain('op://');
@@ -376,7 +376,7 @@ describe('environment runtime', () => {
 
     await runtime.reloadProject('path_project', projectPath);
 
-    const [, options] = spawn.mock.calls[0];
+    const [, , options] = spawn.mock.calls[0];
     expect(options.env).toMatchObject({ GITHUB_TOKEN: 'ghp_secret' });
     expect(resolve).toHaveBeenCalledWith({ GITHUB_TOKEN: 'op://Vertex SRE/github_token/credential' }, { refresh: true });
   });

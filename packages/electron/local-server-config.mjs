@@ -65,8 +65,6 @@ export const lanBlockedWarning = (reason) => (
 );
 
 export const applyLocalServerEnv = (env, config, { distDir, registryId, opencodeCwd }) => {
-  if (!config.lanBlockedReason) delete env.OPENCHAMBER_DESKTOP_LAN_ACCESS_BLOCKED_REASON;
-  if (!config.uiPassword) delete env.OPENCHAMBER_UI_PASSWORD;
   assignInjectedEnv(env, {
     OPENCHAMBER_HOST: config.bindHost,
     OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: config.lanActive ? 'true' : 'false',

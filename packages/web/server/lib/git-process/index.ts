@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 import { PROCESS_TITLES, processTitleArgs, titledExecutable } from '../process-title.js';
 
 const IDLE_STOP_MS = 60_000;
@@ -389,7 +390,7 @@ export class GitProcessHost {
 }
 
 const plainOptions = (options: GitExecOptions | GitSpawnOptions): GitExecOptions | GitSpawnOptions => (
-  { ...options, env: options.env ?? process.env, windowsHide: true }
+  { ...options, env: sanitizeNonServerChildEnv(options.env ?? process.env), windowsHide: true }
 );
 
 const killOrphan = (pid: number | undefined, detached: boolean) => {
@@ -406,9 +407,14 @@ const killOrphan = (pid: number | undefined, detached: boolean) => {
 };
 
 export const startHelperProcess = () => {
-  const helper = spawnInServer(titledExecutable(PROCESS_TITLES.git), [...processTitleArgs(PROCESS_TITLES.git), '-e', HELPER_PROGRAM], {
+  const launch = wrapNonServerChildLaunch(
+    titledExecutable(PROCESS_TITLES.git),
+    [...processTitleArgs(PROCESS_TITLES.git), '-e', HELPER_PROGRAM],
+    { env: process.env, keepFds: [3] },
+  );
+  const helper = spawnInServer(launch.command, launch.args, {
     cwd: os.tmpdir(),
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' },
+    env: { ...sanitizeNonServerChildEnv(process.env), ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '' },
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     serialization: 'advanced',
     windowsHide: true,
@@ -437,7 +443,9 @@ const gitProcesses = new GitProcessHost();
 
 const execInServer = (file: string, args: string[], { input, ...options }: GitExecOptions) => (
   new Promise<GitOutput>((resolve, reject) => {
-    const child = execFileInServer(file, args, { ...options, windowsHide: true }, (error, stdout, stderr) => (
+    const rawEnv = options.env ?? process.env;
+    const launch = wrapNonServerChildLaunch(file, args, { env: rawEnv });
+    const child = execFileInServer(launch.command, launch.args, { ...options, env: sanitizeNonServerChildEnv(rawEnv), windowsHide: true }, (error, stdout, stderr) => (
       error ? reject(Object.assign(error, { stdout, stderr })) : resolve({ stdout, stderr })
     ));
     if (input === undefined || !child.stdin) return;
@@ -454,6 +462,9 @@ export async function execGit(file: string, args: string[], options: GitExecOpti
   return forksTheServer ? gitProcesses.execFile(file, args, withEncoding) : execInServer(file, args, withEncoding);
 }
 
-export const spawnGit: StartGit = (file, args, options = {}) => (
-  forksTheServer ? gitProcesses.spawn(file, args, options) : spawnInServer(file, args, { ...options, windowsHide: true })
-);
+export const spawnGit: StartGit = (file, args, options = {}) => {
+  if (forksTheServer) return gitProcesses.spawn(file, args, options);
+  const rawEnv = options.env ?? process.env;
+  const launch = wrapNonServerChildLaunch(file, args, { env: rawEnv });
+  return spawnInServer(launch.command, launch.args, { ...options, env: sanitizeNonServerChildEnv(rawEnv), windowsHide: true });
+};

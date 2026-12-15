@@ -4,6 +4,7 @@ import { StringDecoder } from 'node:string_decoder';
 import type { spawn as spawnProcess } from 'node:child_process';
 
 import { primaryWorktreeRootFromGitDir } from '../git/repository-root.js';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 import { isUserAction } from './refresh-scope.js';
 import { overlayEnvironment, parseEnvironmentOutput } from './variables.js';
 import { createVaultResolver } from './vault.js';
@@ -79,7 +80,12 @@ const runCommand = ({ spawn, command, cwd, env, timeoutMs }: {
 
   let child: ReturnType<typeof spawnProcess>;
   try {
-    child = spawn(command, { cwd, env, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const cleanEnv = sanitizeNonServerChildEnv(env);
+    const isWin = process.platform === 'win32';
+    const shell = isWin ? (cleanEnv.ComSpec || 'cmd.exe') : '/bin/sh';
+    const shellArgs = isWin ? ['/d', '/s', '/c', `"${command}"`] : ['-c', command];
+    const launch = wrapNonServerChildLaunch(shell, shellArgs, { env });
+    child = spawn(launch.command, launch.args, { cwd, env: cleanEnv, shell: false, windowsHide: true, windowsVerbatimArguments: isWin, stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     finish({ ok: false, reason: 'spawn' });
     return;

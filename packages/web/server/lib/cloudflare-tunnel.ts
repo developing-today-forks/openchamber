@@ -14,6 +14,7 @@ import {
 import { createBoundedOutputAccumulator } from './shared/bounded-output-accumulator.js';
 import { readBoundedFileSync } from './shared/bounded-file-read.js';
 import { isString } from './shared/object-guards.js';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from './protected-paths.js';
 
 const TRY_CF_URL_REGEX = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i;
 
@@ -48,7 +49,8 @@ export async function checkCloudflaredAvailable({ timeoutMs = AVAILABILITY_CHECK
   const target = resolveExecutableLaunchTarget('cloudflared');
   if (target) {
     try {
-      const result = spawnSync(target.command, ['--version'], {
+      const launch = wrapNonServerChildLaunch(target.command, ['--version'], { env: process.env });
+      const result = spawnSync(launch.command, launch.args, {
         encoding: 'utf8',
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
@@ -81,16 +83,22 @@ Or visit: https://developers.cloudflare.com/cloudflare-one/networks/connectors/c
 `);
 }
 
-const spawnCloudflared = (args: string[], envOverrides: NodeJS.ProcessEnv = {}, resolvedBinaryPath = 'cloudflared') => spawn(resolvedBinaryPath, args, {
-  stdio: ['ignore', 'pipe', 'pipe'],
-  windowsHide: true,
-  env: {
-    ...createExecutableSearchEnv(),
-    CF_TELEMETRY_DISABLE: '1',
-    ...envOverrides,
-  },
-  killSignal: 'SIGINT',
-});
+const spawnCloudflared = (args: string[], envOverrides: NodeJS.ProcessEnv = {}, resolvedBinaryPath = 'cloudflared') => {
+  const missingExplicitPath = (resolvedBinaryPath.includes('/') || resolvedBinaryPath.includes('\\')) && !fs.existsSync(resolvedBinaryPath);
+  const launch = missingExplicitPath
+    ? { command: resolvedBinaryPath, args }
+    : wrapNonServerChildLaunch(resolvedBinaryPath, args, { env: process.env });
+  return spawn(launch.command, launch.args, {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: sanitizeNonServerChildEnv({
+      ...createExecutableSearchEnv(),
+      CF_TELEMETRY_DISABLE: '1',
+      ...envOverrides,
+    }),
+    killSignal: 'SIGINT',
+  });
+};
 
 const normalizeHostname = (value: string | null | undefined) => {
   if (!isText(value)) {

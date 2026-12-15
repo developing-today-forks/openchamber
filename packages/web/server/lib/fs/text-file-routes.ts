@@ -2,7 +2,7 @@ import type nodeFsPromises from 'node:fs/promises';
 import { z } from 'zod';
 import type nodePath from 'node:path';
 
-import { containedPath, containedWritePath } from './workspace-target.js';
+import { containedPath, containedWritePath, isProtectedFsMutationTarget } from './workspace-target.js';
 import { createKeyedSerializer, createTextFileWriter, DanglingLinkError, FileExistsError } from './text-write.js';
 import { EncodingChangedError, UnencodableCharacterError, UnknownEncodingError } from './text-encoding.js';
 import { isRecord, isString } from '../shared/object-guards.js';
@@ -51,7 +51,7 @@ export const registerTextFileRoutes = (app: Application, {
     }
 
     const targetPath = await contain(resolved, { fsPromises, path, os });
-    if (!targetPath) {
+    if (!targetPath || isProtectedFsMutationTarget(resolved.resolved) || isProtectedFsMutationTarget(targetPath)) {
       return res.status(403).json({ error: 'Access denied' });
     }
 

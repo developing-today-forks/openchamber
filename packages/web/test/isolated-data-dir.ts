@@ -1,28 +1,47 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { afterAll, inject } from 'vitest';
 
+import { assertSafeTestEnvironment, provisionIsolatedTestEnv } from '../../../scripts/lib/test-env-guard.mjs';
+import { outerSandboxTestAdapter } from '../server/lib/protected-paths.js';
 import { removeTestDirectory as removeSuiteDirectory } from './remove-test-directory.js';
+
+// Earliest worker check: never silently accept inherited live DB or data roots.
+assertSafeTestEnvironment(process.env);
+outerSandboxTestAdapter.install();
 
 const runTemp = inject('webTestTemporaryDirectory');
 const temp = fs.mkdtempSync(path.join(runTemp, `suite-${process.pid}-`));
-const tempKeys = process.platform === 'win32' ? ['TMPDIR', 'TMP', 'TEMP'] : ['TMPDIR'];
-const previousTemp = tempKeys.map((key) => process.env[key]);
-for (const key of tempKeys) process.env[key] = temp;
+const managedKeys = [
+  'HOME',
+  'XDG_DATA_HOME',
+  'XDG_CONFIG_HOME',
+  'XDG_STATE_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_RUNTIME_DIR',
+  'XDG_CONFIG_DIRS',
+  'XDG_DATA_DIRS',
+  'OPENCHAMBER_DATA_DIR',
+  'OPENCHAMBER_MANAGED_PROCESS_REGISTRY',
+  'OPENCHAMBER_CHATS_DIR',
+  'OPENCODE_CONFIG_DIR',
+  'OPENCODE_DB',
+  'OPENCODE_DATA_DIR',
+  'OPENCODE_CONFIG',
+  'OPENCODE_STATE_DIR',
+  'OPENCODE_CACHE_DIR',
+  ...(process.platform === 'win32' ? ['USERPROFILE', 'TMPDIR', 'TMP', 'TEMP'] : ['TMPDIR']),
+];
+const previousEnv = managedKeys.map((key) => process.env[key]);
 
-// Every test file starts with its own empty OpenChamber data directory. The
-// server modules resolve `OPENCHAMBER_DATA_DIR` when they load and fall back
-// to ~/.config/openchamber, so a file that imports one before choosing a
-// directory read the developer's real settings and wrote their auth store
-// (it rewrote a real source-control-auth.json once). Suites that need a
-// specific directory still set their own.
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-test-data-'));
-process.env.OPENCHAMBER_DATA_DIR = dataDir;
+// Every test file starts with its own isolated temp HOME, XDG roots, OpenChamber
+// data directory, and managed-process registry, with OPENCODE_DB/OPENCODE_DATA_DIR
+// cleared after live-path refusal above.
+provisionIsolatedTestEnv(temp, process.env, { mutate: true });
 
 afterAll(() => {
-  tempKeys.forEach((key, index) => {
-    const value = previousTemp[index];
+  managedKeys.forEach((key, index) => {
+    const value = previousEnv[index];
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   });

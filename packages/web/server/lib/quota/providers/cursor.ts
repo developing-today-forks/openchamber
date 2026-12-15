@@ -7,6 +7,7 @@ import { execFileSync } from 'child_process';
 import { z } from 'zod';
 import { readManagedCredential, writeManagedCredential } from '../credentials/providers.js';
 import { readBoundedFileSync } from '../../shared/bounded-file-read.js';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../../protected-paths.js';
 import type { CursorCredential } from '../credentials/contracts.js';
 import type { UsageWindow } from '../utils/contracts.js';
 import { fetchCursorSummaryWindow } from './cursor-summary.js';
@@ -70,14 +71,17 @@ const readStateValue = (key: string, { timeoutMs = SQLITE_READ_TIMEOUT_MS } = {}
   if (!existsSync(STATE_DB)) return null;
   try {
     const escapedKey = String(key).replace(/'/g, "''");
-    const rows = execFileSync('sqlite3', [
+    const launch = wrapNonServerChildLaunch('sqlite3', [
+      '-readonly',
       '-json',
       STATE_DB,
-      `SELECT value FROM ItemTable WHERE key = '${escapedKey}' LIMIT 1;`
-    ], {
+      `SELECT value FROM ItemTable WHERE key = '${escapedKey}' LIMIT 1;`,
+    ], { env: process.env });
+    const rows = execFileSync(launch.command, launch.args, {
       encoding: 'utf8',
       timeout: timeoutMs,
       windowsHide: true,
+      env: sanitizeNonServerChildEnv(process.env),
       stdio: ['ignore', 'pipe', 'ignore']
     });
     const parsed = cursorJson.parse(JSON.parse(rows || '[]'));

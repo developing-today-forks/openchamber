@@ -5,12 +5,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { resolveBunExecutable } from '../../../../../scripts/lib/bun-executable.mjs';
+import { outerSandboxTestAdapter } from '../protected-paths.js';
 
 import { cloneGitRepository, parseGitInstallUrl } from './clone.js';
 import { installGuestFromGitSource, parseInstallRequest } from './install.js';
 import { listInstalledGuests } from './catalog.js';
 import { readExtensionStore } from './persist.js';
 import { checkGuestUpdate, updateGuest } from './updates.js';
+
+// The isolated-home child below runs under plain `bun test`, without the Vitest worker setup
+// that installs this test-only adapter, so install it here too.
+outerSandboxTestAdapter.install();
 
 const source = 'git@github.com:acme/fixture.git';
 const testPath = fileURLToPath(import.meta.url);

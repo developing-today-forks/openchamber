@@ -259,8 +259,10 @@ describe('content search process control', () => {
     const runtime = createContentSearchRuntime({ spawn: spawnFake, path, resolveRipgrepBinary });
     await runtime.searchFileContents('/root', { query: '-dash', regex: true, includeHidden: true, respectGitignore: false });
     const [binary, args, options] = spawnFake.mock.calls[0];
-    expect(binary).toBe('/fake/rg');
-    expect(args).toEqual([
+    const rgIndex = binary === '/fake/rg' ? -1 : args.indexOf('/fake/rg');
+    expect(binary === '/fake/rg' || rgIndex >= 0).toBe(true);
+    const rgArgs = rgIndex >= 0 ? args.slice(rgIndex + 1) : args;
+    expect(rgArgs).toEqual([
       '--json', '--no-config', '--smart-case', '--glob', '!.git', '--glob', '!node_modules',
       '--hidden', '--no-ignore', '-e', '-dash', '--', '.',
     ]);

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { requireOpenCodeV2 } from './compatibility.js';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 import { readBoundedResponseBytes, readBoundedResponseText } from '../shared/response-body.js';
 
 const INSTALL_TIMEOUT_MS = 5 * 60_000;
@@ -65,8 +66,11 @@ export const supportsOpenCodeV2Install = (platform = process.platform) =>
   (platform === 'darwin' || platform === 'linux' || platform === 'win32') && (process.arch === 'x64' || process.arch === 'arm64');
 
 const runInstaller = (script: string, version: string, env: NodeJS.ProcessEnv) => new Promise<void>((resolve, reject) => {
-  const child = spawn('bash', [script, '--version', version, '--no-modify-path'], {
-    env, cwd: os.tmpdir(), detached: true, stdio: 'ignore',
+  const wrapped = wrapNonServerChildLaunch('bash', [script, '--version', version, '--no-modify-path'], {
+    env,
+  });
+  const child = spawn(wrapped.command, wrapped.args, {
+    env: sanitizeNonServerChildEnv(env), cwd: os.tmpdir(), detached: true, stdio: 'ignore',
   });
   const terminate = () => {
     if (!child.pid) return;
@@ -86,8 +90,13 @@ const runInstaller = (script: string, version: string, env: NodeJS.ProcessEnv) =
 });
 
 const extractArchive = (tarCommand: string, archive: string, destination: string) => new Promise<void>((resolve, reject) => {
-  const child = spawn(tarCommand, ['-xzf', archive, '-C', destination], {
-    stdio: 'ignore', windowsHide: true, timeout: INSTALL_TIMEOUT_MS,
+  const wrapped = wrapNonServerChildLaunch(tarCommand, ['-xzf', archive, '-C', destination], {
+    env: process.env,
+    platform: 'win32',
+    extraAllowSubpaths: [destination],
+  });
+  const child = spawn(wrapped.command, wrapped.args, {
+    env: sanitizeNonServerChildEnv(process.env), stdio: 'ignore', windowsHide: true, timeout: INSTALL_TIMEOUT_MS,
   });
   child.once('error', () => reject(new Error('Could not unpack the OpenCode package.')));
   child.once('close', (code) => {
