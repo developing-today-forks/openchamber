@@ -6,7 +6,12 @@ import { describe, expect, mock, test } from 'bun:test';
 // shareProjectPlan / linkProjectPlanSession). runtimeFetch is stubbed so each
 // test controls the exact payload the "server" returns.
 
-let nextPayload: unknown;
+// The stubbed server payload: every shape the tests below hand to the
+// stubbed runtimeFetch json() — malformed scalars and an array for the
+// rejection cases, context-shaped objects for the parsing cases.
+type StubbedPayload = string | number | string[] | object | null | undefined;
+
+let nextPayload: StubbedPayload;
 
 mock.module('./runtime-fetch', () => ({
   runtimeFetch: async () => ({
