@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createProjectIdFromPath } from '../projects/project-id.js';
@@ -29,6 +30,25 @@ const resolveThroughExistingAncestor = async (directory: string): Promise<string
   }
 };
 
+// The synchronous spelling of resolveThroughExistingAncestor, for the
+// synchronous contains() below: walk up to the nearest ancestor that
+// exists and resolve that through the filesystem, then re-attach the
+// missing tail unchanged.
+const resolveThroughExistingAncestorSync = (directory: string): string => {
+  const missing: string[] = [];
+  let candidate = directory;
+  for (;;) {
+    try {
+      return path.join(fsSync.realpathSync(candidate), ...missing);
+    } catch {
+      const parent = path.dirname(candidate);
+      if (parent === candidate) return directory;
+      missing.unshift(path.basename(candidate));
+      candidate = parent;
+    }
+  }
+};
+
 export const createChatsScope = (chatsRoot: string) => {
   const root = path.resolve(chatsRoot);
   let realRoot = root;
@@ -39,7 +59,18 @@ export const createChatsScope = (chatsRoot: string) => {
     return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
   };
 
-  const contains = (directory: string) => isUnder(root, directory) || (realRoot !== root && isUnder(realRoot, directory));
+  // Membership is judged on the directory the candidate actually resolves
+  // to, not its spelling: a symlink beneath the chats root that points
+  // outside the tree must not pass because its path text starts with the
+  // root. Resolving through existing ancestors keeps the supported
+  // symlinked-home/root spellings working (the resolved candidate lands
+  // under the resolved root) and keeps missing descendants classified by
+  // the ancestor they would be created under.
+  const contains = (directory: string) => {
+    const resolved = resolveThroughExistingAncestorSync(path.resolve(directory));
+    return isUnder(root, resolved) || isUnder(realRoot, resolved)
+      || isUnder(resolveThroughExistingAncestorSync(root), resolved);
+  };
 
   const refreshRealRoot = async () => {
     realRoot = await resolveThroughExistingAncestor(root);
