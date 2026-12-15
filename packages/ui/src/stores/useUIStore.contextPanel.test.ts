@@ -385,7 +385,8 @@ describe('useUIStore context panel tabs', () => {
 
   test('an open Changes tab saved by older builds reopens as the Git surface with its scope and file', async () => {
     const directory = '/repo';
-    const legacyTab = (id: string, mode: string, extra: Record<string, unknown> = {}) => ({
+    type LegacyTabExtra = { targetPath?: string; diffScope?: string };
+    const legacyTab = (id: string, mode: string, extra: LegacyTabExtra = {}) => ({
       id, mode, dedupeKey: mode, targetPath: null, label: null, touchedAt: 1, ...extra,
     });
     useUIStore.persist.setOptions({ storage: {
