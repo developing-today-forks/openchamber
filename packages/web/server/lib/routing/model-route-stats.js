@@ -155,10 +155,13 @@ export const createRouteAttemptClient = ({ buildOpenCodeUrl, getOpenCodeAuthHead
           'This OpenCode build does not serve the route attribution endpoint (/api/experimental/route/attribution)',
         );
       }
+      if (error instanceof SyntaxError) {
+        throw routeApiError('invalid-attribution-response', 502, 'OpenCode route attribution returned invalid JSON');
+      }
       throw error;
     }
     if (!Array.isArray(body?.data)) {
-      throw routeApiError('route-api', 502, 'OpenCode route attribution answered without an attribution payload');
+      throw routeApiError('invalid-attribution-response', 502, 'OpenCode route attribution answered without an attribution payload');
     }
     return body.data;
   };

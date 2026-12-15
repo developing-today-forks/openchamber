@@ -842,7 +842,9 @@ An empty server result can mean that the session has no route-attempt rows in
 that server ledger while the local database still has them. The route checks
 the local store only after an empty API result, preserving API-first behavior
 when the server has attribution rows and keeping remote sessions isolated from
-local data.
+local data. A missing endpoint, unreachable server, or malformed payload returns
+`{ available: false, reason }`; callers without a client retain the direct
+database read.
 
 - `model-route-stats.js` — `GET /api/model-routes/stats`: aggregate counts,
   latencies, grouped errors and hedge win rates per target over a trailing
