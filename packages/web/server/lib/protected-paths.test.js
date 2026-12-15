@@ -230,6 +230,47 @@ describe('protected-paths direct mutation guard', () => {
     expect(lastWriteDecisionFor(path.join(realOcData, 'opencode.db'))).toBe('deny');
     expect(lastWriteDecisionFor(path.join(realOcData, 'backup', 'snap.db'))).toBe('deny');
     expect(lastWriteDecisionFor(path.join(realOcConfig, 'opencode.json'))).toBe('deny');
+
+    // Also verify validated chats inside OPENCHAMBER_DATA_DIR === $XDG_DATA_HOME/openchamber
+    // stays allowed by SBPL last-match rule order while sibling settings.json stays denied.
+    const xdgSharedChamber = path.join(mirror.home, '.local', 'share', 'openchamber');
+    const xdgSharedChats = path.join(xdgSharedChamber, 'chats', '2026-12-15', 'session-1');
+    fs.mkdirSync(xdgSharedChats, { recursive: true });
+    const sharedOpts = {
+      accountHome: mirror.home,
+      env: { ...mirror.env, OPENCHAMBER_DATA_DIR: xdgSharedChamber, OPENCODE_DB: '' },
+      platform: 'darwin',
+    };
+    const sharedProfile = buildMacOsSandboxProfile(buildProtectedPolicy(sharedOpts));
+    const evalShared = (target) => {
+      let verdict = 'allow';
+      for (const line of sharedProfile.split('\n')) {
+        const sub = /^\((allow|deny) file-write\* \(subpath "([^"]+)"\)\)$/.exec(line);
+        if (sub) {
+          const root = sub[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+          if (target === root || target.startsWith(`${root}/`)) verdict = sub[1];
+          continue;
+        }
+        const lit = /^\((allow|deny) file-write\* \(literal "([^"]+)"\)\)$/.exec(line);
+        if (lit) {
+          const exact = lit[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+          if (target === exact) verdict = lit[1];
+          continue;
+        }
+        const rx = /^\((allow|deny) file-write\* \(regex #"(.+)"\)\)$/.exec(line);
+        if (rx) {
+          const pattern = rx[2].replace(/\\"/g, '"');
+          if (new RegExp(pattern).test(target)) verdict = rx[1];
+        }
+      }
+      return verdict;
+    };
+    const realSharedChats = fs.realpathSync(xdgSharedChats);
+    const realSharedChamber = fs.realpathSync(xdgSharedChamber);
+    expect(evalShared(path.join(realSharedChats, 'ok.txt'))).toBe('allow');
+    expect(evalShared(path.join(realSharedChamber, 'settings.json'))).toBe('deny');
+    expect(evalShared(path.join(realOcData, 'opencode.db'))).toBe('deny');
+    expect(sharedProfile).toContain(`(deny file-write-unlink (literal "${path.join(realSharedChamber, 'chats')}"))`);
   });
 
   it('protects exact physical Nix-linked config/DB targets while leaving sibling Nix source files writable', () => {

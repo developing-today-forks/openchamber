@@ -293,7 +293,7 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
     const chamberDevDir = path.join(home, '.config', 'openchamber-dev');
     addOpenChamberDenyDir(chamberDir);
     addOpenChamberDenyDir(chamberDevDir);
-    addStrictDenyDir(path.join(home, '.local', 'share', 'openchamber'));
+    addOpenChamberDenyDir(path.join(home, '.local', 'share', 'openchamber'));
     addStrictDenyDir(path.join(home, '.local', 'state', 'openchamber'));
     addStrictDenyDir(path.join(home, '.openchamber'));
     queueAllowDir(path.join(chamberDir, 'chats'), collectSafeDirForms(chamberDir, accountHome));
@@ -319,7 +319,7 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
   const xdgData = (env.XDG_DATA_HOME ?? '').trim();
   if (xdgData) {
     addOpenCodeDataDir(path.join(xdgData, 'opencode'));
-    addStrictDenyDir(path.join(xdgData, 'openchamber'));
+    addOpenChamberDenyDir(path.join(xdgData, 'openchamber'));
   }
   const explicitOcData = (env.OPENCODE_DATA_DIR ?? '').trim();
   if (explicitOcData) addOpenCodeDataDir(explicitOcData);
@@ -370,6 +370,11 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
     if (allowDir.trim()) queueAllowDir(allowDir);
   }
 
+  // Ensure no OpenChamber parent root is duplicated into strictDenyDirs (emitted after allows),
+  // which would override a validated `chats/` carve-out when OPENCHAMBER_DATA_DIR shares an XDG path.
+  for (const ocDir of openChamberDenyDirs) {
+    strictDenyDirs.delete(ocDir);
+  }
   const denyDirs = new Set<string>([...openChamberDenyDirs, ...strictDenyDirs]);
   const overlapsStrictProtected = (candidate: string): boolean => {
     for (const dataDir of openCodeDataDirs) {
