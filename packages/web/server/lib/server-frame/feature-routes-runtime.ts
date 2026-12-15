@@ -175,6 +175,7 @@ type RouteDependencies =
     messageSearchRuntime: Parameters<typeof registerMessageSearchRoutes>[1]['messageSearchRuntime'];
     sessionWarmingRuntime: Parameters<typeof registerSessionWarmingRoutes>[1]['sessionWarmingRuntime'];
     sessionTodosRuntime: Parameters<typeof registerSessionTodosRoutes>[1]['sessionTodosRuntime'];
+    skipBodyParsing?: (req: import('../shared/http-contracts.js').Request) => boolean;
     onExtensionSessionEventsChanged?: () => void | Promise<void>;
     onExtensionWaitsChanged?: () => void | Promise<void>;
     extensionNotificationChannels?: ReturnType<typeof createExtensionNotificationChannels> | null;
@@ -894,6 +895,7 @@ export const createFeatureRoutesRuntime = (dependencies: FeatureRuntimeDependenc
       });
     }
     gitWorktreeCreation = registerGitRoutes(app, {
+      skipBodyParsing: routeDependencies.skipBodyParsing,
       backfillIdentities: walkthroughBindingService.backfillConnectedIdentities,
       managedSshInventory,
       networkOperations,
