@@ -45,7 +45,7 @@ const wellFormedContext = {
 };
 
 describe('projectContextApi parseContext boundary', () => {
-  const malformedPayloads: Array<[string, unknown]> = [
+  const malformedPayloads: Array<[string, StubbedPayload]> = [
     ['a string payload', 'not-an-object'],
     ['a number payload', 42],
     ['an array payload', ['note-1']],
