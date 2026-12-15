@@ -276,7 +276,7 @@ describe('createWebSourceControlAPI', () => {
 
   it('keeps a remote\'s resolved SSH alias host only when it is a host name', async () => {
     const endpoint = { displayUrl: 'git@gh-work:team/repo.git', fingerprint: 'alias' };
-    const context = (sshHostName: unknown) => Response.json({
+    const context = (sshHostName: string | number) => Response.json({
       supported: true, repositoryId: 'repo_one', configRevision: 'config_one', bare: false,
       remotes: [{ name: 'origin', fetch: endpoint, push: endpoint, sshHostName }],
     });
