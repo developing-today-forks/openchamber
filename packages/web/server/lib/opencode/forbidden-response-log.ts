@@ -5,6 +5,10 @@
 // response. Request headers, query strings and directories are never logged.
 
 const MAX_MESSAGE_LENGTH = 300;
+// OpenCode's refusal is a small JSON object; anything bigger or slower is not
+// worth holding a caller for, since the scheduler's run signal can be long.
+const MAX_BODY_BYTES = 2048;
+const BODY_READ_TIMEOUT_MS = 1_500;
 
 export type ForbiddenResponseLogEntry = {
   label: string;
@@ -26,10 +30,46 @@ const describeRequest = (input: RequestInfo | URL, init?: { method?: string }) =
   }
 };
 
-const readRefusal = async (response: Response) => {
+// Reads the 403 body itself rather than a clone: a clone shares one stream
+// with the original, and cancelling it waits for the unread original. The
+// timer cancels through the reader, since a locked stream refuses
+// body.cancel(). The cap matches readBoundedResponseText's behavior.
+const readBody = async (response: Response) => {
+  const declared = Number(response.headers.get('content-length'));
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    await reader.cancel().catch(() => {});
+    return null;
+  }
+  const timer = setTimeout(() => {
+    reader.cancel().catch(() => {});
+  }, BODY_READ_TIMEOUT_MS);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
   try {
-    const body: unknown = await response.clone().json();
-    if (!body || typeof body !== 'object') return { tag: null, message: null };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks, size).toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const parseRefusal = (text: string | null) => {
+  try {
+    const body: unknown = text === null ? null : JSON.parse(text);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return { tag: null, message: null };
     const { _tag, message } = body as { _tag?: unknown; message?: unknown };
     return {
       tag: typeof _tag === 'string' ? _tag : null,
@@ -40,25 +80,30 @@ const readRefusal = async (response: Response) => {
   }
 };
 
+/**
+ * Logs a 403 with what refused it and returns the response the caller should
+ * use: the same object for any other status, and for a 403 a new response with
+ * the same status, status text, headers and the bytes read (empty when the body
+ * was too large or too slow).
+ */
 export const logForbiddenResponse = async (
   label: string,
   input: RequestInfo | URL,
   init: { method?: string } | undefined,
   response: Response,
   log: (message: string, entry: ForbiddenResponseLogEntry) => void = (message, entry) => console.warn(message, entry),
-) => {
-  if (response.status !== 403) return;
+): Promise<Response> => {
+  if (response.status !== 403) return response;
   const request = describeRequest(input, init);
-  const refusal = await readRefusal(response);
-  log('[opencode-403] OpenCode refused a request:', { label, ...request, ...refusal });
+  const text = await readBody(response);
+  log('[opencode-403] OpenCode refused a request:', { label, ...request, ...parseRefusal(text) });
+  const headers = new Headers(response.headers);
+  headers.delete('content-length');
+  return new Response(text ?? '', { status: response.status, statusText: response.statusText, headers });
 };
 
-/** Wraps a fetch so a 403 from OpenCode is logged with what refused it; the response is returned unchanged. */
+/** Wraps a fetch so a 403 from OpenCode is logged with what refused it. */
 export const withForbiddenResponseLog = <I extends RequestInfo | URL, N extends { method?: string } | undefined>(
   label: string,
   run: (input: I, init?: N) => Promise<Response>,
-) => async (input: I, init?: N): Promise<Response> => {
-  const response = await run(input, init);
-  await logForbiddenResponse(label, input, init, response);
-  return response;
-};
+) => async (input: I, init?: N): Promise<Response> => logForbiddenResponse(label, input, init, await run(input, init));

@@ -289,8 +289,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         const requestInit: RequestInit = { ...rest };
         if (body !== undefined) requestInit.body = body;
         if (signal) requestInit.signal = signal;
-        const response = await fetch(input, requestInit);
-        await logForbiddenResponse('scheduler', input, requestInit, response);
+        const response = await logForbiddenResponse('scheduler', input, requestInit, await fetch(input, requestInit));
         assertOpenCodeApiResponse(response);
         return response;
       },

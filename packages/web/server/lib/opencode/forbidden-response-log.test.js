@@ -72,8 +72,30 @@ describe('logForbiddenResponse', () => {
   it('caps a long refusal message', async () => {
     const entries = [];
     await logForbiddenResponse('skills', 'http://127.0.0.1:3/api/skill', undefined,
-      refusal({ _tag: 'ForbiddenError', message: 'x'.repeat(5000) }), (_message, entry) => entries.push(entry));
+      refusal({ _tag: 'ForbiddenError', message: 'x'.repeat(1500) }), (_message, entry) => entries.push(entry));
     expect(entries[0].message).toHaveLength(300);
+  });
+
+  it('does not buffer an oversized 403 body', async () => {
+    const entries = [];
+    await logForbiddenResponse('skills', 'http://127.0.0.1:3/api/skill', undefined,
+      refusal({ _tag: 'ForbiddenError', message: 'x'.repeat(100_000) }), (_message, entry) => entries.push(entry));
+    expect(entries[0]).toMatchObject({ tag: null, message: null });
+  });
+
+  it('gives up on a 403 body that never ends, so the caller is not held', async () => {
+    vi.useFakeTimers();
+    try {
+      const endless = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode('{"_tag":')); } });
+      const entries = [];
+      const pending = logForbiddenResponse('scheduler', 'http://127.0.0.1:4/api/session', { method: 'POST' },
+        new Response(endless, { status: 403 }), (_message, entry) => entries.push(entry));
+      await vi.advanceTimersByTimeAsync(1_500);
+      await pending;
+      expect(entries).toEqual([{ label: 'scheduler', method: 'POST', path: '/api/session', port: '4', tag: null, message: null }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
