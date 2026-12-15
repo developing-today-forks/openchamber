@@ -222,6 +222,11 @@ in shared project config under the project write lock:
   `state.nextRunAt` to the following occurrence.
 - A second instance that loses the claim skips session creation and reschedules
   from the winner's persisted `nextRunAt`.
+- The claim also requires the persisted schedule to still equal the schedule
+  that armed the occurrence, for every schedule kind: an instance holding a
+  stale timer for a task another instance retimed loses the claim and rearms
+  from the persisted task, so the edited occurrence fires at its new time
+  instead of the old one (#3293).
 - Project config writes also take a cross-process `.json.lock` file so the
   read-modify-write is serialized across processes, not only within one process.
 - `syncAllProjects` (startup and every full resync) syncs each registered
