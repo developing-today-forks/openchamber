@@ -30,6 +30,8 @@ import type { NativeContext } from '../types';
 import { writeExpandedToolsCache } from '../../../message/expandedToolsCache';
 import { createExpandableToolRow, createStaticToolRow, useNativeToolRowsEnvironment } from './index';
 
+type PatchFixture = { files: Metadata[] };
+
 const guest: InstalledGuest = {
     id: 'parity-catalog',
     name: 'Parity Catalog',
@@ -210,7 +212,7 @@ test('native tool rows match React markup and keep tool interactions on their or
     try {
         useGuestsStore.setState({ status: 'ready', guests: [guest], runtimeKey: 'test-parity' });
         useDirectoryStore.setState({ currentDirectory: '/repo' });
-        const patch: { files: Metadata[] } = { files: [{ file: 'src/a.ts', additions: 7, deletions: 3 }, { file: 'src/b.ts', additions: 0, deletions: 2, status: 'deleted' }] };
+        const patch: PatchFixture = { files: [{ file: 'src/a.ts', additions: 7, deletions: 3 }, { file: 'src/b.ts', additions: 0, deletions: 2, status: 'deleted' }] };
         const editDiff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,2101 +1,2101 @@', '-old', '+new', ...Array<string>(2100).fill(' context')].join('\n');
         const expandable = [
             toolPart('edit', { path: 'src/a.ts' }, 'pending'),
