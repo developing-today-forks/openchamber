@@ -22,6 +22,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const makeFlakyStore = (entries) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-session-archive-'));
+  tempDirs.push(dataDir);
+  fs.writeFileSync(path.join(dataDir, 'sessions-archive.json'), JSON.stringify(entries));
+  const control = { failing: true };
+  const fsPromises = {
+    ...fs.promises,
+    readFile: async (...args) => {
+      if (control.failing) {
+        const error = new Error('permission denied');
+        error.code = 'EACCES';
+        throw error;
+      }
+      return fs.promises.readFile(...args);
+    },
+  };
+  return { store: createArchiveStore({ dataDir, fsPromises }), dataDir, control };
+};
+
 const tagged = (tag) => Object.assign(new Error(tag), { _tag: tag });
 
 /**
@@ -127,6 +146,42 @@ describe('session archive', () => {
     await expect(archive.archive(['ses_a'], 1700)).resolves.toEqual({ archived: [{ id: 'ses_a', archivedAt: 1700 }], failedIds: [] });
     expect(openCode.state.ses_a).toBe(1);
     expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('does not claim an archive succeeded while a cold store cannot read the explicit-null overlay, and a retry after recovery sticks', async () => {
+    const { store, dataDir, control } = makeFlakyStore({ ses_a: null });
+    const openCode = fakeOpenCode();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const archive = createSessionArchive({ store, openCode });
+
+    await expect(archive.archive(['ses_a'], 1700)).resolves.toEqual({ archived: [], failedIds: ['ses_a'] });
+
+    control.failing = false;
+    await expect(archive.archive(['ses_a'], 1700)).resolves.toEqual({
+      archived: [{ id: 'ses_a', archivedAt: 1700 }],
+      failedIds: [],
+    });
+    // The stale explicit-null overlay is durably gone, so a fresh store no
+    // longer resurrects the session as active.
+    await expect(createArchiveStore({ dataDir }).getAll()).resolves.toEqual({});
+    expect(openCode.state.ses_a).toBe(1);
+  });
+
+  it('does not claim a restore succeeded while a cold store cannot read the timestamp overlay, and a retry after recovery sticks', async () => {
+    const { store, dataDir, control } = makeFlakyStore({ ses_a: 500 });
+    const openCode = fakeOpenCode({ archived: { ses_a: 500 } });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const archive = createSessionArchive({ store, openCode });
+
+    await expect(archive.unarchive(['ses_a'])).resolves.toEqual({ restored: [], failedIds: ['ses_a'] });
+
+    control.failing = false;
+    await expect(archive.unarchive(['ses_a'])).resolves.toEqual({
+      restored: [{ id: 'ses_a', archivedAt: null }],
+      failedIds: [],
+    });
+    await expect(createArchiveStore({ dataDir }).getAll()).resolves.toEqual({});
+    expect(openCode.state.ses_a).toBeNull();
   });
 
   it('announces a restore that only drops a file entry, since OpenCode has nothing to announce', async () => {

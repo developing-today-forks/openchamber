@@ -95,6 +95,37 @@ describe('createArchiveStore', () => {
     await expect(store.entry('ses_1')).resolves.toBe(7);
   });
 
+  it.each([
+    ['timestamp', { ses_a: 1700 }],
+    ['explicit-null', { ses_a: null }],
+  ])('reports a cold-store target as failed while its %s overlay is unreadable, and clears it after reads recover', async (_kind, entries) => {
+    const dataDir = makeDataDir();
+    writeFile(dataDir, entries);
+    let failing = true;
+    const fsPromises = {
+      ...fs.promises,
+      readFile: async (...args) => {
+        if (failing) {
+          const error = new Error('permission denied');
+          error.code = 'EACCES';
+          throw error;
+        }
+        return fs.promises.readFile(...args);
+      },
+    };
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = createArchiveStore({ dataDir, fsPromises });
+
+    // Cold store: nothing is in memory yet, so the unreadable overlay must
+    // not be mistaken for "nothing to clear".
+    await expect(store.forget(['ses_a'])).resolves.toEqual({ failedIds: ['ses_a'] });
+    expect(JSON.parse(readFile(dataDir))).toEqual(entries);
+
+    failing = false;
+    await expect(store.forget(['ses_a'])).resolves.toEqual({ failedIds: [] });
+    await expect(createArchiveStore({ dataDir }).getAll()).resolves.toEqual({});
+  });
+
   it('treats an empty file as missing: empty store, no preservation copy', async () => {
     const dataDir = makeDataDir();
     fs.writeFileSync(path.join(dataDir, 'sessions-archive.json'), '', 'utf8');
@@ -118,7 +149,9 @@ describe('createArchiveStore', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const store = createArchiveStore({ dataDir, fsPromises });
-    await expect(store.forget(['ses_1'])).resolves.toEqual({ failedIds: [] });
+    // The overlay could not be read or preserved, so the target is a
+    // failure: the store cannot claim it cleared state it never saw.
+    await expect(store.forget(['ses_1'])).resolves.toEqual({ failedIds: ['ses_1'] });
     // The malformed bytes are still live at the path, byte-identical.
     expect(readFile(dataDir)).toBe('{ not json');
   });

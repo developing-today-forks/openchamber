@@ -159,7 +159,13 @@ export const createArchiveStore = ({
 
   const forgetExclusive = async (targets: string[]) => {
     const loadResult = await load();
-    if (!loadResult.ok || !writable) return { failedIds: targets.filter((id) => entries.has(id)) };
+    // A failed load means the persisted overlay could not be read at all:
+    // on a cold store the in-memory map is empty, so filtering by what it
+    // holds would report success for targets whose stale overlay entries
+    // (a timestamp, or an explicit null) are still on disk and will win
+    // again once reads recover. Every target is a failure until a load
+    // succeeds and the overlay can actually be cleared.
+    if (!loadResult.ok || !writable) return { failedIds: [...targets] };
     const removed = targets.filter((id) => entries.has(id)).map((id): [string, number | null] => {
       const value = entries.get(id);
       if (value === undefined) throw new Error('missing retained archive entry');
