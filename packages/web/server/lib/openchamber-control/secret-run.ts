@@ -345,6 +345,9 @@ const runOnce = async (
     if (sandboxFailure) {
       return { outcome: 'exited', exitCode: code, stdout, stderr, error: sandboxFailure };
     }
+    if ((code === 126 || code === 127) && /\bexec:\s.*(?:not found|No such file or directory|cannot execute)/i.test(stderr)) {
+      return { outcome: 'not-started', exitCode: null, stdout: '', stderr: '', error: stderr.trim() || `${program}: command not found` };
+    }
     return { outcome: 'exited', exitCode: code, stdout, stderr };
   } catch (error) {
     if (signal?.aborted) throw new OpenChamberControlError('The call stopped while the command was running, and the command was stopped', 499);

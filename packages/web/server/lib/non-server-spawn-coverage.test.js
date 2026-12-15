@@ -4,14 +4,17 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { wrapNonServerChildLaunch } from './protected-paths.js';
+import { outerSandboxTestAdapter, wrapNonServerChildLaunch } from './protected-paths.js';
 import { createContentSearchRuntime } from './fs/content-search.js';
 import { checkTailscaleAvailable, startTailscaleTunnel } from './tailscale-tunnel.js';
 import { createDevServerScanner } from './dev-servers/routes.js';
 import { createEnvironmentRuntime } from './environment/runtime.js';
 import { createEnvironmentStore } from './environment/store.js';
+
+beforeAll(() => { outerSandboxTestAdapter.setSuspended(true); });
+afterAll(() => { outerSandboxTestAdapter.setSuspended(false); });
 
 const createFakeChild = (exitCode = 0, stdoutText = '') => {
   const child = new EventEmitter();

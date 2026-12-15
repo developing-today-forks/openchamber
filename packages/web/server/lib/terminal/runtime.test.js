@@ -5,10 +5,11 @@ import crypto from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { createTerminalRuntime, loadTerminalPtyProvider } from './runtime.js';
+import { outerSandboxTestAdapter } from '../protected-paths.js';
 import { createTerminalWsControlFrame, readTerminalWsControlFrame, TERMINAL_WS_MAX_PAYLOAD_BYTES } from './terminal-ws-protocol.js';
 import { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import { createRequestSecurityRuntime } from '../security/request-security.js';
@@ -30,6 +31,9 @@ function manualUpgradeRequest(port) {
     },
   };
 }
+
+beforeAll(() => { outerSandboxTestAdapter.setSuspended(true); });
+afterAll(() => { outerSandboxTestAdapter.setSuspended(false); });
 
 function unwrapUserTerminalLaunch(spawned) {
   expect(spawned.shell).not.toBe('/usr/bin/sandbox-exec');

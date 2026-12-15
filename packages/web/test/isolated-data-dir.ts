@@ -3,10 +3,12 @@ import path from 'node:path';
 import { afterAll, inject } from 'vitest';
 
 import { assertSafeTestEnvironment, provisionIsolatedTestEnv } from '../../../scripts/lib/test-env-guard.mjs';
+import { outerSandboxTestAdapter } from '../server/lib/protected-paths.js';
 import { removeTestDirectory as removeSuiteDirectory } from './remove-test-directory.js';
 
 // Earliest worker check: never silently accept inherited live DB or data roots.
 assertSafeTestEnvironment(process.env);
+outerSandboxTestAdapter.install();
 
 const runTemp = inject('webTestTemporaryDirectory');
 const temp = fs.mkdtempSync(path.join(runTemp, `suite-${process.pid}-`));

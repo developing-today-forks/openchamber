@@ -669,7 +669,7 @@ describe('Cursor credential import sqlite deadline', () => {
 
   it('reports credentials unavailable when only the refresh-token read hangs', async () => {
     const token = futureToken();
-    setupFakeSqlite(`#!/bin/sh\ncase "$3" in *refreshToken*) while :; do :; done ;; *) printf '%s' '[{"value":"${token}"}]' ;; esac\n`);
+    setupFakeSqlite(`#!/bin/sh\ncase "$*" in *refreshToken*) while :; do :; done ;; *) printf '%s' '[{"value":"${token}"}]' ;; esac\n`);
     const { importCursorCredential } = await import('./cursor.js');
 
     const startedAt = Date.now();

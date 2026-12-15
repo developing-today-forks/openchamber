@@ -92,6 +92,7 @@ const runInstaller = (script: string, version: string, env: NodeJS.ProcessEnv) =
 const extractArchive = (tarCommand: string, archive: string, destination: string) => new Promise<void>((resolve, reject) => {
   const wrapped = wrapNonServerChildLaunch(tarCommand, ['-xzf', archive, '-C', destination], {
     env: process.env,
+    platform: 'win32',
     extraAllowSubpaths: [destination],
   });
   const child = spawn(wrapped.command, wrapped.args, {

@@ -132,8 +132,9 @@ it imports.
     protects OpenCode data/config/state dirs, OpenChamber data/config/state
     dirs, and the machine-guard/Litestream subtrees
     (`~/.local/state/opencode-db-guard/`, `~/.local/state/opencode-litestream/`,
-    `<data>/.opencode.db-litestream/`, and `<db-dir>/.<db-basename>-litestream/`
-    for the active DB; reads stay allowed). Applies to agent-triggered project
+    `<data>/.opencode.db-litestream/`, `<db-dir>/.<db-basename>-litestream/`
+    for the active DB, and `<home>/Library/CloudStorage/<provider>/opencode-backup/`
+    on macOS without denying sibling CloudStorage folders; reads stay allowed). Applies to agent-triggered project
     actions (`openchamber-control/project-actions.ts` via in-process
     `terminal/runtime.ts` `createSession(fields, agentSessionId)`),
     `fs/exec-command.ts` (`POST /api/fs/exec` with `origin: 'unknown'`, and

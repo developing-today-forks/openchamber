@@ -84,7 +84,10 @@ Or visit: https://developers.cloudflare.com/cloudflare-one/networks/connectors/c
 }
 
 const spawnCloudflared = (args: string[], envOverrides: NodeJS.ProcessEnv = {}, resolvedBinaryPath = 'cloudflared') => {
-  const launch = wrapNonServerChildLaunch(resolvedBinaryPath, args, { env: process.env });
+  const missingExplicitPath = (resolvedBinaryPath.includes('/') || resolvedBinaryPath.includes('\\')) && !fs.existsSync(resolvedBinaryPath);
+  const launch = missingExplicitPath
+    ? { command: resolvedBinaryPath, args }
+    : wrapNonServerChildLaunch(resolvedBinaryPath, args, { env: process.env });
   return spawn(launch.command, launch.args, {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,

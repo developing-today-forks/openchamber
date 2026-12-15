@@ -15,13 +15,16 @@ export function withoutInjectedEnv(env: NodeJS.ProcessEnv) {
 }
 
 export function withUserEnv<Value extends JsonValue>(env: NodeJS.ProcessEnv, values: Record<string, Value | undefined>) {
-  const next: NodeJS.ProcessEnv = { ...env };
+  const next = { ...env, ...values };
   const recorded = injectedEnvKeys(env);
   recorded.delete(INJECTED_ENV_KEY);
   for (const [key, value] of Object.entries(values)) {
-    if (key === INJECTED_ENV_KEY) continue;
+    if (key === INJECTED_ENV_KEY) {
+      if (env[INJECTED_ENV_KEY] === undefined) delete next[INJECTED_ENV_KEY];
+      else next[INJECTED_ENV_KEY] = env[INJECTED_ENV_KEY];
+      continue;
+    }
     if (value === undefined) delete next[key];
-    else next[key] = String(value);
     recorded.delete(key);
   }
   if (recorded.size > 0) next[INJECTED_ENV_KEY] = [...recorded].join(',');

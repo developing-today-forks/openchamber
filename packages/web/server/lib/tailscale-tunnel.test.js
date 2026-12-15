@@ -109,7 +109,7 @@ describe('startTailscaleTunnel', () => {
     child.stdout.emit('data', Buffer.from(SERVE_OUTPUT));
     const controller = await promise;
 
-    expect(calls[0].args).toEqual(['serve', '--https=8443', 'http://127.0.0.1:3000']);
+    expect(calls[0].args.slice(-4)).toEqual([TARGET.command, 'serve', '--https=8443', 'http://127.0.0.1:3000']);
     expect(calls[0].env.TAILSCALE_BE_CLI).toBe('1');
     expect(controller.getPublicUrl()).toBe('https://box.tail1234.ts.net:8443');
     expect(controller.httpsPort).toBe(8443);

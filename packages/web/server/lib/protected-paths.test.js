@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
@@ -14,6 +14,7 @@ import {
   buildProtectedPolicy,
   checkProtectedMutationTarget,
   formatSandboxApplyFailure,
+  outerSandboxTestAdapter,
   resolveFdCloser,
   sanitizeNonServerChildEnv,
   shouldSandboxLaunchOrigin,
@@ -92,6 +93,16 @@ const createTempMirrorHome = () => {
     },
   };
 };
+
+beforeAll(() => {
+  // Keep every real sandbox-exec, exit-71 diagnostic, missing-binary fail-closed,
+  // and origin-policy test in this file 100% unadapted.
+  outerSandboxTestAdapter.setSuspended(true);
+});
+
+afterAll(() => {
+  outerSandboxTestAdapter.setSuspended(false);
+});
 
 afterEach(() => {
   // Keep evidence artifacts if requested; otherwise no live paths are ever touched.
@@ -331,11 +342,13 @@ describe('protected-paths direct mutation guard', () => {
 });
 
 describe('sanitizeNonServerChildEnv', () => {
-  it('strips all protected DB/config/state/data env vars and protected-pointing XDG vars after final overlay', () => {
+  it('strips protected OPENCODE/OPENCHAMBER data-path vars while preserving XDG_*, HOME, and GIT_* for non-agent children', () => {
     const mirror = createTempMirrorHome();
     const polluted = {
       PATH: '/usr/bin:/bin',
       USER_CUSTOM: 'keep-me',
+      HOME: mirror.home,
+      GIT_DIR: '/tmp/repo/.git',
       OPENCODE_DB: mirror.dbPath,
       OPENCODE_DATA_DIR: mirror.ocData,
       OPENCODE_CONFIG_DIR: mirror.ocConfig,
@@ -346,6 +359,7 @@ describe('sanitizeNonServerChildEnv', () => {
       OPENCHAMBER_DATA_DIR: mirror.chamberData,
       OPENCHAMBER_INJECTED_ENV: 'OPENCHAMBER_RUNTIME',
       OPENCHAMBER_MANAGED_PROCESS_REGISTRY: path.join(mirror.chamberData, 'managed-opencode'),
+      XDG_STATE_HOME: path.join(mirror.chamberData, 'extensions', 'demo', 'state'),
       XDG_DATA_HOME: mirror.ocData,
       XDG_CONFIG_HOME: '/tmp/unrelated-xdg-config',
       UNDEFINED_KEY: undefined,
@@ -354,8 +368,11 @@ describe('sanitizeNonServerChildEnv', () => {
     const clean = sanitizeNonServerChildEnv(polluted, { accountHome: mirror.home });
     expect(clean.PATH).toBe('/usr/bin:/bin');
     expect(clean.USER_CUSTOM).toBe('keep-me');
+    expect(clean.HOME).toBe(mirror.home);
+    expect(clean.GIT_DIR).toBe('/tmp/repo/.git');
+    expect(clean.XDG_STATE_HOME).toBe(path.join(mirror.chamberData, 'extensions', 'demo', 'state'));
+    expect(clean.XDG_DATA_HOME).toBe(mirror.ocData);
     expect(clean.XDG_CONFIG_HOME).toBe('/tmp/unrelated-xdg-config');
-    expect(clean).not.toHaveProperty('XDG_DATA_HOME');
     expect(clean).not.toHaveProperty('UNDEFINED_KEY');
     for (const stripped of [
       'OPENCODE_DB',
@@ -779,5 +796,72 @@ describe('POSIX FD-closure, SBPL profile generation, and fail-closed / nested-sa
       expect(sbplRegexes.some((rx) => rx.test(variant))).toBe(true);
       expect(checkProtectedMutationTarget(variant, opts).blocked).toBe(true);
     }
+  });
+
+  it.skipIf(process.platform !== 'darwin')('outerSandboxTestAdapter activates only on kernel exit-71 probe and still closes FDs', () => {
+    const mirror = createTempMirrorHome();
+    outerSandboxTestAdapter.setSuspended(false);
+    try {
+      // Probe exit 0 (not inside a conflicting outer Seatbelt sandbox): adapter stays inactive.
+      expect(outerSandboxTestAdapter.install(() => ({ status: 0, stderr: '' }))).toBe(false);
+      expect(outerSandboxTestAdapter.isActive()).toBe(false);
+      const normal = wrapNonServerChildLaunch('/bin/sh', ['-c', 'true'], { accountHome: mirror.home, env: mirror.env, origin: 'agent' });
+      expect(normal.command).toBe('/usr/bin/sandbox-exec');
+
+      // Probe exit 71 sandbox_apply EPERM: adapter activates, skipping only sandbox-exec while keeping FD closer.
+      expect(outerSandboxTestAdapter.install(() => ({ status: 71, stderr: 'sandbox-exec: sandbox_apply: Operation not permitted\n' }))).toBe(true);
+      expect(outerSandboxTestAdapter.isActive()).toBe(true);
+      const adapted = wrapNonServerChildLaunch('/bin/sh', ['-c', 'true'], { accountHome: mirror.home, env: mirror.env, origin: 'agent' });
+      expect(adapted.command).toBe('/bin/bash');
+      expect(adapted.args[0]).toBe('-p');
+
+      // Explicit sandbox: true still bypasses the adapter so real exit-71 diagnostic tests stay unadapted.
+      const forced = wrapNonServerChildLaunch('/bin/sh', ['-c', 'true'], { accountHome: mirror.home, env: mirror.env, sandbox: true });
+      expect(forced.command).toBe('/usr/bin/sandbox-exec');
+    } finally {
+      outerSandboxTestAdapter.install();
+      outerSandboxTestAdapter.setSuspended(true);
+    }
+  });
+
+  it('protects CloudStorage <provider>/opencode-backup/ (including comma in provider name) without denying sibling OneDrive folders', () => {
+    const mirror = createTempMirrorHome();
+    const providerDir = path.join(mirror.home, 'Library', 'CloudStorage', 'OneDrive-Vertex,Inc');
+    const backupDir = path.join(providerDir, 'opencode-backup');
+    const backupReplica = path.join(backupDir, 'litestream', 'replica.ltx');
+    const backupUpper = path.join(providerDir, 'OPENCODE-BACKUP', 'full', 'snap.db');
+    const siblingDoc = path.join(providerDir, 'Documents', 'notes.txt');
+    fs.mkdirSync(path.dirname(backupReplica), { recursive: true });
+    fs.mkdirSync(path.dirname(siblingDoc), { recursive: true });
+    fs.writeFileSync(backupReplica, SENTINEL);
+    fs.writeFileSync(siblingDoc, 'SIBLING');
+
+    const opts = { accountHome: mirror.home, env: mirror.env, platform: 'darwin' };
+    const profile = buildMacOsSandboxProfile(buildProtectedPolicy(opts));
+
+    // In-process guard: backup dir + nested files + case variant refused; sibling OneDrive folder allowed.
+    expect(checkProtectedMutationTarget(backupDir, opts).blocked).toBe(true);
+    expect(checkProtectedMutationTarget(backupReplica, opts).blocked).toBe(true);
+    expect(checkProtectedMutationTarget(backupUpper, opts).blocked).toBe(true);
+    expect(checkProtectedMutationTarget(siblingDoc, opts).blocked).toBe(false);
+
+    // Emitted SBPL profile: file-write*, file-write-unlink, and file-write-create match opencode-backup
+    // under OneDrive-Vertex,Inc (with comma intact) and do NOT match sibling OneDrive Documents/.
+    const realBackupDir = fs.realpathSync(backupDir);
+    const realBackupReplica = fs.realpathSync(backupReplica);
+    const realSiblingDoc = fs.realpathSync(siblingDoc);
+    const writeRegexes = [...profile.matchAll(/^\(deny file-write\* \(regex #"(.+)"\)\)$/gm)]
+      .map((m) => new RegExp(m[1].replace(/\\"/g, '"')));
+    const unlinkRegexes = [...profile.matchAll(/^\(deny file-write-unlink \(regex #"(.+)"\)\)$/gm)]
+      .map((m) => new RegExp(m[1].replace(/\\"/g, '"')));
+    const createRegexes = [...profile.matchAll(/^\(deny file-write-create \(regex #"(.+)"\)\)$/gm)]
+      .map((m) => new RegExp(m[1].replace(/\\"/g, '"')));
+
+    expect(writeRegexes.some((rx) => rx.test(realBackupReplica))).toBe(true);
+    expect(writeRegexes.some((rx) => rx.test(path.join(path.dirname(realBackupDir), 'OPENCODE-BACKUP', 'db', 'snap.db')))).toBe(true);
+    expect(writeRegexes.some((rx) => rx.test(realSiblingDoc))).toBe(false);
+    expect(unlinkRegexes.some((rx) => rx.test(realBackupDir))).toBe(true);
+    expect(createRegexes.some((rx) => rx.test(realBackupDir))).toBe(true);
+    expect(unlinkRegexes.some((rx) => rx.test(realSiblingDoc))).toBe(false);
   });
 });
