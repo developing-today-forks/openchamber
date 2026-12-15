@@ -128,20 +128,25 @@ const statsFor = (rows, since) => {
 };
 
 /** A fetch that answers like the OpenCode server's route_attempt read API over `rows`. */
+const jsonResponse = (payload, status = 200) => new Response(JSON.stringify(payload), {
+  status,
+  headers: { 'content-type': 'application/json' },
+});
+
 const fakeRouteApiFetch = (rows) => async (url) => {
   const parsed = new URL(url);
   const since = Number(parsed.searchParams.get('since') ?? 0);
   if (parsed.pathname.endsWith('/api/route/attempts/stats')) {
-    return { ok: true, status: 200, json: async () => ({ data: statsFor(rows, since) }) };
+    return jsonResponse({ data: statsFor(rows, since) });
   }
   if (parsed.pathname.endsWith('/api/route/attempts')) {
     const route = parsed.searchParams.get('route');
     const data = rows
       .filter((row) => row.timeStarted >= since && (route === null || row.routeID === route))
       .sort((a, b) => b.timeStarted - a.timeStarted);
-    return { ok: true, status: 200, json: async () => ({ data, cursor: {} }) };
+    return jsonResponse({ data, cursor: {} });
   }
-  return { ok: false, status: 404, json: async () => ({}) };
+  return jsonResponse({}, 404);
 };
 
 const clientFor = (rows) => createRouteAttemptClient({
@@ -183,9 +188,53 @@ describe('queryRouteStats', () => {
     const stock = createRouteAttemptClient({
       buildOpenCodeUrl: (pathname) => `http://localhost:4096${pathname}`,
       getOpenCodeAuthHeaders: () => ({}),
-      fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+      fetchImpl: async () => jsonResponse({}, 404),
     });
     await expect(queryRouteStats(stock)).rejects.toMatchObject({ code: 'no-tables' });
+  });
+
+  it('rejects an over-cap telemetry response while streaming and cancels it (#3284)', async () => {
+    // Oracle: the 16 MiB cap is enforced as chunks arrive — the read is
+    // cancelled on the first crossing chunk, the tail is never pulled, and
+    // the failure surfaces as the existing route-api failure, not as empty
+    // telemetry. Content-Length is absent, so only the streamed count can
+    // judge the size.
+    const chunk = new Uint8Array(1024 * 1024);
+    let pulls = 0;
+    let cancelled = false;
+    const body = new ReadableStream({
+      pull(controller) {
+        pulls += 1;
+        if (pulls <= 20) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    const client = createRouteAttemptClient({
+      buildOpenCodeUrl: (pathname) => `http://localhost:4096${pathname}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: async () => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } }),
+    });
+    await expect(client.stats(0)).rejects.toMatchObject({ code: 'route-api', status: 502 });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(20);
+  });
+
+  it('rejects an over-cap response from its declared Content-Length without reading it (#3284)', async () => {
+    let pulls = 0;
+    const body = new ReadableStream({
+      pull(controller) { pulls += 1; controller.enqueue(new Uint8Array(8)); },
+    }, { highWaterMark: 0 });
+    const client = createRouteAttemptClient({
+      buildOpenCodeUrl: (pathname) => `http://localhost:4096${pathname}`,
+      getOpenCodeAuthHeaders: () => ({}),
+      fetchImpl: async () => new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'content-length': String(17 * 1024 * 1024) },
+      }),
+    });
+    await expect(client.stats(0)).rejects.toMatchObject({ code: 'route-api', status: 502 });
+    expect(pulls).toBe(0);
   });
 });
 

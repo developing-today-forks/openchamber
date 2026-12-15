@@ -23,6 +23,14 @@ import path from 'node:path';
 
 import { keyNamesTarget } from './model-routes.js';
 import { resolveOpenCodeDataDir } from './route-overrides-store.js';
+import { readBoundedResponseText } from '../shared/response-body.js';
+
+// Successful telemetry replies are bounded while streaming: the 30-second
+// timeout limits duration, not bytes, and the shape checks below only run
+// after parsing, so an unbounded response.json() would buffer and parse a
+// runaway payload first. 16 MiB matches the established OpenCode loopback
+// response bound used by the other bounded readers in this server.
+export const ROUTE_TELEMETRY_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 
 // The driver is imported lazily: a static import of `node:sqlite` would keep
 // the whole server from booting on a runtime that lacks it, and only this
@@ -98,7 +106,15 @@ export const createRouteAttemptClient = ({ buildOpenCodeUrl, getOpenCodeAuthHead
     if (!response.ok) {
       throw routeApiError('route-api', response.status, `OpenCode route telemetry failed with HTTP ${response.status}`);
     }
-    return response.json();
+    const read = await readBoundedResponseText(response, ROUTE_TELEMETRY_RESPONSE_MAX_BYTES);
+    if (read.tooLarge) {
+      throw routeApiError(
+        'route-api',
+        502,
+        `OpenCode route telemetry response exceeded ${ROUTE_TELEMETRY_RESPONSE_MAX_BYTES} bytes`,
+      );
+    }
+    return JSON.parse(read.text);
   };
 
   /** The stats aggregate for attempts started at or after `since` (ms epoch). */
