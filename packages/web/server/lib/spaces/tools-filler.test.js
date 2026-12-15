@@ -8,7 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { TOOLS_MARKER_PATH } from './layout.js';
 import { runCommand } from './run-command.js';
-import { FILLER_PROGRAM, buildFillInput, fillerProgram } from './tools-filler.js';
+import { FILLER_PROGRAM, UV_ARCHIVE_MAX_BYTES, buildFillInput, fillerProgram } from './tools-filler.js';
 
 const KEY = '0123456789abcdef';
 
@@ -39,6 +39,12 @@ describe('FILLER_PROGRAM', () => {
   it('is one line, so it is safe as one argument on every host', () => {
     expect(FILLER_PROGRAM).not.toMatch(/[\r\n]/);
     expect(() => new Function(FILLER_PROGRAM)).not.toThrow();
+  });
+
+  it('carries the uv archive size cap into the program', () => {
+    expect(UV_ARCHIVE_MAX_BYTES).toBe(64 * 1024 * 1024);
+    expect(FILLER_PROGRAM).toContain(String(UV_ARCHIVE_MAX_BYTES));
+    expect(FILLER_PROGRAM).not.toContain('arrayBuffer()');
   });
 
   it('ignores install scripts, leaves no npm cache in the volume, and writes the marker that the place reads', () => {
@@ -134,6 +140,49 @@ chmod +x node_modules/.bin/bun node_modules/.bin/pnpm
     expect(result.code).toBe(1);
     expect(result.stderr).toContain('the uv download does not match its pinned checksum');
     expect(fs.existsSync(path.join(tools, 'node_modules', '.bin', 'uv'))).toBe(false);
+    expect(fs.existsSync(path.join(tools, '.filled'))).toBe(false);
+  });
+
+  it('accepts a uv download at exactly the size cap', async () => {
+    const archive = path.join(root, 'uv.tar.gz');
+    const sum = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+    program = fillerProgram({ aarch64: sum, x86_64: sum }, fs.statSync(archive).size);
+
+    const result = await fill(buildFillInput({ key: KEY, packageJson: '{}' }));
+
+    expect(result).toMatchObject({ code: 0 });
+    expect(fs.existsSync(path.join(tools, 'node_modules', '.bin', 'uv'))).toBe(true);
+    expect(fs.readFileSync(path.join(tools, '.filled'), 'utf8')).toBe(KEY);
+  });
+
+  it('rejects a uv download past the size cap and writes no marker', async () => {
+    const archive = path.join(root, 'uv.tar.gz');
+    const sum = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+    program = fillerProgram({ aarch64: sum, x86_64: sum }, fs.statSync(archive).size - 1);
+
+    const result = await fill(buildFillInput({ key: KEY, packageJson: '{}' }));
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('byte limit');
+    expect(fs.existsSync(path.join(staging, 'uv.tar.gz'))).toBe(false);
+    expect(fs.existsSync(path.join(tools, 'node_modules', '.bin', 'uv'))).toBe(false);
+    expect(fs.existsSync(path.join(tools, '.filled'))).toBe(false);
+  });
+
+  it('cancels an over-cap uv download while it is still streaming', async () => {
+    const archive = path.join(root, 'uv.tar.gz');
+    const sum = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+    program = fillerProgram({ aarch64: sum, x86_64: sum }, 64);
+    const cancelled = path.join(root, 'uv-cancelled');
+    const streamStub = path.join(root, 'fetch-stream-stub.mjs');
+    fs.writeFileSync(streamStub, `import fs from 'node:fs'; const bytes = fs.readFileSync(${JSON.stringify(archive)}); let offset = 0; globalThis.fetch = async () => new Response(new ReadableStream({ pull(controller) { if (offset >= bytes.length) { controller.close(); return; } const slice = bytes.subarray(offset, offset + 32); offset += slice.length; controller.enqueue(slice); }, cancel() { fs.writeFileSync(${JSON.stringify(cancelled)}, 'yes'); } }));`);
+    fetchStub = streamStub;
+
+    const result = await fill(buildFillInput({ key: KEY, packageJson: '{}' }));
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('byte limit');
+    expect(fs.existsSync(cancelled)).toBe(true);
     expect(fs.existsSync(path.join(tools, '.filled'))).toBe(false);
   });
 

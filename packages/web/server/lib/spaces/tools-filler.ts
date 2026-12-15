@@ -5,13 +5,15 @@ import { requireToolsKey } from './labels.js';
 const FILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const PACKAGE_JSON_NAME = 'package.json';
 
+export const UV_ARCHIVE_MAX_BYTES = 64 * 1024 * 1024;
+
 const UV_VERSION = '0.13.1';
 const UV_SHA256 = Object.freeze({
   aarch64: '9041c73c99fdc5892cf128140beb354eca9231d502068cc36e6cb53a8e59ad14',
   x86_64: 'eadd9d27c134ab5ac1ffd4473b97a741407f3ea238288f03121fc4deddf90220',
 });
 
-const programLines = (uvSha256: Readonly<Record<'aarch64' | 'x86_64', string>>) => [
+const programLines = (uvSha256: Readonly<Record<'aarch64' | 'x86_64', string>>, uvArchiveMaxBytes: number) => [
   "const fs = require('node:fs');",
   "const path = require('node:path');",
   "const { spawnSync } = require('node:child_process');",
@@ -46,7 +48,7 @@ const programLines = (uvSha256: Readonly<Record<'aarch64' | 'x86_64', string>>) 
   "  if (!uvTarget) fail('uv has no build for ' + process.arch);",
   "  const uvName = 'uv-' + uvTarget + '-unknown-linux-gnu';",
   "  let uvArchive = null;",
-  `  try { const response = await fetch('https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/' + uvName + '.tar.gz'); if (!response.ok) fail('the uv download answered ' + response.status); uvArchive = Buffer.from(await response.arrayBuffer()); } catch (error) { fail('the uv download failed: ' + error.message); }`,
+  `  try { const response = await fetch('https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/' + uvName + '.tar.gz'); if (!response.ok) fail('the uv download answered ' + response.status); if (!response.body) fail('the uv download has no body'); const declaredBytes = Number(response.headers.get('content-length')); if (Number.isFinite(declaredBytes) && declaredBytes > ${uvArchiveMaxBytes}) { await response.body.cancel().catch(() => {}); fail('the uv download is larger than the ' + ${uvArchiveMaxBytes} + ' byte limit'); } const uvChunks = []; let uvBytes = 0; let uvOverflow = false; for await (const chunk of response.body) { uvBytes += chunk.byteLength; if (uvBytes > ${uvArchiveMaxBytes}) { uvOverflow = true; break; } uvChunks.push(Buffer.from(chunk)); } if (uvOverflow) fail('the uv download is larger than the ' + ${uvArchiveMaxBytes} + ' byte limit'); uvArchive = Buffer.concat(uvChunks); } catch (error) { fail('the uv download failed: ' + error.message); }`,
   `  if (crypto.createHash('sha256').update(uvArchive).digest('hex') !== ${JSON.stringify(uvSha256)}[uvTarget]) fail('the uv download does not match its pinned checksum');`,
   "  fs.writeFileSync(path.join(stagingDirectory, 'uv.tar.gz'), uvArchive);",
   "  run('tar', ['--no-same-owner', '-xzf', path.join(stagingDirectory, 'uv.tar.gz'), '-C', stagingDirectory], stagingDirectory);",
@@ -66,7 +68,7 @@ const programLines = (uvSha256: Readonly<Record<'aarch64' | 'x86_64', string>>) 
   '});',
 ];
 
-export const fillerProgram = (uvSha256: Readonly<Record<'aarch64' | 'x86_64', string>> = UV_SHA256) => programLines(uvSha256).map((line) => line.trim()).join(' ');
+export const fillerProgram = (uvSha256: Readonly<Record<'aarch64' | 'x86_64', string>> = UV_SHA256, uvArchiveMaxBytes: number = UV_ARCHIVE_MAX_BYTES) => programLines(uvSha256, uvArchiveMaxBytes).map((line) => line.trim()).join(' ');
 
 export const FILLER_PROGRAM = fillerProgram();
 
