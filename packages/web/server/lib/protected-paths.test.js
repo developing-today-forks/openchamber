@@ -761,5 +761,23 @@ describe('POSIX FD-closure, SBPL profile generation, and fail-closed / nested-sa
       expect(profile).toContain(`(deny file-write* (subpath "${dir}"))`);
     }
     expect(profile).not.toContain('deny file-read');
+
+    // C1: Seatbelt DB filename regex, active-DB suffix family, and exact denied files
+    // must match case-variant creations on macOS case-insensitive APFS.
+    const sbplRegexes = [...profile.matchAll(/^\(deny file-write\* \(regex #"(.+)"\)\)$/gm)]
+      .map((match) => new RegExp(match[1].replace(/\\"/g, '"')));
+    const realOcData = fs.realpathSync(mirror.ocData);
+    const realCustomDbDir = fs.realpathSync(customDbDir);
+    const caseVariants = [
+      path.join(realOcData, 'OPENCODE.DB-JOURNAL'),
+      path.join(realOcData, 'Opencode-canary.DB'),
+      path.join(realOcData, 'AUTH.JSON'),
+      path.join(realCustomDbDir, 'CUSTOM-LIVE.DB-JOURNAL'),
+      path.join(realCustomDbDir, 'Custom-Live.DB.owner.json'),
+    ];
+    for (const variant of caseVariants) {
+      expect(sbplRegexes.some((rx) => rx.test(variant))).toBe(true);
+      expect(checkProtectedMutationTarget(variant, opts).blocked).toBe(true);
+    }
   });
 });

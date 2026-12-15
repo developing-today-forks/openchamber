@@ -116,13 +116,17 @@ it imports.
     user-clicked project actions (`POST /api/terminal/create` command mode from
     the UI). Keeping user terminals outside Seatbelt lets users run nested
     sandboxes (such as Claude Code), edit OpenCode configuration, and run the
-    `opencode` CLI directly. Known residual: user-origin terminals are decided
-    by which route created them (`POST /api/terminal/create` and
-    `POST /api/terminal/:sessionId/restart` for sessions created there). The
-    macOS sandbox blocks writes, not local network access, so an agent that
-    deliberately calls a user-terminal route over the local API receives an
-    unsandboxed shell; env stripping (no `OPENCODE_DB` or data-dir variables),
-    extra-FD closing, and the in-process write guards still apply. Follow-up:
+    `opencode` CLI directly. Known residual: user terminals are decided by the
+    route that created them (`POST /api/terminal/create` and
+    `POST /api/terminal/:sessionId/restart`). The sandbox blocks writes, not
+    network, so an agent can get an unsandboxed shell by (1) calling a
+    user-terminal route over the local API (Code Mode is already authenticated
+    in-process, and agent children inherit `OPENCODE_PASSWORD` /
+    `OPENCODE_SERVER_PASSWORD`), or (2) in OpenCode, using the `pty` tool to
+    type into a terminal the user already opened in the same session. Env
+    stripping still removes `OPENCODE_DB` and data-dir variables, but the
+    in-process write guards cover only OpenCode's built-in tools: an unsandboxed
+    shell can write the live database directly. Follow-up:
     `developing-today-forks/opencode#3227`.
   - **Sandboxed on macOS (fail-closed `origin: 'agent'` or `'unknown'`):**
     protects OpenCode data/config/state dirs, OpenChamber data/config/state

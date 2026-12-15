@@ -4,33 +4,16 @@ import path from 'node:path';
 import { errorCodeOf, isString } from './shared/object-guards.js';
 
 const OPENCODE_DATA_SERVER_FILES = Object.freeze([
-  'auth.json',
-  'account.json',
-  'antigravity-accounts.json',
-  'route-overrides.json',
-  'route-feedback.jsonl',
-  'plans.json',
-  'plan-notes.jsonl',
+  'auth.json', 'account.json', 'antigravity-accounts.json', 'route-overrides.json', 'route-feedback.jsonl', 'plans.json', 'plan-notes.jsonl',
 ]);
 
 const OPENCODE_DATA_SERVER_DIRS = Object.freeze([
-  'backup',
-  'backups',
-  'blobs',
-  'storage',
-  'snapshot',
-  'shell',
-  'tool-output',
-  'artifacts',
-  'log',
-  'repos',
-  'files',
-  '.opencode.db-litestream',
+  'backup', 'backups', 'blobs', 'storage', 'snapshot', 'shell', 'tool-output', 'artifacts', 'log', 'repos', 'files', '.opencode.db-litestream',
 ]);
 
 const OPENCODE_DATA_DB_FILENAME = /^(?:opencode[^/]*\.db[^/]*|[^/]+\.(?:db|sqlite|sqlite3)(?:[.-][^/]*)?)$/i;
-// macOS Seatbelt SBPL uses POSIX ERE, which does not support PCRE non-capturing `(?:...)` groups.
-const OPENCODE_DATA_DB_SBPL_SUFFIX = '(opencode[^/]*\\.db[^/]*|[^/]+\\.(db|sqlite|sqlite3)([.-][^/]*)?)';
+// macOS Seatbelt SBPL uses POSIX ERE (no PCRE `(?:...)` or `(?i)`), so encode case-insensitivity with per-letter classes.
+const OPENCODE_DATA_DB_SBPL_SUFFIX = '([oO][pP][eE][nN][cC][oO][dD][eE][^/]*\\.[dD][bB][^/]*|[^/]+\\.([dD][bB]|[sS][qQ][lL][iI][tT][eE]|[sS][qQ][lL][iI][tT][eE]3)([.-][^/]*)?)';
 
 const STRIPPED_NON_SERVER_ENV_KEYS = Object.freeze([
   'OPENCODE_DB',
@@ -495,14 +478,18 @@ export const checkProtectedMutationTarget = (
     // Missing target is normal for create/write.
   }
 
+  const caseInsensitive = (options.platform ?? process.platform) === 'darwin' || (options.platform ?? process.platform) === 'win32';
+  const samePath = (a: string, b: string) => (caseInsensitive ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const sameLeafPrefix = (candidate: string, base: string) => (caseInsensitive ? candidate.toLowerCase().startsWith(base.toLowerCase()) : candidate.startsWith(base));
+
   // 1. Active DB, any no-slash suffix on an active `.db` path (e.g. `.db.tmp`, `.db.owner.uuid.json.tmp`),
   //    and siblings are always blocked regardless of any allowlist.
   for (const form of candidateForms) {
     for (const dbFile of policy.activeDbLiterals) {
-      if (form === dbFile) {
+      if (samePath(form, dbFile)) {
         return { blocked: true, reason: 'matches active OpenCode database or sidecar', matched: dbFile };
       }
-      if (/\.db$/i.test(dbFile) && path.dirname(form) === path.dirname(dbFile) && path.basename(form).startsWith(path.basename(dbFile))) {
+      if (/\.db$/i.test(dbFile) && samePath(path.dirname(form), path.dirname(dbFile)) && sameLeafPrefix(path.basename(form), path.basename(dbFile))) {
         return { blocked: true, reason: 'matches active OpenCode database suffix family', matched: dbFile };
       }
       if (checkAncestors && isPathWithin(dbFile, form) && form !== dbFile) {
@@ -514,18 +501,18 @@ export const checkProtectedMutationTarget = (
   // 2. OpenCode data-root DB/sidecars and exact server-owned files.
   for (const form of candidateForms) {
     for (const dataDir of policy.openCodeDataDirs) {
-      if (form === dataDir) {
+      if (samePath(form, dataDir)) {
         return { blocked: true, reason: 'is a protected OpenCode data root', matched: dataDir };
       }
       if (checkAncestors && isPathWithin(dataDir, form) && form !== dataDir) {
         return { blocked: true, reason: 'is an ancestor directory containing protected OpenCode data', matched: dataDir };
       }
-      if (path.dirname(form) === dataDir && OPENCODE_DATA_DB_FILENAME.test(path.basename(form))) {
+      if (samePath(path.dirname(form), dataDir) && OPENCODE_DATA_DB_FILENAME.test(path.basename(form))) {
         return { blocked: true, reason: 'matches protected OpenCode database or sidecar', matched: form };
       }
     }
     for (const file of policy.denyFiles) {
-      if (form === file) {
+      if (samePath(form, file)) {
         return { blocked: true, reason: 'matches protected server-owned file', matched: file };
       }
       if (checkAncestors && isPathWithin(file, form) && form !== file) {
@@ -624,6 +611,14 @@ const assertSafeSbplPath = (value: string): string => {
 
 const escapeSbplString = (value: string): string => assertSafeSbplPath(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 const escapeSbplRegex = (value: string): string => assertSafeSbplPath(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/"/g, '\\"');
+const escapeSbplRegexCaseInsensitive = (value: string): string => [...assertSafeSbplPath(value)]
+  .map((ch) => (/[A-Za-z]/.test(ch) ? `[${ch.toLowerCase()}${ch.toUpperCase()}]` : ch.replace(/[.*+?^${}()|[\]\\"]/g, '\\$&')))
+  .join('');
+const sbplCaseInsensitiveLeafRegex = (filePath: string, suffix = ''): string => {
+  const dir = escapeSbplRegex(path.dirname(filePath));
+  const base = escapeSbplRegexCaseInsensitive(path.basename(filePath));
+  return `^${dir === '/' ? '' : dir}/${base}${suffix}$`;
+};
 
 export const buildMacOsSandboxProfile = (policy: ProtectedPolicy): string => {
   const lines = ['(version 1)', '(allow default)'];
@@ -643,6 +638,7 @@ export const buildMacOsSandboxProfile = (policy: ProtectedPolicy): string => {
   }
   for (const file of policy.denyFiles) {
     lines.push(`(deny file-write* (literal "${escapeSbplString(file)}"))`);
+    lines.push(`(deny file-write* (regex #"${sbplCaseInsensitiveLeafRegex(file)}"))`);
   }
   for (const dataDir of policy.openCodeDataDirs) {
     const escapedDir = escapeSbplRegex(dataDir);
@@ -650,8 +646,9 @@ export const buildMacOsSandboxProfile = (policy: ProtectedPolicy): string => {
   }
   for (const file of policy.activeDbLiterals) {
     lines.push(`(deny file-write* (literal "${escapeSbplString(file)}"))`);
+    lines.push(`(deny file-write* (regex #"${sbplCaseInsensitiveLeafRegex(file)}"))`);
     if (/\.db$/i.test(file)) {
-      lines.push(`(deny file-write* (regex #"^${escapeSbplRegex(file)}[^/]*$"))`);
+      lines.push(`(deny file-write* (regex #"${sbplCaseInsensitiveLeafRegex(file, '[^/]*')}"))`);
     }
   }
   const lockedLiterals = new Set<string>([...policy.ancestorLockDirs, ...policy.allowSubpaths]);
