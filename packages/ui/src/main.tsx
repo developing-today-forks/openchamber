@@ -7,6 +7,8 @@ import App from './App.tsx'
 import { SessionAuthGate } from './components/auth/SessionAuthGate'
 import { ServerUnavailableScreen } from './components/connection/ServerUnavailableScreen'
 import { startServerAvailabilityWatch } from './lib/serverAvailability'
+import { OpenCodeDatabaseBanner } from './components/connection/OpenCodeDatabaseBanner'
+import { startOpenCodeDatabaseWatch } from './lib/openCodeDatabaseHealth'
 import { ThemeSystemProvider } from './contexts/ThemeSystemContext'
 import { ThemeProvider } from './components/providers/ThemeProvider'
 import './lib/debug'
@@ -71,6 +73,7 @@ if (!rootElement) {
 preloadMarkdownRenderer();
 
 startServerAvailabilityWatch();
+startOpenCodeDatabaseWatch();
 
 createRoot(rootElement).render(
   <StrictMode>
@@ -81,6 +84,7 @@ createRoot(rootElement).render(
             <App apis={runtimeAPIs} />
           </SessionAuthGate>
           <ServerUnavailableScreen apis={runtimeAPIs} />
+          <OpenCodeDatabaseBanner />
         </ThemeProvider>
       </ThemeSystemProvider>
     </I18nProvider>

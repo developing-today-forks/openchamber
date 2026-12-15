@@ -61,6 +61,8 @@ interface ShutdownDependencies {
   waitForPortRelease: (port: number | null, timeoutMs: number) => Promise<boolean>;
   // Closes OpenCode processes left draining by a handoff (draining-opencode.js).
   closeDrainingOpenCode?: () => void | Promise<void>;
+  // Why a supervisor stop must stop OpenCode after all (lifecycle `describeAdoptionBlocker`).
+  describeOpenCodeAdoptionBlocker?: () => string | null;
   getServer: () => Server | null;
   getUiAuthController: () => { dispose: Cleanup } | null;
   setUiAuthController: (value: null) => void;
@@ -120,6 +122,7 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     setOpenCodeProcess,
     waitForPortRelease,
     closeDrainingOpenCode,
+    describeOpenCodeAdoptionBlocker,
     getServer,
     getUiAuthController,
     setUiAuthController,
@@ -231,6 +234,15 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
     }
   };
 
+  // A check that throws cannot vouch for the next start either.
+  const readAdoptionBlocker = () => {
+    try {
+      return describeOpenCodeAdoptionBlocker?.() ?? null;
+    } catch (error) {
+      return `the running OpenCode could not be checked: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  };
+
   const runShutdown = async (options: ShutdownOptions = {}) => {
     if (getIsShuttingDown()) return;
 
@@ -313,11 +325,15 @@ export const createGracefulShutdownRuntime = (dependencies: ShutdownDependencies
       }
     }
 
+    // A supervisor stop keeps OpenCode for the next start only when that start
+    // can adopt it as it is. A self-handoff successor has already adopted it.
+    const adoptionBlocker = options.keepOpenCode && !handoff ? readAdoptionBlocker() : null;
     if (shouldSkipOpenCodeStop()) {
       console.log('Skipping OpenCode shutdown (external server)');
-    } else if (options.keepOpenCode) {
+    } else if (options.keepOpenCode && !adoptionBlocker) {
       console.log('Leaving OpenCode running for the next start to adopt');
     } else {
+      if (adoptionBlocker) console.warn(`Stopping OpenCode instead of leaving it for the next start: ${adoptionBlocker}`);
       await closeDrainingOpenCode?.();
       const portToKill = getOpenCodePort();
       const openCodeProcess = getOpenCodeProcess();

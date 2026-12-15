@@ -384,9 +384,23 @@ export function createDispatchResultsRuntime({
       if (!page) return null;
       return { kind: 'ended', title, records: page.data, ownerId, active };
     } catch (error) {
-      if (hasStatus(error) && error.status === 404) return { kind: 'deleted' };
+      if (hasStatus(error) && error.status === 404) return await confirmDeleted(sessionId) ? { kind: 'deleted' } : null;
       return null;
     }
+  };
+
+  // A 404 alone is not proof of deletion: a blank or replaced database answers
+  // 404 for every session (2026-12-14). A watched session counts as deleted
+  // after its `session.deleted` event, or while one of its parents still reads.
+  const deletedSessions = new Set<string>();
+  const confirmDeleted = async (sessionId: string) => {
+    if (deletedSessions.has(sessionId)) return true;
+    for (const parentId of new Set(pendingFor(sessionId).map((entry) => entry.parentSessionId))) {
+      const parent = await openCodeRequest(`/api/session/${encodeURIComponent(parentId)}`, z.unknown()).then(() => true, () => false);
+      if (parent) return true;
+    }
+    console.warn(`[dispatch-results] session ${sessionId} answered 404 and neither a delete event nor its parent confirms it; keeping its pending result(s) and retrying`);
+    return false;
   };
 
   const deliver = async (entry: DispatchEntry, message: DispatchResultMessage) => {
@@ -397,12 +411,13 @@ export function createDispatchResultsRuntime({
         method: 'POST',
         body: { id: entry.messageId, ...message, delivery: 'steer', resume },
       });
-      return 'delivered';
     } catch (error) {
-      if (hasStatus(error) && error.status === 409) return 'delivered';
+      // 409: OpenCode already admitted this message id, so it was delivered.
+      if (hasStatus(error) && error.status === 409) return;
+      // A parent that answers 404 keeps the result (the database may be blank,
+      // see deletedSessions): the tick retries; only its `session.deleted` drops it.
       if (hasStatus(error) && error.status === 404) {
-        console.log(`[dispatch-results] dropping the result of ${entry.sessionId}: session ${entry.parentSessionId} no longer exists`);
-        return 'parent-gone';
+        console.warn(`[dispatch-results] keeping the result of ${entry.sessionId}: session ${entry.parentSessionId} answered 404; retrying until it reads again or is deleted`);
       }
       throw error;
     }
@@ -521,10 +536,10 @@ export function createDispatchResultsRuntime({
   const sendFollowed = async (entry: DispatchEntry, title: string, records: unknown[]) => {
     const message = entry.outgoing
       ?? buildDispatchResultMessage({ sessionId: entry.sessionId, title, ...combinedOutcome(turnsAfter(records, entry, entry.targetIdleId), entry, '') });
-    const result = await deliver(entry, message);
+    await deliver(entry, message);
     nothingRunsSince.delete(entry.id);
     const cursor = entry.targetIdleId ?? turnsAfter(records, entry).at(-1)?.idleId;
-    if (result === 'parent-gone' || !cursor) {
+    if (!cursor) {
       entries.delete(entry.id);
     } else {
       entry.afterIdleId = cursor;
@@ -671,6 +686,7 @@ export function createDispatchResultsRuntime({
       retryLater(sessionId);
     } finally {
       ticking.delete(sessionId);
+      if (pendingFor(sessionId).length === 0) deletedSessions.delete(sessionId);
     }
   }
 
@@ -709,6 +725,7 @@ export function createDispatchResultsRuntime({
     const deleted = parsedData(deletedEventSchema.safeParse(payload));
     if (deleted) {
       const deletedSessionId = deleted.properties.sessionID;
+      if (pendingFor(deletedSessionId).length > 0) deletedSessions.add(deletedSessionId);
       const changed: string[] = [];
       for (const entry of entries.values()) {
         if (entry.parentSessionId === deletedSessionId) {

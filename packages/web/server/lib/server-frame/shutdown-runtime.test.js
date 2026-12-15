@@ -177,6 +177,42 @@ describe('graceful shutdown runtime', () => {
     expect(waitForPortRelease).not.toHaveBeenCalled();
   });
 
+  it('stops OpenCode on a supervisor stop when the next start could not adopt it', async () => {
+    const processClose = vi.fn(async () => {});
+    const closeDrainingOpenCode = vi.fn(async () => {});
+    const runtime = createRuntime({ close: vi.fn((callback) => callback()) }, {
+      shouldSkipOpenCodeStop: () => false,
+      getOpenCodeProcess: () => ({ close: processClose }),
+      closeDrainingOpenCode,
+      describeOpenCodeAdoptionBlocker: () => 'the next start would run another OpenCode binary',
+    });
+    await runtime.gracefulShutdown({ exitProcess: false, keepOpenCode: true });
+    expect(processClose).toHaveBeenCalledTimes(1);
+    expect(closeDrainingOpenCode).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops OpenCode on a supervisor stop when the adoption check itself fails', async () => {
+    const processClose = vi.fn(async () => {});
+    const runtime = createRuntime({ close: vi.fn((callback) => callback()) }, {
+      shouldSkipOpenCodeStop: () => false,
+      getOpenCodeProcess: () => ({ close: processClose }),
+      describeOpenCodeAdoptionBlocker: () => { throw new Error('store unreadable'); },
+    });
+    await runtime.gracefulShutdown({ exitProcess: false, keepOpenCode: true });
+    expect(processClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves OpenCode to a self-handoff successor whatever the adoption check says', async () => {
+    const processClose = vi.fn(async () => {});
+    const runtime = createRuntime(null, {
+      shouldSkipOpenCodeStop: () => false,
+      getOpenCodeProcess: () => ({ close: processClose }),
+      describeOpenCodeAdoptionBlocker: () => 'the next start would run another OpenCode binary',
+    });
+    await runtime.gracefulShutdown({ exitProcess: false, keepOpenCode: true, handoff: true });
+    expect(processClose).not.toHaveBeenCalled();
+  });
+
   it('drains processes before closing sockets accepted during cleanup, including after a cleanup failure', async () => {
     const server = http.createServer();
     const cleanupStarted = Promise.withResolvers();

@@ -54,6 +54,11 @@ const publicHealthSchema = z.object({
     class: z.enum(['timeout', 'connection_refused', 'connection_reset', 'invalid_response', 'error']).catch('error'),
     at: z.string().nullable().catch(null),
   }).nullable().catch(null),
+  // Remote callers get the state only; the reason quotes OpenCode's error text.
+  openCodeDatabase: z.object({
+    state: z.enum(['ok', 'failing']).catch('ok'),
+    since: z.string().optional().catch(undefined),
+  }).nullable().catch(null),
   lastOpenCodeRestartDiagnostics: z.object({
     at: z.string().nullable().catch(null),
     busySessionCount: z.number().int().nonnegative().nullable().catch(null),

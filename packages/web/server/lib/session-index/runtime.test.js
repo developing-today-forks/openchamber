@@ -20,7 +20,7 @@ const streamed = (chunks) => {
 
 const jsonResponse = (value) => streamed([JSON.stringify(value)]).response;
 
-const setup = (handler) => {
+const setup = (handler, options = {}) => {
   let statusCallback;
   vi.stubGlobal('fetch', vi.fn(async (url) => handler(String(url))));
   const runtime = createSessionIndexRuntime({
@@ -29,6 +29,7 @@ const setup = (handler) => {
     globalEventHub: { subscribeStatus: (callback) => { statusCallback = callback; } },
     readArchiveOverlay: async () => null,
     hiddenSessions: { add: () => {}, has: () => false },
+    ...options,
   });
   return { runtime, connect: () => statusCallback({ type: 'connect' }) };
 };
@@ -92,5 +93,19 @@ describe('session-index bounded OpenCode reads (#3253)', () => {
     detail = () => ({ status: 404, ok: false, headers: new Headers(), body: null });
     runtime.noteArchiveChange('s1');
     await waitFor(() => runtime.index.get('s1') === null);
+  });
+
+  it('reports each session-list read, with OpenCode\'s own error text when it fails', async () => {
+    const reports = [];
+    let failing = true;
+    const { runtime, connect } = setup(() => (failing
+      ? { status: 400, ok: false, headers: new Headers(), body: streamed(['{"name":"UnknownError","data":{"message":"database disk image is malformed"}}']).response.body }
+      : jsonResponse({ data: [record('s1')] })), { reportSessionList: (result) => reports.push(result) });
+    connect();
+    await waitFor(() => runtime.index.state() === 'stale');
+    expect(reports[0]).toEqual({ ok: false, detail: expect.stringContaining('answered 400: {"name":"UnknownError","data":{"message":"database disk image is malformed"}}') });
+    failing = false;
+    await waitFor(() => runtime.index.state() === 'ready');
+    expect(reports.at(-1)).toEqual({ ok: true });
   });
 });

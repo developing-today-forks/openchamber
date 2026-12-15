@@ -3,6 +3,7 @@ import { describeOpenCodeCompatibility, readOpenCodeCliVersion, readExternalOpen
 import 'reflect-metadata';
 import express from 'express';
 import { buildRestartNotification } from './lib/notifications/restart-notification.js';
+import { createAnnouncedOpenCodeDatabaseHealth } from './lib/opencode/database-health.js';
 import compression from 'compression';
 import path from 'path';
 import { spawn } from 'child_process';
@@ -706,12 +707,9 @@ const notificationEmitterRuntime = createNotificationEmitterRuntime({
 
 const writeSseEvent: typeof notificationEmitterRuntime.writeSseEvent = (...args) => notificationEmitterRuntime.writeSseEvent(...args);
 const emitDesktopNotification: typeof notificationEmitterRuntime.emitDesktopNotification = (...args) => notificationEmitterRuntime.emitDesktopNotification(...args);
-const broadcastGlobalUiEvent = createGlobalUiEventBroadcaster({
-  sseClients: uiNotificationClients,
-  wsClients: uiNotificationWsClients,
-  writeSseEvent,
-});
+const broadcastGlobalUiEvent = createGlobalUiEventBroadcaster({ sseClients: uiNotificationClients, wsClients: uiNotificationWsClients, writeSseEvent });
 const broadcastUiNotification: typeof notificationEmitterRuntime.broadcastUiNotification = (...args) => notificationEmitterRuntime.broadcastUiNotification(...args);
+const openCodeDatabaseHealth = createAnnouncedOpenCodeDatabaseHealth({ notify: (notification) => broadcastUiNotification(notification, { desktopNotificationDelivered: emitDesktopNotification(notification) }) });
 
 const broadcastOpenChamberUiEvent = createGlobalUiEventBroadcaster({
   sseClients: uiOpenChamberEventClients,
@@ -1328,7 +1326,7 @@ const modelChoiceService = createModelChoiceService({
   persistSettings: (changes: Parameters<typeof persistSettings>[0]) => persistSettings(changes),
 });
 
-const sessionIndexRuntime = createSessionIndexRuntime({ buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, hiddenSessions, readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }) });
+const sessionIndexRuntime = createSessionIndexRuntime({ buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, hiddenSessions, readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }), reportSessionList: (result) => openCodeDatabaseHealth.report('session-list', result) });
 const routingRuntime = createRoutingRuntime({
   dataDir: OPENCHAMBER_DATA_DIR,
   buildOpenCodeUrl,
@@ -1941,7 +1939,7 @@ const openCodeLifecycleState = {
 const managedProcessRegistry = createWebManagedProcessRegistry(OPENCHAMBER_DATA_DIR);
 const managedInstanceId = managedProcessRegistry.supportsRecovery ? `${process.pid}-${crypto.randomUUID()}` : String(process.pid);
 const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
-  state: openCodeLifecycleState,
+  state: openCodeLifecycleState, onHealthCheckResult: (result) => openCodeDatabaseHealth.report('health-check', result),
   dataDir: OPENCHAMBER_USER_CONFIG_ROOT,
   managedProcessRegistry,
   managedAdoption: {
@@ -2523,7 +2521,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
     openCodeProcess = value;
   },
   waitForPortRelease,
-  closeDrainingOpenCode: () => openCodeLifecycleRuntime.closeDrainingOpenCode(),
+  closeDrainingOpenCode: () => openCodeLifecycleRuntime.closeDrainingOpenCode(), describeOpenCodeAdoptionBlocker: () => openCodeLifecycleRuntime.describeAdoptionBlocker(),
   getServer: () => server,
   getUiAuthController: () => uiAuthController,
   setUiAuthController: (value) => {
@@ -2860,7 +2858,7 @@ async function main(options: WebUiServerOptions = {}) {
         lastOpenCodeError,
         lastOpenCodeLaunchDiagnostics,
         openCodeProxy: isExternalOpenCode ? null : activeOpenCodeProxy(),
-        lastOpenCodeHealthFailure,
+        lastOpenCodeHealthFailure, openCodeDatabase: openCodeDatabaseHealth.snapshot(),
         lastManagedOpenCodeProcess,
         lastOpenCodeRestartDiagnostics,
         opencodeBinaryResolved: resolvedOpencodeBinary || null,

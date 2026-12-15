@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 
 import { createMessageSearchIndexer } from './indexer.js';
+import { refuseMassRemoval } from './removal-guard.js';
 import { loadSqliteOpener } from './sqlite.js';
 import { buildSnippet, countMatches, MATCH_END, MATCH_START, openMessageSearchStore, toMatchExpression } from './store.js';
 
@@ -87,6 +88,7 @@ const createFakeOpenCode = () => {
 };
 
 const open = loadSqliteOpener();
+const notFound = (tag) => { throw Object.assign(new Error(tag), { _tag: tag }); };
 
 describe.skipIf(!open)('message search index', () => {
   let fake;
@@ -281,6 +283,67 @@ describe.skipIf(!open)('message search index', () => {
     fake.failSessionList(false);
     await backfill();
     expect(search('words').map((hit) => hit.sessionId)).toEqual(['a']);
+  });
+
+  it('keeps the index when OpenCode comes back on a blank database', async () => {
+    for (const id of ['a', 'b', 'c', 'd']) {
+      fake.session(id);
+      fake.user(id, `u-${id}`, `kept words ${id}`);
+    }
+    await backfill();
+    expect(search('kept')).toHaveLength(4);
+
+    // A blank database lists nothing and answers not-found for every id.
+    for (const id of ['a', 'b', 'c', 'd']) fake.removeSession(id);
+    await backfill();
+    expect(search('kept')).toHaveLength(4);
+
+    // A new session on the blank database does not make the purge look ordinary.
+    fake.session('fresh');
+    await backfill();
+    expect(search('kept')).toHaveLength(4);
+  });
+
+  it('removes nothing when a walk would remove a large share of the index at once', async () => {
+    const ids = Array.from({ length: 60 }, (_, i) => `s${i}`);
+    for (const id of ids) {
+      fake.session(id);
+      fake.user(id, `u-${id}`, `bulk words ${id}`);
+    }
+    await backfill();
+    expect(search('bulk', { limit: 100 })).toHaveLength(60);
+
+    // Ten of sixty is over 5%, though each is confirmed not-found.
+    for (const id of ids.slice(0, 10)) fake.removeSession(id);
+    await backfill();
+    expect(search('bulk', { limit: 100 })).toHaveLength(60);
+  });
+
+  it('keeps an unlisted session that OpenCode still answers for', async () => {
+    fake.session('a');
+    fake.session('b');
+    fake.user('a', 'u1', 'listed words');
+    fake.user('b', 'u2', 'unlisted words');
+    await backfill();
+    const list = fake.client.session.list;
+    fake.client.session.list = async (...args) => {
+      const page = await list(...args);
+      return { ...page, data: page.data.filter((session) => session.id !== 'b') };
+    };
+    await backfill();
+    expect(search('words').map((hit) => hit.sessionId).sort()).toEqual(['a', 'b']);
+  });
+
+  it('keeps the indexed messages of a session a live read cannot find', async () => {
+    fake.session('a');
+    fake.user('a', 'u1', 'survivor words');
+    await backfill();
+    fake.removeSession('a');
+    vi.useFakeTimers();
+    indexer.processPayload({ type: 'session.idle', properties: { sessionID: 'a' } });
+    await vi.advanceTimersByTimeAsync(0);
+    await indexer.idle();
+    expect(search('survivor')).toHaveLength(1);
   });
 
   it('skips sessions unchanged since they were read', async () => {
@@ -896,6 +959,8 @@ describe.skipIf(!open)('message search index', () => {
     fake.user('stale', 'u1', 'stale words kept');
     await backfill();
     expect(search('stale')).toHaveLength(1);
+    // Deleted in OpenCode: the walk's lookup now answers not-found.
+    fake.removeSession('stale');
 
     const PAGE = 200;
     const all = Array.from({ length: 20 * PAGE + 10 }, (_, i) => ({ id: `bulk${i}`, title: `Bulk ${i}`, location: { directory: `/repo/bulk${i}` }, time: { created: 1000, updated: 1000 } }));
@@ -986,7 +1051,7 @@ describe.skipIf(!open)('message search index', () => {
     const byId = new Map(all.map((session) => [session.id, session]));
     const client = {
       session: {
-        get: async ({ sessionID }) => byId.get(sessionID),
+        get: async ({ sessionID }) => byId.get(sessionID) ?? notFound('SessionNotFoundError'),
         list: async ({ cursor }) => {
           const start = cursor ? Number(cursor.split('-')[1]) : 0;
           const data = all.slice(start, start + PAGE);
@@ -1039,7 +1104,7 @@ describe.skipIf(!open)('message search index', () => {
     const byId = new Map(all.map((session) => [session.id, session]));
     const client = {
       session: {
-        get: async ({ sessionID }) => byId.get(sessionID),
+        get: async ({ sessionID }) => byId.get(sessionID) ?? notFound('SessionNotFoundError'),
         list: async ({ cursor }) => {
           const start = cursor ? Number(cursor.split('-')[1]) : 0;
           const data = all.slice(start, start + PAGE);
@@ -1122,7 +1187,7 @@ describe.skipIf(!open)('message search index', () => {
     let listCalls = 0;
     const client = {
       session: {
-        get: async ({ sessionID }) => byId.get(sessionID),
+        get: async ({ sessionID }) => byId.get(sessionID) ?? notFound('SessionNotFoundError'),
         list: async ({ cursor }) => {
           listCalls += 1;
           const start = cursor ? Number(cursor.split('-')[1]) : 0;
@@ -1259,5 +1324,16 @@ describe('match counts', () => {
   it('counts each word of the query in any case, the way the chat paints matches', () => {
     expect(countMatches('Git rebase onto github, then GIT push', ['git', 'rebase'])).toBe(4);
     expect(countMatches('aaaa', ['aaa'])).toBe(1);
+  });
+});
+
+describe('refuseMassRemoval', () => {
+  it('allows ordinary deletions and refuses what a lost database looks like', () => {
+    expect(refuseMassRemoval({ listed: 10, indexed: 10, unlisted: 0 })).toBeNull();
+    expect(refuseMassRemoval({ listed: 1, indexed: 4, unlisted: 3 })).toBeNull();
+    expect(refuseMassRemoval({ listed: 1000, indexed: 1040, unlisted: 40 })).toBeNull();
+    expect(refuseMassRemoval({ listed: 0, indexed: 1, unlisted: 1 })).toMatch(/no sessions/);
+    expect(refuseMassRemoval({ listed: 2, indexed: 6, unlisted: 4 })).toMatch(/5%/);
+    expect(refuseMassRemoval({ listed: 5000, indexed: 5051, unlisted: 51 })).toMatch(/more than 50/);
   });
 });

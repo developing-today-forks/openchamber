@@ -7,6 +7,8 @@ import type { applyOwnedArchiveState } from '../opencode/proxy.js';
 import type { IndexedMessage, MessageSearchStoreLike } from './store.js';
 
 import { combineAbortSignals } from '../shared/bounded-fetch.js';
+import { isString } from '../shared/object-guards.js';
+import { refuseMassRemoval } from './removal-guard.js';
 
 const PAGE_SIZE = 100;
 const SESSION_PAGE_SIZE = 200;
@@ -307,8 +309,11 @@ export const createMessageSearchIndexer = ({
       const upstream = sessionSchema.parse(await readWithDeadline((options) => client.session.get({ sessionID: sessionId }, options)));
       session = applySnapshotLifecycle(upstream, archived, startedAtRevision);
     } catch (error) {
+      // A missing session is not proof of a deletion: a blank or restored
+      // OpenCode database answers not-found for every session. Keep what is
+      // indexed; a `session.deleted` event or a confirmed walk removes it.
       if (hasTag(error) && error._tag === 'SessionNotFoundError') {
-        await store.deleteSession(sessionId);
+        logger.warn?.(`[message-search] session ${sessionId} was not found; keeping its indexed messages`);
         return;
       }
       throw error;
@@ -462,6 +467,22 @@ export const createMessageSearchIndexer = ({
       liveQueue.set(sessionId, directory);
       void drain();
     }, liveDebounceMs));
+  };
+
+  // A session the walk no longer lists is removed only when OpenCode itself
+  // answers not-found for it. Any other answer (the session exists, became a
+  // child, or the read failed) keeps the indexed messages.
+  const confirmSessionDeleted = async (sessionId: SQLOutputValue) => {
+    const known = await store.readSession(String(sessionId));
+    const client = createClient(isString(known?.directory) ? known.directory : '');
+    try {
+      await readWithDeadline((options) => client.session.get({ sessionID: String(sessionId) }, options));
+      return false;
+    } catch (error) {
+      if (hasTag(error) && error._tag === 'SessionNotFoundError') return true;
+      if (!stopped) logger.warn?.(`[message-search] could not confirm that session ${String(sessionId)} was deleted; keeping it:`, (hasMessage(error) ? error.message : undefined) ?? error);
+      return false;
+    }
   };
 
   const runBackfill = async (startedAtRevision: number) => {
@@ -631,14 +652,26 @@ export const createMessageSearchIndexer = ({
     }
     if (run !== backfillRun || stopped) return;
     if (listComplete) {
-      for (const id of await store.sessionIds()) {
-        if (run !== backfillRun || stopped) return;
+      const indexedIds = await store.sessionIds();
+      const unlisted: SQLOutputValue[] = [];
+      for (const id of indexedIds) {
         if (listed.has(id) || backfillWalkProtected?.has(id)) continue;
         if (id === undefined) throw new TypeError('Missing id column in search index');
-        await store.deleteSession(id);
-        recordSessionDeletion(id);
+        unlisted.push(id);
       }
       backfillWalkProtected = null;
+      const refusal = refuseMassRemoval({ listed: listed.size, indexed: indexedIds.length, unlisted: unlisted.length });
+      if (refusal) {
+        logger.warn?.(`[message-search] REFUSING to remove ${unlisted.length} of ${indexedIds.length} indexed session(s) that OpenCode no longer lists (${refusal}). This looks like a lost or replaced OpenCode database, not deletions; the index is left untouched.`);
+      } else {
+        for (const id of unlisted) {
+          if (run !== backfillRun || stopped) return;
+          if (!(await confirmSessionDeleted(id))) continue;
+          if (run !== backfillRun || stopped) return;
+          await store.deleteSession(id);
+          recordSessionDeletion(id);
+        }
+      }
     }
     let queued = 0;
     for (const rawSession of listed.values()) {
