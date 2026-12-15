@@ -1,6 +1,7 @@
 // The index is the last readable copy of a conversation once OpenCode's own
-// database is lost (2026-12-14: a restart came up on a blank database and the
-// walk's cleanup purged every indexed session). A walk therefore removes only
+// database is lost (2026-12-14: after a test truncated the live DB via an
+// inherited OPENCODE_DB, a restart came up on a blank database and the walk's
+// cleanup purged every indexed session). A walk therefore removes only
 // a few sessions at a time, each one confirmed gone by a lookup of its own:
 // more than MAX_REMOVALS_PER_WALK, or more than MAX_REMOVAL_FRACTION of the
 // index once past REMOVAL_FLOOR, looks like a lost database, not deletions,

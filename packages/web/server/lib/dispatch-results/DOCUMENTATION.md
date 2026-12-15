@@ -128,14 +128,15 @@ A failed read retries with backoff (2 s doubling to 60 s).
 
 ### Why a 404 does not drop a result
 
-On 2026-12-14 OpenCode came back on a blank database after its own file was
-corrupted, every session answered 404, and each pending result was dropped as
-owed to a deleted parent. The conversations came back later; the results did
-not. A 404 cannot tell a deleted session from a lost database, so it never
-drops an entry on its own: the parent's `session.deleted` event does, and a
-watched session counts as deleted only after its event or while a parent
-still reads. The cost is an entry that retries every minute for a parent
-deleted while OpenChamber was down, until the 200-entry cap evicts it.
+On 2026-12-14 a test truncated the live OpenCode database in place through an
+inherited `OPENCODE_DB` (`lead/recovery/2026-12-15/CAUSE.md`). OpenCode later
+came back on a blank database, every session answered 404, and each pending
+result was dropped as owed to a deleted parent. The conversations came back
+later; the results did not. A 404 cannot tell a deleted session from a lost
+database, so it never drops an entry on its own: the parent's `session.deleted`
+event does, and a watched session counts as deleted only after its event or
+while a parent still reads. The cost is an entry that retries every minute for
+a parent deleted while OpenChamber was down, until the 200-entry cap evicts it.
 
 ### Why the tick waits for a quiet period
 

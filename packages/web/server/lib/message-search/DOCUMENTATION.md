@@ -239,17 +239,18 @@ the envelope has none and the translated payload carries
 
 ### Why a walk never mass-deletes
 
-On 2026-12-14 OpenCode's database was corrupted and a restart came up on a
-blank one. The next walk saw a complete, nearly empty list and removed every
-indexed session, and the index was the last readable copy of that day's
-conversations. A blank or swapped database and a real deletion look the same
-from one lookup, so the walk also checks the size of what it would remove:
-nothing goes when OpenCode lists no sessions, or when more than 50, or more
-than 5% of the index past the first three, would go in one walk
-(`refuseMassRemoval`). It logs the refusal and keeps everything. Each removed
-session must also answer not-found on its own read; any other answer keeps
-it. `session.deleted` events are the user's own deletions and still apply at
-once. A refused removal leaves stale hits until the user rebuilds the index,
+On 2026-12-14 a test truncated the live OpenCode database in place through an
+inherited `OPENCODE_DB` (`lead/recovery/2026-12-15/CAUSE.md`), and a later
+restart came up on a blank database. The next walk saw a complete, nearly empty
+list and removed every indexed session, and the index was the last readable
+copy of that day's conversations. A blank or swapped database and a real
+deletion look the same from one lookup, so the walk also checks the size of
+what it would remove: nothing goes when OpenCode lists no sessions, or when
+more than 50, or more than 5% of the index past the first three, would go in
+one walk (`refuseMassRemoval`). It logs the refusal and keeps everything. Each
+removed session must also answer not-found on its own read; any other answer
+keeps it. `session.deleted` events are the user's own deletions and still apply
+at once. A refused removal leaves stale hits until the user rebuilds the index,
 which is the cheaper mistake.
 
 ### Why freed pages are not zeroed

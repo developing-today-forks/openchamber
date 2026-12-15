@@ -1,10 +1,11 @@
 /**
  * Whether OpenCode's database looks broken, judged from reads other modules
- * already make. On 2026-12-14 the database was corrupted and for two hours the
- * session list answered 400 and health checks failed, and the only trace was a
- * log line repeated every few seconds. This module turns those reads into one
- * state that `/health` reports and the UI shows as a banner, and announces the
- * change once as a notification.
+ * already make. On 2026-12-14 a test truncated the live database in place
+ * through an inherited `OPENCODE_DB` (`lead/recovery/2026-12-15/CAUSE.md`), and
+ * for two hours the session list answered 400 and health checks failed while
+ * the only trace was a log line repeated every few seconds. This module turns
+ * those reads into one state that `/health` reports and the UI shows as a
+ * banner, and announces the change once as a notification.
  *
  * A read whose error names a database failure (SQLite corruption or I/O) is
  * failing at once; any other failure counts only after `threshold` in a row
