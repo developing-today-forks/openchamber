@@ -409,7 +409,7 @@ const expandedKey = (renderContext: SessionSidebarRenderContext, archived: boole
   `${renderContext}:${archived ? 'archived' : 'active'}:${id}`
 );
 
-export type SessionSidebarSessionDemand = {
+type SessionSidebarSessionDemand = {
   /** Session rows open to their children: the window holds all of them. */
   expanded: string[];
   /** Closed session rows: the window holds one child, so the row keeps its chevron. */

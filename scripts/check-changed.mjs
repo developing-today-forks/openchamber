@@ -24,7 +24,7 @@
 // TypeScript lint and declaration pairs still fail outright in that mode.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -212,8 +212,8 @@ const checkRatchet = (bun, base, files, renames, deleted) => {
  * Analyze an independent source snapshot so ignores stay inside the checkout.
  * A root symlink is insufficient: resolvers canonicalize it back to .local.
  */
-export const withKnipSnapshot = (root, analyze) => {
-  if (!path.resolve(root).split(path.sep).some((segment) => segment.startsWith('.'))) return analyze(root);
+export const withKnipSnapshot = (root, analyze, { force = false } = {}) => {
+  if (!force && !path.resolve(root).split(path.sep).some((segment) => segment.startsWith('.'))) return analyze(root);
   const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
     cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   }).split('\0').filter(Boolean))];
@@ -231,18 +231,59 @@ export const withKnipSnapshot = (root, analyze) => {
       cpSync(source, target, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
     }
     const packageDirs = new Set(['.', ...files.filter((file) => path.basename(file) === 'package.json').map((file) => path.dirname(file))]);
+    const workspaces = new Map([...packageDirs].filter((dir) => existsSync(path.join(root, dir, 'package.json'))).map((dir) => [
+      JSON.parse(readFileSync(path.join(root, dir, 'package.json'), 'utf8')).name, dir,
+    ]));
     for (const dir of packageDirs) {
       const modules = path.join(root, dir, 'node_modules');
-      if (existsSync(modules)) {
-        const target = path.join(snapshot, dir, 'node_modules');
-        mkdirSync(path.dirname(target), { recursive: true });
-        symlinkSync(modules, target, process.platform === 'win32' ? 'junction' : 'dir');
+      if (!existsSync(modules)) continue;
+      const target = path.join(snapshot, dir, 'node_modules');
+      mkdirSync(target, { recursive: true });
+      const link = (entry, scope = '') => {
+        const name = scope ? `${scope}/${entry.name}` : entry.name;
+        const workspace = workspaces.get(name);
+        const source = workspace === undefined ? path.join(modules, name) : path.join(snapshot, workspace);
+        const destination = path.join(target, name);
+        // npm metadata files need no symlink privilege on Windows.
+        if (entry.isFile()) { cpSync(source, destination, { mode: constants.COPYFILE_FICLONE }); return; }
+        symlinkSync(source, destination, process.platform === 'win32' ? 'junction' : 'dir');
+      };
+      // A linked node_modules directory would send workspace imports back to
+      // the hidden original checkout. Keep those imports in this source graph.
+      for (const entry of readdirSync(modules, { withFileTypes: true })) {
+        if (!entry.name.startsWith('@')) { link(entry); continue; }
+        mkdirSync(path.join(target, entry.name));
+        for (const scoped of readdirSync(path.join(modules, entry.name), { withFileTypes: true })) link(scoped, entry.name);
       }
+    }
+    const uiConfigPath = path.join(snapshot, 'packages/ui/tsconfig.json');
+    if (existsSync(uiConfigPath)) {
+      const copiedRoot = realpathSync(snapshot);
+      const configDirectory = realpathSync(path.dirname(uiConfigPath));
+      if (configDirectory !== copiedRoot && !configDirectory.startsWith(copiedRoot + path.sep)) throw new Error('UI config directory escapes the analysis snapshot');
+      const config = readTsconfig(uiConfigPath);
+      // Knip's JS-first resolver otherwise loses useRef's generic type and
+      // reports live class methods as unused. This changes only the snapshot.
+      config.compilerOptions.paths.react = [realpathSync(path.join(snapshot, 'node_modules/@types/react/index.d.ts'))];
+      // Replace the copied leaf instead of writing through a source symlink.
+      rmSync(uiConfigPath);
+      writeFileSync(uiConfigPath, JSON.stringify(config));
     }
     return analyze(snapshot);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+};
+
+// The pinned TypeScript package lacks the legacy JSONC parser API. Use the
+// already-required Bun parser so comments/trailing commas retain their meaning.
+const readTsconfig = (file) => {
+  const parsed = spawnSync(resolveBunExecutable(), ['-e', 'process.stdout.write(JSON.stringify(Bun.JSONC.parse(await Bun.stdin.text())))'], {
+    input: readFileSync(file, 'utf8'), encoding: 'utf8', windowsHide: true,
+  });
+  if (parsed.error) throw parsed.error;
+  if (parsed.status !== 0) throw new Error(`Could not parse ${file}: ${parsed.stderr || parsed.signal || parsed.status}`);
+  return JSON.parse(parsed.stdout);
 };
 
 const runStep = (label, command, args, cwd = REPO_ROOT) => {
@@ -266,7 +307,7 @@ const main = () => {
   if (!ratchetOnly) {
     if (!runStep('type-check', bun, ['run', 'type-check'])) failed.push('type-check');
     if (!runStep('lint', bun, ['run', 'lint'])) failed.push('lint');
-    if (!fast && !withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', bun, ['run', 'dead-code'], cwd))) failed.push('dead code');
+    if (!fast && !runStep('dead code', bun, ['run', 'dead-code'])) failed.push('dead code');
   }
   if (ratchetOnly && !runStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server'])) {
     failed.push('server TypeScript lint and declaration pairs');

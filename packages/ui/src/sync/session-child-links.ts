@@ -18,10 +18,6 @@ export class ChildLinkMap {
     return this.loaded
   }
 
-  get size(): number {
-    return this.links.size
-  }
-
   get(childId: string): ChildLink | undefined {
     return this.links.get(childId)
   }

@@ -1,8 +1,8 @@
 # Transcript engine: handoff (branch `explore/transcript-engine`)
 
-Working state of the rewrite, for whoever continues it. Design and rules are in
-`DOCUMENTATION.md` next to this file; this file is the state and the plan, and
-it is deleted when the branch lands in `bohdan/dev`.
+Historical plan for the transcript-engine rewrite. Current renderer contracts
+are in `DOCUMENTATION.md` next to this file. Paths and phase descriptions below
+refer to the rewrite branch and its recorded oracle commit.
 
 ## Goal
 

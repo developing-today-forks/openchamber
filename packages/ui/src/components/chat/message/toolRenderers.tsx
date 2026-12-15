@@ -115,7 +115,7 @@ const getToolMetadataPatch = (metadata?: Metadata): string | undefined => {
     return undefined;
 };
 
-export type ParsedJsonOutput =
+type ParsedJsonOutput =
     | { data: JsonValue; isJson: true }
     | { data: null; isJson: false };
 

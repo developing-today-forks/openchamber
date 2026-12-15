@@ -188,6 +188,22 @@ describe('configured fetch 403 trust-refusal parsing', () => {
     await expect(fetch('http://127.0.0.1:8080/session')).rejects.toMatchObject({ code: 'opencode_trust_required', directory: '/trusted/dir', statusCode: 403 });
   });
 
+  it('normalizes a refusal directory and tolerates unrelated JSON fields', async () => {
+    const fetch = await configuredFetch(async () => refusalResponse(JSON.stringify({ code: 'opencode_trust_required', directory: '  /trusted/dir  ', extra: ['retained upstream'] })));
+    await expect(fetch('http://127.0.0.1:8080/session')).rejects.toMatchObject({ code: 'opencode_trust_required', directory: '/trusted/dir', statusCode: 403 });
+  });
+
+  // Oracle: only the literal trust code and a non-empty string directory
+  // activate trust handling; every other JSON payload remains SDK-owned.
+  it.each([null, [], { code: 'opencode_trust_required' }, { code: 'opencode_trust_required', directory: 17 }, { code: 'opencode_trust_required', directory: '  ' }, { code: 'other', directory: '/trusted/dir' }])('keeps an invalid refusal response untouched: %j', async (value) => {
+    const text = JSON.stringify(value);
+    const original = refusalResponse(text);
+    const fetch = await configuredFetch(async () => original);
+    const response = await fetch('http://127.0.0.1:8080/session');
+    expect(response).toBe(original);
+    await expect(response.text()).resolves.toBe(text);
+  });
+
   it('returns the original response untouched for an oversized 403 JSON body', async () => {
     const oversized = JSON.stringify({ code: 'opencode_trust_required', directory: '/x', pad: 'x'.repeat(TRUST_REFUSAL_BODY_MAX_BYTES) });
     expect(oversized.length).toBeGreaterThan(TRUST_REFUSAL_BODY_MAX_BYTES);

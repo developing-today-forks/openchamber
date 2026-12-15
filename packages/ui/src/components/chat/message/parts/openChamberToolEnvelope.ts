@@ -20,7 +20,7 @@ export type OpenChamberEnvelope = {
   errorMessage: string | undefined;
 };
 
-export type ParsedOpenChamberEnvelope = Omit<OpenChamberEnvelope, 'data'> & { data: JsonValue | undefined };
+type ParsedOpenChamberEnvelope = Omit<OpenChamberEnvelope, 'data'> & { data: JsonValue | undefined };
 
 const jsonText = z.string().transform((text, context) => {
   try {

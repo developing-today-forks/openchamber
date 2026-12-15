@@ -559,7 +559,7 @@ export const transcribeViaFacade = async (input: TranscribeViaFacadeInput): Prom
  * marked un-sent draft like any typed text and is never auto-sent.
  */
 /** §6.3 insertion result: the new draft text and where the cursor lands in it. */
-export interface DraftInsertion {
+interface DraftInsertion {
     value: string;
     cursor: number;
 }

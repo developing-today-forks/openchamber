@@ -14,7 +14,7 @@ const isSettingsSurface = (value: string): value is SettingsSurface => (SETTINGS
 
 export const VSCODE_SETTINGS_SURFACE: SettingsSurface = 'vscode';
 
-export type SettingsDocument = { [key: string]: JsonValue | undefined };
+type SettingsDocument = { [key: string]: JsonValue | undefined };
 
 type SurfaceValue = { value: JsonValue; updatedAt: number };
 type PreferenceField = { value?: JsonValue; updatedAt: number; surfaces?: Partial<Record<SettingsSurface, SurfaceValue>> };

@@ -34,7 +34,7 @@ const isPainted = (element: HTMLElement, root: HTMLElement): boolean => {
     return true;
 };
 
-export type MessageImageExportOverflow = {
+type MessageImageExportOverflow = {
     left: number;
     right: number;
 };

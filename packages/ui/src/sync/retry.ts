@@ -6,7 +6,7 @@ export interface RetryOptions {
   retryIf?: (error: RetryFailure) => boolean
 }
 
-export interface RetryFailure {
+interface RetryFailure {
   message: string
   status: number | null
   aborted: boolean
@@ -21,7 +21,7 @@ const readStatus = (cause: unknown): number | null => {
   return Number.isFinite(status) ? (status as number) : null
 }
 
-export const parseRetryFailure = (cause: unknown): RetryFailure => ({
+const parseRetryFailure = (cause: unknown): RetryFailure => ({
   message: String(cause instanceof Error ? cause.message : cause).toLowerCase(),
   status: readStatus(cause),
   aborted: cause instanceof Error && cause.cause instanceof DOMException && cause.cause.name === "AbortError",

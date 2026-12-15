@@ -78,7 +78,7 @@
     "vscode:package": "bun run --cwd packages/vscode package",
     "vscode:type-check": "bun run --cwd packages/vscode type-check",
     "docs:validate": "node scripts/docs/validate-docs.mjs",
-    "dead-code": "NODE_OPTIONS=--max-old-space-size=16384 bunx knip@5.80.0 --include files,exports,nsExports,types,nsTypes,enumMembers,duplicates,classMembers",
+    "dead-code": "NODE_OPTIONS=--max-old-space-size=16384 node scripts/check-dead-code.mjs",
     "test:dead-code-fixture": "node fixtures/knip-class-members/check.mjs",
     "doctor": "node scripts/react-doctor.mjs",
     "deslop": "node scripts/anti-slop.mjs",

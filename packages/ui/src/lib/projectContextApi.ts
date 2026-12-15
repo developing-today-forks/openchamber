@@ -128,7 +128,7 @@ export const PROJECT_NOTE_BODY_MAX_LENGTH = 3000;
 export const PROJECT_TODO_TEXT_MAX_LENGTH = 1000;
 export const PROJECT_PLAN_TITLE_MAX_LENGTH = 160;
 
-export interface ParsedPlanMarkdown {
+interface ParsedPlanMarkdown {
   title: string;
   body: string;
 }

@@ -14,9 +14,9 @@ export type SettingsRegistryGateFields = Record<string, SettingsRegistryGateFiel
 
 export const SETTINGS_REGISTRY_FIELDS: SettingsRegistryGateFields = registrySnapshot.fields;
 
-export type SettingsGateValue = JsonValue | undefined;
+type SettingsGateValue = JsonValue | undefined;
 
-export type SettingsGateDocument = Record<string, SettingsGateValue>;
+type SettingsGateDocument = Record<string, SettingsGateValue>;
 
 const isPersistableField = (field: SettingsRegistryGateField | undefined): boolean => {
   if (!field) return false;

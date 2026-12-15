@@ -1,5 +1,4 @@
 import type { Message, Part } from '@/lib/opencode/model';
-import { isInvisibleText } from '@/lib/invisibleText';
 import { formatActivityTimestamp } from '@/lib/activityTimestampFormat';
 import { formatTimeForPreference } from '@/lib/timeFormat';
 import type { TimeFormatPreference } from '@/stores/useUIStore';
@@ -12,11 +11,6 @@ type Span = { start?: number; end?: number };
 export type EntryTimeValue =
   | { kind: 'time'; iso: string; text: string; title?: string }
   | { kind: 'label'; key: 'activityTime.running' | 'activityTime.unavailable' };
-
-export const partShowsOwnTimes = (part: Part): boolean => (
-  part.type === 'tool'
-  || ((part.type === 'text' || part.type === 'reasoning') && !isInvisibleText(part.text))
-);
 
 const sameLocalDay = (left: number, right: number): boolean => {
   const a = new Date(left);

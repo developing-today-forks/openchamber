@@ -94,7 +94,7 @@ export const viewportForMode = (mode: BrowserViewportMode): BrowserViewport => (
   mode === 'fill' ? FILL_VIEWPORT : presetViewport(MODE_PRESETS[mode]) ?? FILL_VIEWPORT
 );
 
-export type ViewportSummary = {
+type ViewportSummary = {
   readonly mode: BrowserViewportMode | 'custom';
   readonly width: number | null;
   readonly height: number | null;

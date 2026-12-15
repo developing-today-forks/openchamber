@@ -93,7 +93,7 @@ const firstPendingForm = (state: RequestState | undefined, indexed: PendingBlock
   state?.form[sessionID]?.[0] ?? (storeAnswersFor(state, sessionID) ? undefined : indexed?.forms[0])
 )
 
-export type BlockingRequestKind = "permission" | "form"
+type BlockingRequestKind = "permission" | "form"
 
 type BlockingRequestTarget = {
   sessionID: string

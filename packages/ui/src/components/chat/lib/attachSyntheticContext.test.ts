@@ -371,7 +371,7 @@ describe('attachSyntheticContext: continuing with another model', () => {
         expect(handoffRows(result[1])).toEqual([]);
         expect(handoffRows(result[3])).toEqual(['fake-two:before']);
 
-        // `TurnItem` draws the model-changed divider at the top of the turn
+        // `TurnItemView` draws the model-changed divider at the top of the turn
         // whose model differs from the one before: the note's turn.
         const turns = projectTurnRecords(result).turns;
         expect(turns.map((turn) => turn.assistantMessageIds)).toEqual([['a1'], ['a2']]);

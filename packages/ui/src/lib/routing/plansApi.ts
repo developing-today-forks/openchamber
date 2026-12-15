@@ -118,20 +118,20 @@ export type PlanRecordInput = {
   notes?: string | null;
 };
 
-export type ModelTierInput = {
+type ModelTierInput = {
   model: string;
   tier?: PlanTier;
   coveredBy?: string[] | null;
   note?: string | null;
 };
 
-export type PoolPurposeInput = {
+type PoolPurposeInput = {
   id: string;
   tier?: PlanTier | null;
   purpose?: string | null;
 };
 
-export type PlanNoteInput = {
+type PlanNoteInput = {
   text: string;
   kind: NoteKind;
   providerID?: string;

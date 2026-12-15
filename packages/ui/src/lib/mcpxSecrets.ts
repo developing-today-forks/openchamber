@@ -21,7 +21,7 @@ const mcpxErrorSchema = z.object({
 
 export type McpxSecretRequest = z.infer<typeof secretRequestSchema>;
 
-export class McpxRequestError extends Error {
+class McpxRequestError extends Error {
   readonly status: number;
   readonly confirmedUnavailable: boolean;
 

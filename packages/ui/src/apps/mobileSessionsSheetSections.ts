@@ -15,7 +15,7 @@ type PhoneSectionsVisibility = {
   chatsInListProjects: boolean;
 };
 
-export type HeaderlessGroup<T extends { sessionIds: readonly string[] }> = {
+type HeaderlessGroup<T extends { sessionIds: readonly string[] }> = {
   key: string;
   items: readonly T[];
 };
