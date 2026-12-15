@@ -8,7 +8,7 @@ This module owns server-side session creation, dispatch, forking, archive and me
 
 - The OpenCode session record is authoritative for metadata and archive state after migration. A pending legacy entry overrides that record in reads and proxy responses until migration succeeds. Archive entries distinguish a timestamp, an explicit unarchive represented by `null`, and an absent entry represented by `undefined`.
 - Archive-file mutations, persistence, and rollback form one serialized transaction. Serializing only disk writes lets an older rollback erase a later committed batch from memory and from the next snapshot. Temporary files share the destination directory so rename exposes a complete snapshot atomically.
-- Archive writes remain disabled until the file is known. A missing file permits writes; a failed read preserves memory and permits a later retry. Loading merges into memory so changes made during loading survive. Malformed archive and metadata files are moved aside for recovery.
+- Archive writes remain disabled until the file is known. A missing file permits writes; a failed read preserves memory and permits a later retry. Loading merges into memory so changes made during loading survive. Malformed archive and metadata files are moved aside for recovery. A forget attempted while the file could not be read reports every target as failed — a cold store's empty memory is not evidence that no overlay entry exists — so archive/restore never claim success for a target whose stale overlay (timestamp or explicit `null`) is still on disk.
 - The session index and lead inventory need a complete archive overlay. They use
   `getAll({ requireComplete: true })` so an I/O failure cannot look like absence
   of a legacy archive or restore.
