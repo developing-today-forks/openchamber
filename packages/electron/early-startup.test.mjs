@@ -21,7 +21,7 @@ mock.module('electron', () => ({
     getPrimaryDisplay: () => displays[0],
   },
 }));
-const { buildMainWindowOptions, resolveMainWindowBounds, resolveRestoredWindowBounds } = await import('./early-startup.mjs');
+const { MAX_EARLY_STARTUP_JSON_BYTES, buildMainWindowOptions, readPreferredLocale, readSettingsRoot, readThemeSource, resolveMainWindowBounds, resolveRestoredWindowBounds } = await import('./early-startup.mjs');
 const { readContextWindowState } = await import('./context-window.mjs');
 
 const originalPlatform = process.platform;
@@ -47,6 +47,7 @@ afterEach(() => {
   displays = [{ workArea }];
   setPlatform(originalPlatform);
   fs.rmSync(path.join(dataDir, 'settings.json'), { force: true });
+  fs.rmSync(path.join(dataDir, 'preferences.json'), { force: true });
 });
 
 afterAll(() => {
@@ -139,4 +140,39 @@ test('keeps an older maximized window on its narrow display next to a wider one'
     desktopWindowState: { x: -600, y: 0, width: 600, height: 1000, maximized: true, fullscreen: false },
   });
   expect(resolveMainWindowBounds().bounds).toEqual({ x: -600, y: 0, width: 800, height: 800 });
+});
+
+const jsonOfExactSize = (document, size) => {
+  const base = JSON.stringify({ ...document, pad: '' });
+  const padded = JSON.stringify({ ...document, pad: 'x'.repeat(size - base.length) });
+  expect(Buffer.byteLength(padded, 'utf8')).toBe(size);
+  return padded;
+};
+
+test('settings at exactly the early-startup JSON cap still load (#3304)', () => {
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), jsonOfExactSize({ themeMode: 'dark' }, MAX_EARLY_STARTUP_JSON_BYTES));
+  expect(readSettingsRoot().themeMode).toBe('dark');
+  expect(readThemeSource()).toBe('dark');
+});
+
+test('settings over the early-startup JSON cap fall back without modifying the file (#3304)', () => {
+  const contents = jsonOfExactSize({ themeMode: 'dark' }, MAX_EARLY_STARTUP_JSON_BYTES + 1);
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), contents);
+  expect(readSettingsRoot()).toEqual({});
+  expect(readThemeSource()).toBe('system');
+  expect(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8')).toBe(contents);
+});
+
+test('preferences at exactly the early-startup JSON cap still load (#3304)', () => {
+  const document = { version: 1, fields: { locale: { value: 'fr' } } };
+  fs.writeFileSync(path.join(dataDir, 'preferences.json'), jsonOfExactSize(document, MAX_EARLY_STARTUP_JSON_BYTES));
+  expect(readPreferredLocale()).toBe('fr');
+});
+
+test('preferences over the early-startup JSON cap fall back without modifying the file (#3304)', () => {
+  const document = { version: 1, fields: { locale: { value: 'fr' } } };
+  const contents = jsonOfExactSize(document, MAX_EARLY_STARTUP_JSON_BYTES + 1);
+  fs.writeFileSync(path.join(dataDir, 'preferences.json'), contents);
+  expect(readPreferredLocale()).toBe('en');
+  expect(fs.readFileSync(path.join(dataDir, 'preferences.json'), 'utf8')).toBe(contents);
 });

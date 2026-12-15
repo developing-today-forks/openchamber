@@ -84,9 +84,41 @@ export const settingsFilePath = () => {
   return path.join(os.homedir(), '.config', app.isPackaged ? 'openchamber' : 'openchamber-dev', 'settings.json');
 };
 
+/**
+ * Early-startup JSON documents (settings.json, preferences.json) are
+ * bounded at the same 8 MiB the shared settings subsystem allows
+ * (SETTINGS_FILE_MAX_BYTES in the web settings runtime). The read is
+ * enforced on the open descriptor — size first, then a capped read — so
+ * a file that grows during the read is refused too, instead of being
+ * buffered whole before the check.
+ */
+export const MAX_EARLY_STARTUP_JSON_BYTES = 8 * 1024 * 1024;
+
+const readBoundedTextFileSync = (filePath) => {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    if (fs.fstatSync(fd).size > MAX_EARLY_STARTUP_JSON_BYTES) {
+      throw new Error(`JSON file exceeds the ${MAX_EARLY_STARTUP_JSON_BYTES}-byte early-startup limit`);
+    }
+    const buffer = Buffer.alloc(MAX_EARLY_STARTUP_JSON_BYTES + 1);
+    let offset = 0;
+    while (offset < buffer.length) {
+      const bytesRead = fs.readSync(fd, buffer, offset, buffer.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_EARLY_STARTUP_JSON_BYTES) {
+      throw new Error(`JSON file exceeds the ${MAX_EARLY_STARTUP_JSON_BYTES}-byte early-startup limit`);
+    }
+    return buffer.toString('utf8', 0, offset);
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
 const readJsonFile = (filePath) => {
   try {
-    return parseJsonFileText(fs.readFileSync(filePath, 'utf8'));
+    return parseJsonFileText(readBoundedTextFileSync(filePath));
   } catch (error) {
     if (error && error.code === 'ENOENT') return {};
     console.warn('[electron] failed to read JSON file', filePath, error);
