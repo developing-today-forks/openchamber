@@ -323,6 +323,49 @@ describe('archiveMatchesPins', () => {
   });
 });
 
+describe('isLocalSttModelInstalled directory requirements (#3280)', () => {
+  const writeQwenModel = async (tokenizerFiles) => {
+    const root = await mkdtemp(path.join(tmpdir(), 'oc-qwen-model-'));
+    const spec = getLocalSttModelSpec('qwen3-asr-0.6b-int8');
+    const modelDir = path.join(root, spec.extractedDir);
+    await mkdir(path.join(modelDir, 'tokenizer'), { recursive: true });
+    for (const name of ['conv_frontend.onnx', 'encoder.int8.onnx', 'decoder.int8.onnx']) {
+      await writeFile(path.join(modelDir, name), 'fake weights');
+    }
+    for (const [name, content] of Object.entries(tokenizerFiles)) {
+      await writeFile(path.join(modelDir, 'tokenizer', name), content);
+    }
+    return root;
+  };
+
+  it('does not accept an empty tokenizer directory as installed', async () => {
+    const root = await writeQwenModel({});
+    try {
+      expect(await isLocalSttModelInstalled(root, 'qwen3-asr-0.6b-int8')).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not accept a tokenizer directory whose only file is empty', async () => {
+    const root = await writeQwenModel({ 'tokenizer.json': '' });
+    try {
+      expect(await isLocalSttModelInstalled(root, 'qwen3-asr-0.6b-int8')).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts a populated tokenizer directory as installed', async () => {
+    const root = await writeQwenModel({ 'tokenizer.json': '{"version":"1.0"}' });
+    try {
+      expect(await isLocalSttModelInstalled(root, 'qwen3-asr-0.6b-int8')).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('ensureLocalSttModel cached archive', () => {
   const FAKE_SPEC = {
     archiveUrl: 'https://example.test/fake-model.tar.bz2',
