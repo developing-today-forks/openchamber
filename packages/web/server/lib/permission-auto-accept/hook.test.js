@@ -149,6 +149,55 @@ describe('permission hook plugin', () => {
     });
   });
 
+  it('in safety, asks without consuming an oversized chunked callback response', async () => {
+    const { evaluate } = await setup({ ses_child: mode('safety') });
+    const encoder = new TextEncoder();
+    const payload = encoder.encode(JSON.stringify({ effect: 'allow', message: 'x'.repeat(64 * 1024) }));
+    let pulls = 0;
+    let cancelled = false;
+    const stream = new ReadableStream({
+      pull(controller) {
+        const offset = pulls * 4096;
+        pulls += 1;
+        if (offset >= payload.length) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(payload.slice(offset, offset + 4096));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stream)));
+    await withCallbackEnv(async () => {
+      const event = shellEvent();
+      await expect(evaluate(event)).resolves.toBeUndefined();
+      expect(event.effect).toBe('ask');
+    });
+    expect(cancelled).toBe(true);
+    expect(pulls * 4096).toBeLessThan(payload.length);
+  });
+
+  it('in safety, accepts a valid chunked callback response within the byte cap', async () => {
+    const { evaluate } = await setup({ ses_child: mode('safety') });
+    const encoder = new TextEncoder();
+    const payload = encoder.encode(JSON.stringify({ effect: 'allow' }));
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(payload.slice(0, 7));
+        controller.enqueue(payload.slice(7));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stream)));
+    await withCallbackEnv(async () => {
+      const event = shellEvent({ effect: 'ask' });
+      await evaluate(event);
+      expect(event.effect).toBe('allow');
+    });
+  });
+
   it('in safety, asks when the server fails, answers badly or cannot be reached, and never throws', async () => {
     const { evaluate } = await setup({ ses_child: mode('safety') });
     const answers = [

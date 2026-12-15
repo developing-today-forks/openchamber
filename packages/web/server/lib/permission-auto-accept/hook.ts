@@ -19,6 +19,7 @@ const PLUGIN_PACKAGE_JSON = `${JSON.stringify({
 
 export const PERMISSION_HOOK_PLUGIN_HELPERS = `const PERMISSION_EVALUATE_ROUTE = ${JSON.stringify(ROUTE)}
 const PERMISSION_HOOK_TIMEOUT_MS = ${HOOK_TIMEOUT_MS}
+const PERMISSION_HOOK_RESPONSE_MAX_BYTES = 16384
 const PERMISSION_MODES = new Set(["ask", "safety", "auto"])
 const ALWAYS_JUDGED_ACTIONS = new Set(${JSON.stringify(ALWAYS_JUDGED_ACTIONS)})
 
@@ -46,6 +47,32 @@ const isMcpPermission = (event) => {
 
 const isAlwaysJudged = (event) => ALWAYS_JUDGED_ACTIONS.has(event.action) || isMcpPermission(event)
 
+// Streams the callback answer under a hard byte cap: an oversized body is
+// cancelled unread past the cap and reported as no answer, so the hook asks.
+const readPermissionAnswer = async (response) => {
+  const reader = response.body?.getReader?.()
+  if (!reader) return null
+  const chunks = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > PERMISSION_HOOK_RESPONSE_MAX_BYTES) {
+      await reader.cancel().catch(() => {})
+      return null
+    }
+    chunks.push(value)
+  }
+  const merged = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    merged.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return JSON.parse(new TextDecoder().decode(merged))
+}
+
 const askSafetyNet = async (target, event) => {
   const response = await fetch(target.url, {
     method: "POST",
@@ -62,7 +89,7 @@ const askSafetyNet = async (target, event) => {
     signal: AbortSignal.timeout(PERMISSION_HOOK_TIMEOUT_MS),
   })
   if (!response.ok) return null
-  return await response.json()
+  return await readPermissionAnswer(response)
 }
 `;
 
