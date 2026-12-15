@@ -4,11 +4,20 @@
 // with the request's method, path and target port, before the SDK sees the
 // response. Request headers, query strings and directories are never logged.
 
+import { isPlainObject, isString } from '../shared/object-guards.js';
+
 const MAX_MESSAGE_LENGTH = 300;
 // OpenCode's refusal is a small JSON object; anything bigger or slower is not
 // worth holding a caller for, since the scheduler's run signal can be long.
 const MAX_BODY_BYTES = 2048;
 const BODY_READ_TIMEOUT_MS = 1_500;
+
+// The fetch inputs this module describes. Spelled out instead of the global
+// `RequestInfo` name: this file is also type-checked through the VS Code
+// extension's program (lib: ES2022, no DOM), where that global is not
+// declared, while the server program (DOM lib) resolves it to exactly this
+// union — `RequestInfo` there is `Request | string`.
+export type FetchInput = Request | URL | string;
 
 export type ForbiddenResponseLogEntry = {
   label: string;
@@ -19,7 +28,7 @@ export type ForbiddenResponseLogEntry = {
   message: string | null;
 };
 
-const describeRequest = (input: RequestInfo | URL, init?: { method?: string }) => {
+const describeRequest = (input: FetchInput, init?: { method?: string }) => {
   const raw = input instanceof Request ? input.url : String(input);
   const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
   try {
@@ -73,11 +82,10 @@ const readBody = async (response: Response) => {
 const parseRefusal = (text: string | null) => {
   try {
     const body: unknown = text === null ? null : JSON.parse(text);
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return { tag: null, message: null };
-    const { _tag, message } = body as { _tag?: unknown; message?: unknown };
+    if (!isPlainObject(body)) return { tag: null, message: null };
     return {
-      tag: typeof _tag === 'string' ? _tag : null,
-      message: typeof message === 'string' ? message.slice(0, MAX_MESSAGE_LENGTH) : null,
+      tag: isString(body._tag) ? body._tag : null,
+      message: isString(body.message) ? body.message.slice(0, MAX_MESSAGE_LENGTH) : null,
     };
   } catch {
     return { tag: null, message: null };
@@ -92,7 +100,7 @@ const parseRefusal = (text: string | null) => {
  */
 export const logForbiddenResponse = async (
   label: string,
-  input: RequestInfo | URL,
+  input: FetchInput,
   init: { method?: string } | undefined,
   response: Response,
   log: (message: string, entry: ForbiddenResponseLogEntry) => void = (message, entry) => console.warn(message, entry),
@@ -108,7 +116,7 @@ export const logForbiddenResponse = async (
 };
 
 /** Wraps a fetch so a 403 from OpenCode is logged with what refused it. */
-export const withForbiddenResponseLog = <I extends RequestInfo | URL, N extends { method?: string } | undefined>(
+export const withForbiddenResponseLog = <I extends FetchInput, N extends { method?: string } | undefined>(
   label: string,
   run: (input: I, init?: N) => Promise<Response>,
 ) => async (input: I, init?: N): Promise<Response> => logForbiddenResponse(label, input, init, await run(input, init));

@@ -214,7 +214,7 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
   const activeDbLiterals = new Set<string>();
   const allowSubpaths = new Set<string>();
   const cloudStorageDirs = new Set<string>();
-  const pendingAllowCandidates: Array<{ dir: string; allowedParentRoots?: string[] }> = [];
+  const pendingAllowCandidates: Array<{ dir: string; allowedParentRoots: string[] | undefined }> = [];
 
   const addOpenCodeDataDir = (dir: string) => {
     for (const form of collectSafeDirForms(dir, accountHome)) {
