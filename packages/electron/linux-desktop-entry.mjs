@@ -6,8 +6,10 @@ import path from 'node:path';
 // .desktop entries are a few-KiB stubs: 512 KiB matches MAX_FAVICON_BYTES in
 // main.mjs (#817) and MAX_INSTALLED_APP_ICON_BYTES (#1257) — keep the 512 KiB
 // caps in sync, including MAX_DESKTOP_ENTRY_BYTES in linux-app-discovery.mjs,
-// whose value this duplicates. Only the findForeignEntry directory scan is
-// gated at this cap; reads of our own entry file at its fixed path are not.
+// whose value this duplicates. Every read of a desktop entry in this module
+// is gated at this cap, including the reads of our own entry at its fixed
+// path: an existing entry over the cap is left byte-for-byte untouched,
+// because its ownership cannot be verified without reading it.
 export const MAX_DESKTOP_ENTRY_BYTES = 512 * 1024;
 
 const DESKTOP_FILE_NAME = 'openchamber.desktop';
@@ -63,10 +65,21 @@ const isManagedEntry = (keys) => keys.get(MANAGED_KEY) === 'true';
 const readFileOrNull = async (filePath, { maxBytes } = {}) => {
   try {
     if (maxBytes && (await fsp.stat(filePath)).size > maxBytes) return null;
-    return await fsp.readFile(filePath);
+    const contents = await fsp.readFile(filePath);
+    // The stat above does not bound a file that grows while it is read.
+    if (maxBytes && contents.length > maxBytes) return null;
+    return contents;
   } catch (error) {
     if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null;
     throw error;
+  }
+};
+
+const exceedsByteCap = async (filePath, maxBytes) => {
+  try {
+    return (await fsp.stat(filePath)).size > maxBytes;
+  } catch {
+    return false;
   }
 };
 
@@ -96,13 +109,16 @@ const findInstalledPackageEntry = async (env, ownPath) => {
   for (const dir of dirs.split(':').filter((value) => path.isAbsolute(value))) {
     const filePath = path.join(dir, 'applications', DESKTOP_FILE_NAME);
     if (path.resolve(filePath) === path.resolve(ownPath)) continue;
-    if (await readFileOrNull(filePath)) return filePath;
+    if (await readFileOrNull(filePath, { maxBytes: MAX_DESKTOP_ENTRY_BYTES })) return filePath;
   }
   return null;
 };
 
-const writeIfChanged = async (filePath, contents) => {
-  const current = await readFileOrNull(filePath);
+const writeIfChanged = async (filePath, contents, { maxBytes } = {}) => {
+  // An existing file over the cap is never overwritten: its contents could
+  // not be read for comparison, so replacing it would be a blind write.
+  if (maxBytes && (await exceedsByteCap(filePath, maxBytes))) return false;
+  const current = await readFileOrNull(filePath, { maxBytes });
   if (current && current.equals(contents)) return false;
   await fsp.mkdir(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${process.pid}.tmp`;
@@ -117,7 +133,7 @@ const writeIfChanged = async (filePath, contents) => {
 };
 
 const removeManagedEntry = async ({ desktopPath, iconPath }) => {
-  const contents = await readFileOrNull(desktopPath);
+  const contents = await readFileOrNull(desktopPath, { maxBytes: MAX_DESKTOP_ENTRY_BYTES });
   if (!contents || !isManagedEntry(readDesktopKeys(contents.toString('utf8')))) return false;
   await fsp.rm(desktopPath, { force: true });
   await fsp.rm(iconPath, { force: true });
@@ -143,7 +159,13 @@ export const reconcileAppImageDesktopEntry = async ({
     return { status: 'external', removed: await removeManagedEntry({ desktopPath, iconPath }) };
   }
 
-  const ownEntry = await readFileOrNull(desktopPath);
+  // An existing entry over the cap cannot be verified as ours, so it is
+  // neither rewritten nor treated as a foreign entry: leave it untouched.
+  if (await exceedsByteCap(desktopPath, MAX_DESKTOP_ENTRY_BYTES)) {
+    return { status: 'oversized-entry' };
+  }
+
+  const ownEntry = await readFileOrNull(desktopPath, { maxBytes: MAX_DESKTOP_ENTRY_BYTES });
   const ownKeys = ownEntry ? readDesktopKeys(ownEntry.toString('utf8')) : null;
   if (ownKeys && !isManagedEntry(ownKeys)) {
     return { status: 'external', removed: false };
@@ -162,6 +184,6 @@ export const reconcileAppImageDesktopEntry = async ({
   if (!icon) return { status: 'no-icon' };
 
   const iconChanged = await writeIfChanged(iconPath, icon);
-  const entryChanged = await writeIfChanged(desktopPath, Buffer.from(buildAppImageDesktopEntry({ appImagePath, iconPath }), 'utf8'));
+  const entryChanged = await writeIfChanged(desktopPath, Buffer.from(buildAppImageDesktopEntry({ appImagePath, iconPath }), 'utf8'), { maxBytes: MAX_DESKTOP_ENTRY_BYTES });
   return { status: 'integrated', changed: iconChanged || entryChanged, desktopPath };
 };
