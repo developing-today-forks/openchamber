@@ -1290,9 +1290,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         // from another runtime that has not synced into this process must
         // not be consumed either. When the store cannot be re-read, fall
         // back to the in-memory comparison above.
-        const persistedTasks = typeof projectConfigRuntime.listScheduledTasks === 'function'
-          ? await projectConfigRuntime.listScheduledTasks(projectID).catch(() => null)
-          : null;
+        const persistedTasks = await projectConfigRuntime.listScheduledTasks(projectID).catch(() => null);
         const persistedTask = persistedTasks?.find((candidate) => candidate.id === taskID);
         if (!persistedTask || sameSchedule(persistedTask, task)) {
           latestTask = await consumeOneTimeTask(projectID, persistedTask ?? latestTask);
