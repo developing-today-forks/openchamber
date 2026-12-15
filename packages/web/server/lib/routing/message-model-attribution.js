@@ -200,6 +200,17 @@ export const registerMessageModelAttributionRoutes = (app, dependencies = {}) =>
       }
       res.json(result);
     } catch (error) {
+      // An older OpenCode server has no attribution endpoint, but its local
+      // database still holds the same ledger the endpoint would read. Fall
+      // back to the direct read before answering unavailable; when the
+      // direct read is unavailable too, the original answer below stands.
+      if (client && error?.code === 'no-attribution-endpoint') {
+        try {
+          return res.json(await queryMessageModelAttribution(resolveDbPath(), { sessionID }));
+        } catch {
+          // Fall through to the no-attribution-endpoint answer.
+        }
+      }
       if (
         error?.code === 'no-database'
         || error?.code === 'no-tables'
