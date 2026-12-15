@@ -99,6 +99,43 @@ describe('connectReplacementProvider', () => {
     expect(requests).toHaveLength(1);
   });
 
+  it('rejects an oversized integration response while streaming instead of buffering it whole', async () => {
+    let cancelled = false;
+    let pulls = 0;
+    const chunk = new Uint8Array(1024 * 1024).fill(97);
+    const stream = new ReadableStream({
+      pull(controller) {
+        pulls += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const requests = [];
+    const connection = {
+      buildOpenCodeUrl: (requestPath) => `http://opencode${requestPath}`,
+      getOpenCodeAuthHeaders: () => ({ Authorization: 'Basic x' }),
+      directory: '/work',
+      retryMs: 0,
+      fetchImpl: async (url, init) => {
+        requests.push(`${init.method ?? 'GET'} ${url}`);
+        if ((init.method ?? 'GET') === 'POST') return new Response(null, { status: 204 });
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'application/json' } });
+      },
+    };
+    // Oracle: the shared bounded reader (../shared/response-body.js) — an
+    // over-cap body reads as no data, so the flow treats the answer like a
+    // malformed one and proceeds to the connect POST instead of parsing it.
+    expect(await connectReplacementProvider(connection)).toBe('connected');
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(64);
+    expect(requests).toEqual([
+      'GET http://opencode/api/integration/claude-agent',
+      'POST http://opencode/api/integration/claude-agent/connect/external',
+    ]);
+  });
+
   it('fails when OpenCode refuses the connection', async () => {
     const { connection } = openCode([{ status: 200, body: { data: { connections: [] } } }, { status: 500 }]);
     await expect(connectReplacementProvider(connection)).rejects.toThrow('500');
