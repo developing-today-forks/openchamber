@@ -161,7 +161,7 @@ type TranscriptState = { message: Record<string, Message[]>; part: Record<string
 
 type ServerPage = { session: readonly Message[]; partsByMessageID: ReadonlyMap<string, readonly Part[]> }
 
-const sameRecord = (cached: unknown, server: unknown): boolean => JSON.stringify(cached) === JSON.stringify(server)
+const sameRecord = <T>(cached: T, server: T): boolean => JSON.stringify(cached) === JSON.stringify(server)
 
 const confirmParts = (parts: readonly Part[], server: readonly Part[] | undefined): boolean => {
   if (!server || parts.length !== server.length || !parts.every((candidate, index) => (
