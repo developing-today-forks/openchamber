@@ -26,6 +26,7 @@ const snapshot = () => ({
     busySessionCount: 2,
     at: '2026-01-01T00:01:00.000Z',
   },
+  openCodeDatabase: { state: 'failing', since: '2026-01-01T00:02:00.000Z', reason: 'database disk image is malformed at /home/me/.local/share/opencode/opencode.db' },
   lastOpenCodeLaunchDiagnostics: { binary: '/home/me/.opencode/bin/opencode', sourceBinary: '/home/me/.opencode/bin/opencode', cwd: '/home/me' },
   lastManagedOpenCodeProcess: { pid: 4242, exitCode: null, signalCode: null, stderrTail: 'secret' },
   opencodeBinaryResolved: '/home/me/.opencode/bin/opencode',
@@ -78,6 +79,7 @@ describe('health route', () => {
       lastOpenCodeHealthFailure: { class: 'connection_refused', at: '2026-01-01T00:00:00.000Z' },
       lastOpenCodeRestartDiagnostics: { at: '2026-01-01T00:01:00.000Z', busySessionCount: 2 },
       openCodeProxy: { state: 'unsupported-node', nodeVersion: '22.16.0' },
+      openCodeDatabase: { state: 'failing', since: '2026-01-01T00:02:00.000Z' },
     });
     expect(JSON.stringify(response.body)).not.toMatch(/home\/me|4242|secret|ECONNREFUSED/);
   });

@@ -20,6 +20,8 @@ import { SessionAuthGate } from '@/components/auth/SessionAuthGate';
 import { MobileApp } from './MobileApp';
 import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
 import { startServerAvailabilityWatch } from '@/lib/serverAvailability';
+import { OpenCodeDatabaseBanner } from '@/components/connection/OpenCodeDatabaseBanner';
+import { startOpenCodeDatabaseWatch } from '@/lib/openCodeDatabaseHealth';
 
 export function renderMobileApp(apis: RuntimeAPIs) {
   window.__OPENCHAMBER_SURFACE__ = 'mobile';
@@ -47,6 +49,7 @@ export function renderMobileApp(apis: RuntimeAPIs) {
 
   const app = <FireworksProvider><MobileApp apis={resolvedApis} /></FireworksProvider>;
   startServerAvailabilityWatch();
+  startOpenCodeDatabaseWatch();
 
   createRoot(rootElement).render(
     <StrictMode>
@@ -56,6 +59,7 @@ export function renderMobileApp(apis: RuntimeAPIs) {
             <DiffWorkerProvider>
               {isNativeShell ? app : <SessionAuthGate>{app}</SessionAuthGate>}
               <ServerUnavailableScreen apis={resolvedApis} />
+              <OpenCodeDatabaseBanner />
             </DiffWorkerProvider>
           </ThemeProvider>
         </ThemeSystemProvider>

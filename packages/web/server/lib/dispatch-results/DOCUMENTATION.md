@@ -119,9 +119,23 @@ a malformed record all leave the entry waiting.
    its event, then events take over. A `session.send` into a session that is
    already running can end on that running turn when OpenCode steers the
    prompt into it; that turn's answer then includes the prompt's work.
-3. The session itself answers 404 → it was deleted; reported as stopped.
+3. The session itself answers 404 → it was deleted, reported as stopped, but
+   only when OpenCode sent its `session.deleted` or a parent of the entry still
+   reads. Otherwise the whole database may be blank or replaced (*Why a 404
+   does not drop a result*), and the entry waits and retries.
 
 A failed read retries with backoff (2 s doubling to 60 s).
+
+### Why a 404 does not drop a result
+
+On 2026-12-14 OpenCode came back on a blank database after its own file was
+corrupted, every session answered 404, and each pending result was dropped as
+owed to a deleted parent. The conversations came back later; the results did
+not. A 404 cannot tell a deleted session from a lost database, so it never
+drops an entry on its own: the parent's `session.deleted` event does, and a
+watched session counts as deleted only after its event or while a parent
+still reads. The cost is an entry that retries every minute for a parent
+deleted while OpenChamber was down, until the 200-entry cap evicts it.
 
 ### Why the tick waits for a quiet period
 
@@ -171,8 +185,8 @@ parent runs is held for a bounded time instead (*Held answers*).
   again after a crash and the same run could arrive twice. OpenCode refuses a
   second admission of the same id (409), so a
   retry after a crash or a lost response cannot deliver twice; 409 counts as
-  delivered. 404 means the parent is gone and the entry is dropped. A deleted
-  parent's entries also go on its `session.deleted` event.
+  delivered. A 404 keeps the entry and retries with backoff; only the parent's
+  `session.deleted` event drops its entries.
 
 ## Sessions a parent runs keep reporting
 
@@ -191,8 +205,8 @@ idle record it covers (`targetIdleId`); a retry after a crash resends exactly
 those turns under that id, so OpenCode's 409 acknowledges them, and newer
 turns follow under a new id in the same tick. When the link goes (the user
 took the session over) or the session is archived, the follower is dropped
-without sending what came after; a parent that answers 404 drops it too; a
-deleted session still reports that it stopped. A session record that does
+without sending what came after; a parent that answers 404 keeps it and
+retries; a deleted session still reports that it stopped. A session record that does
 not parse is a failed read and retries, never a lost link. A hand-over
 registers the session whether or not it is running, without a baseline when
 the last idle record could not be read (then the time taken before the hand-over

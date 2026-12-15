@@ -182,8 +182,10 @@ property presence so the existing truthy-message fallback and JSON value survive
 - Background: on every (re)connect the session list is walked and sessions
   changed since they were read (`time.updated`) are queued behind live work,
   one at a time with a short pause. Sessions the index holds that the list no
-  longer has are dropped, but only when the whole list arrived; a failed page
-  is not an empty list.
+  longer has are dropped only when the whole list arrived (a failed page is
+  not an empty list), the walk would remove few of them (*Why a walk never
+  mass-deletes*), and OpenCode answers not-found for each one looked up on its
+  own. A live read that finds a session missing keeps its messages.
 - `session.updated` (rename, move) and `session.deleted` apply directly.
 - A completed session-list walk records archive state for every root session,
   including rows without indexed messages. A failed page writes no lifecycle
@@ -234,6 +236,28 @@ the envelope has none and the translated payload carries
   a run signal that `stop()` aborts. A stalled read fails on its own and is
   logged; the drain moves to the next session. A timed-out backfill page
   fails that walk, logged, and a later connect starts a fresh walk.
+
+### Why a walk never mass-deletes
+
+On 2026-12-14 OpenCode's database was corrupted and a restart came up on a
+blank one. The next walk saw a complete, nearly empty list and removed every
+indexed session, and the index was the last readable copy of that day's
+conversations. A blank or swapped database and a real deletion look the same
+from one lookup, so the walk also checks the size of what it would remove:
+nothing goes when OpenCode lists no sessions, or when more than 50, or more
+than 5% of the index past the first three, would go in one walk
+(`refuseMassRemoval`). It logs the refusal and keeps everything. Each removed
+session must also answer not-found on its own read; any other answer keeps
+it. `session.deleted` events are the user's own deletions and still apply at
+once. A refused removal leaves stale hits until the user rebuilds the index,
+which is the cheaper mistake.
+
+### Why freed pages are not zeroed
+
+`PRAGMA secure_delete = OFF` is set on open. Node's bundled SQLite turns it
+on by default (Node 24.22: `1`; Bun on macOS: `2`, fast), so every freed page
+was zeroed, and after the purge above nothing was left to recover. Freed pages are reused by later writes
+and dropped by `VACUUM`, and the file stays in the owner-only data dir.
 
 ## Queries
 

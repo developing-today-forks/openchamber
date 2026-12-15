@@ -3,6 +3,7 @@ import { describeOpenCodeCompatibility, readOpenCodeCliVersion, readExternalOpen
 import 'reflect-metadata';
 import express from 'express';
 import { buildRestartNotification } from './lib/notifications/restart-notification.js';
+import { createAnnouncedOpenCodeDatabaseHealth } from './lib/opencode/database-health.js';
 import compression from 'compression';
 import path from 'path';
 import { spawn } from 'child_process';
@@ -713,6 +714,8 @@ const broadcastGlobalUiEvent = createGlobalUiEventBroadcaster({
 });
 const broadcastUiNotification: typeof notificationEmitterRuntime.broadcastUiNotification = (...args) => notificationEmitterRuntime.broadcastUiNotification(...args);
 
+const openCodeDatabaseHealth = createAnnouncedOpenCodeDatabaseHealth({ notify: (notification) => broadcastUiNotification(notification, { desktopNotificationDelivered: emitDesktopNotification(notification) }) });
+
 const broadcastOpenChamberUiEvent = createGlobalUiEventBroadcaster({
   sseClients: uiOpenChamberEventClients,
   wsClients: uiNotificationWsClients,
@@ -1328,7 +1331,7 @@ const modelChoiceService = createModelChoiceService({
   persistSettings: (changes: Parameters<typeof persistSettings>[0]) => persistSettings(changes),
 });
 
-const sessionIndexRuntime = createSessionIndexRuntime({ buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, hiddenSessions, readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }) });
+const sessionIndexRuntime = createSessionIndexRuntime({ buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, hiddenSessions, readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }), reportSessionList: (result) => openCodeDatabaseHealth.report('session-list', result) });
 const routingRuntime = createRoutingRuntime({
   dataDir: OPENCHAMBER_DATA_DIR,
   buildOpenCodeUrl,
@@ -1942,6 +1945,7 @@ const managedProcessRegistry = createWebManagedProcessRegistry(OPENCHAMBER_DATA_
 const managedInstanceId = managedProcessRegistry.supportsRecovery ? `${process.pid}-${crypto.randomUUID()}` : String(process.pid);
 const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
   state: openCodeLifecycleState,
+  onHealthCheckResult: (result) => openCodeDatabaseHealth.report('health-check', result),
   dataDir: OPENCHAMBER_USER_CONFIG_ROOT,
   managedProcessRegistry,
   managedAdoption: {
@@ -2524,6 +2528,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   },
   waitForPortRelease,
   closeDrainingOpenCode: () => openCodeLifecycleRuntime.closeDrainingOpenCode(),
+  describeOpenCodeAdoptionBlocker: () => openCodeLifecycleRuntime.describeAdoptionBlocker(),
   getServer: () => server,
   getUiAuthController: () => uiAuthController,
   setUiAuthController: (value) => {
@@ -2861,6 +2866,7 @@ async function main(options: WebUiServerOptions = {}) {
         lastOpenCodeLaunchDiagnostics,
         openCodeProxy: isExternalOpenCode ? null : activeOpenCodeProxy(),
         lastOpenCodeHealthFailure,
+        openCodeDatabase: openCodeDatabaseHealth.snapshot(),
         lastManagedOpenCodeProcess,
         lastOpenCodeRestartDiagnostics,
         opencodeBinaryResolved: resolvedOpencodeBinary || null,

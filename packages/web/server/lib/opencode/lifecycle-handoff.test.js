@@ -189,6 +189,30 @@ describe('OpenCode handoff with real children', () => {
     }
   }, 30_000);
 
+  it('asks a supervisor stop to stop OpenCode when the next start would run another binary', async () => {
+    const fixture = await createFixture();
+    const previousRegistry = process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
+    process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY = path.join(fixture.root, 'registry');
+    const runtime = fixture.createRuntime();
+    try {
+      fixture.state.openCodeProcess = await runtime.startOpenCode();
+      expect(runtime.describeAdoptionBlocker()).toBeNull();
+
+      // A nix switch re-points the managed bin link while OpenCode runs.
+      const nextBinary = path.join(fixture.root, 'opencode-next');
+      fs.copyFileSync(process.execPath, nextBinary);
+      fixture.binary.current = nextBinary;
+      expect(runtime.describeAdoptionBlocker()).toContain('another OpenCode binary');
+
+      fixture.binary.current = process.execPath;
+      expect(runtime.describeAdoptionBlocker()).toBeNull();
+    } finally {
+      await fixture.cleanup(runtime, []);
+      if (previousRegistry === undefined) delete process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;
+      else process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY = previousRegistry;
+    }
+  }, 30_000);
+
   it('does not restart OpenCode on a reload when the binary and arguments are unchanged', async () => {
     const fixture = await createFixture();
     const previousRegistry = process.env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY;

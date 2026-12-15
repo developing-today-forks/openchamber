@@ -21,6 +21,7 @@ const READ_TIMEOUT_MS = 15_000;
 // endpoint could make the server buffer an unbounded body before parsing.
 export const SESSION_LIST_MAX_BYTES = 16 * 1024 * 1024;
 export const SESSION_DETAIL_MAX_BYTES = 4 * 1024 * 1024;
+const ERROR_DETAIL_MAX_BYTES = 4 * 1024;
 const PAGE_SIZE = 500;
 const FALLBACK_PAGE_SIZE = 200;
 const REBUILD_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 10_000, 30_000];
@@ -34,6 +35,9 @@ interface SessionIndexRuntimeOptions {
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeStatus'>;
   readArchiveOverlay: () => Promise<ArchiveOverlay>;
   hiddenSessions: { add: (sessionID: string) => void; has: (sessionID: string) => boolean };
+  // Every session-list page read, so a broken OpenCode database surfaces
+  // (../opencode/database-health.ts) instead of only being logged here.
+  reportSessionList?: (result: { ok: true } | { ok: false; detail: string }) => void;
 }
 
 export const createSessionIndexRuntime = ({
@@ -42,11 +46,16 @@ export const createSessionIndexRuntime = ({
   globalEventHub,
   readArchiveOverlay,
   hiddenSessions,
+  reportSessionList = () => {},
 }: SessionIndexRuntimeOptions) => {
   const readJson = async (route: string, maxBytes: number): Promise<JsonValue | undefined> => {
     const response = await fetch(buildOpenCodeUrl(route, ''), { headers: getOpenCodeAuthHeaders(), signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
     if (response.status === 404) return undefined;
-    if (!response.ok) throw new Error(`${route} answered ${response.status}`);
+    if (!response.ok) {
+      // OpenCode's error text (a SQLite failure, for one) says why; keep a bounded slice of it.
+      const detail = await readBoundedResponseText(response, ERROR_DETAIL_MAX_BYTES).then((read) => (read.tooLarge ? '' : read.text.trim()), () => '');
+      throw new Error(`${route} answered ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`);
+    }
     const bounded = await readBoundedResponseText(response, maxBytes);
     if (bounded.tooLarge) throw new Error(`${route} answered more than ${maxBytes} bytes`);
     return jsonSchema.parse(JSON.parse(bounded.text));
@@ -54,7 +63,14 @@ export const createSessionIndexRuntime = ({
 
   const index = createSessionIndex({
     listPage: async (cursor) => {
-      const page = pageSchema.parse(await readJson(cursor ? `/api/session?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}` : `/api/session?limit=${PAGE_SIZE}`, SESSION_LIST_MAX_BYTES));
+      let page;
+      try {
+        page = pageSchema.parse(await readJson(cursor ? `/api/session?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}` : `/api/session?limit=${PAGE_SIZE}`, SESSION_LIST_MAX_BYTES));
+      } catch (error) {
+        reportSessionList({ ok: false, detail: error instanceof Error ? error.message : String(error) });
+        throw error;
+      }
+      reportSessionList({ ok: true });
       return { data: page.data, next: page.cursor?.next ?? null };
     },
     getSession: async (sessionID) => {

@@ -47,7 +47,7 @@ const createOpenCode = () => {
   const state = {
     active: {},
     jobs: [],
-    sessions: { ses_child: { id: 'ses_child', title: 'Fix the toolbar' } },
+    sessions: { ses_parent: { id: 'ses_parent', title: 'Orchestrate' }, ses_child: { id: 'ses_child', title: 'Fix the toolbar' } },
     records: { ses_child: [] },
     synthetic: [],
     syntheticStatus: [],
@@ -855,6 +855,35 @@ describe('dispatch results runtime', () => {
     await vi.waitFor(() => expect(openCode.state.synthetic).toEqual([expect.objectContaining({
       metadata: { source: 'openchamber-session', sessionID: 'ses_child', state: 'cancelled' },
       text: expect.stringContaining('stopped before it finished'),
+    })]));
+  });
+
+  it('keeps a result whose parent answers 404 and delivers it once the parent reads again', async () => {
+    const { runtime, openCode } = await createRuntime();
+    openCode.state.records.ses_child.push(user(11), assistant('Done', 12), idle('succeeded', 13));
+    openCode.state.syntheticStatus.push(404, 404);
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await vi.waitFor(() => expect(syntheticPosts(openCode)).toHaveLength(3));
+    expect(openCode.state.synthetic).toEqual([expect.objectContaining({ text: expect.stringContaining('Done') })]);
+    await vi.waitFor(() => expect(runtime.pending()).toEqual([]));
+  });
+
+  it('does not report a watched session as stopped while OpenCode answers 404 for every session', async () => {
+    const { runtime, openCode } = await createRuntime();
+    openCode.state.records.ses_child.push(user(11), assistant('Done', 12), idle('succeeded', 13));
+    const saved = openCode.state.sessions;
+    // A blank database: neither the child nor the parent reads.
+    openCode.state.sessions = {};
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_child', dispatchedAt: 10 });
+    await settle();
+    expect(syntheticPosts(openCode)).toEqual([]);
+    expect(runtime.pending()).toHaveLength(1);
+
+    // The database is back: the real answer goes out, not a stop.
+    openCode.state.sessions = saved;
+    await vi.waitFor(() => expect(openCode.state.synthetic).toEqual([expect.objectContaining({
+      metadata: expect.objectContaining({ state: 'completed' }),
+      text: expect.stringContaining('Done'),
     })]));
   });
 
