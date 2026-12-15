@@ -59,6 +59,38 @@ describe('createChatsScope.contains', () => {
     expect(scope.contains(path.join(resolvedRoot, '2026-11-19', 'session-a'))).toBe(true);
   });
 
+  it('rejects a session directory inside the chats root that is a symlink to outside', async () => {
+    const root = await createTemporaryRoot();
+    const chats = path.join(root, 'chats');
+    const outside = path.join(root, 'outside');
+    const dateDir = path.join(chats, '2026-12-13');
+    await mkdir(dateDir, { recursive: true });
+    await mkdir(outside, { recursive: true });
+    await linkDirectory(outside, path.join(dateDir, 'session-x'));
+
+    const scope = createChatsScope(chats);
+    await scope.refreshRealRoot();
+
+    expect(scope.contains(path.join(dateDir, 'session-x'))).toBe(false);
+  });
+
+  it('keeps a real session under a symlinked chats root, and a missing descendant of the root', async () => {
+    const root = await createTemporaryRoot();
+    const realChats = path.join(root, 'data', 'chats');
+    const aliasChats = path.join(root, 'home', 'chats');
+    const sessionDir = path.join(realChats, '2026-12-13', 'session-real');
+    await mkdir(sessionDir, { recursive: true });
+    await mkdir(path.dirname(aliasChats), { recursive: true });
+    await linkDirectory(realChats, aliasChats);
+
+    const scope = createChatsScope(aliasChats);
+    await scope.refreshRealRoot();
+
+    expect(scope.contains(sessionDir)).toBe(true);
+    expect(scope.contains(path.join(aliasChats, '2026-12-13', 'session-real'))).toBe(true);
+    expect(scope.contains(path.join(realChats, '2026-12-14', 'session-not-created-yet'))).toBe(true);
+  });
+
   it('still rejects a directory outside the chats tree', async () => {
     const root = await createTemporaryRoot();
     const realChats = path.join(root, 'data', 'chats');
