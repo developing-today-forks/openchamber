@@ -21,6 +21,19 @@ afterAll(() => {
 });
 
 
+// The event-fixture fields the tests below set on synthetic events;
+// `target` is lifted out and used as the dispatch target, the rest are
+// defined as own properties on the event.
+type FireInit = {
+  target?: EventTarget;
+  buttons?: number;
+  deltaY?: number;
+  deltaX?: number;
+  timeStamp?: number;
+  movementX?: number;
+  movementY?: number;
+};
+
 const mount = async () => {
   const { createRoot } = await import('react-dom/client');
   const scroller = document.createElement('div');
@@ -32,7 +45,7 @@ const mount = async () => {
     return null;
   }
   await act(async () => root.render(<Probe />));
-  const fire = (type: string, init: Record<string, unknown> = {}) => {
+  const fire = (type: string, init: FireInit = {}) => {
     const { target, ...rest } = init;
     const event = new Event(type, { bubbles: true });
     for (const [key, value] of Object.entries(rest)) Object.defineProperty(event, key, { value });
@@ -43,7 +56,7 @@ const mount = async () => {
 };
 
 let clock = 1000;
-const wheelScroll = (fire: (type: string, init?: Record<string, unknown>) => void, buttons = 0) => {
+const wheelScroll = (fire: (type: string, init?: FireInit) => void, buttons = 0) => {
   clock += 16;
   fire('wheel', { buttons, deltaY: 40, deltaX: 0, timeStamp: clock });
   fire('scroll', { timeStamp: clock + 4 });
