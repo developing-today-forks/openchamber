@@ -1055,7 +1055,12 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
           if (!candidate?.enabled) {
             return false;
           }
-          if (task.schedule.kind === 'once' && !sameSchedule(candidate, task)) {
+          // The persisted schedule must still be the schedule that armed
+          // this occurrence, for recurring schedules as well as one-time
+          // ones: a retimed task's stale timer must not run the edited
+          // task at its old time (#3293). The rejection path rearms from
+          // the persisted task, so the edited occurrence still fires.
+          if (!sameSchedule(candidate, task)) {
             return false;
           }
           const lastScheduledFor = candidate.state?.lastScheduledFor;
