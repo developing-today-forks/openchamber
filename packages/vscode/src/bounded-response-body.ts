@@ -2,6 +2,10 @@ import type { ZodType } from 'zod';
 
 export const API_PROXY_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 export const OPENCODE_SKILLS_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
+// A single SKILL.md is one markdown document, not a collection: 1 MiB is far
+// past any real skill body and keeps a misbehaving server from buffering an
+// unbounded file into the extension host through loadSkillBody.
+export const OPENCODE_SKILL_FILE_RESPONSE_MAX_BYTES = 1 * 1024 * 1024;
 export const OPENCODE_INFO_RESPONSE_MAX_BYTES = 1 * 1024 * 1024;
 export const OPENCODE_DIAGNOSTICS_RESPONSE_MAX_BYTES = 1 * 1024 * 1024;
 

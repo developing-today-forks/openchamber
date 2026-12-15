@@ -40,7 +40,8 @@ const osWithScratchHome = { ...realOs, homedir: () => scratchHome, default: { ..
 mock.module('os', () => osWithScratchHome);
 mock.module('node:os', () => osWithScratchHome);
 
-const { fetchOpenCodeSkillsFromApi, persistSettings, readSettings, readSettingsForBridge, withSetAsideSettingsFiles } = await import('./bridge-settings-runtime.ts');
+const { fetchOpenCodeSkillsFromApi, loadSkillBody, persistSettings, readSettings, readSettingsForBridge, withSetAsideSettingsFiles } = await import('./bridge-settings-runtime.ts');
+const { OPENCODE_SKILL_FILE_RESPONSE_MAX_BYTES } = await import('./bounded-response-body.ts');
 
 const originalFetch = globalThis.fetch;
 
@@ -183,6 +184,41 @@ const stubSkillListResponse = (data) => {
   globalThis.fetch = fetchMock;
   return fetchMock;
 };
+
+describe('loadSkillBody response bound (#3302)', () => {
+  const builtInSkill = { id: 'builtin-skill', name: 'builtin-skill', path: '<built-in>', description: 'built-in' };
+
+  test('returns the skill unchanged and cancels a streamed body that crosses the cap without Content-Length', async () => {
+    const state = { pulledBytes: 0, cancelled: false };
+    const totalBytes = OPENCODE_SKILL_FILE_RESPONSE_MAX_BYTES + 256 * 1024;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (state.pulledBytes >= totalBytes) { controller.close(); return; }
+        const size = Math.min(64 * 1024, totalBytes - state.pulledBytes);
+        controller.enqueue(new Uint8Array(size).fill(0x20));
+        state.pulledBytes += size;
+      },
+      cancel() { state.cancelled = true; },
+    });
+    globalThis.fetch = mock(async () => new Response(stream, { status: 200 }));
+
+    const result = await loadSkillBody(createCtx('dir'), builtInSkill);
+
+    expect(result).toEqual(builtInSkill);
+    expect(result.content).toBeUndefined();
+    expect(state.cancelled).toBe(true);
+    expect(state.pulledBytes).toBeLessThan(totalBytes);
+  });
+
+  test('returns an under-cap body byte-for-byte unchanged', async () => {
+    const body = '# Skill\n\nBody with ünicode and a trailing newline\n';
+    globalThis.fetch = mock(async () => new Response(body, { status: 200 }));
+
+    const result = await loadSkillBody(createCtx('dir'), builtInSkill);
+
+    expect(result.content).toBe(body);
+  });
+});
 
 describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
   test('reads the v2 `path` field, keeps the v1 `location` fallback, and drops unlocated items', async () => {
