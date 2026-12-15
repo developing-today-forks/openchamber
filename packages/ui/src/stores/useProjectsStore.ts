@@ -814,14 +814,20 @@ export const useProjectsStore = create<ProjectsStore>()(
         void import('@/lib/spaces/space-close').then(({ stopSpacesOfClosedProject }) => stopSpacesOfClosedProject(project.path, label));
       }
 
-      if (nextActiveId) {
-        const nextActive = nextProjects.find((project) => project.id === nextActiveId);
-        if (nextActive) {
-          opencodeClient.setDirectory(nextActive.path);
-          useDirectoryStore.getState().setDirectory(nextActive.path, { showOverlay: false });
+      // Only a removed active project moves the directory: the current
+      // directory can intentionally be a worktree of the still-active
+      // project while one of its sessions is selected, and closing an
+      // inactive project must not reset it to that project's root (#3305).
+      if (current.activeProjectId === id) {
+        if (nextActiveId) {
+          const nextActive = nextProjects.find((project) => project.id === nextActiveId);
+          if (nextActive) {
+            opencodeClient.setDirectory(nextActive.path);
+            useDirectoryStore.getState().setDirectory(nextActive.path, { showOverlay: false });
+          }
+        } else {
+          void useDirectoryStore.getState().goToNoProjectDirectory();
         }
-      } else {
-        void useDirectoryStore.getState().goToNoProjectDirectory();
       }
     },
 
