@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { JsonValue } from '../shared/json-values.js';
+import { readBoundedResponseJson } from '../shared/response-body.js';
 import { getLayerError, readConfigLayers, writeConfig } from './config-files.js';
 import type { OpenCodeConfigLayer, OpenCodeConfigLayers } from './config-files.js';
 import { PLUGIN_SECTION, toPluginEntity } from './config-v2.js';
@@ -11,6 +12,11 @@ const REPLACEMENT_PROVIDER = 'claude-agent';
 const RETIRED_RESOURCE = pluginPolicyResource(RETIRED_PACKAGE);
 const ATTEMPTS = 90;
 const RETRY_MS = 2000;
+// 16 MiB matches the established loopback OpenCode response cap used by the
+// other bounded reads (../shared/response-body.js callers); the integration
+// answer is a small connection list, so anything larger is a runaway sidecar
+// response, not data to buffer.
+const INTEGRATION_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 
 const integrationSchema = z.object({ data: z.object({ connections: z.array(z.unknown()) }) });
 
@@ -86,7 +92,7 @@ export const connectReplacementProvider = async (connection: ReplacementConnecti
   for (let attempt = 1; ; attempt += 1) {
     const current = await integrationRequest(connection, '').catch(() => null);
     if (current?.ok) {
-      const integration = integrationSchema.safeParse(await current.json().catch(() => null));
+      const integration = integrationSchema.safeParse(await readBoundedResponseJson(current, INTEGRATION_RESPONSE_MAX_BYTES));
       if (integration.success && integration.data.data.connections.length > 0) return 'already-connected';
       const response = await integrationRequest(connection, '/connect/external', { method: 'POST', body: JSON.stringify({ methodID: 'claude-login' }) });
       if (!response.ok) throw new Error(`OpenCode answered ${response.status} to connecting Claude Agent`);
