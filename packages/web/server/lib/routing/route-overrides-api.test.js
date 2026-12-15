@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createRouteOverridesClient } from './route-overrides-api.js';
+import {
+  createRouteOverridesClient,
+  ROUTE_OVERRIDES_ERROR_MAX_BYTES,
+  ROUTE_OVERRIDES_RESPONSE_MAX_BYTES,
+} from './route-overrides-api.js';
 
 const jsonResponse = (status, body) =>
   new Response(body === undefined ? null : JSON.stringify(body), {
@@ -87,6 +91,40 @@ describe('route overrides API client', () => {
       code: 'route-api',
       status: 502,
       message: 'OpenCode route overrides answered with an invalid payload',
+    });
+  });
+
+  it('rejects a streamed success body past the cap and cancels the stream instead of parsing it whole', async () => {
+    let cancelled = false;
+    const chunk = new TextEncoder().encode('x'.repeat(1024 * 1024));
+    const stream = new ReadableStream({
+      pull(controller) {
+        for (let index = 0; index < 8; index += 1) controller.enqueue(chunk);
+        controller.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const fetchImpl = vi.fn(async () => new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } }));
+    const client = makeClient(fetchImpl);
+    await expect(client.list()).rejects.toMatchObject({
+      code: 'route-api',
+      status: 502,
+      message: 'OpenCode route overrides answered with an invalid payload',
+    });
+    expect(cancelled).toBe(true);
+    expect(ROUTE_OVERRIDES_RESPONSE_MAX_BYTES).toBeLessThan(8 * 1024 * 1024);
+  });
+
+  it('falls back to the HTTP message when an error body streams past the error cap', async () => {
+    const body = JSON.stringify({ error: 'x'.repeat(ROUTE_OVERRIDES_ERROR_MAX_BYTES + 1024) });
+    const fetchImpl = vi.fn(async () => new Response(body, { status: 400, headers: { 'content-type': 'application/json' } }));
+    const client = makeClient(fetchImpl);
+    await expect(client.list()).rejects.toMatchObject({
+      code: 'route-api',
+      status: 400,
+      message: 'OpenCode route overrides failed with HTTP 400',
     });
   });
 
