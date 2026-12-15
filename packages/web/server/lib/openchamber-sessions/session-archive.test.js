@@ -154,13 +154,18 @@ describe('session archive', () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-session-archive-'));
     tempDirs.push(dataDir);
     fs.writeFileSync(path.join(dataDir, 'sessions-archive.json'), JSON.stringify({ ses_a: null }));
-    const readFileOnce = vi.fn(fs.promises.readFile).mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+    let readable = false;
+    const gatedReadFile = async (...args) => {
+      if (!readable) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return fs.promises.readFile(...args);
+    };
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const store = createArchiveStore({ dataDir, fsPromises: { ...fs.promises, readFile: readFileOnce } });
+    const store = createArchiveStore({ dataDir, fsPromises: { ...fs.promises, readFile: gatedReadFile } });
     const openCode = fakeOpenCode();
     const archive = createSessionArchive({ store, openCode });
 
     await expect(archive.archive(['ses_a'], 1700)).resolves.toEqual({ archived: [], failedIds: ['ses_a'] });
+    readable = true;
     await expect(archive.archive(['ses_a'], 1700)).resolves.toEqual({ archived: [{ id: 'ses_a', archivedAt: 1700 }], failedIds: [] });
     await expect(createArchiveStore({ dataDir }).getAll()).resolves.toEqual({});
   });
@@ -169,12 +174,17 @@ describe('session archive', () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-session-archive-'));
     tempDirs.push(dataDir);
     fs.writeFileSync(path.join(dataDir, 'sessions-archive.json'), JSON.stringify({ ses_a: 500 }));
-    const readFileOnce = vi.fn(fs.promises.readFile).mockRejectedValueOnce(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+    let readable = false;
+    const gatedReadFile = async (...args) => {
+      if (!readable) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return fs.promises.readFile(...args);
+    };
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const store = createArchiveStore({ dataDir, fsPromises: { ...fs.promises, readFile: readFileOnce } });
+    const store = createArchiveStore({ dataDir, fsPromises: { ...fs.promises, readFile: gatedReadFile } });
     const archive = createSessionArchive({ store, openCode: fakeOpenCode() });
 
     await expect(archive.unarchive(['ses_a'])).resolves.toEqual({ restored: [], failedIds: ['ses_a'] });
+    readable = true;
     await expect(archive.unarchive(['ses_a'])).resolves.toEqual({ restored: [{ id: 'ses_a', archivedAt: null }], failedIds: [] });
     await expect(createArchiveStore({ dataDir }).getAll()).resolves.toEqual({});
   });
