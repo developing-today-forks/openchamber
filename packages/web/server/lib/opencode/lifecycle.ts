@@ -190,8 +190,7 @@ export interface OpenCodeLifecycleDependencies {
   managedAdoption?: ManagedOpenCodeAdoptionOptions;
   getWarmupDirectories?: () => Promise<Array<string | null>>;
   noProjectDirectory?: string | null;
-  onOpenCodeRestarted?: (() => void) | null;
-  onHealthCheckResult?: (result: { ok: true } | { ok: false; detail: string }) => void;
+  onOpenCodeRestarted?: (() => void) | null; onHealthCheckResult?: (result: { ok: true } | { ok: false; detail: string }) => void;
   managedStartupTimeoutMs?: number;
   now?: () => number;
   topUpV1SessionMigration?: typeof topUpV1Migration;
@@ -455,8 +454,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     readRegistryEntries = managedProcessRegistry?.readAllEntries ?? readManagedProcessEntries,
     getWarmupDirectories = async () => [],
     noProjectDirectory = null,
-    onOpenCodeRestarted = null,
-    onHealthCheckResult = () => {},
+    onOpenCodeRestarted = null, onHealthCheckResult = () => {},
     onOpenCodeHandoff = null,
     managedStartupTimeoutMs = 30_000,
     now = Date.now,
@@ -2547,20 +2545,14 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         };
         diagnosticJournal.record('health failed', { failureClass: healthFailure.class });
         onHealthCheckResult({ ok: false, detail: `${healthFailure.class}: ${healthFailure.detail}` });
-        console.warn(
-          `[lifecycle] ${source} health check failed (${consecutiveHealthFailures}/${HEALTH_CHECK_MAX_CONSECUTIVE_FAILURES}) class=${healthFailure.class}`
-        );
+        console.warn(`[lifecycle] ${source} health check failed (${consecutiveHealthFailures}/${HEALTH_CHECK_MAX_CONSECUTIVE_FAILURES}) class=${healthFailure.class}`);
         if (consecutiveHealthFailures < HEALTH_CHECK_MAX_CONSECUTIVE_FAILURES) return;
         const busyDecision = shouldSkipRestartForBusySessions();
         if (busyDecision.skip) return;
         console.log(`[lifecycle] ${source} health check failure threshold reached, restarting OpenCode...`);
         consecutiveHealthFailures = 0;
         lastHealthProbeResult = null;
-        await restartOpenCode(
-          busyDecision.staleBusy
-            ? `${source}-stale-busy-health-failure`
-            : `${source}-health-failure`,
-        );
+        await restartOpenCode(busyDecision.staleBusy ? `${source}-stale-busy-health-failure` : `${source}-health-failure`);
       } else {
         if (consecutiveHealthFailures) diagnosticJournal.record('health recovered');
         onHealthCheckResult({ ok: true });
@@ -2715,7 +2707,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     reclaimManagedOpenCodeOwnership,
     restartOpenCode,
     closeDrainingOpenCode: () => drainingOpenCode.closeAll('openchamber-stop'),
-    /** Why a supervisor stop must stop OpenCode instead of leaving it for the next start (adoption-blocker.ts). */
     describeAdoptionBlocker: () => describeAdoptionBlocker({ running: !state.isExternalOpenCode && Boolean(state.openCodeProcess), recordedBinary: ownRecord?.binary, resolveNextBinary: () => resolveBinaryIdentity(resolveEffectiveManagedOpenCodeBinary()) }),
     waitForOpenCodeReady,
     waitForAgentPresence,

@@ -707,13 +707,8 @@ const notificationEmitterRuntime = createNotificationEmitterRuntime({
 
 const writeSseEvent: typeof notificationEmitterRuntime.writeSseEvent = (...args) => notificationEmitterRuntime.writeSseEvent(...args);
 const emitDesktopNotification: typeof notificationEmitterRuntime.emitDesktopNotification = (...args) => notificationEmitterRuntime.emitDesktopNotification(...args);
-const broadcastGlobalUiEvent = createGlobalUiEventBroadcaster({
-  sseClients: uiNotificationClients,
-  wsClients: uiNotificationWsClients,
-  writeSseEvent,
-});
+const broadcastGlobalUiEvent = createGlobalUiEventBroadcaster({ sseClients: uiNotificationClients, wsClients: uiNotificationWsClients, writeSseEvent });
 const broadcastUiNotification: typeof notificationEmitterRuntime.broadcastUiNotification = (...args) => notificationEmitterRuntime.broadcastUiNotification(...args);
-
 const openCodeDatabaseHealth = createAnnouncedOpenCodeDatabaseHealth({ notify: (notification) => broadcastUiNotification(notification, { desktopNotificationDelivered: emitDesktopNotification(notification) }) });
 
 const broadcastOpenChamberUiEvent = createGlobalUiEventBroadcaster({
@@ -1944,8 +1939,7 @@ const openCodeLifecycleState = {
 const managedProcessRegistry = createWebManagedProcessRegistry(OPENCHAMBER_DATA_DIR);
 const managedInstanceId = managedProcessRegistry.supportsRecovery ? `${process.pid}-${crypto.randomUUID()}` : String(process.pid);
 const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
-  state: openCodeLifecycleState,
-  onHealthCheckResult: (result) => openCodeDatabaseHealth.report('health-check', result),
+  state: openCodeLifecycleState, onHealthCheckResult: (result) => openCodeDatabaseHealth.report('health-check', result),
   dataDir: OPENCHAMBER_USER_CONFIG_ROOT,
   managedProcessRegistry,
   managedAdoption: {
@@ -2527,8 +2521,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
     openCodeProcess = value;
   },
   waitForPortRelease,
-  closeDrainingOpenCode: () => openCodeLifecycleRuntime.closeDrainingOpenCode(),
-  describeOpenCodeAdoptionBlocker: () => openCodeLifecycleRuntime.describeAdoptionBlocker(),
+  closeDrainingOpenCode: () => openCodeLifecycleRuntime.closeDrainingOpenCode(), describeOpenCodeAdoptionBlocker: () => openCodeLifecycleRuntime.describeAdoptionBlocker(),
   getServer: () => server,
   getUiAuthController: () => uiAuthController,
   setUiAuthController: (value) => {
@@ -2865,8 +2858,7 @@ async function main(options: WebUiServerOptions = {}) {
         lastOpenCodeError,
         lastOpenCodeLaunchDiagnostics,
         openCodeProxy: isExternalOpenCode ? null : activeOpenCodeProxy(),
-        lastOpenCodeHealthFailure,
-        openCodeDatabase: openCodeDatabaseHealth.snapshot(),
+        lastOpenCodeHealthFailure, openCodeDatabase: openCodeDatabaseHealth.snapshot(),
         lastManagedOpenCodeProcess,
         lastOpenCodeRestartDiagnostics,
         opencodeBinaryResolved: resolvedOpencodeBinary || null,
