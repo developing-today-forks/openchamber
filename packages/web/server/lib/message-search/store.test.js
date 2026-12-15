@@ -204,3 +204,11 @@ describe.skipIf(!open)('message search store', () => {
     migrated.close();
   });
 });
+
+describe.skipIf(!open)('message search store file', () => {
+  it('leaves freed pages recoverable instead of zeroing them (secure_delete off)', () => {
+    const connection = open(':memory:');
+    openMessageSearchStore(connection);
+    expect(Number(connection.get('PRAGMA secure_delete')?.secure_delete)).toBe(0);
+  });
+});

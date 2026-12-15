@@ -219,6 +219,12 @@ export const openMessageSearchStore = (connection: SqliteConnection) => {
     }
   })();
   connection.exec('PRAGMA journal_mode = WAL');
+  // Node's bundled SQLite defaults to secure_delete (Node 24.22 reports 1),
+  // which zeroes every freed page. This index is a copy of
+  // conversations that can outlive OpenCode's own database; when a bad purge
+  // removed it on 2026-12-14 the zeroed pages left nothing to recover. Freed
+  // pages are reused by later writes and dropped by VACUUM as usual.
+  connection.exec('PRAGMA secure_delete = OFF');
   if (version === '3' || version === '4') {
     const hadReasoning = Number(connection.get("SELECT count(*) AS n FROM messages WHERE role = 'reasoning'")?.n ?? 0) > 0
       || connection.get("SELECT value FROM meta WHERE key = 'reasoning'")?.value === '1';
