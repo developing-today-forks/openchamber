@@ -99,22 +99,27 @@ it imports.
   Unchanged inherited credentials stay user-owned, so startup helpers can
   distinguish user exports from OpenChamber configuration without a separate
   list of variable names.
-- Non-server tool, terminal, action, hook, and extension spawns (`terminal/runtime.ts`,
-  `fs/exec-command.ts`, `scheduled-tasks/run-check.ts`, `openchamber-control/secret-run.ts`,
-  `environment/runtime.ts`, `git/service.ts` `runWorktreeStartCommand`, `guests/service.ts`,
-  and VS Code `gitService.ts` `runWorktreeStartCommand`) strip `OPENCODE_DB`, `OPENCODE_DATA_DIR`,
-  and other protected OpenCode/OpenChamber environment variables after all user and project
-  overlays, close inherited non-stdio file descriptors, and on macOS fail closed under a
-  Seatbelt deny-write profile (`lib/protected-paths.ts`) mirroring Core's precise protected-path
-  set and ancestor rename/unlink locks. Auxiliary non-server spawns (`git-process/index.ts`,
-  `tunnels/executable-search.ts`, `opencode/cli-upgrade.ts`, `opencode/v2-install.ts`,
-  `fs/content-search.ts`, `fs/search.ts`, `fs/workspace-file-names.ts`, and VS Code
-  `bridge-git-process-runtime.ts`) strip the same protected environment variables without
-  wrapping Git/tunnel/installer binaries in Seatbelt. Managed real-server launch remains the
-  sole consumer of live DB environment variables. Direct FS mutation and agent-control
-  file-write routes enforce the same canonical protected-path, ancestor, and fail-closed
-  hardlink (`nlink > 1`) refusal. External already-running daemons and in-process OpenCode
-  plugins stay outside child-sandbox coverage.
+- All server-spawned non-server tool, terminal, action, Git/hook, search,
+  tunnel, upgrade/installer, diagnostic, and extension child processes
+  (`terminal/runtime.ts`, `fs/exec-command.ts`, `scheduled-tasks/run-check.ts`,
+  `openchamber-control/secret-run.ts`, `environment/runtime.ts`,
+  `git-process/index.ts`, `git/service.ts` `runWorktreeStartCommand`,
+  `git/credential-resolver.ts`, `git/ssh-auth-sock.ts`, `git/ssh-host-alias.ts`,
+  `guests/service.ts`, `fs/content-search.ts`, `ngrok-tunnel.ts`,
+  `cloudflare-tunnel.ts`, `tailscale-tunnel.ts`, `opencode/cli-upgrade.ts`,
+  `opencode/v2-install.ts`, `dev-servers/routes.ts`,
+  `diagnostics/opencode-load.ts`, and VS Code `gitService.ts`,
+  `bridge-git-process-runtime.ts`, and `quotaCredentials.ts`) strip
+  `OPENCODE_DB`, `OPENCODE_DATA_DIR`, and other protected OpenCode/OpenChamber
+  environment variables after all user and project overlays, close inherited
+  non-stdio file descriptors, and on macOS fail closed under a Seatbelt
+  deny-write profile (`lib/protected-paths.ts`) mirroring Core's precise
+  protected-path set and ancestor rename/unlink locks. Managed real-server
+  launch remains the sole consumer of live DB environment variables. Direct FS
+  mutation and agent-control file-write routes enforce the same canonical
+  protected-path, ancestor, and fail-closed hardlink (`nlink > 1`) refusal.
+  External already-running daemons (`mcpx`), OS GUI launchers (`open`/Explorer),
+  and in-process OpenCode plugins stay outside child-sandbox coverage.
 - AppImage list cleanup removes launcher entries and launcher-created empty
   entries, while preserving the user's empty PATH entries. Outbound proxy
   configuration always bypasses loopback and writes that bypass into the

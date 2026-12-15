@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 
 // A gpgconf that never answers (a locked gpg-agent, a smartcard prompt)
 // must not wedge every Git command: buildGitEnv resolves the SSH socket
@@ -42,7 +43,8 @@ const runGpgconfCandidate = (command: string, args: string[], env: NodeJS.Proces
   let stdout = '';
   let child: ReturnType<typeof spawn>;
   try {
-    child = spawn(command, args, { detached: true, env, stdio: ['ignore', 'pipe', 'ignore'] });
+    const launch = wrapNonServerChildLaunch(command, args, { env });
+    child = spawn(launch.command, launch.args, { detached: true, env: sanitizeNonServerChildEnv(env), stdio: ['ignore', 'pipe', 'ignore'] });
   } catch {
     resolve({ status: 'failed' });
     return;
