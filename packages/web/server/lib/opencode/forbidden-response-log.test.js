@@ -83,19 +83,33 @@ describe('logForbiddenResponse', () => {
     expect(entries[0]).toMatchObject({ tag: null, message: null });
   });
 
-  it('gives up on a 403 body that never ends, so the caller is not held', async () => {
+  it('gives up on a 403 body that never ends, discarding what arrived before the deadline', async () => {
     vi.useFakeTimers();
     try {
-      const endless = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode('{"_tag":')); } });
+      // A complete refusal object on a connection that never closes: a
+      // partial read must not be taken for the whole body.
+      const endless = new ReadableStream({
+        start(controller) { controller.enqueue(new TextEncoder().encode('{"_tag":"X","message":"partial"}')); },
+      });
       const entries = [];
       const pending = logForbiddenResponse('scheduler', 'http://127.0.0.1:4/api/session', { method: 'POST' },
-        new Response(endless, { status: 403 }), (_message, entry) => entries.push(entry));
+        new Response(endless, { status: 403, headers: { 'content-encoding': 'gzip' } }), (_message, entry) => entries.push(entry));
       await vi.advanceTimersByTimeAsync(1_500);
-      await pending;
+      const replaced = await pending;
       expect(entries).toEqual([{ label: 'scheduler', method: 'POST', path: '/api/session', port: '4', tag: null, message: null }]);
+      expect(replaced.status).toBe(403);
+      expect(replaced.headers.get('content-encoding')).toBeNull();
+      expect(await replaced.text()).toBe('');
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('hands the caller a 403 carrying the refusal it read', async () => {
+    const body = { _tag: 'ForbiddenError', message: 'Cross-site requests to the API are not allowed' };
+    const replaced = await logForbiddenResponse('skills', 'http://127.0.0.1:5/api/skill', undefined, refusal(body), () => {});
+    expect(replaced.status).toBe(403);
+    expect(await replaced.json()).toEqual(body);
   });
 });
 

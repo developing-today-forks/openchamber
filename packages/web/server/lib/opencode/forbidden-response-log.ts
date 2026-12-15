@@ -42,7 +42,9 @@ const readBody = async (response: Response) => {
     await reader.cancel().catch(() => {});
     return null;
   }
+  let timedOut = false;
   const timer = setTimeout(() => {
+    timedOut = true;
     reader.cancel().catch(() => {});
   }, BODY_READ_TIMEOUT_MS);
   const chunks: Uint8Array[] = [];
@@ -58,7 +60,9 @@ const readBody = async (response: Response) => {
       }
       chunks.push(value);
     }
-    return Buffer.concat(chunks, size).toString('utf8');
+    // A cancelled read ends like a finished one; what arrived before the
+    // deadline is not the whole body.
+    return timedOut ? null : Buffer.concat(chunks, size).toString('utf8');
   } catch {
     return null;
   } finally {
@@ -98,7 +102,8 @@ export const logForbiddenResponse = async (
   const text = await readBody(response);
   log('[opencode-403] OpenCode refused a request:', { label, ...request, ...parseRefusal(text) });
   const headers = new Headers(response.headers);
-  headers.delete('content-length');
+  // The bytes below are already decoded and complete (or empty).
+  for (const name of ['content-length', 'content-encoding', 'transfer-encoding']) headers.delete(name);
   return new Response(text ?? '', { status: response.status, statusText: response.statusText, headers });
 };
 
