@@ -9,11 +9,13 @@ describe('readProjectStartCommand from the running OpenCode', () => {
   let projects;
   let failing;
   let stalling;
+  let forbidden;
 
   beforeEach(async () => {
     requests = [];
     failing = false;
     stalling = false;
+    forbidden = false;
     // OpenCode 2.x names the project by its origin remote, so the record the
     // checkout resolves to carries an ID unrelated to the root commit.
     projects = [
@@ -28,6 +30,11 @@ describe('readProjectStartCommand from the running OpenCode', () => {
         return;
       }
       res.setHeader('content-type', 'application/json');
+      if (forbidden && req.url.startsWith('/api/location')) {
+        res.statusCode = 403;
+        res.end(JSON.stringify({ _tag: 'ForbiddenError', message: 'Cross-site requests to the API are not allowed' }));
+        return;
+      }
       if (failing) {
         res.statusCode = 500;
         res.end(JSON.stringify({ name: 'UnknownError', message: 'boom' }));
@@ -95,6 +102,25 @@ describe('readProjectStartCommand from the running OpenCode', () => {
     expect(requested).not.toEqual([]);
     expect(requested.every((milliseconds) => milliseconds === 8_000)).toBe(true);
     expect(warn).toHaveBeenCalledWith('Failed to read the project start command from OpenCode:', expect.any(String));
+  });
+
+  it('logs what refused a 403 with the target port, without credentials or the directory', async () => {
+    forbidden = true;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(readProjectStartCommand('/work/my repo')).resolves.toBe('');
+    const refusal = warn.mock.calls.find(([message]) => message === '[opencode-403] OpenCode refused a request:');
+    expect(refusal?.[1]).toEqual({
+      label: 'project-start',
+      method: 'GET',
+      path: '/api/location',
+      port: String(server.address().port),
+      tag: 'ForbiddenError',
+      message: 'Cross-site requests to the API are not allowed',
+    });
+    expect(warn).toHaveBeenCalledWith('Failed to read the project start command from OpenCode:', 'UnexpectedStatus: 403');
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).not.toContain('Basic test');
+    expect(logged).not.toContain('my repo');
   });
 
   it('runs nothing before a source is wired', async () => {

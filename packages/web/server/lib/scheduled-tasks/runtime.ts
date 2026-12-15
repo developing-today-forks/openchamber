@@ -24,6 +24,7 @@ import type { createOpenCodeLifecycleRuntime } from '../opencode/lifecycle.js';
 import type { createPermissionAutoAcceptRuntime } from '../permission-auto-accept/runtime.js';
 import { TaskCheckSkipped, checkBeforeNewSession, withCheckContext } from './run-check.js';
 import { createSessionRunWait } from './session-run-wait.js';
+import { logForbiddenResponse } from '../opencode/forbidden-response-log.js';
 
 export interface ScheduledTasksDependencies extends Omit<ExistingSessionDependencies, 'createClient' | 'messageQueueRuntime' | 'projectConfigRuntime'> {
   projectConfigRuntime: ScheduledTaskStore;
@@ -288,7 +289,7 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         const requestInit: RequestInit = { ...rest };
         if (body !== undefined) requestInit.body = body;
         if (signal) requestInit.signal = signal;
-        const response = await fetch(input, requestInit);
+        const response = await logForbiddenResponse('scheduler', input, requestInit, await fetch(input, requestInit));
         assertOpenCodeApiResponse(response);
         return response;
       },

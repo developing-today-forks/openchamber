@@ -1,5 +1,6 @@
 
 import { OpenCode } from '@opencode/client';
+import { withForbiddenResponseLog } from './forbidden-response-log.js';
 
 export type ProjectStartCommandSource = {
   read: (directory: string) => Promise<string>;
@@ -38,7 +39,7 @@ export const openCodeProjectStartCommandSource = ({
     const client = OpenCode.make({
       baseUrl: buildOpenCodeUrl('', '').replace(/\/+$/, ''),
       headers: { ...getOpenCodeAuthHeaders(), 'x-opencode-directory': encodeURIComponent(directory) },
-      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(PROJECT_START_COMMAND_READ_TIMEOUT_MS) }),
+      fetch: withForbiddenResponseLog('project-start', (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(PROJECT_START_COMMAND_READ_TIMEOUT_MS) })),
     });
     const [location, projects] = await Promise.all([client.location.get(), client.project.list()]);
     const project = projects.find((entry) => entry.id === location.project.id);
