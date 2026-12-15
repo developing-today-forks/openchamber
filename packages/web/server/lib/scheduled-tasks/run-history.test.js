@@ -86,6 +86,45 @@ describe('createScheduledTaskRunHistory', () => {
     expect(history.listRuns({ projectID: 'code' })).toHaveLength(1);
   });
 
+  // Oracle (#3251): every successfully appended complete row survives a
+  // reload — a torn tail left by an interrupted append must not absorb
+  // the next row into one invalid line.
+  it('keeps the next appended row when the file ends in an unterminated partial record (#3251)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-history-'));
+    tempDirs.push(dir);
+    const filePath = path.join(dir, 'scheduled-task-run-history.jsonl');
+    const old = JSON.stringify({
+      projectId: 'p', taskId: 't', taskName: null, startedAt: 1,
+      finishedAt: 1, outcome: 'success', sessionId: 'old', tokens: null,
+    });
+    fs.writeFileSync(filePath, `${old}\n{"projectId":`);
+
+    const history = createScheduledTaskRunHistory({ filePath, logger: { warn: vi.fn() } });
+    history.recordEvent({ projectID: 'p', taskID: 't', status: 'success', ranAt: 2, sessionID: 'new' });
+    expect(history.listRuns({ projectID: 'p' }).map((r) => r.sessionId)).toEqual(['new', 'old']);
+
+    const reloaded = createScheduledTaskRunHistory({ filePath, logger: { warn: vi.fn() } });
+    expect(reloaded.listRuns({ projectID: 'p' }).map((r) => r.sessionId)).toEqual(['new', 'old']);
+  });
+
+  it('preserves a valid final record without a trailing newline across an append and reload (#3251)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-history-'));
+    tempDirs.push(dir);
+    const filePath = path.join(dir, 'scheduled-task-run-history.jsonl');
+    const old = JSON.stringify({
+      projectId: 'p', taskId: 't', taskName: null, startedAt: 1,
+      finishedAt: 1, outcome: 'success', sessionId: 'old', tokens: null,
+    });
+    fs.writeFileSync(filePath, old);
+
+    const history = createScheduledTaskRunHistory({ filePath, logger: { warn: vi.fn() } });
+    expect(history.listRuns({ projectID: 'p' }).map((r) => r.sessionId)).toEqual(['old']);
+    history.recordEvent({ projectID: 'p', taskID: 't', status: 'success', ranAt: 2, sessionID: 'new' });
+
+    const reloaded = createScheduledTaskRunHistory({ filePath, logger: { warn: vi.fn() } });
+    expect(reloaded.listRuns({ projectID: 'p' }).map((r) => r.sessionId)).toEqual(['new', 'old']);
+  });
+
   it('filters by task and time window, newest first', () => {
     const { history } = makeHistory();
     for (const [taskID, finishedAt] of [['task-1', 100], ['task-2', 200], ['task-1', 300]]) {
