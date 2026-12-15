@@ -8,6 +8,7 @@ import { promisify } from 'util';
 import yaml from 'yaml';
 
 import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
+import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../../web/server/lib/protected-paths.js';
 import { isInstalledFromSource, readInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
 import { removeDirectory, removeStaleCatalogFolders } from '../../web/server/lib/skills-catalog/remove-directory.js';
 import { getOutputChannel } from './outputChannel';
@@ -172,14 +173,13 @@ function looksLikeAuthError(message: string): boolean {
 
 async function runGit(args: string[], options?: { cwd?: string; timeoutMs?: number }) {
   try {
-    const { stdout, stderr } = await execFileAsync('git', args, {
+    const rawEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    const launch = wrapNonServerChildLaunch('git', args, { env: rawEnv });
+    const { stdout, stderr } = await execFileAsync(launch.command, launch.args, {
       cwd: options?.cwd,
       timeout: options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       maxBuffer: DEFAULT_MAX_BUFFER,
-      env: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: '0',
-      },
+      env: sanitizeNonServerChildEnv(rawEnv),
     });
     return { ok: true as const, stdout: stdout || '', stderr: stderr || '' };
   } catch (error) {

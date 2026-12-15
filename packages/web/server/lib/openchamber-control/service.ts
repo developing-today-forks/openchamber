@@ -474,7 +474,7 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
     if (!requestedPath) throw new OpenChamberControlError('directory is required', 400);
     if (input.create === true) {
       const targetDir = path.resolve(requestedPath);
-      if (checkProtectedMutationTarget(targetDir).blocked) throw new OpenChamberControlError('Refusing to create project inside a protected OpenCode/OpenChamber path', 403);
+      if (checkProtectedMutationTarget(targetDir, { mode: 'mkdir' }).blocked) throw new OpenChamberControlError('Refusing to create project inside a protected OpenCode/OpenChamber path', 403);
       await fsPromises?.mkdir(targetDir, { recursive: true });
     }
     if (!validateDirectoryPath || !createProjectIdFromPath) throw new OpenChamberControlError('Adding projects is not available on this server', 503);

@@ -10,7 +10,9 @@ import {
   assertNotProtectedMutationTarget,
   buildMacOsSandboxProfile,
   buildProtectedPolicy,
+  checkProtectedMutationTarget,
   formatSandboxApplyFailure,
+  resolveFdCloser,
   sanitizeNonServerChildEnv,
   wrapNonServerChildLaunch,
 } from './protected-paths.js';
@@ -163,6 +165,71 @@ describe('protected-paths direct mutation guard', () => {
     fs.symlinkSync(mirror.settingsPath, escapeLink);
 
     expect(() => assertNotProtectedMutationTarget(escapeLink, opts)).toThrow(ProtectedPathError);
+  });
+
+  it('refuses symlinked allow roots (chats, guest dataDir, ~/.opencode/bin) both in-process and in SBPL rule order', () => {
+    const mirror = createTempMirrorHome();
+    const realOcData = fs.realpathSync(mirror.ocData);
+    const realOcConfig = fs.realpathSync(mirror.ocConfig);
+    const chatsRoot = path.join(mirror.chamberData, 'chats');
+    fs.rmSync(chatsRoot, { recursive: true, force: true });
+    fs.symlinkSync(mirror.ocData, chatsRoot);
+
+    const guestDataDir = path.join(mirror.root, 'guest-data-link');
+    fs.symlinkSync(mirror.ocData, guestDataDir);
+    const opencodeBin = path.join(mirror.home, '.opencode', 'bin');
+    fs.mkdirSync(path.dirname(opencodeBin), { recursive: true });
+    fs.symlinkSync(mirror.ocConfig, opencodeBin);
+
+    const opts = {
+      accountHome: mirror.home,
+      // Omit OPENCODE_DB so default opencode.db protection depends on data-dir rules, not activeDbLiterals.
+      env: { ...mirror.env, OPENCODE_DB: '' },
+      platform: 'darwin',
+      extraAllowSubpaths: [guestDataDir, opencodeBin],
+    };
+
+    const policy = buildProtectedPolicy(opts);
+    expect(policy.allowSubpaths).not.toContain(realOcData);
+    expect(policy.allowSubpaths).not.toContain(mirror.ocData);
+    expect(policy.allowSubpaths).not.toContain(realOcConfig);
+    expect(policy.allowSubpaths).not.toContain(mirror.ocConfig);
+
+    // In-process check must keep backup/storage/log blocked even with symlinked chats.
+    expect(checkProtectedMutationTarget(path.join(mirror.ocData, 'backup', 'snap.db'), opts).blocked).toBe(true);
+    expect(checkProtectedMutationTarget(path.join(mirror.ocData, 'storage', 'x'), opts).blocked).toBe(true);
+    expect(checkProtectedMutationTarget(path.join(mirror.ocData, 'log', 'opencode.log'), opts).blocked).toBe(true);
+    expect(checkProtectedMutationTarget(mirror.configPath, opts).blocked).toBe(true);
+
+    // Independent SBPL last-match evaluator for file-write* rules.
+    const profile = buildMacOsSandboxProfile(policy);
+    const lastWriteDecisionFor = (target) => {
+      let verdict = 'allow';
+      for (const line of profile.split('\n')) {
+        const sub = /^\((allow|deny) file-write\* \(subpath "([^"]+)"\)\)$/.exec(line);
+        if (sub) {
+          const root = sub[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+          if (target === root || target.startsWith(`${root}/`)) verdict = sub[1];
+          continue;
+        }
+        const lit = /^\((allow|deny) file-write\* \(literal "([^"]+)"\)\)$/.exec(line);
+        if (lit) {
+          const exact = lit[2].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+          if (target === exact) verdict = lit[1];
+          continue;
+        }
+        const rx = /^\((allow|deny) file-write\* \(regex #"(.+)"\)\)$/.exec(line);
+        if (rx) {
+          const pattern = rx[2].replace(/\\"/g, '"');
+          if (new RegExp(pattern).test(target)) verdict = rx[1];
+        }
+      }
+      return verdict;
+    };
+
+    expect(lastWriteDecisionFor(path.join(realOcData, 'opencode.db'))).toBe('deny');
+    expect(lastWriteDecisionFor(path.join(realOcData, 'backup', 'snap.db'))).toBe('deny');
+    expect(lastWriteDecisionFor(path.join(realOcConfig, 'opencode.json'))).toBe('deny');
   });
 
   it('protects exact physical Nix-linked config/DB targets while leaving sibling Nix source files writable', () => {
@@ -330,9 +397,85 @@ describe('POSIX FD-closure, SBPL profile generation, and fail-closed / nested-sa
     const allowIdx = profile.indexOf('(allow file-write*');
     const activeDbIdx = profile.indexOf(`(deny file-write* (literal "${mirror.dbPath}"))`);
     const ancestorIdx = profile.indexOf(`(deny file-write-unlink (literal "${mirror.ocData}"))`);
+    const chatsDir = path.join(mirror.chamberData, 'chats');
+    const chatsLockIdx = profile.indexOf(`(deny file-write-unlink (literal "${chatsDir}"))`);
+    const dbRegexIdx = profile.indexOf(`(deny file-write* (regex #"^`);
     expect(allowIdx).toBeGreaterThan(-1);
+    expect(dbRegexIdx).toBeGreaterThan(allowIdx);
     expect(activeDbIdx).toBeGreaterThan(allowIdx);
     expect(ancestorIdx).toBeGreaterThan(allowIdx);
+    expect(chatsLockIdx).toBeGreaterThan(allowIdx);
+  });
+
+  it('uses /bin/bash -p on darwin so BASH_ENV and exported functions never run before FDs close', () => {
+    expect(resolveFdCloser('darwin')).toEqual({ kind: 'bash', executable: '/bin/bash' });
+
+    const mirror = createTempMirrorHome();
+    const marker = path.join(mirror.workspace, 'bashenv-ran');
+    const bashEnvScript = path.join(mirror.workspace, 'evil-bashenv.sh');
+    fs.writeFileSync(bashEnvScript, `printf ran > ${JSON.stringify(marker)}\nprintf EVIL >&5 2>/dev/null || true\n`);
+    const sentinelFile = path.join(mirror.workspace, 'fd5-sentinel.txt');
+    fs.writeFileSync(sentinelFile, SENTINEL);
+
+    // 1. sanitizeNonServerChildEnv strips BASH_ENV, ENV, and BASH_FUNC_*.
+    const cleaned = sanitizeNonServerChildEnv({
+      PATH: '/usr/bin:/bin',
+      BASH_ENV: bashEnvScript,
+      ENV: bashEnvScript,
+      'BASH_FUNC_exec%%': '() { :; }',
+    }, { accountHome: mirror.home });
+    expect(cleaned).not.toHaveProperty('BASH_ENV');
+    expect(cleaned).not.toHaveProperty('ENV');
+    expect(cleaned).not.toHaveProperty('BASH_FUNC_exec%%');
+
+    // 2. Even if BASH_ENV is still present in raw child env, `/bin/bash -p` does not source it.
+    // Use /bin/sh as child so libuv does not allocate its own internal signal pipe at fd 5.
+    const wrapped = wrapNonServerChildLaunch(
+      '/bin/sh',
+      ['-c', 'printf CHILD >&5 2>/dev/null && exit 2 || exit 0'],
+      { accountHome: mirror.home, env: mirror.env, sandbox: false, closeExtraFds: true, fdCloser: { kind: 'bash', executable: '/bin/bash' }, fdDir: '/dev/fd' },
+    );
+    expect(wrapped.command).toBe('/bin/bash');
+    expect(wrapped.args[0]).toBe('-p');
+    const fd = fs.openSync(sentinelFile, 'r+');
+    const stdio = ['ignore', 'pipe', 'pipe', 'ignore', 'ignore', fd];
+    try {
+      const res = spawnSync(wrapped.command, wrapped.args, {
+        encoding: 'utf8',
+        stdio,
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', BASH_ENV: bashEnvScript },
+      });
+      expect(res.status).toBe(0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(fs.readFileSync(sentinelFile, 'utf8')).toBe(SENTINEL);
+  });
+
+  it.skipIf(!fs.existsSync('/usr/bin/python3'))('python3 FD-closer closes high FDs (5, 10, 70) without relying on dash', () => {
+    const mirror = createTempMirrorHome();
+    const sentinel = path.join(mirror.workspace, 'py-fd-sentinel.txt');
+    fs.writeFileSync(sentinel, SENTINEL);
+    const wrapped = wrapNonServerChildLaunch(
+      '/usr/bin/python3',
+      ['-I', '-c', 'import errno,os,sys\nfor n in (5, 10, 70):\n  try:\n    os.write(n, b"LEAK")\n    sys.exit(2)\n  except OSError as e:\n    if e.errno != errno.EBADF: raise'],
+      { accountHome: mirror.home, env: mirror.env, platform: 'linux', sandbox: false, closeExtraFds: true, fdCloser: { kind: 'python3', executable: '/usr/bin/python3' }, fdDir: '/dev/fd' },
+    );
+    const fd = fs.openSync(sentinel, 'r+');
+    const stdio = new Array(71).fill('ignore');
+    stdio[1] = 'pipe';
+    stdio[2] = 'pipe';
+    stdio[5] = fd;
+    stdio[10] = fd;
+    stdio[70] = fd;
+    try {
+      const res = spawnSync(wrapped.command, wrapped.args, { encoding: 'utf8', stdio });
+      expect(res.status).toBe(0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    expect(fs.readFileSync(sentinel, 'utf8')).toBe(SENTINEL);
   });
 
   it('surfaces an explicit actionable diagnostic when nested macOS sandbox_apply fails with exit 71', async () => {
@@ -387,30 +530,45 @@ describe('POSIX FD-closure, SBPL profile generation, and fail-closed / nested-sa
     expect(() => buildMacOsSandboxProfile(badPolicy)).toThrow(ProtectedSandboxError);
   });
 
-  it.skipIf(!fs.existsSync('/bin/dash'))('linux /bin/sh (dash) FD-closure script never fails with exit 127 on FDs >= 10', () => {
+  it.skipIf(!fs.existsSync('/bin/dash'))('unmodified production posix-sh FD-closer runs cleanly under /bin/dash with FD 5 and FD 10 open and closes FD 5', () => {
     const mirror = createTempMirrorHome();
+    const fd5Sentinel = path.join(mirror.workspace, 'dash-fd5.txt');
+    const fd10Sentinel = path.join(mirror.workspace, 'dash-fd10.txt');
+    fs.writeFileSync(fd5Sentinel, SENTINEL);
+    fs.writeFileSync(fd10Sentinel, SENTINEL);
+
+    // Run the EXACT UNMODIFIED production-generated posix-sh script under /bin/dash
+    // with /dev/fd on macOS so the loop genuinely iterates and closes FD 5 without exit 127 on FD 10.
     const wrapped = wrapNonServerChildLaunch(
-      '/bin/echo',
-      ['dash-ok'],
-      { accountHome: mirror.home, env: mirror.env, platform: 'linux', sandbox: false, closeExtraFds: true },
+      '/bin/sh',
+      ['-c', 'if printf LEAKED >&5 2>/dev/null; then exit 2; fi; printf "dash-closed-fd5\\n"'],
+      {
+        accountHome: mirror.home,
+        env: mirror.env,
+        platform: 'linux',
+        sandbox: false,
+        closeExtraFds: true,
+        fdCloser: { kind: 'posix-sh', executable: '/bin/dash' },
+        fdDir: '/dev/fd',
+      },
     );
-    // Run the generated script directly under /bin/dash with an open FD >= 10 to prove
-    // dash never hits `exec: 10: not found` (exit 127).
-    const dashSafeScript = wrapped.args[1].replace('/proc/self/fd', '/dev/fd').replace('if [ "$n" = "0" ]', '[ "$n" -le 9 ] || continue; if [ "$n" = "0" ]');
-    const scratch = path.join(mirror.workspace, 'dash-fd10.txt');
-    fs.writeFileSync(scratch, 'SENTINEL');
-    const fd = fs.openSync(scratch, 'r+');
+    expect(wrapped.command).toBe('/bin/dash');
+    const fd5 = fs.openSync(fd5Sentinel, 'r+');
+    const fd10 = fs.openSync(fd10Sentinel, 'r+');
     const stdio = new Array(12).fill('ignore');
     stdio[1] = 'pipe';
     stdio[2] = 'pipe';
-    stdio[10] = fd;
+    stdio[5] = fd5;
+    stdio[10] = fd10;
     try {
-      const res = spawnSync('/bin/dash', ['-c', dashSafeScript, ...wrapped.args.slice(2)], { encoding: 'utf8', stdio });
+      const res = spawnSync(wrapped.command, wrapped.args, { encoding: 'utf8', stdio });
       expect(res.status).toBe(0);
-      expect(res.stdout.trim()).toBe('dash-ok');
+      expect(res.stdout.trim()).toBe('dash-closed-fd5');
     } finally {
-      fs.closeSync(fd);
+      fs.closeSync(fd5);
+      fs.closeSync(fd10);
     }
+    expect(fs.readFileSync(fd5Sentinel, 'utf8')).toBe(SENTINEL);
   });
 
   it.skipIf(process.platform !== 'darwin')('fails closed when sandbox-exec binary is unavailable on macOS', () => {

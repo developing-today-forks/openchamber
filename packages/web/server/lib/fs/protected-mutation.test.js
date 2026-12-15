@@ -110,12 +110,21 @@ describe('direct FS mutation and agent-control file-write protection', () => {
     expect(fs.readFileSync(mirror.dbPath, 'utf8')).toBe(SENTINEL);
   });
 
-  it('refuses writeScreenshot targeting a protected directory', async () => {
+  it('refuses writeScreenshot targeting a protected directory while allowing a project at an ancestor like ~/.local', async () => {
     const mirror = setupMirror();
     await expect(writeScreenshot({
       directory: mirror.ocConfig,
       base64: Buffer.from('img').toString('base64'),
       fs: fsp,
     })).rejects.toThrow(/protected/i);
+
+    // Project rooted at ~/.local (ancestor of ~/.local/share/opencode): ~/.local/.openchamber/screenshots is NOT protected.
+    const localAncestor = path.join(mirror.home, '.local');
+    const saved = await writeScreenshot({
+      directory: localAncestor,
+      base64: Buffer.from('img').toString('base64'),
+      fs: fsp,
+    });
+    expect(fs.existsSync(saved.absolutePath)).toBe(true);
   });
 });

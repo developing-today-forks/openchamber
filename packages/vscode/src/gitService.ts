@@ -1098,15 +1098,9 @@ const runPostCheckoutHook = async (directory: string): Promise<void> => {
   if (!head || !gitDir) return;
 
   try {
-    await execFileAsync(hookPath, [GIT_NULL_REF, head, '1'], {
-      cwd: directory,
-      env: {
-        ...(await buildGitEnv()),
-        GIT_DIR: gitDir,
-        GIT_WORK_TREE: path.resolve(directory),
-      },
-      windowsHide: true,
-    });
+    const rawEnv = { ...(await buildGitEnv()), GIT_DIR: gitDir, GIT_WORK_TREE: path.resolve(directory) };
+    const launch = wrapNonServerChildLaunch(hookPath, [GIT_NULL_REF, head, '1'], { env: rawEnv });
+    await execFileAsync(launch.command, launch.args, { cwd: directory, env: sanitizeNonServerChildEnv(rawEnv), windowsHide: true });
   } catch (error) {
     console.warn('[GitService] post-checkout hook failed in worktree:', error instanceof Error ? error.message : String(error));
   }

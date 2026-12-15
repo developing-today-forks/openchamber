@@ -57,7 +57,7 @@ export const writeScreenshot = async ({
   const data = Buffer.from(base64, 'base64');
 
   const screenshotDir = path.join(directory, SCREENSHOT_DIRECTORY);
-  if (checkProtectedMutationTarget(directory).blocked || checkProtectedMutationTarget(screenshotDir).blocked) {
+  if (checkProtectedMutationTarget(screenshotDir, { mode: 'mkdir' }).blocked) {
     throw new Error('Refusing to write screenshot inside a protected OpenCode/OpenChamber path');
   }
   await fs.mkdir(screenshotDir, { recursive: true });

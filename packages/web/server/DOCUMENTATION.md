@@ -99,27 +99,41 @@ it imports.
   Unchanged inherited credentials stay user-owned, so startup helpers can
   distinguish user exports from OpenChamber configuration without a separate
   list of variable names.
-- All server-spawned non-server tool, terminal, action, Git/hook, search,
-  tunnel, upgrade/installer, diagnostic, and extension child processes
-  (`terminal/runtime.ts`, `fs/exec-command.ts`, `scheduled-tasks/run-check.ts`,
-  `openchamber-control/secret-run.ts`, `environment/runtime.ts`,
-  `git-process/index.ts`, `git/service.ts` `runWorktreeStartCommand`,
-  `git/credential-resolver.ts`, `git/ssh-auth-sock.ts`, `git/ssh-host-alias.ts`,
-  `guests/service.ts`, `fs/content-search.ts`, `ngrok-tunnel.ts`,
-  `cloudflare-tunnel.ts`, `tailscale-tunnel.ts`, `opencode/cli-upgrade.ts`,
-  `opencode/v2-install.ts`, `dev-servers/routes.ts`,
-  `diagnostics/opencode-load.ts`, and VS Code `gitService.ts`,
-  `bridge-git-process-runtime.ts`, and `quotaCredentials.ts`) strip
-  `OPENCODE_DB`, `OPENCODE_DATA_DIR`, and other protected OpenCode/OpenChamber
-  environment variables after all user and project overlays, close inherited
-  non-stdio file descriptors, and on macOS fail closed under a Seatbelt
-  deny-write profile (`lib/protected-paths.ts`) mirroring Core's precise
-  protected-path set and ancestor rename/unlink locks. Managed real-server
-  launch remains the sole consumer of live DB environment variables. Direct FS
-  mutation and agent-control file-write routes enforce the same canonical
-  protected-path, ancestor, and fail-closed hardlink (`nlink > 1`) refusal.
-  External already-running daemons (`mcpx`), OS GUI launchers (`open`/Explorer),
-  and in-process OpenCode plugins stay outside child-sandbox coverage.
+- Non-server tool, terminal, action, Git/hook, search, tunnel, upgrade/installer,
+  diagnostic, quota, and extension child processes at the following wrapped
+  boundaries strip `OPENCODE_DB`, `OPENCODE_DATA_DIR`, `BASH_ENV`, `ENV`,
+  `BASH_FUNC_*`, and other protected OpenCode/OpenChamber environment variables
+  after all user and project overlays, close inherited non-stdio file
+  descriptors (using `/bin/bash -p` on macOS and Linux, `python3 -I` on
+  dash-only Linux when available, or single-digit POSIX sh fallback), and on
+  macOS fail closed under a Seatbelt deny-write profile (`lib/protected-paths.ts`)
+  mirroring Core's precise protected-path set, ancestor rename/unlink locks, and
+  allow-root entry locks: `terminal/runtime.ts`, `fs/exec-command.ts`,
+  `scheduled-tasks/run-check.ts`, `openchamber-control/secret-run.ts`,
+  `environment/runtime.ts`, `git-process/index.ts`, `git/service.ts`
+  (`runWorktreeStartCommand`), `git/credential-resolver.ts`,
+  `git/ssh-auth-sock.ts`, `git/ssh-host-alias.ts`, `guests/service.ts`,
+  `fs/content-search.ts`, `ngrok-tunnel.ts`, `cloudflare-tunnel.ts`,
+  `tailscale-tunnel.ts`, `opencode/cli-upgrade.ts`, `opencode/v2-install.ts`,
+  `dev-servers/routes.ts`, `diagnostics/opencode-load.ts`,
+  `quota/providers/cursor.ts`, and VS Code `gitService.ts` (worktree start and
+  post-checkout hook), `bridge-git-process-runtime.ts`, `skillsCatalog.ts`, and
+  `quotaCredentials.ts`. Managed real-server launch remains the sole intended
+  live DB environment consumer. Direct FS mutation and agent-control file-write
+  routes enforce the same canonical protected-path, ancestor, and fail-closed
+  hardlink (`nlink > 1`) refusal.
+- Documented unwrapped residuals outside the child sandbox above: external
+  already-running daemons (`mcpx`), in-process OpenCode plugins, OS GUI
+  launchers (`open`/Explorer/`linux-app-discovery.mjs`), credential CLIs
+  (`gh-cli-credential.ts`, `glab-credential.ts`, `gt-cli.ts`, `vault.ts`,
+  `claude-cli-auth.ts`), login-shell env probes (`env-runtime.ts`, Electron
+  `shell-environment.mjs`), OpenCode CLI version/service probes
+  (`compatibility.ts`, `shared-service.ts`, `v2-install.ts` post-install
+  version check, VS Code `opencode.ts`), `self-update/openchamber-routes.ts`
+  (writes its own update log inside OpenChamber's data dir), Electron
+  `ssh-manager.mjs` and `linux-package-install.mjs`, and trusted internal Node
+  worker forks (`dictation/local/worker-client.ts`,
+  `routing/iuliia/worker-client.ts`, `directory-reachability/probe-process.ts`).
 - AppImage list cleanup removes launcher entries and launcher-created empty
   entries, while preserving the user's empty PATH entries. Outbound proxy
   configuration always bypasses loopback and writes that bypass into the

@@ -66,10 +66,8 @@ export const supportsOpenCodeV2Install = (platform = process.platform) =>
   (platform === 'darwin' || platform === 'linux' || platform === 'win32') && (process.arch === 'x64' || process.arch === 'arm64');
 
 const runInstaller = (script: string, version: string, env: NodeJS.ProcessEnv) => new Promise<void>((resolve, reject) => {
-  const home = (env.HOME ?? '').trim() || os.homedir();
   const wrapped = wrapNonServerChildLaunch('bash', [script, '--version', version, '--no-modify-path'], {
     env,
-    extraAllowSubpaths: [path.join(home, '.opencode', 'bin')],
   });
   const child = spawn(wrapped.command, wrapped.args, {
     env: sanitizeNonServerChildEnv(env), cwd: os.tmpdir(), detached: true, stdio: 'ignore',

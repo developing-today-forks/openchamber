@@ -1,6 +1,4 @@
 import { execFile } from 'node:child_process';
-import os from 'node:os';
-import path from 'node:path';
 import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../protected-paths.js';
 
 // The resolved launch target can be a native CLI or a runtime plus script.
@@ -18,10 +16,8 @@ export const runOpenCodeCliUpgrade = (
   options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
 ) => new Promise<void>((resolve, reject) => {
   const rawEnv = options.env ?? process.env;
-  const home = (rawEnv.HOME ?? '').trim() || os.homedir();
   const wrapped = wrapNonServerChildLaunch(launch.binary, [...launch.args, 'upgrade'], {
     env: rawEnv,
-    extraAllowSubpaths: [path.join(home, '.opencode', 'bin')],
   });
   const child = execFile(wrapped.command, wrapped.args, {
     cwd: options.cwd,

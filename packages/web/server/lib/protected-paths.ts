@@ -92,6 +92,8 @@ export interface ProtectedPolicyOptions {
 export interface ProtectedPolicy {
   accountHome: string;
   openCodeDataDirs: string[];
+  openChamberDenyDirs: string[];
+  strictDenyDirs: string[];
   denyDirs: string[];
   denyFiles: string[];
   activeDbLiterals: string[];
@@ -239,10 +241,12 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
   const homes = [...new Set([accountHome, canonicalizePath(accountHome), activeHome, canonicalizePath(activeHome)])];
 
   const openCodeDataDirs = new Set<string>();
-  const denyDirs = new Set<string>();
+  const openChamberDenyDirs = new Set<string>();
+  const strictDenyDirs = new Set<string>();
   const denyFiles = new Set<string>();
   const activeDbLiterals = new Set<string>();
   const allowSubpaths = new Set<string>();
+  const pendingAllowCandidates: Array<{ dir: string; allowedParentRoots?: string[] }> = [];
 
   const addOpenCodeDataDir = (dir: string) => {
     for (const form of collectSafeDirForms(dir, accountHome)) {
@@ -251,7 +255,7 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
         for (const fileForm of collectExactFileForms(path.join(form, file))) denyFiles.add(fileForm);
       }
       for (const subdir of OPENCODE_DATA_SERVER_DIRS) {
-        for (const dirForm of collectSafeDirForms(path.join(form, subdir), accountHome)) denyDirs.add(dirForm);
+        for (const dirForm of collectSafeDirForms(path.join(form, subdir), accountHome)) strictDenyDirs.add(dirForm);
       }
       // Also capture any symlinked DB/sidecar files directly under <data> so their exact
       // physical target stays protected even if linked into ~/.config/nix or /nix.
@@ -268,26 +272,32 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
   };
 
   const shouldWalkSymlinks = options.includeSymlinkWalk !== false;
-  const addDenyDir = (dir: string) => {
-    for (const form of collectSafeDirForms(dir, accountHome)) denyDirs.add(form);
+  const addStrictDenyDir = (dir: string) => {
+    for (const form of collectSafeDirForms(dir, accountHome)) strictDenyDirs.add(form);
+    if (shouldWalkSymlinks) addSymlinkedConfigFileTargets(dir, denyFiles);
+  };
+  const addOpenChamberDenyDir = (dir: string) => {
+    for (const form of collectSafeDirForms(dir, accountHome)) openChamberDenyDirs.add(form);
     if (shouldWalkSymlinks) addSymlinkedConfigFileTargets(dir, denyFiles);
   };
 
-  const addAllowDir = (dir: string) => {
-    for (const form of collectSafeDirForms(dir, accountHome)) allowSubpaths.add(form);
+  const queueAllowDir = (dir: string, allowedParentRoots?: string[]) => {
+    pendingAllowCandidates.push({ dir, allowedParentRoots });
   };
 
   for (const home of homes) {
     addOpenCodeDataDir(path.join(home, '.local', 'share', 'opencode'));
-    addDenyDir(path.join(home, '.local', 'state', 'opencode'));
-    addDenyDir(path.join(home, '.config', 'opencode'));
-    addDenyDir(path.join(home, '.config', 'openchamber'));
-    addDenyDir(path.join(home, '.config', 'openchamber-dev'));
-    addDenyDir(path.join(home, '.local', 'share', 'openchamber'));
-    addDenyDir(path.join(home, '.local', 'state', 'openchamber'));
-    addDenyDir(path.join(home, '.openchamber'));
-    addAllowDir(path.join(home, '.config', 'openchamber', 'chats'));
-    addAllowDir(path.join(home, '.config', 'openchamber-dev', 'chats'));
+    addStrictDenyDir(path.join(home, '.local', 'state', 'opencode'));
+    addStrictDenyDir(path.join(home, '.config', 'opencode'));
+    const chamberDir = path.join(home, '.config', 'openchamber');
+    const chamberDevDir = path.join(home, '.config', 'openchamber-dev');
+    addOpenChamberDenyDir(chamberDir);
+    addOpenChamberDenyDir(chamberDevDir);
+    addStrictDenyDir(path.join(home, '.local', 'share', 'openchamber'));
+    addStrictDenyDir(path.join(home, '.local', 'state', 'openchamber'));
+    addStrictDenyDir(path.join(home, '.openchamber'));
+    queueAllowDir(path.join(chamberDir, 'chats'), collectSafeDirForms(chamberDir, accountHome));
+    queueAllowDir(path.join(chamberDevDir, 'chats'), collectSafeDirForms(chamberDevDir, accountHome));
 
     if (platform === 'darwin') {
       for (const appName of [
@@ -299,37 +309,38 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
         'ai.opencode.desktop',
         'ai.opencode.desktop.dev',
       ]) {
-        addDenyDir(path.join(home, 'Library', 'Application Support', appName));
+        addStrictDenyDir(path.join(home, 'Library', 'Application Support', appName));
       }
     } else if (platform === 'linux') {
-      addDenyDir(path.join(home, '.config', 'OpenChamber'));
+      addStrictDenyDir(path.join(home, '.config', 'OpenChamber'));
     }
   }
 
   const xdgData = (env.XDG_DATA_HOME ?? '').trim();
   if (xdgData) {
     addOpenCodeDataDir(path.join(xdgData, 'opencode'));
-    addDenyDir(path.join(xdgData, 'openchamber'));
+    addStrictDenyDir(path.join(xdgData, 'openchamber'));
   }
   const explicitOcData = (env.OPENCODE_DATA_DIR ?? '').trim();
   if (explicitOcData) addOpenCodeDataDir(explicitOcData);
 
   const xdgState = (env.XDG_STATE_HOME ?? '').trim();
   if (xdgState) {
-    addDenyDir(path.join(xdgState, 'opencode'));
-    addDenyDir(path.join(xdgState, 'openchamber'));
+    addStrictDenyDir(path.join(xdgState, 'opencode'));
+    addStrictDenyDir(path.join(xdgState, 'openchamber'));
   }
   const explicitOcState = (env.OPENCODE_STATE_DIR ?? '').trim();
-  if (explicitOcState) addDenyDir(explicitOcState);
+  if (explicitOcState) addStrictDenyDir(explicitOcState);
 
   const xdgConfig = (env.XDG_CONFIG_HOME ?? '').trim();
   if (xdgConfig) {
-    addDenyDir(path.join(xdgConfig, 'opencode'));
-    addDenyDir(path.join(xdgConfig, 'openchamber'));
-    addAllowDir(path.join(xdgConfig, 'openchamber', 'chats'));
+    addStrictDenyDir(path.join(xdgConfig, 'opencode'));
+    const xdgChamber = path.join(xdgConfig, 'openchamber');
+    addOpenChamberDenyDir(xdgChamber);
+    queueAllowDir(path.join(xdgChamber, 'chats'), collectSafeDirForms(xdgChamber, accountHome));
   }
   const explicitOcConfigDir = (env.OPENCODE_CONFIG_DIR ?? '').trim();
-  if (explicitOcConfigDir) addDenyDir(explicitOcConfigDir);
+  if (explicitOcConfigDir) addStrictDenyDir(explicitOcConfigDir);
   const explicitOcConfigFile = (env.OPENCODE_CONFIG ?? '').trim();
   if (explicitOcConfigFile) {
     for (const form of collectExactFileForms(explicitOcConfigFile)) denyFiles.add(form);
@@ -337,19 +348,16 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
 
   const chamberData = (env.OPENCHAMBER_DATA_DIR ?? '').trim();
   if (chamberData) {
-    addDenyDir(chamberData);
-    addAllowDir(path.join(chamberData, 'chats'));
+    addOpenChamberDenyDir(chamberData);
+    queueAllowDir(path.join(chamberData, 'chats'), collectSafeDirForms(chamberData, accountHome));
   }
   const chamberRegistry = (env.OPENCHAMBER_MANAGED_PROCESS_REGISTRY ?? '').trim();
-  if (chamberRegistry) addDenyDir(chamberRegistry);
+  if (chamberRegistry) addStrictDenyDir(chamberRegistry);
   const chamberChats = (env.OPENCHAMBER_CHATS_DIR ?? '').trim();
-  if (chamberChats) addAllowDir(chamberChats);
+  if (chamberChats) queueAllowDir(chamberChats);
 
-  for (const allowDir of options.extraAllowSubpaths ?? []) {
-    if (allowDir.trim()) addAllowDir(allowDir);
-  }
   for (const dir of options.extraProtectedDirs ?? []) {
-    if (dir.trim()) addDenyDir(dir);
+    if (dir.trim()) addStrictDenyDir(dir);
   }
   for (const file of options.extraProtectedFiles ?? []) {
     if (file.trim()) addDbAndSiblings(activeDbLiterals, file);
@@ -357,6 +365,60 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
 
   const activeDb = resolveActiveDbPath(env, accountHome);
   if (activeDb) addDbAndSiblings(activeDbLiterals, activeDb);
+
+  for (const allowDir of options.extraAllowSubpaths ?? []) {
+    if (allowDir.trim()) queueAllowDir(allowDir);
+  }
+
+  const denyDirs = new Set<string>([...openChamberDenyDirs, ...strictDenyDirs]);
+  const overlapsStrictProtected = (candidate: string): boolean => {
+    for (const dataDir of openCodeDataDirs) {
+      if (isPathWithin(candidate, dataDir) || isPathWithin(dataDir, candidate)) return true;
+    }
+    for (const dir of strictDenyDirs) {
+      if (isPathWithin(candidate, dir) || isPathWithin(dir, candidate)) return true;
+    }
+    for (const file of [...denyFiles, ...activeDbLiterals]) {
+      if (isPathWithin(candidate, file) || isPathWithin(file, candidate)) return true;
+    }
+    return false;
+  };
+
+  // Validate every allow path AFTER all protected paths are collected: refuse symlinks and
+  // any resolved allow path that equals, contains, or lies inside any protected OpenCode
+  // or non-allowlisted OpenChamber path.
+  for (const { dir, allowedParentRoots } of pendingAllowCandidates) {
+    const lexical = stripTrailingSep(dir);
+    const lstat = fs.lstatSync(lexical, { throwIfNoEntry: false });
+    if (lstat?.isSymbolicLink()) continue;
+    const canonical = canonicalizePath(lexical);
+    if (overlapsStrictProtected(lexical) || overlapsStrictProtected(canonical)) continue;
+    let conflictsWithOpenChamberRoot = false;
+    for (const ocDir of openChamberDenyDirs) {
+      // Never allow an openchamber root itself or an ancestor containing it.
+      if (canonical === ocDir || lexical === ocDir || isPathWithin(ocDir, canonical) || isPathWithin(ocDir, lexical)) {
+        conflictsWithOpenChamberRoot = true;
+        break;
+      }
+      // If the allow path sits inside an OpenChamber config root, refuse sensitive subdirs
+      // (`managed-opencode`, `run`) and refuse cross-root escapes.
+      if (isPathWithin(canonical, ocDir)) {
+        const rel = path.relative(ocDir, canonical).split(path.sep)[0] ?? '';
+        if (rel === 'managed-opencode' || rel === 'run') {
+          conflictsWithOpenChamberRoot = true;
+          break;
+        }
+        if (allowedParentRoots && !allowedParentRoots.some((root) => isPathWithin(canonical, root))) {
+          conflictsWithOpenChamberRoot = true;
+          break;
+        }
+      }
+    }
+    if (conflictsWithOpenChamberRoot) continue;
+    for (const form of collectSafeDirForms(lexical, accountHome)) {
+      if (!overlapsStrictProtected(form)) allowSubpaths.add(form);
+    }
+  }
 
   const anchors = new Set<string>(homes);
   const ancestorLockDirs = new Set<string>();
@@ -374,6 +436,8 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
   return {
     accountHome,
     openCodeDataDirs: [...openCodeDataDirs],
+    openChamberDenyDirs: [...openChamberDenyDirs],
+    strictDenyDirs: [...strictDenyDirs],
     denyDirs: [...denyDirs],
     denyFiles: [...denyFiles],
     activeDbLiterals: [...activeDbLiterals],
@@ -518,6 +582,13 @@ export const sanitizeNonServerChildEnv = (
   for (const key of STRIPPED_NON_SERVER_ENV_KEYS) {
     delete next[key];
   }
+  // Prevent non-interactive bash/sh wrappers from executing user startup code or exported
+  // shell functions before inherited FDs are closed.
+  delete next.BASH_ENV;
+  delete next.ENV;
+  for (const key of Object.keys(next)) {
+    if (key.startsWith('BASH_FUNC_')) delete next[key];
+  }
   for (const key of XDG_KEYS) {
     const raw = (next[key] ?? '').trim();
     if (!raw) continue;
@@ -544,7 +615,17 @@ const escapeSbplRegex = (value: string): string => assertSafeSbplPath(value).rep
 export const buildMacOsSandboxProfile = (policy: ProtectedPolicy): string => {
   const lines = ['(version 1)', '(allow default)'];
 
-  for (const dir of policy.denyDirs) {
+  // Broad OpenChamber config-root denies precede validated carve-out allows (`chats/`, guest `dataDir`).
+  for (const dir of policy.openChamberDenyDirs) {
+    lines.push(`(deny file-write* (subpath "${escapeSbplString(dir)}"))`);
+  }
+  for (const allowDir of policy.allowSubpaths) {
+    lines.push(`(allow file-write* (subpath "${escapeSbplString(allowDir)}"))`);
+  }
+
+  // Every protective OpenCode/strict deny, exact file deny, DB suffix regex, active DB literal,
+  // ancestor lock, and allow-root entry lock is emitted AFTER all allows so last-match wins.
+  for (const dir of policy.strictDenyDirs) {
     lines.push(`(deny file-write* (subpath "${escapeSbplString(dir)}"))`);
   }
   for (const file of policy.denyFiles) {
@@ -554,18 +635,15 @@ export const buildMacOsSandboxProfile = (policy: ProtectedPolicy): string => {
     const escapedDir = escapeSbplRegex(dataDir);
     lines.push(`(deny file-write* (regex #"^${escapedDir}/${OPENCODE_DATA_DB_SBPL_SUFFIX}$"))`);
   }
-  for (const allowDir of policy.allowSubpaths) {
-    lines.push(`(allow file-write* (subpath "${escapeSbplString(allowDir)}"))`);
-  }
-  // Active DB literals, DB suffix family regexes, and ancestor unlink/create locks come last so last-match wins.
   for (const file of policy.activeDbLiterals) {
     lines.push(`(deny file-write* (literal "${escapeSbplString(file)}"))`);
     if (/\.db$/i.test(file)) {
       lines.push(`(deny file-write* (regex #"^${escapeSbplRegex(file)}[^/]*$"))`);
     }
   }
-  for (const ancestor of policy.ancestorLockDirs) {
-    const escaped = escapeSbplString(ancestor);
+  const lockedLiterals = new Set<string>([...policy.ancestorLockDirs, ...policy.allowSubpaths]);
+  for (const locked of lockedLiterals) {
+    const escaped = escapeSbplString(locked);
     lines.push(`(deny file-write-unlink (literal "${escaped}"))`);
     lines.push(`(deny file-write-create (literal "${escaped}"))`);
   }
@@ -592,11 +670,18 @@ export const listOpenExtraFds = ({
     .sort((a, b) => a - b);
 };
 
+export type FdCloserSpec =
+  | { kind: 'bash'; executable: string }
+  | { kind: 'python3'; executable: string }
+  | { kind: 'posix-sh'; executable: string };
+
 export interface NonServerLaunchOptions extends ProtectedPolicyOptions {
   sandbox?: boolean;
   closeExtraFds?: boolean;
   keepFds?: readonly number[];
   sandboxExecPath?: string;
+  fdCloser?: FdCloserSpec;
+  fdDir?: string;
 }
 
 export interface WrappedChildLaunch {
@@ -604,20 +689,29 @@ export interface WrappedChildLaunch {
   args: string[];
 }
 
-const resolveFdCloserShell = (platform: NodeJS.Platform) => {
+const isExecutableFile = (filePath: string): boolean => {
+  try {
+    fs.accessSync(filePath, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const resolveFdCloser = (platform: NodeJS.Platform): FdCloserSpec => {
+  // On macOS, /bin/bash always ships (unlike /bin/sh which a user can point at dash via
+  // /private/var/select/sh). On Linux, prefer bash, then python3 (closes FDs >= 10 without
+  // relying on dash), and only fall back to POSIX /bin/sh when neither is installed.
   if (platform === 'darwin') {
-    return { shell: '/bin/sh', multiDigitRedir: true };
+    return { kind: 'bash', executable: '/bin/bash' };
   }
   for (const candidate of ['/bin/bash', '/usr/bin/bash']) {
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return { shell: candidate, multiDigitRedir: true };
-    } catch {
-      continue;
-    }
+    if (isExecutableFile(candidate)) return { kind: 'bash', executable: candidate };
   }
-  // Debian/Ubuntu /bin/sh (dash) only accepts single-digit FD numbers (0..9) in `exec N>&-`.
-  return { shell: '/bin/sh', multiDigitRedir: false };
+  for (const candidate of ['/usr/bin/python3', '/bin/python3']) {
+    if (isExecutableFile(candidate)) return { kind: 'python3', executable: candidate };
+  }
+  return { kind: 'posix-sh', executable: '/bin/sh' };
 };
 
 export const wrapNonServerChildLaunch = (
@@ -631,17 +725,26 @@ export const wrapNonServerChildLaunch = (
 
   if (platform !== 'win32' && options.closeExtraFds !== false) {
     const keepSet = new Set<number>([0, 1, 2, ...(options.keepFds ?? [])]);
-    const { shell, multiDigitRedir } = resolveFdCloserShell(platform);
-    // Close inherited FDs visible inside the child's own /dev/fd or /proc/self/fd without
-    // emitting parent CLOEXEC descriptors (which Linux dash rejects when >= 10 with exit 127).
-    // Never attach `2>/dev/null` to redirection-only `exec`: in POSIX sh that permanently
-    // redirects the shell's own stderr to /dev/null.
-    const fdDir = platform === 'darwin' ? '/dev/fd' : '/proc/self/fd';
-    const keepCheck = [...keepSet].map((fd) => `[ "$n" = "${fd}" ]`).join(' || ');
-    const maxGuard = multiDigitRedir ? '' : '[ "$n" -le 9 ] || continue; ';
-    const script = `if [ -d ${fdDir} ]; then for p in ${fdDir}/*; do n=\${p##*/}; case "$n" in ''|*[!0-9]*) continue;; esac; ${maxGuard}if ${keepCheck}; then continue; fi; eval "exec \${n}>&-"; done; fi; exec "$0" "$@"`;
-    nextCommand = shell;
-    nextArgs = ['-c', script, command, ...args];
+    const closer = options.fdCloser ?? resolveFdCloser(platform);
+    const fdDir = options.fdDir ?? (platform === 'darwin' ? '/dev/fd' : '/proc/self/fd');
+    if (closer.kind === 'python3') {
+      const keepLiteral = [...keepSet].sort((a, b) => a - b).join(',');
+      const pyScript = `import os,sys\nkeep={${keepLiteral}}\nd=${JSON.stringify(fdDir)}\nfor x in (os.listdir(d) if os.path.isdir(d) else []):\n  if x.isdigit() and int(x) not in keep:\n    try: os.close(int(x))\n    except OSError: pass\nos.execvp(sys.argv[1], sys.argv[1:])`;
+      nextCommand = closer.executable;
+      nextArgs = ['-I', '-c', pyScript, command, ...args];
+    } else {
+      // Close inherited FDs visible inside the child's own /dev/fd or /proc/self/fd without
+      // emitting parent CLOEXEC descriptors. bash runs with `-p` so BASH_ENV and exported
+      // BASH_FUNC_* functions cannot execute before FDs are closed. Never attach `2>/dev/null`
+      // to redirection-only `exec`: in POSIX sh that permanently redirects stderr to /dev/null.
+      const keepCheck = [...keepSet].map((fd) => `[ "$n" = "${fd}" ]`).join(' || ');
+      const maxGuard = closer.kind === 'bash' ? '' : '[ "$n" -le 9 ] || continue; ';
+      const script = `if [ -d ${fdDir} ]; then for p in ${fdDir}/*; do n=\${p##*/}; case "$n" in ''|*[!0-9]*) continue;; esac; ${maxGuard}if ${keepCheck}; then continue; fi; eval "exec \${n}>&-"; done; fi; exec "$0" "$@"`;
+      nextCommand = closer.executable;
+      nextArgs = closer.kind === 'bash'
+        ? ['-p', '-c', script, command, ...args]
+        : ['-c', script, command, ...args];
+    }
   }
 
   if (platform === 'darwin' && options.sandbox !== false) {
