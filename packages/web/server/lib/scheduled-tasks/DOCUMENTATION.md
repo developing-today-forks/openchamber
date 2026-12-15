@@ -250,6 +250,11 @@ in shared project config under the project write lock:
   `nextRunAt`) falls back to `computeNextRunAt` — which returns null for a
   consumed/past once occurrence — so a losing instance stops instead of
   spinning delay-0 timers against the project lock.
+- New-session completion consumes a one-time task only when the finishing
+  run itself claimed that one-time schedule: the latest persisted schedule
+  must still equal the run's schedule. A replacement schedule saved while
+  the dispatch was pending (retimed one-time, or recurring changed to a
+  future one-time) is a future occurrence and stays enabled (#3292).
 - On claim lock/fs failure, best-effort persist `lastStatus: error` + `lastError`
   when nobody else claimed the occurrence, so a past `once` task is not left
   enabled-but-inert with only a warn log. Recurring schedules still re-arm the

@@ -1278,9 +1278,27 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
         durationMs = Math.max(0, finishedAt - runStartedAt);
       }
       let latestTask = (tasksByProject.get(projectID)?.get(taskID)) || task;
-      const shouldConsumeOneTimeTask = latestTask?.schedule?.kind === 'once' && reason === 'scheduled';
-      if (shouldConsumeOneTimeTask && latestTask?.enabled) {
-        latestTask = await consumeOneTimeTask(projectID, latestTask);
+      // Consume only the one-time occurrence this run claimed: the run's
+      // own schedule must be one-time and the latest schedule must still
+      // equal it. An edit saved while the dispatch was pending (a retimed
+      // one-time date, or a recurring task changed to a future one-time
+      // task) belongs to a future occurrence and stays enabled (#3292).
+      const claimedOneTime = reason === 'scheduled' && task.schedule.kind === 'once'
+        && latestTask?.schedule?.kind === 'once' && sameSchedule(latestTask, task);
+      if (claimedOneTime && latestTask?.enabled) {
+        // Re-read the persisted task before the disabling write: an edit
+        // from another runtime that has not synced into this process must
+        // not be consumed either. When the store cannot be re-read, fall
+        // back to the in-memory comparison above.
+        const persistedTasks = typeof projectConfigRuntime.listScheduledTasks === 'function'
+          ? await projectConfigRuntime.listScheduledTasks(projectID).catch(() => null)
+          : null;
+        const persistedTask = persistedTasks?.find((candidate) => candidate.id === taskID);
+        if (!persistedTask || sameSchedule(persistedTask, task)) {
+          latestTask = await consumeOneTimeTask(projectID, persistedTask ?? latestTask);
+        } else {
+          latestTask = persistedTask;
+        }
       }
 
       const nextRunAt = computeNextRunAt(latestTask, finishedAt);
