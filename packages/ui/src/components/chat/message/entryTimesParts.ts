@@ -20,11 +20,13 @@ const sameLocalDay = (left: number, right: number): boolean => {
 
 export const entryTimesId = ({ message, part }: EntryTimesSource): string | undefined => part?.id ?? message?.id;
 
+export type ResolvedEntryTimes = { start: EntryTimeValue; end: EntryTimeValue };
+
 export const resolveEntryTimes = (
   { message, part, running = false }: EntryTimesSource,
   recorded: Span | undefined,
   preference: TimeFormatPreference,
-): { start: EntryTimeValue; end: EntryTimeValue } => {
+): ResolvedEntryTimes => {
   let start: number | undefined;
   let end: number | undefined;
   let inProgress = running;
