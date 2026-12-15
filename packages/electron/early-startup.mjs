@@ -13,6 +13,7 @@ import { isSplashColor } from './remote-page-policy.mjs';
 import { clearAppImageArgv0FromProcessEnv } from '@openchamber/web/server/lib/inherited-env.js';
 import { WINDOWS_REGISTRY_PATH_KEYS, expandWindowsEnvReferences, parseWindowsRegistryPath, windowsRegistryPathQuery } from '@openchamber/web/server/lib/opencode/windows-registry-path.js';
 import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
+import { readBoundedFileSync } from '@openchamber/web/server/lib/shared/bounded-file-read.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const isDev = process.env.OPENCHAMBER_ELECTRON_DEV === '1' || !app.isPackaged;
@@ -84,23 +85,47 @@ export const settingsFilePath = () => {
   return path.join(os.homedir(), '.config', app.isPackaged ? 'openchamber' : 'openchamber-dev', 'settings.json');
 };
 
-const readJsonFile = (filePath) => {
+// Early-startup reads of the per-user JSON files are bounded, with the
+// same caps the shared settings subsystem uses for these files
+// (MERGED_SETTINGS_MAX_BYTES / MERGED_PREFERENCES_MAX_BYTES in
+// packages/web/server/lib/settings/settings-files.ts): both files are
+// small documents, so anything past the cap is a defect or corruption,
+// not content to buffer and parse whole before the window exists. The
+// bounded reader enforces the cap during the read (at most cap + 1
+// bytes), so a file that grows while being read is rejected too. On
+// missing, malformed, or over-cap input the existing fallback applies
+// ({}), and the file itself is never modified.
+export const EARLY_STARTUP_SETTINGS_MAX_BYTES = 8 * 1024 * 1024;
+export const EARLY_STARTUP_PREFERENCES_MAX_BYTES = 4 * 1024 * 1024;
+
+const readJsonFile = (filePath, maxBytes) => {
+  let result;
   try {
-    return parseJsonFileText(fs.readFileSync(filePath, 'utf8'));
+    result = readBoundedFileSync(filePath, maxBytes);
   } catch (error) {
-    if (error && error.code === 'ENOENT') return {};
+    console.warn('[electron] failed to read JSON file', filePath, error);
+    return {};
+  }
+  if (!result.ok) {
+    if (result.reason === 'missing') return {};
+    console.warn('[electron] failed to read JSON file', filePath, result.code);
+    return {};
+  }
+  try {
+    return parseJsonFileText(result.buffer.toString('utf8'));
+  } catch (error) {
     console.warn('[electron] failed to read JSON file', filePath, error);
     return {};
   }
 };
 
 export const readSettingsRoot = () => {
-  const root = readJsonFile(settingsFilePath());
+  const root = readJsonFile(settingsFilePath(), EARLY_STARTUP_SETTINGS_MAX_BYTES);
   return root && typeof root === 'object' && !Array.isArray(root) ? root : {};
 };
 
 const readPreferencesValues = () => {
-  const root = readJsonFile(path.join(path.dirname(settingsFilePath()), 'preferences.json'));
+  const root = readJsonFile(path.join(path.dirname(settingsFilePath()), 'preferences.json'), EARLY_STARTUP_PREFERENCES_MAX_BYTES);
   const fields = root && typeof root === 'object' && root.version === 1 && root.fields && typeof root.fields === 'object'
     ? root.fields
     : {};
