@@ -27,7 +27,7 @@ export const shouldShowOpenCodeUpdateToast = (
   return true;
 };
 
-export const resolveOpenCodeUpdateVersion = (detail: unknown): string => {
+export const resolveOpenCodeUpdateVersion = <T>(detail: T): string => {
   if (detail === null || typeof detail !== 'object') return '';
   const candidate = (detail as { version?: unknown }).version;
   if (typeof candidate !== 'string') return '';
