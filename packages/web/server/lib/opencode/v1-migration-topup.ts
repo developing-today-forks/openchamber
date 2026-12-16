@@ -186,7 +186,7 @@ export const topUpV1Migration = (options: V1MigrationOptions = {}) => {
   } catch (error) {
     const code = errorCodeOf(error) ?? 'invalid-database-file';
     logger.warn(`[OpenCode] Refusing v1 session migration top-up (${code}):`, error instanceof Error ? error.message : error);
-    return outcome('unsafe', code.toLowerCase());
+    return outcome('unsafe', String(code).toLowerCase());
   }
 
   const sidecarOwner = inspectDatabaseOwnerSidecar(dbPath);
