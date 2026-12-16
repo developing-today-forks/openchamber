@@ -184,7 +184,7 @@ export const topUpV1Migration = (options: V1MigrationOptions = {}) => {
     initialIdentity = readSqliteFileHeader(dbPath);
     assertDatabaseSiblingsSafe(dbPath);
   } catch (error) {
-    const code = errorCodeOf(error) ?? 'invalid-database-file';
+    const code = String(errorCodeOf(error) ?? 'invalid-database-file');
     logger.warn(`[OpenCode] Refusing v1 session migration top-up (${code}):`, error instanceof Error ? error.message : error);
     return outcome('unsafe', code.toLowerCase());
   }
