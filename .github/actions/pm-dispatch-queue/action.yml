@@ -1,8 +1,7 @@
-# Vendored from developing-today/code .github/actions/pm-dispatch-queue/action.yml @ 2194bd4c2d40cd10ab8b17b0dbaf98961d35a30b
-# (2026-11-03, openchamber#805): referencing the whole code repo as an
-# action repository fails in runner setup (archive staging), so the two
-# small composite actions are vendored here byte-identical below this
-# header. Re-sync from upstream when updating.
+# Vendored from developing-today/code .github/actions/pm-dispatch-queue/action.yml
+# and post-task.sh; retry behavior follows code commit
+# 991fc8aa22959187519255fc66e91fe6fae8db1a. Keep this local copy current
+# because referencing the whole code repo can fail during runner setup.
 name: pm-dispatch-queue
 description: >-
   Enqueue work via pm-dispatch (POST /v1/tasks), optionally tracked by a
@@ -49,6 +48,10 @@ inputs:
     description: "Optional existing issue number in the target repo to attach to instead of creating an issue. Takes precedence over issue."
     required: false
     default: ""
+  dedupe_key:
+    description: "Stable request key. Transient POST failures are retried only when this key is present and the request attaches to an existing issue or creates no issue."
+    required: false
+    default: ""
 outputs:
   task_id:
     description: "pm-dispatch queue task id."
@@ -76,6 +79,7 @@ runs:
         INPUT_KIND: ${{ inputs.kind }}
         INPUT_ISSUE: ${{ inputs.issue }}
         INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}
+        INPUT_DEDUPE_KEY: ${{ inputs.dedupe_key }}
       run: |
         set -euo pipefail
         # Resolve the prompt text. Resolution order: (1) prompt-file,
@@ -146,17 +150,15 @@ runs:
         if [ -n "$INPUT_ISSUE_NUMBER" ]; then
           payload="$(printf '%s' "$payload" | jq --argjson issue_number "$INPUT_ISSUE_NUMBER" '. + {issue_number: $issue_number}')"
         fi
-        response="$(curl -sS -w $'\n%{http_code}' -X POST "https://dispatch.security.cab/v1/tasks" \
-          -H "Authorization: Bearer $oidc_token" \
-          -H "Content-Type: application/json" \
-          -d "$payload")"
-        http_code="${response##*$'\n'}"
-        body="${response%$'\n'*}"
-        if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
-          echo "::error::pm-dispatch-queue: pm-dispatch POST /v1/tasks failed (HTTP $http_code):" >&2
-          echo "$body" >&2
-          exit 1
+        if [ -n "$INPUT_DEDUPE_KEY" ]; then
+          payload="$(printf '%s' "$payload" | jq --arg dedupe_key "$INPUT_DEDUPE_KEY" '. + {dedupe_key: $dedupe_key}')"
         fi
+        retryable=false
+        if [ -n "$INPUT_DEDUPE_KEY" ] && { [ -n "$INPUT_ISSUE_NUMBER" ] || [ "$INPUT_ISSUE" = "false" ]; }; then
+          retryable=true
+        fi
+        body="$(OIDC_TOKEN="$oidc_token" PAYLOAD="$payload" RETRYABLE="$retryable" \
+          bash "$GITHUB_ACTION_PATH/post-task.sh")"
         echo "$body"
         task_id="$(printf '%s' "$body" | jq -r '.task_id // empty')"
         issue_number="$(printf '%s' "$body" | jq -r '.issue_number // empty')"
