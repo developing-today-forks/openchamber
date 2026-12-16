@@ -127,7 +127,7 @@ export const queryMessageModelAttribution = async (dbPath, { sessionID } = {}) =
       )
       .all(sessionID);
     const decisionsByRoute = groupDecisionsByRoute(decisions);
-    const messages = {};
+    const messages = Object.create(null);
     for (const [assistantMessageID, rows] of groupAttemptsByMessage(attempts)) {
       messages[assistantMessageID] = attributeMessage(rows, decisionsByRoute);
     }
@@ -156,7 +156,7 @@ export const queryMessageModelAttributionFromApi = async (client, { sessionID } 
       status: 502,
     });
   }
-  const messages = {};
+  const messages = Object.create(null);
   for (const row of parsedRows.data) {
     if (!row?.messageID) continue;
     messages[row.messageID] = {
