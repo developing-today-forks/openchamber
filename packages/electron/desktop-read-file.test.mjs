@@ -239,6 +239,32 @@ test('the size cap is checked on the opened handle before reading', async () => 
   }
 });
 
+test('the size cap rejects content that grows after the opened-handle stat', async () => {
+  const dirs = await setup();
+  try {
+    const filePath = path.join(dirs.home, 'notes.txt');
+    await fsp.writeFile(filePath, 'four');
+    await assert.rejects(() => readDesktopFile(filePath, {
+      ...gate(dirs),
+      maxBytes: 4,
+      open: async (target, flags) => {
+        const handle = await fsp.open(target, flags);
+        return {
+          fd: handle.fd,
+          stat: () => handle.stat(),
+          readFile: async () => {
+            await fsp.appendFile(filePath, '!');
+            return handle.readFile();
+          },
+          close: () => handle.close(),
+        };
+      },
+    }), { message: 'File is too large. Maximum size is 50MB.' });
+  } finally {
+    await fsp.rm(dirs.base, { recursive: true, force: true });
+  }
+});
+
 test('an unlinked Linux handle is rejected when procfs cannot provide an unambiguous path', {
   skip: process.platform !== 'linux' || !existsSync(nativePathModule),
 }, async () => {

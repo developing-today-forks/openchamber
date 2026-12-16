@@ -151,7 +151,11 @@ export async function readDesktopFile(rawPath, {
     if (openedStats.size > maxBytes) {
       throw new Error('File is too large. Maximum size is 50MB.');
     }
-    return { filePath, bytes: await handle.readFile() };
+    const bytes = await handle.readFile();
+    if (bytes.byteLength > maxBytes) {
+      throw new Error('File is too large. Maximum size is 50MB.');
+    }
+    return { filePath, bytes };
   } finally {
     await handle.close();
   }
