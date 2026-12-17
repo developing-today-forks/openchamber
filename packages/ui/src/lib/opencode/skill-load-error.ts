@@ -3,7 +3,7 @@ import { OpencodeApiError } from "./client"
 
 const skillLoadErrorSchema = z.object({ _tag: z.literal("SkillLoadError"), skill: z.string() })
 
-export const failedSkillLoad = (error: unknown): string | null => {
+export const failedSkillLoad = <T>(error: T): string | null => {
   const api = error instanceof OpencodeApiError ? error
     : error instanceof Error && error.cause instanceof OpencodeApiError ? error.cause
       : null
