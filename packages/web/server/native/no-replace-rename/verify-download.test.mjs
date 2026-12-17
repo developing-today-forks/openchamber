@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from 'vitest';
-import { downloadVerified, parseShasums256 } from './verify-download.mjs';
+import { downloadVerified, MAX_ARTIFACT_BYTES, MAX_MANIFEST_BYTES, parseShasums256 } from './verify-download.mjs';
 
 // Oracle: Node's published SHASUMS256.txt for a release. The digests in
 // these tests are computed from the fixture bytes with node:crypto, the
@@ -82,6 +82,51 @@ test('downloadVerified fails closed when the manifest cannot be fetched', async 
   const bytes = new TextEncoder().encode('headers-archive-bytes');
   const fetchImpl = fakeFetch({ [`${DIST}${HEADERS}`]: bytes });
   await expect(downloadVerified({ dist: DIST, filename: HEADERS, fetchImpl })).rejects.toThrow(/SHASUMS256\.txt/);
+});
+
+// #3276: size is judged while streaming, not after buffering. The chunk
+// source reuses one chunk buffer, so an over-cap stream can be driven
+// past 256 MiB without allocating it; the oracle is the cancellation and
+// the pull count — reading stops on the first crossing chunk.
+const streamedFetch = ({ manifest, artifactChunks, chunkSize }) => {
+  const state = { manifestCancelled: false, artifactCancelled: false, artifactPulls: 0 };
+  const streamOf = (total, onCancel, onPull) => new ReadableStream({
+    pull(controller) {
+      onPull();
+      if (streamOf.served < total) { streamOf.served += 1; controller.enqueue(new Uint8Array(chunkSize)); }
+      else controller.close();
+    },
+    cancel() { onCancel(); },
+  }, { highWaterMark: 0 });
+  const fetchImpl = async (url) => {
+    if (String(url).endsWith('SHASUMS256.txt')) {
+      if (manifest !== undefined) return new Response(manifest, { status: 200 });
+      streamOf.served = 0;
+      return new Response(streamOf(Math.ceil((MAX_MANIFEST_BYTES + 1) / chunkSize), () => { state.manifestCancelled = true; }, () => {}), { status: 200 });
+    }
+    streamOf.served = 0;
+    return new Response(streamOf(artifactChunks, () => { state.artifactCancelled = true; }, () => { state.artifactPulls += 1; }), { status: 200 });
+  };
+  return { fetchImpl, state };
+};
+
+test('downloadVerified rejects an over-cap manifest while streaming and cancels it', async () => {
+  const { fetchImpl, state } = streamedFetch({ chunkSize: 1024 * 1024, artifactChunks: 1 });
+  await expect(downloadVerified({ dist: DIST, filename: HEADERS, fetchImpl })).rejects.toThrow(/SHASUMS256\.txt exceeded/);
+  expect(state.manifestCancelled).toBe(true);
+});
+
+test('downloadVerified rejects an over-cap artifact while streaming and cancels it', async () => {
+  const bytes = new TextEncoder().encode('headers-archive-bytes');
+  const chunkSize = 16 * 1024 * 1024;
+  const { fetchImpl, state } = streamedFetch({
+    manifest: manifestFor([[sha256(bytes), HEADERS]]),
+    chunkSize,
+    artifactChunks: Math.ceil(MAX_ARTIFACT_BYTES / chunkSize) + 2,
+  });
+  await expect(downloadVerified({ dist: DIST, filename: HEADERS, fetchImpl })).rejects.toThrow(/exceeded/);
+  expect(state.artifactCancelled).toBe(true);
+  expect(state.artifactPulls).toBeLessThan(Math.ceil(MAX_ARTIFACT_BYTES / chunkSize) + 2);
 });
 
 test('downloadVerified fails closed on a malformed manifest', async () => {
