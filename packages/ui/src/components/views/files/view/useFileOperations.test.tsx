@@ -21,7 +21,7 @@ test('New File sends one create per submit, however often Enter is pressed while
   const { createWebAPIs } = await import('../../../../../../web/src/api/index');
 
   const created: string[] = [];
-  const answers: Array<{ resolve: () => void; reject: (error: unknown) => void }> = [];
+  const answers: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
   const files = {
     ...createWebAPIs().files,
     createFile: (path: string) => {
