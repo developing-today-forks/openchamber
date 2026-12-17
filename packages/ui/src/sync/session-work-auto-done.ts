@@ -24,7 +24,7 @@ const DAY_MS = 86_400_000;
 const WORK_AUTO_DONE_INTERVAL_MS = 60 * 60_000;
 export const SESSION_WORK_AUTO_DONE_DAY_OPTIONS = [0, 3, 7, 14, 30] as const;
 
-const finiteTime = (value: unknown): number => (
+const finiteTime = (value: number | undefined): number => (
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
 );
 
