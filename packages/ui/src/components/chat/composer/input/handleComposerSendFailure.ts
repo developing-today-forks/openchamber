@@ -14,8 +14,8 @@ import { failedSkillLoad } from '@/lib/opencode/skill-load-error';
 import { isLocationNotFoundError } from '@/lib/opencode/location-errors';
 import { isAmbiguousTransportFailure, isUndeliveredTransportFailure } from '@/lib/relay/transport-error';
 
-const isLostPromptTransport = (error: unknown): boolean => {
-    const cause = error instanceof Error ? error.cause : undefined;
+const isLostPromptTransport = (error: Error): boolean => {
+    const cause = error.cause;
     return [error, cause].some((candidate) => isAmbiguousTransportFailure(candidate) || isUndeliveredTransportFailure(candidate));
 };
 
@@ -91,7 +91,7 @@ export function handleComposerSendFailure(cause: unknown, {
             return;
         }
 
-        if (isLostPromptTransport(cause)) {
+        if (cause instanceof Error && isLostPromptTransport(cause)) {
             if (allAttachments.length > 0) {
                 useInputStore.getState().restoreAttachedFiles(allAttachments, restoreTarget);
             }
