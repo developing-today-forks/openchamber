@@ -150,6 +150,45 @@ describe('session archive', () => {
     expect(announce).not.toHaveBeenCalled();
   });
 
+  it('reports archive as failed while a cold explicit-null overlay cannot be read, then succeeds on retry (#3306)', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-session-archive-'));
+    tempDirs.push(dataDir);
+    fs.writeFileSync(path.join(dataDir, 'sessions-archive.json'), JSON.stringify({ ses_a: null }));
+    let readable = false;
+    const gatedReadFile = async (...args) => {
+      if (!readable) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return fs.promises.readFile(...args);
+    };
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = createArchiveStore({ dataDir, fsPromises: { ...fs.promises, readFile: gatedReadFile } });
+    const openCode = fakeOpenCode();
+    const archive = createSessionArchive({ store, openCode });
+
+    await expect(archive.archive(['ses_a'], 1700)).resolves.toEqual({ archived: [], failedIds: ['ses_a'] });
+    readable = true;
+    await expect(archive.archive(['ses_a'], 1700)).resolves.toEqual({ archived: [{ id: 'ses_a', archivedAt: 1700 }], failedIds: [] });
+    await expect(createArchiveStore({ dataDir }).getAll()).resolves.toEqual({});
+  });
+
+  it('reports restore as failed while a cold timestamp overlay cannot be read, then succeeds on retry (#3306)', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-session-archive-'));
+    tempDirs.push(dataDir);
+    fs.writeFileSync(path.join(dataDir, 'sessions-archive.json'), JSON.stringify({ ses_a: 500 }));
+    let readable = false;
+    const gatedReadFile = async (...args) => {
+      if (!readable) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      return fs.promises.readFile(...args);
+    };
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = createArchiveStore({ dataDir, fsPromises: { ...fs.promises, readFile: gatedReadFile } });
+    const archive = createSessionArchive({ store, openCode: fakeOpenCode() });
+
+    await expect(archive.unarchive(['ses_a'])).resolves.toEqual({ restored: [], failedIds: ['ses_a'] });
+    readable = true;
+    await expect(archive.unarchive(['ses_a'])).resolves.toEqual({ restored: [{ id: 'ses_a', archivedAt: null }], failedIds: [] });
+    await expect(createArchiveStore({ dataDir }).getAll()).resolves.toEqual({});
+  });
+
   it('migrates the legacy file in one pass and keeps what failed for the next start', async () => {
     const store = makeStore({ ses_live: 100, ses_restored: null, ses_missing: 400, ses_flaky: 500 });
     const openCode = fakeOpenCode({ failures: { ses_missing: 'SessionNotFoundError', ses_flaky: 'UnknownError' } });

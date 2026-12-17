@@ -40,7 +40,7 @@ export const createArchiveStore = ({
   const filePath = path.join(dataDir, ARCHIVE_FILE_NAME);
 
   const entries = new Map<string, number | null>();
-  let loadPromise: Promise<{ ok: boolean; entries: Record<string, number | null> }> | null = null;
+  let loadPromise: Promise<{ ok: boolean; entries: Record<string, number | null>; failure?: 'read' | 'preserve' | undefined }> | null = null;
   let writable = false;
   let transactionChain = Promise.resolve();
   const runExclusive = <T>(work: () => Promise<T>) => {
@@ -71,7 +71,11 @@ export const createArchiveStore = ({
 
   const durableOptions = () => ({ fs: fsPromises, validateValue: isJsonObject });
 
-  type ReadResult = { ok: true; stored: Map<string, number | null> } | { ok: false; stored: null };
+  // A failed load is not one thing (#3306): a read error means the overlay
+  // may hold entries this process has never seen, so a forget cannot claim
+  // its targets are cleared; a preservation failure means the bytes on disk
+  // are malformed and unparseable, so no target entry can be hiding in them.
+  type ReadResult = { ok: true; stored: Map<string, number | null> } | { ok: false; stored: null; failure: 'read' | 'preserve' };
   const readFile = async (): Promise<ReadResult> => {
     // Up to three attempts: a preserve that answers 'replaced' means a valid
     // file landed while the malformed bytes were being judged - read that
@@ -85,7 +89,7 @@ export const createArchiveStore = ({
         // evidence that nothing is archived, and writing over a file we
         // could not read would drop exactly the state we are protecting.
         console.warn('[openchamber-sessions] could not read the archive file:', error instanceof Error ? error.message : error);
-        return { ok: false, stored: null };
+        return { ok: false, stored: null, failure: 'read' };
       }
       // No file yet (or an empty one) is the normal first run: nothing is
       // archived, and writing is safe because there is no state to lose.
@@ -103,7 +107,7 @@ export const createArchiveStore = ({
         // the bytes are still live at the path and a write would destroy
         // them. Refuse like an unreadable file; a later load can retry.
         console.warn('[openchamber-sessions] could not preserve the unreadable archive file; writes are refused until it can be preserved');
-        return { ok: false, stored: null };
+        return { ok: false, stored: null, failure: 'preserve' };
       }
       if (preservation.preserved) {
         console.warn(
@@ -126,7 +130,7 @@ export const createArchiveStore = ({
         } else {
           loadPromise = null;
         }
-        return { ok: result.ok, entries: snapshot() };
+        return { ok: result.ok, entries: snapshot(), failure: result.ok ? undefined : result.failure };
       });
     }
     return loadPromise;
@@ -159,7 +163,14 @@ export const createArchiveStore = ({
 
   const forgetExclusive = async (targets: string[]) => {
     const loadResult = await load();
-    if (!loadResult.ok || !writable) return { failedIds: targets.filter((id) => entries.has(id)) };
+    if (!loadResult.ok || !writable) {
+      // Cold-store read failure (#3306): the overlay was never loaded, so
+      // `entries` cannot show whether a target has a stale entry hiding in
+      // it. Report every target as failed instead of claiming the overlay
+      // was cleared; a retry after access recovers re-reads and clears it.
+      if (loadResult.failure === 'read') return { failedIds: [...targets] };
+      return { failedIds: targets.filter((id) => entries.has(id)) };
+    }
     const removed = targets.filter((id) => entries.has(id)).map((id): [string, number | null] => {
       const value = entries.get(id);
       if (value === undefined) throw new Error('missing retained archive entry');
