@@ -680,7 +680,7 @@ describe("GitHub PR status stale terminal associations", () => {
         intervalCallbacks.push(handler as () => void)
       }
       return 1
-    }) as unknown as typeof setInterval
+    }) as typeof setInterval
     const setTimeoutStub = (() => 1) as unknown as typeof setTimeout
     const clearIntervalStub = (() => undefined) as typeof clearInterval
     const clearTimeoutStub = (() => undefined) as typeof clearTimeout
