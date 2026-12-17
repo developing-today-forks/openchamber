@@ -17,7 +17,7 @@ export const markUndeliveredTransportFailure = <T extends Error>(error: T): T =>
   return markDefiniteTransportFailure(error);
 };
 
-export const isUndeliveredTransportFailure = (error: unknown): boolean =>
+export const isUndeliveredTransportFailure = <T>(error: T): boolean =>
   error instanceof Error && undeliveredRejections.has(error);
 
 export const markAmbiguousTransportFailure = <T extends Error>(error: T): T => {
