@@ -21,7 +21,7 @@ export async function connectProviderKey(directory: string | null, request: KeyR
 }
 
 export async function storeKeyAfterConfigWrite(
-  connectKey: () => Promise<unknown>,
+  connectKey: () => Promise<void>,
   wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 ): Promise<void> {
   for (let attempt = 0, waited = 0; ; attempt += 1) {
