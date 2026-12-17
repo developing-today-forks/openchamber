@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { checkServerAvailability, unansweredHealthVerdict, useServerAvailabilityStore } from './serverAvailability';
 
-const health = (body: Record<string, unknown>) => Response.json({ status: 'ok', ...body });
+// The health-endpoint fields these tests vary; the endpoint's `status`
+// field is fixed to 'ok' by the helper below.
+type HealthBody = {
+  openCodeRunning?: boolean;
+  isOpenCodeReady?: boolean;
+  lastOpenCodeError?: string | null;
+};
+
+const health = (body: HealthBody) => Response.json({ status: 'ok', ...body });
 
 describe('the server-unavailable screen', () => {
   let fetchSpy: ReturnType<typeof spyOn> | null = null;
