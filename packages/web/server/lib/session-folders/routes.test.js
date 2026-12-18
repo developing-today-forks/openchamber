@@ -934,6 +934,51 @@ describe('session folders routes', () => {
       });
     });
 
+    it('imports folders whose ids match inherited Object.prototype properties when no tombstone exists (#3307)', async () => {
+      const routes = createPersistingRoutes(undefined, { now: () => 100_000 });
+
+      const response = await routes.patch(imported({
+        '/repo': [
+          folder('constructor', 'Ctor', ['s1']),
+          folder('toString', 'ToString', ['s2']),
+          folder('__proto__', 'Proto', ['s3']),
+          folder('normal-id', 'Normal', ['s4']),
+        ],
+      }));
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body.foldersMap['/repo'].map((entry) => entry.id)).toEqual(['constructor', 'toString', '__proto__', 'normal-id']);
+      expect(response.body.foldersMap['/repo'].map((entry) => entry.sessionIds)).toEqual([['s1'], ['s2'], ['s3'], ['s4']]);
+    });
+
+    it('still suppresses a folder whose id carries a real tombstone (#3307)', async () => {
+      const routes = createPersistingRoutes({
+        ...folderPayload(20),
+        foldersMap: {},
+        deletedFolderIds: { constructor: 99_000 },
+      }, { now: () => 100_000 });
+
+      const response = await routes.patch(imported({
+        '/repo': [folder('constructor', 'Ctor', ['s1']), folder('toString', 'ToString', ['s2'])],
+      }));
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body.foldersMap['/repo'].map((entry) => entry.id)).toEqual(['toString']);
+    });
+
+    it('honours an imported __proto__ tombstone as data (#3307)', async () => {
+      const routes = createPersistingRoutes(undefined, { now: () => 100_000 });
+
+      const response = await routes.patch(imported(
+        { '/repo': [folder('__proto__', 'Proto', ['s1']), folder('keep', 'Keep', ['s2'])] },
+        JSON.parse('{"__proto__":99000}'),
+      ));
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body.foldersMap['/repo'].map((entry) => entry.id)).toEqual(['keep']);
+      expect(JSON.parse(routes.state.persisted).deletedFolderIds['__proto__']).toBe(99_000);
+    });
+
     it('joins a local folder with a same-name server folder instead of making a duplicate', async () => {
       const routes = createPersistingRoutes({
         ...folderPayload(20),
