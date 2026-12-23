@@ -105,6 +105,7 @@
     },
     "packages/electron": {
       "entry": [
+        "electron-builder.config.cjs",
         "entry.mjs",
         "main.mjs",
         "preload.cjs",

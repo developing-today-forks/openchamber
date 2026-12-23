@@ -96,7 +96,7 @@ $ELECTRON_DIR|bun run prepare:ripgrep
 $ELECTRON_DIR|bun run build:notifier
 $ELECTRON_DIR|bun run bundle:main
 $ELECTRON_DIR|bun run rebuild:native
-$ELECTRON_DIR|bunx electron-builder --mac --$arch --publish=never
+$ELECTRON_DIR|node ./scripts/package.mjs --mac --$arch --publish=never
 $ELECTRON_DIR|bun run verify:opencode-server:packaged
 EOF
 }
