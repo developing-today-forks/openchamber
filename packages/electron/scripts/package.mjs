@@ -12,7 +12,10 @@ const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 let configPath = path.join(packageDir, 'electron-builder.config.cjs');
 if (env.OPENCHAMBER_DESKTOP_CHANNEL === 'canary') {
   const releaseConfig = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8')).build;
-  releaseConfig.mac = { ...releaseConfig.mac, notarize: Boolean(env.APPLE_ID && env.APPLE_TEAM_ID) };
+  releaseConfig.mac = {
+    ...releaseConfig.mac,
+    notarize: Boolean(env.APPLE_ID && env.APPLE_APP_SPECIFIC_PASSWORD && env.APPLE_TEAM_ID),
+  };
   configPath = path.join(packageDir, '.cache', 'canary-builder-config.json');
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   fs.writeFileSync(configPath, `${JSON.stringify(canaryBuildConfig(releaseConfig), null, 2)}\n`);
