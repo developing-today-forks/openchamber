@@ -432,7 +432,7 @@ electron-builder compiles the uninstaller and embeds it in the installer within 
 
 ## Platform Notes
 
-macOS packaging needs Xcode/build tools for notarized builds and icon asset compilation. Notarization is enabled only when `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` are set; otherwise packaging still signs the app without notarizing it. The `electron-builder.config.cjs` file is listed as an explicit Knip entry because electron-builder discovers it at runtime.
+macOS packaging needs Xcode/build tools for notarized builds and icon asset compilation. When a signing identity is available, notarization is enabled only when `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID` are set; otherwise packaging stays signed but unnotarized. The `electron-builder.config.cjs` file is listed as an explicit Knip entry because electron-builder discovers it at runtime.
 
 Windows packaging needs NSIS support through `electron-builder`. If no Windows signing env is set, `package.mjs` disables code signing and builds an unsigned installer. `build.nsis.include` adds `resources/installer.nsh`, which declares the installer and uninstaller DPI-aware; without it Windows scales their windows as a bitmap and they look blurred at a display scale above 100% (#5010). Windows updates use `latest.yml` for x64 and the `latest-arm64.yml` channel for ARM64 so each installation resolves an architecture-matching installer.
 
