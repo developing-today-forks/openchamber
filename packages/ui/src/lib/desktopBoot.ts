@@ -42,12 +42,22 @@ type ValidationResult =
   | { valid: true; outcome: DesktopBootOutcome }
   | { valid: false };
 
+/** The fields of the unvalidated boot payload that validateBootOutcome reads; each is checked before use. */
+type RawBootOutcome = {
+  localAvailable?: unknown;
+  target?: unknown;
+  status?: unknown;
+  sshStartupFallbackHostId?: unknown;
+  hostId?: unknown;
+  url?: unknown;
+};
+
 function validateBootOutcome(raw: unknown): ValidationResult {
   if (!raw || typeof raw !== 'object') {
     return { valid: false };
   }
 
-  const record = raw as Record<string, unknown>;
+  const record = raw as RawBootOutcome;
   const availability = record.localAvailable === false ? { localAvailable: false } : {};
   const target = record.target;
   const status = record.status;
