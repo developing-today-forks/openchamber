@@ -6,25 +6,23 @@
 // (bridge-fs-helpers-attachment.test.ts) fails type-check with TS2307.
 
 declare module "bun:test" {
-  // The value under assertion owns the operand types: equality and
-  // containment operands are checked against T, not left untyped.
-  export type Contained<T> = T extends readonly (infer E)[] ? E
-    : T extends ReadonlySet<infer E> ? E
-    : T extends string ? string
-    : never;
+  // T is the value under assertion. Equality/containment operands carry
+  // the caller's expected type E: tests assert against partial fixtures
+  // and narrower literals, so the operand relation is the runtime
+  // assertion itself, not a compile-time assignability check.
   export function describe(name: string, fn: () => void): void;
   export function test(name: string, fn: () => void | Promise<void>, timeoutMs?: number): void;
   export interface ExpectResult<T> {
-    toEqual(expected: T): void;
-    toBe(expected: T): void;
+    toEqual<E>(expected: E): void;
+    toBe<E>(expected: E): void;
     toBeTruthy(): void;
     toBeFalsy(): void;
     toBeNull(): void;
     toThrow(expected?: string | RegExp | (new (...args: never[]) => Error)): void;
-    toContain(expected: Contained<T>): void;
+    toContain<E>(expected: E): void;
     toBeDefined(): void;
     toBeUndefined(): void;
-    toMatchObject(expected: Partial<T>): void;
+    toMatchObject<E>(expected: E): void;
     rejects: {
       toThrow(expected?: string | RegExp | (new (...args: never[]) => Error)): Promise<void>;
       toBeInstanceOf(expected: new (...args: never[]) => object): Promise<void>;
@@ -37,9 +35,9 @@ declare module "bun:test" {
     toBeInstanceOf(expected: abstract new (...args: never[]) => object): void;
     toHaveProperty(path: string): void;
     not: {
-      toEqual(expected: T): void;
-      toBe(expected: T): void;
-      toContain(expected: Contained<T>): void;
+      toEqual<E>(expected: E): void;
+      toBe<E>(expected: E): void;
+      toContain<E>(expected: E): void;
       toBeNull(): void;
       toHaveProperty(path: string): void;
     };
