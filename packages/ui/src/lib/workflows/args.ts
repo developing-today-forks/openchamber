@@ -13,7 +13,19 @@ const argSpecSchema = z.object({
   items: z.enum(['string', 'number', 'integer']).optional(),
 });
 
-export const workflowArgsSpecSchema = z.record(z.string(), argSpecSchema);
+// z.record assigns parsed entries onto a plain object, so a `__proto__`
+// argument name invokes the prototype setter and is silently lost (#3381;
+// same hazard as folder-changes.ts #2649/#2738). Validate the incoming
+// record's own entries in place and pass it through untouched instead.
+// SAFETY: the assertion names the shape the z.record(z.string(),
+// z.unknown()) parse has just established, so own entries can be
+// enumerated and validated (a parse output would drop `__proto__`).
+const dataRecord = <Value>(valueSchema: z.ZodType<Value>) => z.custom<Record<string, Value>>((value) => (
+  z.record(z.string(), z.unknown()).safeParse(value).success
+  && Object.values(value as Record<string, Value>).every((entry) => valueSchema.safeParse(entry).success)
+));
+
+export const workflowArgsSpecSchema = dataRecord(argSpecSchema);
 
 export type WorkflowArgSpec = z.infer<typeof argSpecSchema>;
 export type WorkflowArgsSpec = z.infer<typeof workflowArgsSpecSchema>;
@@ -21,7 +33,13 @@ export type WorkflowArgs = { [key: string]: JsonValue };
 
 export type WorkflowArgDraft = { text: Record<string, string>; flags: Record<string, boolean> };
 
-const argsSchema = z.record(z.string(), z.json());
+// Argument names are data: assigning `__proto__` into a plain record
+// invokes the prototype setter instead of creating an own field (#3381).
+const setOwn = <Value>(record: Record<string, Value>, name: string, value: Value): void => {
+  Object.defineProperty(record, name, { value, writable: true, enumerable: true, configurable: true });
+};
+
+const argsSchema = dataRecord(z.json());
 const numberListTextSchema = z.array(z.number()).transform((items) => items.join(', '));
 const textListTextSchema = z.array(z.string()).transform((items) => items.join('\n'));
 const scalarTextSchema = choiceSchema.transform(String);
@@ -42,8 +60,8 @@ export const draftWorkflowArgs = (spec: WorkflowArgsSpec, from?: JsonValue): Wor
   const draft: WorkflowArgDraft = { text: {}, flags: {} };
   for (const [name, arg] of Object.entries(spec)) {
     const value = Object.hasOwn(source, name) ? source[name] : arg.default;
-    if (arg.type === 'boolean') draft.flags[name] = z.literal(true).safeParse(value).success;
-    else draft.text[name] = textOf(arg, value);
+    if (arg.type === 'boolean') setOwn(draft.flags, name, z.literal(true).safeParse(value).success);
+    else setOwn(draft.text, name, textOf(arg, value));
   }
   return draft;
 };
@@ -67,10 +85,10 @@ export const readWorkflowArgs = (
   const args: WorkflowArgs = {};
   for (const [name, arg] of Object.entries(spec)) {
     if (arg.type === 'boolean') {
-      args[name] = draft.flags[name] === true;
+      setOwn(args, name, Object.hasOwn(draft.flags, name) && draft.flags[name] === true);
       continue;
     }
-    const text = (draft.text[name] ?? '').trim();
+    const text = (Object.hasOwn(draft.text, name) ? draft.text[name] : '').trim();
     if (!text) {
       if (arg.required && arg.default === undefined) return { args: null, problem: { name, kind: 'required' } };
       delete args[name];
@@ -85,7 +103,7 @@ export const readWorkflowArgs = (
       if (arg.enum && !arg.enum.includes(value)) return { args: null, problem: { name, kind: 'choice' } };
       values.push(value);
     }
-    args[name] = arg.type === 'array' ? values : values[0] ?? '';
+    setOwn(args, name, arg.type === 'array' ? values : values[0] ?? '');
   }
   return { args, problem: null };
 };
