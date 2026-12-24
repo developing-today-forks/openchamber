@@ -1,4 +1,5 @@
 import type { EditorAPI } from '@/lib/api/types';
+import type { Metadata } from '@/lib/opencode/model';
 import { toAbsoluteFilePath } from '@/lib/path-utils';
 
 import { extractFirstChangedLineFromDiff, getApplyPatchFilePath, getPatchText } from './toolDiffUtils';
@@ -13,7 +14,7 @@ export const openApplyPatchFileInEditor = ({
     currentDirectory: string;
     diffLabel: string;
     editor: EditorAPI;
-    file: Record<string, unknown>;
+    file: Metadata;
     isVSCode: boolean;
 }): boolean => {
     const filePath = getApplyPatchFilePath(file);
