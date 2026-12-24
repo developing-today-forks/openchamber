@@ -1,3 +1,4 @@
+import type { JsonValue, Metadata, ToolInput } from '@/lib/opencode/model';
 import { carriesFileDiffs, isEditTool, isPatchTool, isWriteTool } from '@/lib/opencode/tools';
 import { parsePatchFiles } from '@pierre/diffs';
 
@@ -18,7 +19,7 @@ const GIT_DIFF_FILE_BREAK_TEST = /^diff --git\s+/m;
 const UNIFIED_DIFF_FILE_BREAK_PATTERN = /(?=^---\s+\S)/gm;
 const UNIFIED_DIFF_FILE_BREAK_TEST = /^---\s+\S/m;
 
-const isRecord = (value: unknown): value is Record<string, unknown> => {
+const isRecord = (value: JsonValue | undefined): value is Metadata => {
     return typeof value === 'object' && value !== null;
 };
 
@@ -129,7 +130,7 @@ const normalizeLooseUnifiedPatch = (patch: string): string => {
     return recountUnifiedHunkHeaders(normalizeLooseUnifiedHunkBody(normalizeBareUnifiedHeaderLines(normalizePatchText(patch))));
 };
 
-export const getPatchText = (value: unknown): string | undefined => {
+export const getPatchText = (value: JsonValue | undefined): string | undefined => {
     if (typeof value === 'string') {
         return /\S/.test(value) ? value : undefined;
     }
@@ -144,7 +145,7 @@ export const getPatchText = (value: unknown): string | undefined => {
     return undefined;
 };
 
-export const getApplyPatchFilePath = (file: unknown): string | null => {
+export const getApplyPatchFilePath = (file: JsonValue | undefined): string | null => {
     if (!isRecord(file)) {
         return null;
     }
@@ -160,7 +161,7 @@ export const getApplyPatchFilePath = (file: unknown): string | null => {
                     : null;
 };
 
-const readInputPath = (input: Record<string, unknown> | undefined): string | null => (
+const readInputPath = (input: ToolInput | undefined): string | null => (
     typeof input?.path === 'string'
         ? input.path
         : typeof input?.filePath === 'string'
@@ -172,8 +173,8 @@ const readInputPath = (input: Record<string, unknown> | undefined): string | nul
 
 export const getPrimaryToolPath = (
     toolName: string,
-    input: Record<string, unknown> | undefined,
-    metadata: Record<string, unknown> | undefined,
+    input: ToolInput | undefined,
+    metadata: Metadata | undefined,
 ): string | null => {
     if (isPatchTool(toolName)) {
         const files = Array.isArray(metadata?.files) ? metadata.files : [];
@@ -205,16 +206,16 @@ export const getPrimaryToolPath = (
 const supportsDiffMetadata = (toolName: string): boolean => carriesFileDiffs(toolName);
 
 const getMetadataFileForPath = (
-    metadata: Record<string, unknown>,
+    metadata: Metadata,
     preferredPath?: string,
-): Record<string, unknown> | undefined => {
+): Metadata | undefined => {
     const files = Array.isArray(metadata.files) ? metadata.files : [];
     if (!preferredPath) {
         const first = files[0];
         return isRecord(first) ? first : undefined;
     }
 
-    return files.find((file): file is Record<string, unknown> => (
+    return files.find((file): file is Metadata => (
         isRecord(file)
         && (file.file === preferredPath
             || file.relativePath === preferredPath
@@ -225,7 +226,7 @@ const getMetadataFileForPath = (
 
 export const getPrimaryDiffFromMetadata = (
     toolName: string,
-    metadata?: Record<string, unknown>,
+    metadata?: Metadata,
     preferredPath?: string,
 ): string | undefined => {
     if (!metadata || !supportsDiffMetadata(toolName)) {
@@ -241,7 +242,7 @@ export const getPrimaryDiffFromMetadata = (
     return getPatchText(metadata.patch) ?? getPatchText(metadata.diff);
 };
 
-export const getToolFallbackDiff = (metadata: Record<string, unknown> | undefined): string | undefined => {
+export const getToolFallbackDiff = (metadata: Metadata | undefined): string | undefined => {
     const fileDiff = isRecord(metadata?.filediff) ? metadata.filediff : undefined;
     return getPatchText(metadata?.patch)
         ?? getPatchText(metadata?.diff)
@@ -287,7 +288,7 @@ export const extractFirstChangedLineFromDiff = (diffText: string): number | unde
 
 export const getFirstChangedLineFromMetadata = (
     toolName: string,
-    metadata?: Record<string, unknown>,
+    metadata?: Metadata,
     preferredPath?: string,
 ): number | undefined => {
     if (!metadata || !supportsDiffMetadata(toolName)) {
@@ -320,8 +321,8 @@ export const getFirstChangedLineFromMetadata = (
 
 export const resolveToolQuickOpenTarget = (
     toolName: string,
-    input: Record<string, unknown> | undefined,
-    metadata: Record<string, unknown> | undefined,
+    input: ToolInput | undefined,
+    metadata: Metadata | undefined,
 ): { filePath: string; line?: number; patch?: string } | null => {
     const filePath = getPrimaryToolPath(toolName, input, metadata);
     if (!filePath) {
@@ -495,7 +496,7 @@ const getPatchEntriesFromText = (
     }];
 };
 
-const getFilePatch = (file: unknown): { filePath?: string; patch: string; title: string } | null => {
+const getFilePatch = (file: JsonValue): { filePath?: string; patch: string; title: string } | null => {
     if (!isRecord(file)) {
         return null;
     }
@@ -519,7 +520,7 @@ const getFilePatch = (file: unknown): { filePath?: string; patch: string; title:
 };
 
 export const getDiffPatchEntries = (
-    metadata: Record<string, unknown> | undefined,
+    metadata: Metadata | undefined,
     fallbackDiff: string | undefined,
     resolveTitle: (path: string) => string,
 ): DiffPatchEntry[] => {
