@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
+import type { Metadata } from '@/lib/opencode/model';
+
 import {
     extractFirstChangedLineFromDiff,
     getApplyPatchFilePath,
@@ -65,7 +67,7 @@ describe('toolDiffUtils', () => {
     test('selects the move patch and line from the same non-deleted file', () => {
         const deletedPatch = '@@ -3 +3 @@\n-old\n+deleted';
         const movedPatch = '@@ -42 +42 @@\n-before\n+after';
-        const metadata = {
+        const metadata: Metadata = {
             patch: deletedPatch,
             files: [
                 {
@@ -199,7 +201,7 @@ describe('toolDiffUtils', () => {
                 (_, index) => `-${String(index).padStart(40, '0')}`,
             ),
         ].join('\n');
-        const metadata = {
+        const metadata: Metadata = {
             files: [{ relativePath: 'src/generated.ts', patch }],
         };
         const entries = getDiffPatchEntries(metadata, undefined, identity);
@@ -263,7 +265,7 @@ describe('toolDiffUtils', () => {
             ' context',
             '+added',
         ].join('\n');
-        const metadata = {
+        const metadata: Metadata = {
             files: [{
                 filePath: '/workspace/project/src/file.ts',
                 relativePath: 'src/file.ts',
@@ -283,7 +285,7 @@ describe('toolDiffUtils', () => {
     test('picks the entry matching the primary path in a multi-file patch', () => {
         const firstPatch = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,2 +1,3 @@', ' a', '+first'].join('\n');
         const secondPatch = ['--- a/src/b.ts', '+++ b/src/b.ts', '@@ -30,2 +40,3 @@', ' b', '+second'].join('\n');
-        const metadata = {
+        const metadata: Metadata = {
             files: [
                 { filePath: '/workspace/project/src/a.ts', relativePath: 'src/a.ts', patch: firstPatch, type: 'delete' },
                 { filePath: '/workspace/project/src/b.ts', relativePath: 'src/b.ts', patch: secondPatch, type: 'update' },
