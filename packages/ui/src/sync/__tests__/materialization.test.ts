@@ -53,6 +53,21 @@ function runningStateWithAttachments(attachments: FilePart[]): RunningToolStateW
   return { status: "running", input: {}, time: { start: 100 }, attachments }
 }
 
+// A snapshot page can carry a tool part whose state omits fields the live
+// stream already saw (time, attachments); the materializer preserves the
+// live fields across that merge. Fixtures for the snapshot shape name the
+// partial state instead of asserting through unknown.
+type SnapshotToolPart = Omit<ToolPart, "state"> & {
+  state: { status: "completed" | "running" }
+}
+
+function snapshotToolPart(part: SnapshotToolPart): Part {
+  // SAFETY: the fixture carries every identity field of the part it stands
+  // for; only state fields the scenario exercises as dropped are absent,
+  // which is exactly the snapshot shape under test.
+  return part as Part
+}
+
 describe("getSessionMaterializationRequestKey", () => {
   test("isolates the same directory and session identity across runtimes", () => {
     expect(getSessionMaterializationRequestKey("runtime-a", "/repo", "ses_1"))
@@ -401,14 +416,15 @@ describe("materializeSessionSnapshots", () => {
       callID: "call-prt_1",
       state: { status: "completed", input: {}, output: "", time: { start: 1000, end: 2000 } },
     } satisfies ToolPart
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
-    const snapshotPart = {
+    const snapshotPart = snapshotToolPart({
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
+      tool: "bash",
+      callID: "call-prt_1",
       state: { status: "completed" },
-    } as unknown as Part
+    })
     const state = {
       message: { ses_1: [message("msg_1")] },
       part: { msg_1: [livePart] },
@@ -662,14 +678,15 @@ describe("materializeSessionSnapshots", () => {
       callID: "call-prt_1",
       state: runningStateWithAttachments([{ id: "att-1", sessionID: "ses_1", messageID: "msg_1", type: "file", mime: "image/png", url: "data:image/png,..." }]),
     } satisfies ToolPart
-    // SAFETY: test fixture — this literal is constructed in full below with the exact fields the scenario exercises; the assertion only bridges the fixture's literal type to Part.
-    const snapshotPart = {
+    const snapshotPart = snapshotToolPart({
       id: "prt_1",
       messageID: "msg_1",
       sessionID: "ses_1",
       type: "tool",
+      tool: "bash",
+      callID: "call-prt_1",
       state: { status: "running" },
-    } as unknown as Part
+    })
     const state = {
       message: { ses_1: [message("msg_1")] },
       part: { msg_1: [livePart] },

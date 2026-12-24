@@ -1,4 +1,4 @@
-import { getLastConversationRecord, type Message } from '@/lib/opencode/model';
+import { getLastConversationRecord, type AssistantMessage, type Message, type StructuredError } from '@/lib/opencode/model';
 
 import { scheduledRetryOf } from '../../sessionErrorNoticeState';
 import type { RetryOverlay } from '../../timeline/types';
@@ -69,13 +69,19 @@ export const applyRetryOverlay = (
     }
 
     const { message, confirmedAt, fallbackTimestamp } = notice;
-    const retryError = { name: 'SessionRetry', message, data: { message } };
+    const retryError: StructuredError = { type: 'SessionRetry', message };
     const next = messages.slice();
     if (existing) {
-        next[targetAssistantIndex] = {
-            ...existing,
-            info: { ...existing.info, error: retryError } as unknown as Message,
-        };
+        // An entry can read as assistant through its clientRole while its
+        // recorded role is another Message variant; that entry keeps its own
+        // fields and only gains the error the notice reader parses.
+        const info: Message = existing.info.role === 'assistant'
+            ? { ...existing.info, error: retryError }
+            // SAFETY: spread keeps every field of the existing entry; the
+            // only addition is the StructuredError above, which
+            // assistantErrorNotice reads through its payload schema.
+            : { ...existing.info, error: retryError } as Message;
+        next[targetAssistantIndex] = { ...existing, info };
         return next;
     }
 
@@ -86,9 +92,12 @@ export const applyRetryOverlay = (
             sessionID: sessionId,
             role: 'assistant',
             time: { created: eventTime, completed: eventTime },
+            agent: '',
+            providerID: '',
+            modelID: '',
             finish: 'stop',
             error: retryError,
-        } as unknown as Message,
+        } satisfies AssistantMessage,
         parts: [],
     };
 
