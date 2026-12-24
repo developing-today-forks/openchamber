@@ -1,6 +1,16 @@
 import * as z from 'zod';
+import { readBoundedResponseText } from '../shared/response-body.js';
 
 const TIMEOUT_MS = 30_000;
+
+// Byte caps for this client's response bodies, enforced while streaming
+// through the shared bounded reader: the timeout bounds duration, not
+// bytes, and schema validation only runs after a body is buffered. The
+// overrides list is a set of small entries, so 4 MiB is far past a
+// legitimate payload; an error detail is a short message, capped like
+// the other provider clients at 64 KiB.
+export const ROUTE_OVERRIDES_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
+export const ROUTE_OVERRIDES_ERROR_MAX_BYTES = 64 * 1024;
 
 const routeOverrideWindowSchema = z.object({
   daysOfWeek: z.array(z.number()).optional(),
@@ -56,9 +66,14 @@ const overrideApiError = (code: string, status: number, message: string) =>
 const serverMessage = (detail: OverrideErrorDetail): string =>
   'error' in detail ? detail.error : detail.message;
 
-const readJson = async <T>(response: Response, schema: z.ZodType<T>): Promise<T | null> => {
+const readJson = async <T>(response: Response, schema: z.ZodType<T>, maxBytes: number): Promise<T | null> => {
   try {
-    const parsed = schema.safeParse(await response.json());
+    // Bounded while streaming: an over-cap body is cancelled as soon as
+    // it crosses the cap and reads as null here, exactly like a malformed
+    // or schema-mismatched body did through response.json().
+    const bounded = await readBoundedResponseText(response, maxBytes);
+    if (bounded.tooLarge) return null;
+    const parsed = schema.safeParse(JSON.parse(bounded.text));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -98,14 +113,14 @@ export const createRouteOverridesClient = ({
       );
     }
     if (!response.ok) {
-      const detail = await readJson(response, overrideErrorDetailSchema);
+      const detail = await readJson(response, overrideErrorDetailSchema, ROUTE_OVERRIDES_ERROR_MAX_BYTES);
       const message = detail
         ? serverMessage(detail)
         : `OpenCode route overrides failed with HTTP ${response.status}`;
       throw overrideApiError('route-api', response.status, message);
     }
     if (response.status === 204) return undefined;
-    const payload = await readJson(response, responseSchema);
+    const payload = await readJson(response, responseSchema, ROUTE_OVERRIDES_RESPONSE_MAX_BYTES);
     if (payload === null) {
       throw overrideApiError('route-api', 502, 'OpenCode route overrides answered with an invalid payload');
     }
