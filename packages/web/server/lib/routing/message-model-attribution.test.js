@@ -206,7 +206,7 @@ describe('createRouteAttemptClient.attribution', () => {
     const seen = [];
     const client = clientWith(async (url) => {
       seen.push(String(url));
-      return { status: 200, ok: true, json: async () => ({ data: [{ messageID: 'm1' }] }) };
+      return new Response(JSON.stringify({ data: [{ messageID: 'm1' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
     });
     await expect(client.attribution('s1')).resolves.toEqual([{ messageID: 'm1' }]);
     expect(seen[0]).toContain('/api/experimental/route/attribution');
@@ -214,23 +214,17 @@ describe('createRouteAttemptClient.attribution', () => {
   });
 
   it('maps a 404 to no-attribution-endpoint, not no-tables', async () => {
-    const client = clientWith(async () => ({ status: 404, ok: false, json: async () => ({}) }));
+    const client = clientWith(async () => new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } }));
     await expect(client.attribution('s1')).rejects.toMatchObject({ code: 'no-attribution-endpoint' });
   });
 
   it('rejects a malformed attribution response with a named error', async () => {
-    const client = clientWith(async () => ({ status: 200, ok: true, json: async () => ({ data: { messageID: 'm1' } }) }));
+    const client = clientWith(async () => new Response(JSON.stringify({ data: { messageID: 'm1' } }), { status: 200, headers: { 'content-type': 'application/json' } }));
     await expect(client.attribution('s1')).rejects.toMatchObject({ code: 'invalid-attribution-response' });
   });
 
   it('maps invalid JSON to invalid-attribution-response', async () => {
-    const client = clientWith(async () => ({
-      status: 200,
-      ok: true,
-      json: async () => {
-        throw new SyntaxError('Unexpected token');
-      },
-    }));
+    const client = clientWith(async () => new Response('not json', { status: 200, headers: { 'content-type': 'application/json' } }));
     await expect(client.attribution('s1')).rejects.toMatchObject({ code: 'invalid-attribution-response' });
   });
 
@@ -463,13 +457,7 @@ describe('GET /api/model-routes/turns', () => {
     registerMessageModelAttributionRoutes(app, {
       buildOpenCodeUrl: (pathname) => `http://opencode.test${pathname}`,
       getOpenCodeAuthHeaders: () => ({}),
-      fetchImpl: async () => ({
-        status: 200,
-        ok: true,
-        json: async () => {
-          throw new SyntaxError('Unexpected token');
-        },
-      }),
+      fetchImpl: async () => new Response('not json', { status: 200, headers: { 'content-type': 'application/json' } }),
     });
     const response = await request(app).get('/api/model-routes/turns?sessionID=s1');
     expect(response.status).toBe(200);
