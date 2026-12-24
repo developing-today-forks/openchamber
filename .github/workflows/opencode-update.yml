@@ -299,6 +299,26 @@ jobs:
           gh issue edit "${{ steps.dispatch-start.outputs.issue_number }}" --body-file "$RUNNER_TEMP/issue-body.md"
           echo "Persisted the first-failure record on tracker #${{ steps.dispatch-start.outputs.issue_number }}."
 
+      - name: Create the failure tracker locally when pm-dispatch is unavailable
+        if: always() && steps.outcome.outputs.result == 'failure' && steps.failure-issue.outputs.number == '' && steps.dispatch-start.outputs.issue_number == ''
+        run: |
+          # pm-dispatch-start exits without a tracker when the dispatch
+          # service answers non-2xx or cannot be reached (#3285), which
+          # would leave this failure with no durable record. The dispatch
+          # may still have created the tracker before its response was
+          # lost, so re-check for the exact title first and only create
+          # the tracker when none exists — never a duplicate.
+          gh issue list --state open --search "\"$FAILURE_ISSUE_TITLE\" in:title" --limit 100 --json number,title > "$RUNNER_TEMP/issues-after-dispatch.json"
+          number=$(jq -r --arg title "$FAILURE_ISSUE_TITLE" \
+            '.[] | select(.title == $title) | .number' "$RUNNER_TEMP/issues-after-dispatch.json" | head -n 1)
+          if [ -n "${number}" ]; then
+            gh issue edit "${number}" --body-file "$RUNNER_TEMP/issue-body.md"
+            echo "Recovered the pm-dispatch-created failure issue #${number} and persisted the first-failure record on it."
+          else
+            gh issue create --title "$FAILURE_ISSUE_TITLE" --body-file "$RUNNER_TEMP/issue-body.md"
+            echo "pm-dispatch returned no tracker; created the failure issue locally with the generated first-failure record."
+          fi
+
       - name: Escalate the failure via pm-dispatch (queue on the existing issue)
         if: always() && steps.outcome.outputs.result == 'failure' && steps.failure-issue.outputs.number != ''
         uses: ./.github/actions/pm-dispatch-queue  # vendored (openchamber#805): the whole-repo action download fails in runner setup
