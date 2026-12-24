@@ -1,8 +1,11 @@
-# Vendored from developing-today/code .github/actions/pm-dispatch-start/action.yml @ 2194bd4c2d40cd10ab8b17b0dbaf98961d35a30b
-# (2026-11-03, openchamber#805): referencing the whole code repo as an
-# action repository fails in runner setup (archive staging), so the two
-# small composite actions are vendored here byte-identical below this
-# header. Re-sync from upstream when updating.
+# Vendored from developing-today/code .github/actions/pm-dispatch-start/action.yml
+# and post-session.sh @ 042a14b940e549f91dc55e582c647f2000240ef5
+# (2026-12-24, openchamber#1642): referencing the whole code repo as an
+# action repository fails in runner setup (archive staging), so the small
+# composite actions are vendored here byte-identical below this header.
+# Re-sync from upstream when updating; the retry/idempotency behavior in
+# post-session.sh is what keeps a transient pm-dispatch 502 from failing
+# the calling workflow.
 name: pm-dispatch-start
 description: >-
   Launch a tracked OpenCode session via pm-dispatch (POST /v1/sessions).
@@ -33,7 +36,7 @@ inputs:
     required: false
     default: ""
   priority:
-    description: "Optional priority: 10-90 or critical|high|normal|low."
+    description: "Optional priority: integer 1..=999 or critical|high|normal|low (customary anchors 10/20/40/70)."
     required: false
     default: ""
   kind:
@@ -44,6 +47,10 @@ inputs:
     description: '"true" to wait for the launch, "false" to return after the enqueue.'
     required: false
     default: "true"
+  idempotency-key:
+    description: "Optional stable key for this dispatch. When omitted, the action creates one and reuses it across transient retries."
+    required: false
+    default: ""
 outputs:
   task_id:
     description: "pm-dispatch queue task id."
@@ -73,6 +80,7 @@ runs:
         INPUT_PRIORITY: ${{ inputs.priority }}
         INPUT_KIND: ${{ inputs.kind }}
         INPUT_WAIT: ${{ inputs.wait }}
+        INPUT_IDEMPOTENCY_KEY: ${{ inputs['idempotency-key'] }}
       run: |
         set -euo pipefail
         # Resolve the prompt text. Resolution order: (1) prompt-file,
@@ -140,12 +148,47 @@ runs:
            + (if $model != "" then {model: $model} else {} end)
            + (if $priority != "" then {priority: $priority} else {} end)
            + (if $kind != "" then {kind: $kind} else {} end)')"
-        response="$(curl -sS -w $'\n%{http_code}' -X POST "https://dispatch.security.cab/v1/sessions" \
-          -H "Authorization: Bearer $oidc_token" \
-          -H "Content-Type: application/json" \
-          -d "$payload")"
+        # Reuse one key across every retry. Callers may supply a stable key
+        # to cover action reruns; otherwise generate one before the loop.
+        idempotency_key="$INPUT_IDEMPOTENCY_KEY"
+        if [ -z "$idempotency_key" ]; then
+          idempotency_key="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+        fi
+        # POST /v1/sessions with bounded retries on transient gateway
+        # failures. dispatch.security.cab sits behind a gateway that
+        # intermittently answers 502/503/504/530 (530 = Cloudflare origin
+        # error, e.g. error 1033 when the tunnel origin is unreachable)
+        # or drops the connection
+        # while the service itself is healthy: run 42225301529 failed a
+        # daily workflow on a single 502 with no retry (issue #6650),
+        # while interleaved runs on the identical config succeeded.
+        # Only transient statuses retry; any other non-2xx fails fast,
+        # exactly as before, and the final failure keeps the original
+        # error shape below.
+        response="$(OIDC_TOKEN="$oidc_token" PAYLOAD="$payload" IDEMPOTENCY_KEY="$idempotency_key" \
+          bash "${GITHUB_ACTION_PATH}/post-session.sh")"
         http_code="${response##*$'\n'}"
         body="${response%$'\n'*}"
+        # A 409 that names a task is a lost claim race (#10737): a fleet
+        # worker claimed the task between the enqueue and this launch's
+        # claim, so the work is already running under that worker and
+        # the service has cleaned up this launch's own session. That is
+        # the dispatched work being picked up, not a failure (#6992):
+        # report the task with no session and let the caller go on.
+        if [ "$http_code" = "409" ]; then
+          lost_task_id="$(printf '%s' "$body" | jq -r '.task_id // empty' 2>/dev/null || true)"
+          if [[ "$lost_task_id" =~ ^[0-9]+$ ]]; then
+            echo "::notice::pm-dispatch-start: task $lost_task_id was claimed by another worker before this launch could claim it; it runs there, and no session was started here" >&2
+            echo "$body"
+            {
+              echo "task_id=$lost_task_id"
+              echo "session_id="
+              echo "issue_number="
+              echo "issue_url="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+        fi
         if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
           echo "::error::pm-dispatch-start: pm-dispatch POST /v1/sessions failed (HTTP $http_code):" >&2
           echo "$body" >&2
