@@ -15,7 +15,7 @@ export type SettingsJsonValue =
   | boolean
   | null
   | SettingsJsonValue[]
-  | { [key: string]: SettingsJsonValue };
+  | { readonly [key: string]: SettingsJsonValue | undefined };
 
 export type SettingsParser<T> = (value: SettingsJsonValue, raw: SettingsRawDocument) => T | undefined;
 
@@ -122,7 +122,7 @@ export const parseCustomProviderIcons: SettingsParser<Record<string, CustomProvi
   const result: Record<string, CustomProviderIcon> = {};
   for (const [providerID, icon] of Object.entries(value)) {
     const normalizedProviderID = providerID.trim();
-    if (normalizedProviderID && isCustomProviderIcon(icon)) result[normalizedProviderID] = icon;
+    if (normalizedProviderID && typeof icon === 'string' && isCustomProviderIcon(icon)) result[normalizedProviderID] = icon;
   }
   return result;
 };
@@ -469,7 +469,7 @@ export const parseTerminalShells = <T extends string>(isShell: (value: string) =
   }),
 );
 
-export const parseGuarded = <T>(isValid: (value: SettingsJsonValue) => value is T): SettingsParser<T> => fromSchema(
+export const parseGuarded = <T extends SettingsJsonValue>(isValid: (value: SettingsJsonValue) => value is T): SettingsParser<T> => fromSchema(
   // z.json() runs first, so the guard only ever sees a SettingsJsonValue.
   z.json().pipe(z.custom<T>((value) => isValid(value as SettingsJsonValue))),
 );
