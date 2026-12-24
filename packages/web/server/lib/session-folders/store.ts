@@ -82,7 +82,10 @@ const mergeTombstones = (current: FolderTombstones | undefined, incoming: Folder
     if (source === undefined) continue;
     for (const [folderId, deletedAt] of Object.entries(source)) {
       if (now - deletedAt > TOMBSTONE_TTL_MS) continue;
-      merged[folderId] = Math.max(merged[folderId] ?? 0, deletedAt);
+      // Folder ids are data (#3307): read only own entries and store a
+      // `__proto__` id via defineProperty, never the prototype setter.
+      const existing = Object.prototype.hasOwnProperty.call(merged, folderId) ? (merged[folderId] ?? 0) : 0;
+      Object.defineProperty(merged, folderId, { value: Math.max(existing, deletedAt), writable: true, enumerable: true, configurable: true });
     }
   }
   return merged;
