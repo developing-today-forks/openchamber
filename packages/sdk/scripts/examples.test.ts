@@ -22,7 +22,7 @@ describe('checked-in SDK examples', () => {
       { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'issues', arguments: { query: 'Sample' } } },
       { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'issue', arguments: { key: 'DEMO-1' } } },
     ];
-    const result = spawnSync('node', [fileURLToPath(new URL('tools-only/mcp.js', examples))], { cwd: fileURLToPath(examples), env: { ...process.env }, input: requests.map((request) => JSON.stringify(request)).join('\n') + '\n', encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL('tools-only/mcp.js', examples))], { cwd: fileURLToPath(examples), env: { ...process.env }, input: requests.map((request) => JSON.stringify(request)).join('\n') + '\n', encoding: 'utf8' });
     expect(result.status).toBe(0);
     const replies = z.array(z.object({ jsonrpc: z.literal('2.0'), id: z.number(), result: z.object({
       tools: z.array(z.object({ name: z.string() })).optional(), content: z.array(z.object({ type: z.literal('text'), text: z.string() })).optional(),
@@ -86,7 +86,7 @@ describe('checked-in SDK examples', () => {
       'opencode-plugin/plugin/index', 'agent-desk/panel/main', 'agent-desk/panel/background', 'agent-desk/blocks/chart', 'agent-desk/service/main']) {
       const node = entry.includes('/service/') || entry === 'tools-only/mcp' || entry === 'opencode-plugin/plugin/index';
       const output = path.join(temporary, 'bundle.js');
-      const result = spawnSync('bun', [fileURLToPath(new URL('./bundle-guest.ts', import.meta.url)), ...(node ? ['--node'] : []), fileURLToPath(new URL(`${entry}.ts`, examples)), output], {
+      const result = spawnSync(process.execPath, [fileURLToPath(new URL('./bundle-guest.ts', import.meta.url)), ...(node ? ['--node'] : []), fileURLToPath(new URL(`${entry}.ts`, examples)), output], {
         cwd: fileURLToPath(new URL('../../../', import.meta.url)), env: { ...process.env }, encoding: 'utf8',
       });
       if (result.status !== 0) throw new Error(`${entry}: ${result.stderr}`);
