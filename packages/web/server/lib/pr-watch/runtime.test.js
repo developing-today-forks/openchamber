@@ -877,3 +877,30 @@ describe('pr-watch planted symlink (#2765)', () => {
     expect(JSON.parse(await fs.readFile(filePath, 'utf8')).watches).toHaveLength(1);
   });
 });
+
+describe('pr-watch persisted state bound (#3380)', () => {
+  it('quarantines an over-cap state file instead of buffering and parsing it', async () => {
+    const dataDir = await makeDataDir();
+    const filePath = path.join(dataDir, 'pr-watch.json');
+    // Valid JSON shape, but past the 8 MiB cap: must not be loaded.
+    const oversized = JSON.stringify({ version: 1, revision: 3, watches: [], padding: 'x'.repeat(8 * 1024 * 1024) });
+    await fs.writeFile(filePath, oversized);
+    const { tracked, readers } = createTracked();
+    const { runtime } = await createRuntime({ dataDir });
+    runtime.attach({ trackedItems: tracked, readers });
+    await expect(runtime.listWaits(SESSION)).resolves.toEqual([]);
+    const entries = await fs.readdir(dataDir);
+    expect(entries.some((entry) => entry.startsWith('pr-watch.json.corrupt-'))).toBe(true);
+    expect(entries).not.toContain('pr-watch.json');
+  });
+
+  it('loads an under-cap state file normally', async () => {
+    const dataDir = await makeDataDir();
+    await fs.writeFile(path.join(dataDir, 'pr-watch.json'), JSON.stringify({ version: 1, revision: 3, watches: [] }));
+    const { tracked, readers } = createTracked();
+    const { runtime } = await createRuntime({ dataDir });
+    runtime.attach({ trackedItems: tracked, readers });
+    await expect(runtime.listWaits(SESSION)).resolves.toEqual([]);
+    expect(await fs.readdir(dataDir)).toContain('pr-watch.json');
+  });
+});
