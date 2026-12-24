@@ -198,6 +198,30 @@ describe('permission hook plugin', () => {
     });
   });
 
+  it('in safety, accepts a valid callback response at exactly the byte cap', async () => {
+    const { evaluate } = await setup({ ses_child: mode('safety') });
+    const encoder = new TextEncoder();
+    // Oracle: PERMISSION_HOOK_RESPONSE_MAX_BYTES (16384) in the generated
+    // plugin — a body of exactly the cap is in-limit and must be honored;
+    // only bodies over the cap are rejected (the oversized test above).
+    const base = JSON.stringify({ effect: 'allow', message: '' });
+    const payload = encoder.encode(JSON.stringify({ effect: 'allow', message: 'x'.repeat(16384 - base.length) }));
+    expect(payload.length).toBe(16384);
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(payload.slice(0, 8192));
+        controller.enqueue(payload.slice(8192));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stream)));
+    await withCallbackEnv(async () => {
+      const event = shellEvent({ effect: 'ask' });
+      await evaluate(event);
+      expect(event.effect).toBe('allow');
+    });
+  });
+
   it('in safety, asks when the server fails, answers badly or cannot be reached, and never throws', async () => {
     const { evaluate } = await setup({ ses_child: mode('safety') });
     const answers = [
