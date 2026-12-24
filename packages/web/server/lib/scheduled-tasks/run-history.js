@@ -60,6 +60,10 @@ export const createScheduledTaskRunHistory = ({
   const rows = [];
   const openRuns = new Map();
   const appendedTerminalKeys = new Set();
+  // Set when the on-disk file ends mid-line and the terminating repair
+  // write below failed: the next append must then carry its own leading
+  // separator, or it would be concatenated onto the torn tail (#3251).
+  let appendNeedsSeparator = false;
 
   // Bounded startup load (#2116): read at most the last loadCap
   // bytes — the newest rows live at the tail — so a history file
@@ -100,6 +104,26 @@ export const createScheduledTaskRunHistory = ({
           }
         } catch {
           // A torn final write or a hand-edited line must not lose the rest.
+        }
+      }
+      // A file that does not end in a newline ends mid-line: an
+      // interrupted append left a torn partial record, or the final
+      // record is complete but unterminated. Either way the next
+      // append would be concatenated onto that tail and the merged
+      // line would be skipped as malformed at the next load, losing
+      // the new row (#3251). Terminate the tail now — the partial
+      // record stays a skippable malformed line and a complete final
+      // record becomes a proper line — while the bounded read above
+      // is unaffected (only the file's last byte decides this).
+      if (size > 0) {
+        const lastByte = Buffer.alloc(1);
+        fs.readSync(fd, lastByte, 0, 1, size - 1);
+        if (lastByte[0] !== 0x0a) {
+          try {
+            fs.appendFileSync(filePath, '\n');
+          } catch {
+            appendNeedsSeparator = true;
+          }
         }
       }
     } finally {
@@ -160,7 +184,8 @@ export const createScheduledTaskRunHistory = ({
         tokens: null,
       };
       fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      fs.appendFileSync(filePath, `${JSON.stringify(row)}\n`);
+      fs.appendFileSync(filePath, `${appendNeedsSeparator ? '\n' : ''}${JSON.stringify(row)}\n`);
+      appendNeedsSeparator = false;
       rows.push(row);
       appendedTerminalKeys.add(dedupeKey);
       if (rows.length > rowCap) {
