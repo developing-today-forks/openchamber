@@ -16,6 +16,9 @@ const FILE_NAME = 'pr-watch.json';
 const FILE_VERSION = 1;
 const INTEREST_OWNER = 'pr-watch';
 const MAX_WATCHES = 200;
+// 200 watches serialize to well under this; anything larger is corrupt or
+// hostile local state and is quarantined without being buffered (#3380).
+const MAX_STATE_BYTES = 8 * 1024 * 1024;
 const QUIET_MS = 500;
 const RETRY_BASE_DELAY_MS = 2_000;
 const RETRY_MAX_DELAY_MS = 60_000;
@@ -370,16 +373,32 @@ export function createPrWatchRuntime({
   const hasWake = (sessionID: string) => watchesOf(sessionID).some((watch) => watch.wake);
 
   const readFile = async () => {
-    let raw;
+    let raw = null;
+    let handle;
     try {
-      raw = await fs.promises.readFile(filePath, 'utf8');
+      handle = await fs.promises.open(filePath, 'r');
+      const { size } = await handle.stat();
+      if (size <= MAX_STATE_BYTES) {
+        // Read at most cap+1 bytes from the opened handle: a file that
+        // grows after the stat cannot make this buffer unbounded (#3380).
+        const buffer = Buffer.alloc(MAX_STATE_BYTES + 1);
+        let offset = 0;
+        while (offset < buffer.length) {
+          const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+          if (bytesRead === 0) break;
+          offset += bytesRead;
+        }
+        if (offset <= MAX_STATE_BYTES) raw = buffer.toString('utf8', 0, offset);
+      }
     } catch (error) {
       if (errorCodeSchema.safeParse(error).data?.code === 'ENOENT') return { watches: [], revision: 0 };
       throw error;
+    } finally {
+      await handle?.close().catch(() => undefined);
     }
     let stored = null;
     try {
-      stored = storedFileSchema.safeParse(JSON.parse(raw)).data ?? null;
+      stored = raw === null ? null : storedFileSchema.safeParse(JSON.parse(raw)).data ?? null;
     } catch {
       stored = null;
     }
@@ -395,7 +414,8 @@ export function createPrWatchRuntime({
       const item = watch && isTrackedItemInput(watch.item) ? parseTrackedItem(watch.item) : null;
       if (watch && isPullItem(item)) restored.push({ ...watch, item });
     }
-    return { watches: restored, revision: stored.revision ?? 0 };
+    restored.sort((left, right) => right.startedAt - left.startedAt);
+    return { watches: restored.slice(0, MAX_WATCHES), revision: stored.revision ?? 0 };
   };
 
   const load = () => {
