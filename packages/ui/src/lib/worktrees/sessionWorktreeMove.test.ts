@@ -1074,15 +1074,30 @@ describe('moveSessionTreeToExistingWorktree', () => {
     expect(removeWorktreeCalls).toEqual([]);
     expect(moveCalls).toEqual([]);
   });
+  test('a runtime switch while an existing-worktree move is pending stops metadata and refresh writes (#3379)', async () => {
+    setStatuses('/source', { root: 'idle', child: 'idle' });
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://runtime-a.test', runtimeKey: 'runtime-a' });
+    moveSessionImplementation = async (session) => {
+      if (session.id === 'child') switchRuntimeEndpoint({ apiBaseUrl: 'http://runtime-b.test', runtimeKey: 'runtime-b' });
+    };
+
+    await expect(moveSessionTreeToExistingWorktree({
+      root: makeSession('root'),
+      descendants: [makeSession('child')],
+      sourceDirectory: '/source',
+      destination: makeWorktreeMetadata(),
+    })).rejects.toThrow('The server changed during the session move');
+    expect(moveCalls.map((call) => call.sessionId)).toEqual(['child']);
+    expect(metadataWrites).toEqual([]);
+    expect(refreshCalls).toEqual([]);
+  });
 });
 
-// "Change location": the way out for a session whose folder was deleted. Such
-// a session has no directory store to report its status and no project or
-// worktree that holds its folder, so every other move path refuses it.
 describe('moveSessionTreeToDirectory', () => {
   beforeEach(() => {
     moveCalls.length = 0;
     refreshCalls.length = 0;
+    metadataWrites.length = 0;
     toastSuccesses.length = 0;
     toastErrors.length = 0;
     directoryStates.clear();
@@ -1212,7 +1227,28 @@ describe('moveSessionTreeToDirectory', () => {
     await waitFor(() => toastErrors.length === 1);
     expect(toastErrors).toEqual([{ title: 'move failed', description: 'Directory does not exist: /nope' }]);
   });
+  test('a runtime switch while an ordinary directory move is pending stops metadata and refresh writes (#3379)', async () => {
+    setStatuses('/source', { root: 'idle', child: 'idle' });
+    switchRuntimeEndpoint({ apiBaseUrl: 'http://runtime-a.test', runtimeKey: 'runtime-a' });
+    moveSessionImplementation = async (session) => {
+      if (session.id === 'child') {
+        switchRuntimeEndpoint({ apiBaseUrl: 'http://runtime-b.test', runtimeKey: 'runtime-b' });
+        switchRuntimeEndpoint({ apiBaseUrl: 'http://runtime-a.test', runtimeKey: 'runtime-a' });
+      }
+    };
+
+    await expect(moveSessionTreeToDirectory({
+      root: makeSession('root'),
+      descendants: [makeSession('child')],
+      sourceDirectory: '/source',
+      directory: '/elsewhere',
+    })).rejects.toThrow('The server changed during the session move');
+    expect(moveCalls.map((call) => call.sessionId)).toEqual(['child']);
+    expect(metadataWrites).toEqual([]);
+    expect(refreshCalls).toEqual([]);
+  });
 });
+
 describe('moveWorktreeSessionsThenRemove', () => {
   const WORKTREE = '/worktrees/feature';
   let removals = 0;

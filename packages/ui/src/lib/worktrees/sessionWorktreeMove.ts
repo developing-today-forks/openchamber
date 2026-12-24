@@ -248,7 +248,10 @@ const moveSessionTreeTransaction = async (
 ): Promise<string> => {
   const isSourceMissing = createSourceMissingProbe(input.sourceDirectory);
   const assertIdle = options.assertIdle ?? ((sessions: Session[]) => assertSessionsIdle(sessions, input.sourceDirectory, isSourceMissing));
-  const isCurrent = options.isCurrent ?? (() => true);
+  // Ordinary moves capture the selected runtime too (#3379): a switch
+  // while the move is pending must stop stale metadata/refresh writes
+  // into the newly selected runtime, as on the guarded keep path.
+  const isCurrent = options.isCurrent ?? captureRuntimeInstance();
   const assertCurrent = () => {
     if (!isCurrent()) throw new TreeMoveOwnerChangedError();
   };
@@ -322,7 +325,7 @@ const moveSessionTreeTransaction = async (
     const placedRootDirectory = rootDirectory ?? destination.directory;
     useSessionUIStore.getState().setWorktreeMetadata(input.root.id, destination.metadata ? getLatestWorktreeMetadata(destination.metadata) : null, placedRootDirectory);
 
-    await refreshMovedDirectories(input.sourceDirectory, placedRootDirectory);
+    if (isCurrent()) await refreshMovedDirectories(input.sourceDirectory, placedRootDirectory);
     return placedRootDirectory;
   } finally {
     setSessionMovePending(input.root.id, false);
