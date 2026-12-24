@@ -1,7 +1,7 @@
 
 import { createHash } from 'crypto';
 import { createReadStream, createWriteStream } from 'fs';
-import { mkdir, rename, rm, stat } from 'fs/promises';
+import { mkdir, readdir, rename, rm, stat } from 'fs/promises';
 import path from 'path';
 import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
@@ -42,12 +42,35 @@ export interface EnsureLocalSttModelOptions {
   extractTimeoutMs?: number;
 }
 
-async function hasRequiredFiles(modelDir: string, requiredFiles: string[]) {
+async function directoryHasNonEmptyFile(dirPath: string): Promise<boolean> {
+  const children = await readdir(dirPath, { withFileTypes: true });
+  for (const child of children) {
+    const childPath = path.join(dirPath, child.name);
+    if (child.isFile()) {
+      if ((await stat(childPath)).size > 0) return true;
+    } else if (child.isDirectory()) {
+      if (await directoryHasNonEmptyFile(childPath)) return true;
+    }
+  }
+  return false;
+}
+
+async function hasRequiredFiles(modelDir: string, requiredFiles: string[], populatedDirectory?: string | undefined) {
   const results = await Promise.all(
     requiredFiles.map(async (rel) => {
       try {
-        const s = await stat(path.join(modelDir, rel));
+        const entryPath = path.join(modelDir, rel);
+        const s = await stat(entryPath);
         if (s.isDirectory()) {
+          // The Qwen tokenizer directory is an asset bundle, not a
+          // marker: an empty directory left by an interrupted
+          // extraction holds none of the assets the recognizer loads,
+          // so it must not count as installed (#3280). Assets may sit
+          // in nested subdirectories, so the check walks the whole
+          // bundle for one non-empty file. Other directory
+          // requirements (the Piper espeak data) keep the presence
+          // check they have always had.
+          if (rel === populatedDirectory) return await directoryHasNonEmptyFile(entryPath);
           return true;
         }
         return s.isFile() && s.size > 0;
@@ -289,7 +312,7 @@ export async function extractTarArchive(archivePath: string, destDir: string, ti
 
 export async function isLocalSttModelInstalled(modelsDir: string, modelId: string) {
   const spec = getLocalSttModelSpec(modelId);
-  return hasRequiredFiles(path.join(modelsDir, spec.extractedDir), spec.requiredFiles);
+  return hasRequiredFiles(path.join(modelsDir, spec.extractedDir), spec.requiredFiles, spec.files?.tokenizer);
 }
 
 /**
@@ -308,7 +331,7 @@ export async function isLocalSttModelInstalled(modelsDir: string, modelId: strin
 export async function ensureLocalSttModel({ modelsDir, modelId, onProgress, fetchImpl, spec: specOverride, extractImpl = extractTarArchive, extractTimeoutMs = TAR_EXTRACT_TIMEOUT_MS }: EnsureLocalSttModelOptions) {
   const spec = specOverride ?? getLocalSttModelSpec(modelId);
   const modelDir = path.join(modelsDir, spec.extractedDir);
-  if (await hasRequiredFiles(modelDir, spec.requiredFiles)) {
+  if (await hasRequiredFiles(modelDir, spec.requiredFiles, spec.files?.tokenizer)) {
     return modelDir;
   }
 
@@ -330,7 +353,7 @@ export async function ensureLocalSttModel({ modelsDir, modelId, onProgress, fetc
     await extractImpl(archivePath, stagingDir, extractTimeoutMs);
 
     const stagedModelDir = path.join(stagingDir, spec.extractedDir);
-    if (!(await hasRequiredFiles(stagedModelDir, spec.requiredFiles))) {
+    if (!(await hasRequiredFiles(stagedModelDir, spec.requiredFiles, spec.files?.tokenizer))) {
       await rm(archivePath, { force: true }).catch(() => undefined);
       throw new Error(
         `Extracted ${archiveFilename}, but required model files are missing or empty. The archive was discarded; retry to re-download.`,
