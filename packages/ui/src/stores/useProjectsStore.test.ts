@@ -101,6 +101,65 @@ describe("useProjectsStore settings synchronization", () => {
   })
 })
 
+describe("useProjectsStore removeProject directory handling (#3305)", () => {
+  test("closing an inactive project keeps the worktree directory and client directory", () => {
+    const previousProjects = useProjectsStore.getState()
+    const previousDirectory = useDirectoryStore.getState()
+    const sdkDirectory = opencodeClient.getDirectory()
+    try {
+      const projectA = { id: "project-a", path: "/repo-a", label: "A" } as ProjectEntry
+      const projectB = { id: "project-b", path: "/repo-b", label: "B" } as ProjectEntry
+      useProjectsStore.setState({
+        projects: [projectA, projectB],
+        activeProjectId: projectA.id,
+        manualProjectOrder: [projectA.id, projectB.id],
+      })
+      // A worktree session of the active project is selected: the current
+      // directory is the worktree, not the project root.
+      useDirectoryStore.setState({ currentDirectory: "/repo-a-feature" })
+      opencodeClient.setDirectory("/repo-a-feature")
+
+      useProjectsStore.getState().removeProject(projectB.id)
+
+      expect(useProjectsStore.getState().projects.map((project) => project.id)).toEqual([projectA.id])
+      expect(useProjectsStore.getState().activeProjectId).toBe(projectA.id)
+      expect(useDirectoryStore.getState().currentDirectory).toBe("/repo-a-feature")
+      expect(opencodeClient.getDirectory()).toBe("/repo-a-feature")
+    } finally {
+      useProjectsStore.setState(previousProjects, true)
+      useDirectoryStore.setState(previousDirectory, true)
+      opencodeClient.setDirectory(sdkDirectory)
+    }
+  })
+
+  test("closing the active project still navigates to the fallback project root", () => {
+    const previousProjects = useProjectsStore.getState()
+    const previousDirectory = useDirectoryStore.getState()
+    const sdkDirectory = opencodeClient.getDirectory()
+    try {
+      const projectA = { id: "project-a", path: "/repo-a", label: "A" } as ProjectEntry
+      const projectB = { id: "project-b", path: "/repo-b", label: "B" } as ProjectEntry
+      useProjectsStore.setState({
+        projects: [projectA, projectB],
+        activeProjectId: projectA.id,
+        manualProjectOrder: [projectA.id, projectB.id],
+      })
+      useDirectoryStore.setState({ currentDirectory: "/repo-a-feature" })
+      opencodeClient.setDirectory("/repo-a-feature")
+
+      useProjectsStore.getState().removeProject(projectA.id)
+
+      expect(useProjectsStore.getState().activeProjectId).toBe(projectB.id)
+      expect(useDirectoryStore.getState().currentDirectory).toBe("/repo-b")
+      expect(opencodeClient.getDirectory()).toBe("/repo-b")
+    } finally {
+      useProjectsStore.setState(previousProjects, true)
+      useDirectoryStore.setState(previousDirectory, true)
+      opencodeClient.setDirectory(sdkDirectory)
+    }
+  })
+})
+
 describe("useProjectsStore selection identity", () => {
   test("changes only the active project id", () => {
     const first = { id: "project-a", path: "/repo-a", lastOpenedAt: 10 } as ProjectEntry

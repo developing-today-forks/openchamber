@@ -814,14 +814,21 @@ export const useProjectsStore = create<ProjectsStore>()(
         void import('@/lib/spaces/space-close').then(({ stopSpacesOfClosedProject }) => stopSpacesOfClosedProject(project.path, label));
       }
 
-      if (nextActiveId) {
-        const nextActive = nextProjects.find((project) => project.id === nextActiveId);
-        if (nextActive) {
-          opencodeClient.setDirectory(nextActive.path);
-          useDirectoryStore.getState().setDirectory(nextActive.path, { showOverlay: false });
+      // Only navigate when the removed project was the active one. The
+      // current directory may intentionally differ from the active project
+      // root (a selected session can point it at a worktree of the active
+      // project), so closing an inactive project must leave the directory
+      // and the OpenCode client directory untouched (#3305).
+      if (current.activeProjectId === id) {
+        if (nextActiveId) {
+          const nextActive = nextProjects.find((project) => project.id === nextActiveId);
+          if (nextActive) {
+            opencodeClient.setDirectory(nextActive.path);
+            useDirectoryStore.getState().setDirectory(nextActive.path, { showOverlay: false });
+          }
+        } else {
+          void useDirectoryStore.getState().goToNoProjectDirectory();
         }
-      } else {
-        void useDirectoryStore.getState().goToNoProjectDirectory();
       }
     },
 
