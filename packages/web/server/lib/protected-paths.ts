@@ -250,7 +250,9 @@ export const buildProtectedPolicy = (options: ProtectedPolicyOptions = {}): Prot
   };
 
   const queueAllowDir = (dir: string, allowedParentRoots?: string[]) => {
-    pendingAllowCandidates.push({ dir, allowedParentRoots });
+    // Only set the property when a value exists: with exactOptionalPropertyTypes,
+    // an explicitly-present `undefined` is not assignable to the optional property.
+    pendingAllowCandidates.push(allowedParentRoots === undefined ? { dir } : { dir, allowedParentRoots });
   };
 
   for (const home of homes) {
