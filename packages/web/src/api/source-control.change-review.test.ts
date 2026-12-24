@@ -33,6 +33,7 @@ const voteLabel = {
   values: [{ value: -1, description: 'Prefer not' }, { value: 0, description: 'No score' }, { value: 1, description: 'Looks good to me' }],
   votes: [{ user: user('9', 'reviewer'), value: 1, revision: 2 }],
 };
+type ReviewThreadOverride = { outdated?: boolean | string };
 const contextPayload = () => ({
   identity, project, changeRequest: change, issueComments: [], files: [],
   reviewComments: [{ ...identity, id: '11', url: 'https://review.example.com/c/4321/comment/11', body: 'Nit', path: 'a.ts', line: 3, revision: 1 }],
@@ -81,7 +82,7 @@ describe('a change-based review host through the web adapter', () => {
 
   it('keeps a review thread outdated after a push moved the head, and refuses a marker that is not a boolean', async () => {
     const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
-    const withThread = (thread: Record<string, unknown>) => ({
+    const withThread = (thread: ReviewThreadOverride) => ({
       ...contextPayload(),
       reviewComments: [{ ...contextPayload().reviewComments[0], line: null, thread: { id: 'disc1', resolved: false, resolvable: true, first: true, ...thread } }],
     });
