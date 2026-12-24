@@ -32,7 +32,7 @@ const GITMOJI_SOURCE_URL =
 
 const isGitmojiEntry = (value: unknown): value is GitmojiEntry => {
   if (!value || typeof value !== 'object') return false;
-  const candidate = value as Record<string, unknown>;
+  const candidate = value as Partial<GitmojiEntry>;
   return (
     typeof candidate.emoji === 'string' &&
     typeof candidate.code === 'string' &&
