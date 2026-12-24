@@ -21,7 +21,15 @@ mock.module('electron', () => ({
     getPrimaryDisplay: () => displays[0],
   },
 }));
-const { buildMainWindowOptions, resolveMainWindowBounds, resolveRestoredWindowBounds } = await import('./early-startup.mjs');
+const {
+  buildMainWindowOptions,
+  resolveMainWindowBounds,
+  resolveRestoredWindowBounds,
+  readSettingsRoot,
+  readPreferredLocale,
+  EARLY_STARTUP_SETTINGS_MAX_BYTES,
+  EARLY_STARTUP_PREFERENCES_MAX_BYTES,
+} = await import('./early-startup.mjs');
 const { readContextWindowState } = await import('./context-window.mjs');
 
 const originalPlatform = process.platform;
@@ -47,7 +55,21 @@ afterEach(() => {
   displays = [{ workArea }];
   setPlatform(originalPlatform);
   fs.rmSync(path.join(dataDir, 'settings.json'), { force: true });
+  fs.rmSync(path.join(dataDir, 'preferences.json'), { force: true });
 });
+
+const jsonOfExactSize = (record, size) => {
+  const base = JSON.stringify({ ...record, _pad: '' });
+  const padLength = size - Buffer.byteLength(base);
+  if (padLength < 0) throw new Error('record already exceeds the target size');
+  return JSON.stringify({ ...record, _pad: 'x'.repeat(padLength) });
+};
+
+const writePreferences = (text) => {
+  fs.writeFileSync(path.join(dataDir, 'preferences.json'), text);
+};
+
+const preferencesWithLocale = (locale) => ({ version: 1, fields: { locale: { value: locale } } });
 
 afterAll(() => {
   if (originalDataDir === undefined) delete process.env.OPENCHAMBER_DATA_DIR;
@@ -87,6 +109,42 @@ test('macOS keeps the hidden title bar with its traffic lights', () => {
   expect(options.frame).toBe(false);
   expect(options.titleBarStyle).toBe('hidden');
   expect(options.trafficLightPosition).toEqual(expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }));
+});
+
+test('loads settings under the early-startup cap', () => {
+  writeSettings({ themeMode: 'dark' });
+  expect(readSettingsRoot().themeMode).toBe('dark');
+});
+
+test('loads settings at exactly the early-startup cap', () => {
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), jsonOfExactSize({ themeMode: 'dark' }, EARLY_STARTUP_SETTINGS_MAX_BYTES));
+  const root = readSettingsRoot();
+  expect(root.themeMode).toBe('dark');
+  expect(Buffer.byteLength(JSON.stringify(root))).toBe(EARLY_STARTUP_SETTINGS_MAX_BYTES);
+});
+
+test('falls back without modifying settings past the early-startup cap', () => {
+  const text = jsonOfExactSize({ themeMode: 'dark' }, EARLY_STARTUP_SETTINGS_MAX_BYTES + 1);
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), text);
+  expect(readSettingsRoot()).toEqual({});
+  expect(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8')).toBe(text);
+});
+
+test('loads preferences under the early-startup cap', () => {
+  writePreferences(JSON.stringify(preferencesWithLocale('fr')));
+  expect(readPreferredLocale()).toBe('fr');
+});
+
+test('loads preferences at exactly the early-startup cap', () => {
+  writePreferences(jsonOfExactSize(preferencesWithLocale('fr'), EARLY_STARTUP_PREFERENCES_MAX_BYTES));
+  expect(readPreferredLocale()).toBe('fr');
+});
+
+test('falls back without modifying preferences past the early-startup cap', () => {
+  const text = jsonOfExactSize(preferencesWithLocale('fr'), EARLY_STARTUP_PREFERENCES_MAX_BYTES + 1);
+  writePreferences(text);
+  expect(readPreferredLocale()).toBe('en');
+  expect(fs.readFileSync(path.join(dataDir, 'preferences.json'), 'utf8')).toBe(text);
 });
 
 test('ignores the work-area size an older build saved while maximized', () => {
