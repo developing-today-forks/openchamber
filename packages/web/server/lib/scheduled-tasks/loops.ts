@@ -4,6 +4,7 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { CronExpressionParser } from 'cron-parser';
 import { parseMdFile, writeMdFile } from '../opencode/markdown-files.js';
 import { getAncestors, findWorktreeRoot } from '../opencode/config-files.js';
 import { MAX_TASK_CHECK_LENGTH, MAX_TASK_NAME_LENGTH } from '../projects/task-text-limits.js';
@@ -108,6 +109,20 @@ export const parseLoopDefinition = (filePath: string): LoopDefinition | null => 
   }
 
   const timezone = asNonEmptyString(frontmatter.timezone);
+  // Validate the expression here, where the definition is parsed: the
+  // scheduler's next-run computation swallows cron parse errors and
+  // returns no next run, so an invalid expression accepted here would
+  // leave an enabled task that never executes, and an edit to an
+  // invalid expression would replace the last-good schedule instead of
+  // keeping it (#3277). A null definition is what tells reconciliation
+  // to keep the last-good task (or create none for a new loop).
+  try {
+    CronExpressionParser.parse(cron, timezone ? { tz: timezone } : undefined);
+  } catch {
+    console.warn(`[loops] skipped ${filePath}: frontmatter "schedule" is not a valid cron expression: ${cron}`);
+    return null;
+  }
+
   const agent = asNonEmptyString(frontmatter.agent);
   const schedule: LoopDefinition['schedule'] = { kind: 'cron', cron };
   if (timezone) schedule.timezone = timezone;

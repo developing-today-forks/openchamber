@@ -230,7 +230,76 @@ Run.
   });
 });
 
+describe('parseLoopDefinition invalid cron schedules (#3277)', () => {
+  it.each(['not a cron', '61 * * * *', '0 9 32 * *'])('rejects the invalid cron expression %s', async (schedule) => {
+    const { projectPath, cleanup } = await createProject();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const filePath = path.join(projectPath, 'loop.md');
+      await writeFile(filePath, `---
+name: broken
+schedule: "${schedule}"
+enabled: true
+model: openai/gpt-5
+---
+Run.
+`, 'utf8');
+      expect(parseLoopDefinition(filePath)).toBeNull();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('not a valid cron expression'));
+    } finally {
+      warn.mockRestore();
+      await cleanup();
+    }
+  });
+
+  it('rejects a loop whose schedule was edited from valid to invalid, so reconciliation keeps the last-good task', async () => {
+    const { projectPath, cleanup } = await createProject();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const filePath = path.join(projectPath, 'loop.md');
+      const write = (schedule) => writeFile(filePath, `---
+name: edited
+schedule: "${schedule}"
+enabled: true
+model: openai/gpt-5
+---
+Run.
+`, 'utf8');
+      await write('0 9 * * *');
+      expect(parseLoopDefinition(filePath)?.schedule).toEqual({ kind: 'cron', cron: '0 9 * * *' });
+      await write('99 9 * * *');
+      expect(parseLoopDefinition(filePath)).toBeNull();
+    } finally {
+      warn.mockRestore();
+      await cleanup();
+    }
+  });
+});
+
 describe('discoverLoops', () => {
+  it('reports a new loop with an invalid cron schedule as definition: null, so no task is created from it (#3277)', async () => {
+    const { projectPath, cleanup } = await createProject();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await writeLoop(projectPath, 'broken.md', `---
+name: broken
+schedule: "not a cron"
+enabled: true
+model: openai/gpt-5
+---
+Run.
+`);
+
+      const loops = discoverLoops(projectPath);
+
+      expect(loops).toHaveLength(1);
+      expect(loops[0].definition).toBeNull();
+    } finally {
+      warn.mockRestore();
+      await cleanup();
+    }
+  });
+
   it('discovers project loops and parses them', async () => {
     const { projectPath, cleanup } = await createProject();
     try {
