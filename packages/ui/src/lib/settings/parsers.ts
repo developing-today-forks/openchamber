@@ -6,9 +6,20 @@ import { customProviderLogoSchema, type CustomProviderLogo } from '@/lib/customP
 import { createProjectIdFromPath } from '@/lib/projectId';
 import { normalizePath } from '@/lib/pathNormalization';
 
-export type SettingsParser<T> = (value: unknown, raw: SettingsRawDocument) => T | undefined;
+// Settings documents arrive as JSON (disk or server payload), so every raw
+// value a parser sees is a JSON value. Naming that domain type keeps the
+// unparsed input explicit instead of widening it to unknown.
+export type SettingsJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | SettingsJsonValue[]
+  | { [key: string]: SettingsJsonValue };
 
-export type SettingsRawDocument = Readonly<Record<string, unknown>>;
+export type SettingsParser<T> = (value: SettingsJsonValue, raw: SettingsRawDocument) => T | undefined;
+
+export type SettingsRawDocument = Readonly<Record<string, SettingsJsonValue>>;
 
 export type ModelRef = { providerID: string; modelID: string };
 
@@ -43,7 +54,7 @@ export const fromSchema = <T>(schema: ZodType<T>): SettingsParser<T> => (value) 
 const finiteNumber = z.number().refine(Number.isFinite);
 const trimmed = z.string().transform((value) => value.trim());
 const nonEmptyTrimmed = trimmed.pipe(z.string().min(1));
-const looseObject = z.record(z.string(), z.unknown());
+const looseObject = z.record(z.string(), z.json());
 
 export const parseBoolean = fromSchema(z.boolean());
 
@@ -85,7 +96,7 @@ export const parseNullableTrimmedPath = fromSchema(
 
 export const parseNullableTrimmedString = fromSchema(z.union([z.null(), trimmed]));
 
-const stringEntries = z.array(z.unknown()).transform((entries) => entries.filter((entry) => z.string().min(1).safeParse(entry).success));
+const stringEntries = z.array(z.json()).transform((entries) => entries.filter((entry) => z.string().min(1).safeParse(entry).success));
 
 export const parseStringSet = fromSchema(stringEntries.transform((entries) => Array.from(new Set(entries.map(String)))));
 
@@ -94,7 +105,7 @@ export const parseStringList = fromSchema(stringEntries.transform((entries) => e
 const stringListRecord = looseObject.transform((record) => {
   const result: Record<string, string[]> = {};
   for (const [key, entries] of Object.entries(record)) {
-    const parsed = z.array(z.unknown()).safeParse(entries);
+    const parsed = z.array(z.json()).safeParse(entries);
     if (parsed.success) {
       result[key] = parsed.data.filter((entry) => z.string().safeParse(entry).success).map(String);
     }
@@ -132,7 +143,7 @@ const modelRefSchema = z.object({
 });
 
 export const parseModelRefs = (limit: number): SettingsParser<ModelRef[]> => fromSchema(
-  z.array(z.unknown()).transform((entries) => {
+  z.array(z.json()).transform((entries) => {
     const result: ModelRef[] = [];
     const seen = new Set<string>();
     for (const entry of entries) {
@@ -244,9 +255,9 @@ const stringMap = looseObject.transform((record) => Object.fromEntries(
 ));
 
 const customGroupSchema = z.object({
-  id: z.unknown().transform((value) => String(value ?? '')),
-  label: z.unknown().transform((value) => String(value ?? '')),
-  models: z.array(z.unknown()).transform((models) => models.filter((model) => z.string().safeParse(model).success).map(String)).catch([]),
+  id: z.json().transform((value) => String(value ?? '')),
+  label: z.json().transform((value) => String(value ?? '')),
+  models: z.array(z.json()).transform((models) => models.filter((model) => z.string().safeParse(model).success).map(String)).catch([]),
   order: z.number().catch(0),
 });
 
@@ -257,7 +268,7 @@ export const parseUsageModelGroups = fromSchema(
       const parsedConfig = looseObject.safeParse(config);
       if (!parsedConfig.success) continue;
       const providerConfig: UsageModelGroups[string] = {};
-      const customGroups = z.array(z.unknown()).safeParse(parsedConfig.data.customGroups);
+      const customGroups = z.array(z.json()).safeParse(parsedConfig.data.customGroups);
       if (customGroups.success) {
         providerConfig.customGroups = customGroups.data.flatMap((group) => {
           const parsed = customGroupSchema.safeParse(group);
@@ -281,7 +292,7 @@ const managedRemoteTunnelPresetSchema = z.object({
 });
 
 export const parseManagedRemoteTunnelPresets = fromSchema(
-  z.array(z.unknown()).transform((entries) => {
+  z.array(z.json()).transform((entries) => {
     const result: ManagedRemoteTunnelPreset[] = [];
     const seenIds = new Set<string>();
     const seenHostnames = new Set<string>();
@@ -319,7 +330,7 @@ const skillCatalogSchema = z.object({
 });
 
 export const parseSkillCatalogs = fromSchema(
-  z.array(z.unknown()).transform((entries) => {
+  z.array(z.json()).transform((entries) => {
     const result: SkillCatalogConfig[] = [];
     const seen = new Set<string>();
     for (const entry of entries) {
@@ -369,7 +380,7 @@ const projectEntrySchema = z.object({
 });
 
 export const parseProjects = fromSchema(
-  z.array(z.unknown()).transform((entries) => {
+  z.array(z.json()).transform((entries) => {
     const result: ProjectEntry[] = [];
     const seenIds = new Set<string>();
     const seenPaths = new Set<string>();
@@ -448,7 +459,7 @@ export const parsePwaAppName = fromSchema(
 );
 
 export const parseTerminalShells = <T extends string>(isShell: (value: string) => value is T): SettingsParser<T[]> => fromSchema(
-  z.array(z.unknown()).transform((entries) => {
+  z.array(z.json()).transform((entries) => {
     const shells: T[] = [];
     for (const entry of entries) {
       const parsed = trimmed.transform((value) => value.toLowerCase()).safeParse(entry);
@@ -458,8 +469,9 @@ export const parseTerminalShells = <T extends string>(isShell: (value: string) =
   }),
 );
 
-export const parseGuarded = <T>(isValid: (value: unknown) => value is T): SettingsParser<T> => fromSchema(
-  z.custom<T>(isValid),
+export const parseGuarded = <T>(isValid: (value: SettingsJsonValue) => value is T): SettingsParser<T> => fromSchema(
+  // z.json() runs first, so the guard only ever sees a SettingsJsonValue.
+  z.json().pipe(z.custom<T>((value) => isValid(value as SettingsJsonValue))),
 );
 
 export const mapParser = <A, B>(parser: SettingsParser<A>, map: (value: A) => B | undefined): SettingsParser<B> => (value, raw) => {
