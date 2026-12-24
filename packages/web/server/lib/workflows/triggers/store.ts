@@ -60,27 +60,80 @@ export const createTriggerStore = ({ fsPromises, path, dataDir, now = Date.now }
   // lock abandoned by a crashed holder.
   const LOCK_STALE_MS = 30_000;
   const LOCK_WAIT_MS = 30_000;
+  const ownerPath = path.join(lockPath, 'owner');
+  // The owner file carries the acquisition time and a per-acquisition
+  // token (`<since>:<token>`; locks taken before tokens existed carry
+  // the bare timestamp). The token lets a holder tell its own lock from
+  // a successor's when releasing, and lets a stale-lock claimant verify
+  // the owner file it claimed is the stale one it observed.
+  let heldToken: string | null = null;
+  const parseOwner = (raw: string) => {
+    const [stamp, token] = raw.trim().split(':');
+    const heldSince = Number(stamp);
+    return { heldSince: Number.isFinite(heldSince) ? heldSince : 0, token: token ?? null };
+  };
+
+  // Break a stale lock without ever removing a live one (#3271). The
+  // old remove-and-retry raced: two waiters could both judge the owner
+  // stale, the first re-acquired, and the second's removal then
+  // deleted the fresh lock, letting both writers into the transaction.
+  // Instead, the stale owner file is claimed by renaming it to a
+  // private path — rename is atomic, so exactly one waiter wins — and
+  // only that waiter removes the lock directory. If the claimed file
+  // is not the stale owner this waiter observed (a fresh holder wrote
+  // it in between), it is put back untouched.
+  const reclaimStaleLock = async (observedRaw: string) => {
+    const claimed = `${lockPath}.reclaim-${process.pid}-${crypto.randomUUID()}`;
+    try {
+      await fsPromises.rename(ownerPath, claimed);
+    } catch {
+      return;
+    }
+    const claimedRaw = await fsPromises.readFile(claimed, 'utf8').catch(() => '');
+    if (claimedRaw !== observedRaw) {
+      await fsPromises.rename(claimed, ownerPath).catch(async () => {
+        await fsPromises.rm(claimed, { force: true }).catch(() => undefined);
+      });
+      return;
+    }
+    await fsPromises.rm(claimed, { force: true }).catch(() => undefined);
+    await fsPromises.rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
+  };
+
   const acquireLock = async () => {
     await fsPromises.mkdir(dataDir, { recursive: true });
     const deadline = now() + LOCK_WAIT_MS;
     for (;;) {
       try {
         await fsPromises.mkdir(lockPath);
-        await fsPromises.writeFile(path.join(lockPath, 'owner'), String(now()), { encoding: 'utf8', mode: 0o600 }).catch(() => undefined);
+        heldToken = crypto.randomUUID();
+        await fsPromises.writeFile(ownerPath, `${now()}:${heldToken}`, { encoding: 'utf8', mode: 0o600 }).catch(() => undefined);
         return;
       } catch (error) {
         if (!hasErrorCode(error) || error.code !== 'EEXIST') throw error;
       }
-      const heldSince = Number(await fsPromises.readFile(path.join(lockPath, 'owner'), 'utf8').catch(() => '0'));
+      const observedRaw = await fsPromises.readFile(ownerPath, 'utf8').catch(() => '0');
+      const { heldSince } = parseOwner(observedRaw);
       if (heldSince > 0 && now() - heldSince > LOCK_STALE_MS) {
-        await fsPromises.rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
+        await reclaimStaleLock(observedRaw);
         continue;
       }
       if (now() >= deadline) throw new Error('[workflow-triggers] timed out waiting for the trigger-store lock');
       await new Promise((resolve) => setTimeout(resolve, 15));
     }
   };
-  const releaseLock = () => fsPromises.rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
+  const releaseLock = async () => {
+    // Remove only the lock this store acquired: if it went stale while
+    // held and a successor broke it and re-acquired, the directory now
+    // belongs to the successor and must survive our release (#3271).
+    if (heldToken !== null) {
+      const { token } = parseOwner(await fsPromises.readFile(ownerPath, 'utf8').catch(() => ''));
+      const tokenHeld = heldToken;
+      heldToken = null;
+      if (token !== tokenHeld) return;
+    }
+    await fsPromises.rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
+  };
 
   const read = async () => {
     const entries = new Map<string, TriggerEntry>();
