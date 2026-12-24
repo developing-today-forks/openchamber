@@ -11,6 +11,7 @@ import { filterPersistableSettingsChanges, withoutSecretSettings } from './setti
 import { renameWithRetry } from './bridge-atomic-write';
 import { readOpenCodeSkillsPayload } from './opencode-skills-response';
 import { createProjectSetupStore } from './bridge-project-setup-runtime';
+import { OPENCODE_SKILL_FILE_RESPONSE_MAX_BYTES, readBoundedResponseBody } from './bounded-response-body';
 import { execGit } from './bridge-git-process-runtime';
 import { createMagicPromptService, repositoryOfGitResult, workspaceProjectsOf } from './magic-prompts';
 import { createWorktreeRegistry } from '../../web/server/lib/git/worktree-registry.js';
@@ -178,7 +179,13 @@ export const loadSkillBody = async (
   if (workingDirectory) headers.set('x-opencode-directory', encodeURIComponent(workingDirectory));
   try {
     const response = await fetch(new URL(route, apiUrl).toString(), { headers, signal: AbortSignal.timeout(8_000) });
-    return response.ok ? { ...skill, content: await response.text() } : skill;
+    if (!response.ok) return skill;
+    // The 8-second deadline bounds time, not bytes: read the body through
+    // the bounded reader so an over-cap or non-terminating skill file is
+    // cancelled instead of buffered whole. An over-cap body throws and the
+    // catch below returns the skill without content, as a failed read did.
+    const body = await readBoundedResponseBody(response, OPENCODE_SKILL_FILE_RESPONSE_MAX_BYTES);
+    return { ...skill, content: new TextDecoder().decode(body) };
   } catch {
     return skill;
   }
