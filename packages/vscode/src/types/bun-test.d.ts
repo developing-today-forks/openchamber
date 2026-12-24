@@ -6,10 +6,6 @@
 // (bridge-fs-helpers-attachment.test.ts) fails type-check with TS2307.
 
 declare module "bun:test" {
-  // T is the value under assertion. Equality/containment operands carry
-  // the caller's expected type E: tests assert against partial fixtures
-  // and narrower literals, so the operand relation is the runtime
-  // assertion itself, not a compile-time assignability check.
   export function describe(name: string, fn: () => void): void;
   export function test(name: string, fn: () => void | Promise<void>, timeoutMs?: number): void;
   export interface ExpectResult<T> {
