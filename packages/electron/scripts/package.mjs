@@ -8,15 +8,20 @@ import { resolveTargetArchitecture } from './target-architecture.mjs';
 const env = { ...process.env };
 const builderArgs = process.argv.slice(2);
 
+const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+let configPath = path.join(packageDir, 'electron-builder.config.cjs');
 if (env.OPENCHAMBER_DESKTOP_CHANNEL === 'canary') {
-  const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const releaseConfig = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8')).build;
-  const configPath = path.join(packageDir, '.cache', 'canary-builder-config.json');
+  releaseConfig.mac = {
+    ...releaseConfig.mac,
+    notarize: Boolean(env.APPLE_ID && env.APPLE_APP_SPECIFIC_PASSWORD && env.APPLE_TEAM_ID),
+  };
+  configPath = path.join(packageDir, '.cache', 'canary-builder-config.json');
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   fs.writeFileSync(configPath, `${JSON.stringify(canaryBuildConfig(releaseConfig), null, 2)}\n`);
-  builderArgs.unshift('--config', configPath);
   console.log('[electron] building Canary: the release app with the Canary icons');
 }
+builderArgs.unshift('--config', configPath);
 const targetArchitecture = resolveTargetArchitecture({ environment: env, builderArgs });
 
 if (process.platform === 'win32' && !env.CSC_LINK && !env.WINDOWS_CSC_LINK) {

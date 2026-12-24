@@ -265,12 +265,14 @@ jobs:
           # target Electron ABI before packaging, otherwise node-pty/bun-pty
           # crash on require inside the packaged app.
           bun run rebuild:native
-          bunx electron-builder --mac --${{ matrix.arch }} --publish=never
+          node ./scripts/package.mjs --mac --${{ matrix.arch }} --publish=never
           bun run verify:opencode-server:packaged
 
       - name: Verify signature + entitlements + notarization
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
 
@@ -296,8 +298,8 @@ jobs:
           fi
 
           # Require a stapled notary ticket when credentials were provided.
-          # The packaging configuration remains in packages/electron/package.json.
-          if [ -n "${APPLE_ID:-}" ]; then
+          # The packaging configuration is resolved from packages/electron/electron-builder.config.cjs.
+          if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
             # stapler validate looks the ticket up in Apple CloudKit, which drops
             # connections now and then (error 68); retry before failing the build.
             for attempt in 1 2 3 4 5; do
