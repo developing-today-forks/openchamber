@@ -80,7 +80,7 @@ const defaultIdentityIdSchema = z.union([gitIdentityProfileIdSchema, z.literal('
   .nullable()
   .transform((value) => value || null);
 
-const sameJson = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
+const sameJson = <T,>(left: T, right: T): boolean => JSON.stringify(left) === JSON.stringify(right);
 
 export const useGitIdentitiesStore = create<GitIdentitiesStore>()(
   devtools(
