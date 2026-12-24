@@ -141,6 +141,43 @@ test('an at-cap foreign entry still counts as an integration', async (t) => {
   assert.equal(result.status, 'external');
 });
 
+test('an over-cap existing entry is left byte-for-byte unchanged', async (t) => {
+  const lab = await makeLab(t);
+  const head = '[Desktop Entry]\nType=Application\nName=OpenChamber\nX-OpenChamber-Managed=true\n# ';
+  const overCap = head + 'x'.repeat(2 * MAX_DESKTOP_ENTRY_BYTES - head.length - 1) + '\n';
+  assert.equal(Buffer.byteLength(overCap), 2 * MAX_DESKTOP_ENTRY_BYTES);
+  await writeEntry(lab.desktopPath, overCap);
+
+  const result = await reconcileAppImageDesktopEntry({ env: lab.env, homeDir: lab.homeDir });
+  assert.deepEqual(result, { status: 'oversized-entry' });
+  assert.equal(await fs.readFile(lab.desktopPath, 'utf8'), overCap);
+  await assert.rejects(fs.access(lab.iconPath));
+});
+
+test('an at-cap existing entry is still reconciled', async (t) => {
+  const lab = await makeLab(t);
+  const head = '[Desktop Entry]\nType=Application\nName=OpenChamber\nX-OpenChamber-Managed=true\n# ';
+  const atCap = head + 'x'.repeat(MAX_DESKTOP_ENTRY_BYTES - head.length - 1) + '\n';
+  assert.equal(Buffer.byteLength(atCap), MAX_DESKTOP_ENTRY_BYTES);
+  await writeEntry(lab.desktopPath, atCap);
+
+  const result = await reconcileAppImageDesktopEntry({ env: lab.env, homeDir: lab.homeDir });
+  assert.equal(result.status, 'integrated');
+  assert.equal(result.changed, true);
+  assert.match(await fs.readFile(lab.desktopPath, 'utf8'), /^StartupWMClass=openchamber$/m);
+});
+
+test('an over-cap existing entry is not withdrawn by an external integration launch', async (t) => {
+  const lab = await makeLab(t);
+  const head = '[Desktop Entry]\nType=Application\nName=OpenChamber\nX-OpenChamber-Managed=true\n# ';
+  const overCap = head + 'x'.repeat(2 * MAX_DESKTOP_ENTRY_BYTES - head.length - 1) + '\n';
+  await writeEntry(lab.desktopPath, overCap);
+
+  const result = await reconcileAppImageDesktopEntry({ env: { ...lab.env, DESKTOPINTEGRATION: '1' }, homeDir: lab.homeDir });
+  assert.deepEqual(result, { status: 'external', removed: false });
+  assert.equal(await fs.readFile(lab.desktopPath, 'utf8'), overCap);
+});
+
 test('nothing is written outside an AppImage or without its icon', async (t) => {
   const lab = await makeLab(t);
   assert.deepEqual(
