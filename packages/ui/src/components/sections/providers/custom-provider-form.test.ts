@@ -16,6 +16,7 @@ import {
   type CustomProviderConfig,
   type CustomProviderFormState,
 } from './custom-provider-form';
+import type { StoredCost } from './stored-provider-entry';
 
 const t = (key: string) => key;
 
@@ -907,7 +908,7 @@ describe('custom model prices', () => {
     settings: { baseURL: 'https://gw.example.com/v1' },
     models: [{ id: 'm', name: 'M', cost: [{ input: 3, output: 15, cache: { read: 0.3, write: 3.75 } }] }],
   };
-  const stored = (cost?: unknown) => storedProviderEntrySchema.parse({
+  const stored = (cost?: StoredCost) => storedProviderEntrySchema.parse({
     env: ['GW_KEY'],
     models: { m: { modelID: 'm', name: 'M', cost } },
   });
