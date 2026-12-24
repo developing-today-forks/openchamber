@@ -7,7 +7,7 @@ import { changeRequestTermOfUrl, type RepositoryUrlMatcher } from '@/lib/source-
 export const SESSION_NOTICE_ROW_TEXT_CLASS = 'typography-meta !text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
 const SESSION_NOTICE_ERROR_ICON_CLASS = 'text-[var(--status-error)]';
 
-const pullRequestEventLabels: Record<PullRequestNotice['events'][number], I18nKey> = {
+const pullRequestEventLabels = {
     merged: 'chat.sessionNotice.pullRequest.merged',
     closed: 'chat.sessionNotice.pullRequest.closed',
     'checks-failed': 'chat.sessionNotice.pullRequest.checksFailed',
@@ -16,7 +16,7 @@ const pullRequestEventLabels: Record<PullRequestNotice['events'][number], I18nKe
     behind: 'chat.sessionNotice.pullRequest.behind',
     activity: 'chat.sessionNotice.pullRequest.activity',
     'queue-removed': 'chat.sessionNotice.pullRequest.queueRemoved',
-};
+} satisfies Record<PullRequestNotice['events'][number], I18nKey>;
 
 type Line = { title: string; icon: IconName; iconClass?: string };
 export type SessionNoticeLine = Line & (
