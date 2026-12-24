@@ -853,6 +853,11 @@ describe('workflow runtime', () => {
     expect(run).toMatchObject({ parentSessionId: null, result: 'done: check cron', trigger: { key: 'nightly' } });
     expect(run.report).toBeUndefined();
     expect(agents.reports).toEqual([]);
+    // The run's end is announced after its completed state is saved, so
+    // under load the announcement can lag the state observed above:
+    // wait for the announcement itself (bounded polling) instead of
+    // asserting on scheduling luck (#3321).
+    await waitFor(() => ended.length === 1);
     expect(ended).toEqual(['nightly']);
     expect(await runtime.openTriggeredRuns('nightly')).toBe(0);
   });
