@@ -208,106 +208,64 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Prepared a pm-dispatch filing for: ${title}"
 
-      # pm-dispatch inline (no external action download): the watcher used to
-      # call pm-dispatch-queue from developing-today/code at main, which failed
-      # the whole job in "Set up job" whenever the runner could not fetch
-      # that repo's archive (runs 41477860103, 41472207624, 41459167391 all
-      # failed downloading 750bc13 within minutes of that push). The steps
-      # below POST the same payload with the same OIDC grant, so filing no
-      # longer depends on an external checkout at setup time.
+      # The pm-dispatch action is vendored in this repo, so runner setup does
+      # not need an external checkout. A fresh issue is filed through GitHub
+      # first, then the queue request attaches to its issue number with a
+      # per-run dedupe key. The action retries only that idempotent request.
       - name: Queue a follow-up task on the existing breakage issue via pm-dispatch
         if: steps.file-breakage.outputs.mode == 'append'
-        env:
-          INPUT_TITLE: ${{ steps.file-breakage.outputs.title }}
-          INPUT_PROMPT: ${{ steps.file-breakage.outputs.prompt }}
-          INPUT_ISSUE_NUMBER: ${{ steps.file-breakage.outputs.existing_number }}
-        run: |
-          set -euo pipefail
-          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
-            echo "::error::pm-dispatch: OIDC token request env is not set; the job must grant 'permissions: id-token: write'." >&2
-            exit 1
-          fi
-          oidc_token="$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=pm-dispatch" | jq -r '.value // empty')"
-          if [ -z "$oidc_token" ]; then
-            echo "::error::pm-dispatch: failed to mint a GitHub Actions OIDC token (audience pm-dispatch)." >&2
-            exit 1
-          fi
-          payload="$(jq -n \
-            --arg repo "${{ github.repository }}" \
-            --arg title "$INPUT_TITLE" \
-            --arg prompt "$INPUT_PROMPT" \
-            --argjson issue true \
-            --argjson issue_number "$INPUT_ISSUE_NUMBER" \
-            '{repo: $repo, title: $title, prompt: $prompt, issue: $issue, issue_number: $issue_number}')"
-          response="$(curl -sS -w $'\n%{http_code}' -X POST "https://dispatch.security.cab/v1/tasks" \
-            -H "Authorization: Bearer $oidc_token" \
-            -H "Content-Type: application/json" \
-            -d "$payload")"
-          http_code="${response##*$'\n'}"
-          body="${response%$'\n'*}"
-          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
-            echo "::error::pm-dispatch POST /v1/tasks failed (HTTP $http_code):" >&2
-            echo "$body" >&2
-            exit 1
-          fi
-          echo "$body"
+        uses: ./.github/actions/pm-dispatch-queue
+        with:
+          title: ${{ steps.file-breakage.outputs.title }}
+          prompt: ${{ steps.file-breakage.outputs.prompt }}
+          issue_number: ${{ steps.file-breakage.outputs.existing_number }}
+          dedupe_key: main-broken-run-${{ github.event.workflow_run.id || inputs.run_id }}-dispatch
 
-      - name: File the breakage issue via pm-dispatch
-        id: dispatch
+      - name: File the breakage issue in GitHub
+        id: create-issue
         if: steps.file-breakage.outputs.mode == 'file'
         env:
           INPUT_TITLE: ${{ steps.file-breakage.outputs.title }}
           INPUT_PROMPT: ${{ steps.file-breakage.outputs.prompt }}
-        run: |
-          set -euo pipefail
-          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
-            echo "::error::pm-dispatch: OIDC token request env is not set; the job must grant 'permissions: id-token: write'." >&2
-            exit 1
-          fi
-          oidc_token="$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=pm-dispatch" | jq -r '.value // empty')"
-          if [ -z "$oidc_token" ]; then
-            echo "::error::pm-dispatch: failed to mint a GitHub Actions OIDC token (audience pm-dispatch)." >&2
-            exit 1
-          fi
-          payload="$(jq -n \
-            --arg repo "${{ github.repository }}" \
-            --arg title "$INPUT_TITLE" \
-            --arg prompt "$INPUT_PROMPT" \
-            --argjson issue true \
-            '{repo: $repo, title: $title, prompt: $prompt, issue: $issue}')"
-          response="$(curl -sS -w $'\n%{http_code}' -X POST "https://dispatch.security.cab/v1/tasks" \
-            -H "Authorization: Bearer $oidc_token" \
-            -H "Content-Type: application/json" \
-            -d "$payload")"
-          http_code="${response##*$'\n'}"
-          body="${response%$'\n'*}"
-          if [ "$http_code" -lt 200 ] || [ "$http_code" -ge 300 ]; then
-            echo "::error::pm-dispatch POST /v1/tasks failed (HTTP $http_code):" >&2
-            echo "$body" >&2
-            exit 1
-          fi
-          echo "$body"
-          task_id="$(printf '%s' "$body" | jq -r '.task_id // empty')"
-          issue_number="$(printf '%s' "$body" | jq -r '.issue_number // empty')"
-          issue_url="$(printf '%s' "$body" | jq -r '.issue_url // empty')"
-          if [ -z "$issue_url" ] && [ -n "$issue_number" ]; then
-            issue_url="https://github.com/${{ github.repository }}/issues/${issue_number}"
-          fi
-          {
-            echo "task_id=$task_id"
-            echo "issue_number=$issue_number"
-            echo "issue_url=$issue_url"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Apply the breakage labels to the filed issue
-        if: steps.file-breakage.outputs.mode == 'file' && steps.dispatch.outputs.issue_number != ''
-        env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh issue edit "${{ steps.dispatch.outputs.issue_number }}" \
-            --add-label 'kind/ci' --add-label 'priority/critical' --add-label 'main-broken' \
-            --add-label 'queue/queued' --add-label 'status/needs-triage'
-          echo "Applied the breakage label set to issue #${{ steps.dispatch.outputs.issue_number }} (${{ steps.dispatch.outputs.issue_url }})."
+          set -euo pipefail
+          for spec in 'kind/ci fbca04' 'priority/critical b60205' 'main-broken B60205' 'queue/queued 7057ff' 'status/needs-triage fbca04'; do
+            label_name="${spec% *}"
+            label_color="${spec#* }"
+            encoded="$(jq -rn --arg value "$label_name" '$value | @uri')"
+            if ! gh api "repos/$GH_REPO/labels/$encoded" >/dev/null 2>&1; then
+              gh label create "$label_name" --repo "$GH_REPO" --color "$label_color" \
+                --description "Filed by the main-broken watcher" || true
+            fi
+          done
+          issue_json="$(gh api --method POST "repos/$GH_REPO/issues" \
+            -f title="$INPUT_TITLE" \
+            -f body="$INPUT_PROMPT" \
+            -f 'labels[]=kind/ci' \
+            -f 'labels[]=priority/critical' \
+            -f 'labels[]=main-broken' \
+            -f 'labels[]=queue/queued' \
+            -f 'labels[]=status/needs-triage')"
+          issue_number="$(printf '%s' "$issue_json" | jq -r '.number // empty')"
+          issue_url="$(printf '%s' "$issue_json" | jq -r '.html_url // empty')"
+          if [ -z "$issue_number" ] || [ -z "$issue_url" ]; then
+            echo "::error::GitHub issue creation returned no number or URL." >&2
+            echo "$issue_json" >&2
+            exit 1
+          fi
+          {
+            echo "issue_number=$issue_number"
+            echo "issue_url=$issue_url"
+          } >> "$GITHUB_OUTPUT"
+          echo "Filed issue #$issue_number; the pm-dispatch step will attach the task using this issue number."
+
+      - name: Queue a task for the new breakage issue via pm-dispatch
+        if: steps.file-breakage.outputs.mode == 'file'
+        uses: ./.github/actions/pm-dispatch-queue
+        with:
+          title: ${{ steps.file-breakage.outputs.title }}
+          prompt: ${{ steps.file-breakage.outputs.prompt }}
+          issue_number: ${{ steps.create-issue.outputs.issue_number }}
+          dedupe_key: main-broken-run-${{ github.event.workflow_run.id || inputs.run_id }}-dispatch
