@@ -16,7 +16,7 @@ import {
   SETTINGS_KEYS,
 } from '@/lib/settings/registry';
 import { isReadFromLegacyValue, isSameSettingValue } from '@/lib/settings/settingValue';
-import type { SettingsJsonValue } from '@/lib/settings/parsers';
+import { asSettingsJsonValue, type SettingsJsonValue } from '@/lib/settings/parsers';
 import { parseServerSettingsPayload } from '@/lib/settings/setAsideSettingsFiles';
 import { SETTINGS_SURFACE_QUERY, getSettingsSurface } from '@/lib/settings/surface';
 
@@ -501,7 +501,7 @@ const fetchWebSettings = async (context = captureSettingsRuntimeContext()): Prom
         try {
           const result = await runtimeSettings.load();
           if (!isSettingsRuntimeContextCurrent(context)) return null;
-          const settings = sanitizeWebSettings(result.settings);
+          const settings = sanitizeWebSettings(asSettingsJsonValue(result.settings));
           return commitRead(settings);
         } catch (error) {
           if (!isSettingsRuntimeContextCurrent(context)) return null;
@@ -650,7 +650,7 @@ async function _flushSettingsUpdate({ keepalive = false }: { keepalive?: boolean
       const runtimeSettings = getRuntimeSettingsAPI();
       if (runtimeSettings) {
         try {
-          const updated = sanitizeWebSettings(await runtimeSettings.save(changes, { keepalive }));
+          const updated = sanitizeWebSettings(asSettingsJsonValue(await runtimeSettings.save(changes, { keepalive })));
           if (!isSettingsRuntimeContextCurrent(context)) return;
           if (updated) {
             rememberServerSettings(updated);

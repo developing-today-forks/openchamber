@@ -21,6 +21,10 @@ export type SettingsParser<T> = (value: SettingsJsonValue, raw: SettingsRawDocum
 
 export type SettingsRawDocument = Readonly<Record<string, SettingsJsonValue>>;
 
+// Re-parsing an already-typed settings object goes through JSON, exactly as
+// a settings document on disk or on the wire would.
+export const asSettingsJsonValue = <T>(value: T): SettingsJsonValue => JSON.parse(JSON.stringify(value ?? null));
+
 export type ModelRef = { providerID: string; modelID: string };
 
 export type NotificationTemplates = {
