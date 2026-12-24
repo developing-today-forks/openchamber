@@ -1,3 +1,5 @@
+import type { SettingsJsonValue } from './settings/parsers';
+
 export type UiFontOption = 'inter' | 'fixel' | 'geist-sans' | 'atkinson-hyperlegible' | 'source-sans-3' | 'roboto' | 'noto-sans' | 'dm-sans' | 'manrope' | 'system' | 'custom';
 
 export type MonoFontOption = 'jetbrains-mono' | 'fira-code' | 'geist-mono' | 'commit-mono' | 'source-code-pro' | 'cascadia-code' | 'roboto-mono' | 'iosevka' | 'system-mono' | 'custom';
@@ -195,11 +197,14 @@ export const DEFAULT_MONO_FONT: MonoFontOption = 'system-mono';
 
 export const CUSTOM_FONT_ID = 'custom';
 
-export const isUiFontOption = (value: unknown): value is UiFontOption =>
-    value === CUSTOM_FONT_ID || (typeof value === 'string' && value in UI_FONT_OPTION_MAP);
+// The guards only ever see settings-document values, which arrive as JSON
+// (see SettingsJsonValue); membership is own-property only, so inherited
+// Object.prototype names ('toString', 'constructor', ...) are not font ids.
+export const isUiFontOption = (value: SettingsJsonValue): value is UiFontOption =>
+    value === CUSTOM_FONT_ID || (typeof value === 'string' && Object.hasOwn(UI_FONT_OPTION_MAP, value));
 
-export const isMonoFontOption = (value: unknown): value is MonoFontOption =>
-    value === CUSTOM_FONT_ID || (typeof value === 'string' && value in CODE_FONT_OPTION_MAP);
+export const isMonoFontOption = (value: SettingsJsonValue): value is MonoFontOption =>
+    value === CUSTOM_FONT_ID || (typeof value === 'string' && Object.hasOwn(CODE_FONT_OPTION_MAP, value));
 
 export const customFontStack = (list: string, fallback: string): string => {
     const families = list

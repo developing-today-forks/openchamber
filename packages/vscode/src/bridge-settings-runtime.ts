@@ -456,7 +456,7 @@ const readWindowSettings = () => {
   return { themeVariant, lastDirectory: workspaceFolder };
 };
 
-const settingsForWindow = (settings: SettingsDocument): SettingsDocument => {
+const settingsForWindow = (settings: SettingsDocument) => {
   const persisted = withoutSecretSettings(settings);
   const persistedOpencodeBinary =
     typeof persisted.opencodeBinary === 'string' ? String(persisted.opencodeBinary).trim() : '';
@@ -534,7 +534,7 @@ export const persistSettings = async (changes: SettingsDocument, ctx?: BridgeCon
     const missing = missingGlobalStateSettings(snapshot, ctx);
     const persistedCurrent = { ...missing, ...withoutRetiredSettings(snapshot.document) };
     dropUnorderedSessionCostChanges(persistedCurrent, restChanges);
-    const next: SettingsDocument = { ...persistedCurrent, ...restChanges };
+    const next = { ...persistedCurrent, ...restChanges } satisfies SettingsDocument;
     for (const key of keysToClear) {
       delete next[key];
     }
