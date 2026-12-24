@@ -6,21 +6,27 @@
 // (bridge-fs-helpers-attachment.test.ts) fails type-check with TS2307.
 
 declare module "bun:test" {
+  // The value under assertion owns the operand types: equality and
+  // containment operands are checked against T, not left untyped.
+  export type Contained<T> = T extends readonly (infer E)[] ? E
+    : T extends ReadonlySet<infer E> ? E
+    : T extends string ? string
+    : never;
   export function describe(name: string, fn: () => void): void;
   export function test(name: string, fn: () => void | Promise<void>, timeoutMs?: number): void;
-  export interface ExpectResult {
-    toEqual(expected: unknown): void;
-    toBe(expected: unknown): void;
+  export interface ExpectResult<T> {
+    toEqual(expected: T): void;
+    toBe(expected: T): void;
     toBeTruthy(): void;
     toBeFalsy(): void;
     toBeNull(): void;
-    toThrow(expected?: string | RegExp | (new (...args: never[]) => unknown)): void;
-    toContain(expected: unknown): void;
+    toThrow(expected?: string | RegExp | (new (...args: never[]) => Error)): void;
+    toContain(expected: Contained<T>): void;
     toBeDefined(): void;
     toBeUndefined(): void;
-    toMatchObject(expected: unknown): void;
+    toMatchObject(expected: Partial<T>): void;
     rejects: {
-      toThrow(expected?: string | RegExp | (new (...args: never[]) => unknown)): Promise<void>;
+      toThrow(expected?: string | RegExp | (new (...args: never[]) => Error)): Promise<void>;
       toBeInstanceOf(expected: new (...args: never[]) => object): Promise<void>;
     };
     toBeGreaterThan(expected: number): void;
@@ -28,17 +34,17 @@ declare module "bun:test" {
     toBeLessThan(expected: number): void;
     toBeLessThanOrEqual(expected: number): void;
     toHaveLength(expected: number): void;
-    toBeInstanceOf(expected: unknown): void;
+    toBeInstanceOf(expected: abstract new (...args: never[]) => object): void;
     toHaveProperty(path: string): void;
     not: {
-      toEqual(expected: unknown): void;
-      toBe(expected: unknown): void;
-      toContain(expected: unknown): void;
+      toEqual(expected: T): void;
+      toBe(expected: T): void;
+      toContain(expected: Contained<T>): void;
       toBeNull(): void;
       toHaveProperty(path: string): void;
     };
   }
-  export function expect(value: unknown): ExpectResult;
+  export function expect<T>(value: T): ExpectResult<T>;
   export function beforeAll(fn: () => void | Promise<void>): void;
   export function beforeEach(fn: () => void | Promise<void>): void;
   export function afterEach(fn: () => void | Promise<void>): void;
@@ -46,25 +52,25 @@ declare module "bun:test" {
   export function setDefaultTimeout(timeoutMs: number): void;
   // Mock<T> matches the bun:test runtime mock: T (callable) plus spy methods.
   // Tests that need to swap implementations at runtime cast through `Mock<T>`.
-  export interface Mock<T extends (...args: never[]) => unknown> {
+  export interface Mock<T extends (...args: never[]) => R, R = ReturnType<T>> {
     (...args: Parameters<T>): ReturnType<T>;
-    mockImplementation(fn: T): Mock<T>;
-    mockReturnValue(value: ReturnType<T>): Mock<T>;
-    mockReset(): Mock<T>;
+    mockImplementation(fn: T): Mock<T, R>;
+    mockReturnValue(value: R): Mock<T, R>;
+    mockReset(): Mock<T, R>;
   }
-  export interface Spy<T extends (...args: never[]) => void> extends Mock<T> {
+  export interface Spy<T extends (...args: never[]) => R, R = ReturnType<T>> extends Mock<T, R> {
     mock: { calls: Parameters<T>[] };
-    mockImplementation(fn: T): Spy<T>;
-    mockImplementationOnce(fn: T): Spy<T>;
-    mockResolvedValue(value: Awaited<ReturnType<T>>): Spy<T>;
-    mockRejectedValue(value: Error): Spy<T>;
-    mockRejectedValueOnce(value: Error): Spy<T>;
+    mockImplementation(fn: T): Spy<T, R>;
+    mockImplementationOnce(fn: T): Spy<T, R>;
+    mockResolvedValue(value: Awaited<R>): Spy<T, R>;
+    mockRejectedValue(value: Error): Spy<T, R>;
+    mockRejectedValueOnce(value: Error): Spy<T, R>;
     mockRestore(): void;
   }
   export function spyOn<T, K extends keyof T>(target: T, method: K): Spy<Extract<T[K], (...args: never[]) => void>>;
-  export function mock<T extends (...args: never[]) => unknown>(fn?: T): Mock<T>;
+  export function mock<T extends (...args: never[]) => R, R = ReturnType<T>>(fn?: T): Mock<T, R>;
   export namespace mock {
-    function module(moduleName: string, factory: () => Record<string, unknown>): void;
+    function module<T extends object>(moduleName: string, factory: () => T): void;
     function restore(): void;
   }
 }

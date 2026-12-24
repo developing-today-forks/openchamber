@@ -1,7 +1,7 @@
 # Vendored from developing-today/code .github/actions/pm-dispatch-queue/action.yml
-# and post-task.sh; retry behavior follows code commit
-# 991fc8aa22959187519255fc66e91fe6fae8db1a. Keep this local copy current
-# because referencing the whole code repo can fail during runner setup.
+# and post-task.sh @ 042a14b940e549f91dc55e582c647f2000240ef5
+# (2026-12-24, openchamber#1642). Keep this local copy current because
+# referencing the whole code repo can fail during runner setup.
 name: pm-dispatch-queue
 description: >-
   Enqueue work via pm-dispatch (POST /v1/tasks), optionally tracked by a
@@ -33,7 +33,7 @@ inputs:
     required: false
     default: ""
   priority:
-    description: "Optional priority: 10-90 or critical|high|normal|low."
+    description: "Optional priority: integer 1..=999 or critical|high|normal|low (customary anchors 10/20/40/70)."
     required: false
     default: ""
   kind:
@@ -49,7 +49,7 @@ inputs:
     required: false
     default: ""
   dedupe_key:
-    description: "Stable request key. Transient POST failures are retried only when this key is present and the request attaches to an existing issue or creates no issue."
+    description: "Optional stable request key. When supplied, transient POST failures may be retried safely without creating duplicate tasks."
     required: false
     default: ""
 outputs:
@@ -153,12 +153,19 @@ runs:
         if [ -n "$INPUT_DEDUPE_KEY" ]; then
           payload="$(printf '%s' "$payload" | jq --arg dedupe_key "$INPUT_DEDUPE_KEY" '. + {dedupe_key: $dedupe_key}')"
         fi
+        # A retry is safe only when the caller supplied an invocation-stable
+        # dedupe key; issue_number alone represents a distinct dispatch each
+        # time and therefore is not sufficient protection against duplicates.
+        # Issue creation is not idempotent server-side (the issue is created
+        # before the task is deduplicated), so a dedupe key alone is not
+        # enough: retries also require an existing issue_number to attach
+        # to, or issue=false so no issue is created.
         retryable=false
-        if [ -n "$INPUT_DEDUPE_KEY" ] && { [ -n "$INPUT_ISSUE_NUMBER" ] || [ "$INPUT_ISSUE" = "false" ]; }; then
+        if [ -n "$INPUT_DEDUPE_KEY" ] && { [ -n "$INPUT_ISSUE_NUMBER" ] || [ "$INPUT_ISSUE" != "true" ]; }; then
           retryable=true
         fi
         body="$(OIDC_TOKEN="$oidc_token" PAYLOAD="$payload" RETRYABLE="$retryable" \
-          bash "$GITHUB_ACTION_PATH/post-task.sh")"
+          bash "${GITHUB_ACTION_PATH}/post-task.sh")" || exit 1
         echo "$body"
         task_id="$(printf '%s' "$body" | jq -r '.task_id // empty')"
         issue_number="$(printf '%s' "$body" | jq -r '.issue_number // empty')"
