@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { parseCustomProviderLogos, parseProjects } from './parsers';
+import { parseCustomProviderLogos, parseProjects, type SettingsJsonValue } from './parsers';
 
 describe('parseCustomProviderLogos', () => {
   test('keeps well-formed entries and drops the rest one by one', () => {
@@ -23,7 +23,7 @@ describe('parseCustomProviderLogos', () => {
 
 describe('parseProjects', () => {
   test('keeps per-project agent, model and thinking defaults across a settings round trip', () => {
-    const projects = [
+    const projects: SettingsJsonValue = [
       { path: '/repo/app', label: 'App', defaultAgent: ' reviewer ', defaultModel: 'openai/gpt-5.6', defaultVariant: 'low' },
       { path: '/repo/lib', defaultAgent: ' ', defaultModel: '  ', defaultVariant: 42 },
       { path: '/repo/legacy' },
@@ -35,6 +35,7 @@ describe('parseProjects', () => {
       ['/repo/lib', undefined, undefined, undefined],
       ['/repo/legacy', undefined, undefined, undefined],
     ]);
-    expect(parseProjects(parsed, { projects: parsed })).toEqual(parsed);
+    const roundTripped: SettingsJsonValue = JSON.parse(JSON.stringify(parsed ?? []));
+    expect(parseProjects(roundTripped, { projects: roundTripped })).toEqual(parsed);
   });
 });

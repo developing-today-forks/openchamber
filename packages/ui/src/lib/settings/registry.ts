@@ -74,6 +74,7 @@ import {
   type ManagedRemoteTunnelPreset,
   type ModelRef,
   type NotificationTemplates,
+  type SettingsJsonValue,
   type SettingsParser,
   type SettingsRawDocument,
   type SkillCatalogConfig,
@@ -101,7 +102,7 @@ type SettingsUiBinding<T> = {
 
 export type SettingsFieldSpec<T> = {
   scope: SettingsScope;
-  parse(value: unknown, raw: SettingsRawDocument): T | undefined;
+  parse(value: SettingsJsonValue, raw: SettingsRawDocument): T | undefined;
   ui?: SettingsUiBinding<T>;
   perSurface?: true;
   surfaces?: readonly SettingsSurface[];
@@ -172,7 +173,7 @@ const parsePullRequestBranchTemplate: SettingsParser<string> = fromSchema(z.stri
 const parseInputHistoryScope: SettingsParser<InputHistoryScope> = fromSchema(z.string().refine(isInputHistoryScope));
 const parseInputHistoryLimit: SettingsParser<number> = fromSchema(z.number().refine(isInputHistoryLimit));
 const parseMobileKeyboardModeValue = mapParser(parseTrimmedString, (value) => normalizeMobileKeyboardMode(value, undefined));
-const parseDraftStarters: SettingsParser<DraftStarterRef[]> = mapParser(fromSchema(z.array(z.unknown())), sanitizeStarterRefs);
+const parseDraftStarters: SettingsParser<DraftStarterRef[]> = mapParser(fromSchema(z.array(z.json())), sanitizeStarterRefs);
 const parseWorkStatusHiddenSections: SettingsParser<string[]> = mapParser(fromSchema(z.array(z.json())), (value) => sanitizeWorkStatusHiddenSections(value));
 const parseLargeTextPasteBehavior: SettingsParser<LargeTextPasteBehavior> = parseOneOf(['ask', 'attach', 'inline', 'inline-double-paste']);
 const parseAgentTerminalsPlacement: SettingsParser<AgentTerminalsPlacement> = parseOneOf(['terminal-panel', 'sidebar']);
@@ -806,9 +807,9 @@ const specOf = (key: SettingsKey): SettingsFieldSpec<SettingsValue> => SETTINGS_
 
 export const isWritableSettingsKey = (key: SettingsKey): boolean => !SETTINGS_REGISTRY[key].computed && !isDeviceSettingsKey(key);
 
-const rawDocumentSchema = z.record(z.string(), z.unknown());
+const rawDocumentSchema = z.record(z.string(), z.json());
 
-export const parseSettingsDocument = (payload: unknown): DesktopSettings | null => {
+export const parseSettingsDocument = (payload: SettingsJsonValue): DesktopSettings | null => {
   const document = rawDocumentSchema.safeParse(payload);
   if (!document.success) {
     return null;
