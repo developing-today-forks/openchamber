@@ -1534,6 +1534,59 @@ describe('GitLab merge request comparison reads', () => {
     }
   });
 
+  it('bounds binary file reads while streaming and cancels after crossing 30 MiB (#3273)', async () => {
+    // Oracle: the byte limit accepts exactly 30 MiB and cancels on the first
+    // crossing chunk, leaving the tail unread regardless of declared length;
+    // the rejection keeps documentDataUrl's 413 file-too-large shape.
+    const limit = 30 * 1024 * 1024;
+    const makeResponse = (chunks, contentLength) => {
+      let pulls = 0;
+      let cancelled = false;
+      const body = new ReadableStream({
+        pull(controller) {
+          if (pulls < chunks.length) controller.enqueue(chunks[pulls++]);
+          else controller.close();
+        },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 });
+      return {
+        body,
+        headers: contentLength === undefined ? {} : { 'content-length': String(contentLength) },
+        wasCancelled: () => cancelled,
+        pulls: () => pulls,
+      };
+    };
+    const rawClient = (response) => createGitLabClient({ origin, token: 'test', fetch: async () => new Response(response.body, { headers: { ...response.headers, 'content-type': 'application/octet-stream' } }) });
+    const diffRefs = { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), start_sha: 'c'.repeat(40) };
+    const exact = makeResponse([new Uint8Array(limit)], limit);
+    const { service } = setup({
+      MergeRequests: {
+        ...setup().client.MergeRequests,
+        requester: rawClient(exact).MergeRequests.requester,
+        show: vi.fn(async () => ({ ...openMR, diff_refs: diffRefs })),
+      },
+    });
+    const accepted = await service.changeRequestFileContents('/repo', 5, { project: { owner: 'team', name: 'repo' }, remote: 'origin', path: 'a.bin', status: 'A', binary: true });
+    expect(accepted.original).toBe('');
+    expect(accepted.modified.startsWith('data:application/octet-stream;base64,')).toBe(true);
+    expect(exact.wasCancelled()).toBe(false);
+
+    for (const declaredLength of [undefined, limit - 1]) {
+      const oversized = makeResponse([new Uint8Array(limit), new Uint8Array(1), new Uint8Array(1)], declaredLength);
+      const overLimit = setup({
+        MergeRequests: {
+          ...setup().client.MergeRequests,
+          requester: rawClient(oversized).MergeRequests.requester,
+          show: vi.fn(async () => ({ ...openMR, diff_refs: diffRefs })),
+        },
+      });
+      await expect(overLimit.service.changeRequestFileContents('/repo', 5, { project: { owner: 'team', name: 'repo' }, remote: 'origin', path: 'a.bin', status: 'A', binary: true }))
+        .rejects.toMatchObject({ code: 'file-too-large', status: 413 });
+      expect(oversized.wasCancelled()).toBe(true);
+      expect(oversized.pulls()).toBeLessThan(3);
+    }
+  });
+
   it('reads a merge request a link named outside the bound repository network', async () => {
     const { service, client } = setup({
       MergeRequests: { ...setup().client.MergeRequests, show: vi.fn(async () => ({ ...openMR, target_project_id: 99 })) },

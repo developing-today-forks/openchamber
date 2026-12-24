@@ -8,6 +8,7 @@ import { resolveGitLabProjectsFromDirectory } from './repo.js';
 import { gitlabReviewMethods, readReviewSummaries, reviewField, toReviewPerson } from './review-summaries.js';
 import { gitPatchForDiff } from './diff-patch.js';
 import { readGitLabTextFile } from './text-file.js';
+import { readGitLabBinaryFile } from './binary-file.js';
 import { systemReferences, withIssueReferences, withReferences } from './references.js';
 import { isPlainObject as isPlain, isPresent, isString } from './validation.js';
 import { gitlabBranchFlags, gitlabItemFlags, gitlabItemWrites } from './item-writes.js';
@@ -1452,9 +1453,7 @@ export function createGitLabResourceService({ origin, client, download, resolveP
       }
       const readFile = async (filePath: string, ref: Field) => {
         if (binary) {
-          const content = await client.RepositoryFiles.showRaw(target.project.id, filePath, ref);
-          if (!(content instanceof Blob)) throw new Error('GitLab returned invalid file contents');
-          return documentDataUrl(Buffer.from(await content.arrayBuffer()));
+          return documentDataUrl(await readGitLabBinaryFile(client, target.project.id, filePath, String(ref)));
         }
         return readGitLabTextFile(client, target.project.id, filePath, String(ref));
       };
