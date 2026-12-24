@@ -35,6 +35,7 @@ describe('parseProjects', () => {
       ['/repo/lib', undefined, undefined, undefined],
       ['/repo/legacy', undefined, undefined, undefined],
     ]);
-    expect(parseProjects(parsed ?? [], { projects: parsed ?? [] })).toEqual(parsed);
+    const roundTripped: SettingsJsonValue = JSON.parse(JSON.stringify(parsed ?? []));
+    expect(parseProjects(roundTripped, { projects: roundTripped })).toEqual(parsed);
   });
 });

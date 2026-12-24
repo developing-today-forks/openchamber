@@ -469,10 +469,8 @@ export const parseTerminalShells = <T extends string>(isShell: (value: string) =
   }),
 );
 
-export const parseGuarded = <T extends SettingsJsonValue>(isValid: (value: SettingsJsonValue) => value is T): SettingsParser<T> => fromSchema(
-  // z.json() runs first, so the guard only ever sees a SettingsJsonValue.
-  z.json().pipe(z.custom<T>((value) => isValid(value as SettingsJsonValue))),
-);
+export const parseGuarded = <T extends SettingsJsonValue>(isValid: (value: SettingsJsonValue) => value is T): SettingsParser<T> =>
+  (value) => (isValid(value) ? value : undefined);
 
 export const mapParser = <A, B>(parser: SettingsParser<A>, map: (value: A) => B | undefined): SettingsParser<B> => (value, raw) => {
   const parsed = parser(value, raw);
