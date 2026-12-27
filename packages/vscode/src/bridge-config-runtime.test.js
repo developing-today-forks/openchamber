@@ -1011,6 +1011,76 @@ describe('VS Code config bridge skill supporting-file traversal (#2304)', () => 
     expect(fs.readFileSync(path.join(root, 'secret.txt'), 'utf8')).toBe('sibling-secret');
   });
 
+  test('refuses symlink escapes through GET, PUT, and DELETE', async () => {
+    const root = createProjectSkillWithSecret();
+    const skillDir = path.join(root, '.opencode', 'skills', 'traversal-test-skill');
+    const outsideDir = path.join(root, 'outside');
+    fs.mkdirSync(outsideDir);
+    fs.writeFileSync(path.join(outsideDir, 'nested-secret.txt'), 'nested-outside-secret', 'utf8');
+    fs.symlinkSync(
+      path.join(root, 'secret.txt'),
+      path.join(skillDir, 'secret-link.txt'),
+      process.platform === 'win32' ? 'file' : undefined,
+    );
+    fs.symlinkSync(
+      outsideDir,
+      path.join(skillDir, 'outside-link'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    const read = await callFiles(root, 'GET', 'secret-link.txt');
+    expect(read?.success).toBe(false);
+    expect(read?.error).toBe('Access to file denied');
+
+    const write = await callFiles(root, 'PUT', 'outside-link/pwned.txt', 'pwned');
+    expect(write?.success).toBe(false);
+    expect(write?.error).toBe('Access to file denied');
+    expect(fs.existsSync(path.join(outsideDir, 'pwned.txt'))).toBe(false);
+
+    const deleted = await callFiles(root, 'DELETE', 'outside-link/nested-secret.txt');
+    expect(deleted?.success).toBe(false);
+    expect(deleted?.error).toBe('Access to file denied');
+    expect(fs.readFileSync(path.join(root, 'secret.txt'), 'utf8')).toBe('sibling-secret');
+    expect(fs.readFileSync(path.join(outsideDir, 'nested-secret.txt'), 'utf8')).toBe('nested-outside-secret');
+  });
+
+  test('prevalidates every supporting-file update before applying the first one', async () => {
+    const root = createProjectSkillWithSecret();
+    const skillDir = path.join(root, '.opencode', 'skills', 'traversal-test-skill');
+    const outsideDir = path.join(root, 'outside');
+    fs.mkdirSync(outsideDir);
+    fs.writeFileSync(path.join(skillDir, 'keep.txt'), 'original', 'utf8');
+    fs.symlinkSync(
+      outsideDir,
+      path.join(skillDir, 'outside-link'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    let error;
+    try {
+      await handleConfigBridgeMessage({
+        id: 'skill-update-symlink-batch',
+        type: 'api:config/skills',
+        payload: {
+          method: 'PATCH',
+          name: 'traversal-test-skill',
+          body: {
+            supportingFiles: [
+              { path: 'keep.txt', content: 'changed' },
+              { path: 'outside-link/pwned.txt', content: 'pwned' },
+            ],
+          },
+        },
+      }, createCtx(root), deps);
+    } catch (caught) {
+      error = caught;
+    }
+
+    expect(error?.code).toBe('EACCES');
+    expect(fs.readFileSync(path.join(skillDir, 'keep.txt'), 'utf8')).toBe('original');
+    expect(fs.existsSync(path.join(outsideDir, 'pwned.txt'))).toBe(false);
+  });
+
   test('still serves a legitimate nested supporting file', async () => {
     const root = createProjectSkillWithSecret();
     const skillDir = path.join(root, '.opencode', 'skills', 'traversal-test-skill');

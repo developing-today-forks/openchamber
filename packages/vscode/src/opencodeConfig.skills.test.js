@@ -444,6 +444,7 @@ describe('VS Code skill update Markdown cap ordering (#1444)', () => {
 });
 
 describe('VS Code skill supporting-file sink containment (#2304)', () => {
+  // Oracle: escaping symlinks raise EACCES and leave outside files unchanged.
   const withFixture = (run) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-vscode-sink-containment-'));
     try {
@@ -467,6 +468,24 @@ describe('VS Code skill supporting-file sink containment (#2304)', () => {
     throw new Error('expected an EACCES refusal');
   };
 
+  const captureError = (fn) => {
+    try {
+      fn();
+      return null;
+    } catch (error) {
+      return error;
+    }
+  };
+
+  const symlinkFile = (target, link) => {
+    if (process.platform === 'win32') fs.symlinkSync(target, link, 'file');
+    else fs.symlinkSync(target, link);
+  };
+
+  const symlinkDirectory = (target, link) => {
+    fs.symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
+  };
+
   test('read refuses a ../.. escape with EACCES', () => {
     withFixture((dir, skillDir) => {
       expectEacces(() => readSkillSupportingFile(skillDir, '../../secret.txt'));
@@ -484,6 +503,145 @@ describe('VS Code skill supporting-file sink containment (#2304)', () => {
     withFixture((dir, skillDir) => {
       expectEacces(() => deleteSkillSupportingFile(skillDir, '../../secret.txt'));
       expect(fs.readFileSync(path.join(dir, 'secret.txt'), 'utf8')).toBe('outside-secret');
+    });
+  });
+
+  test('read refuses a final-component symlink to an outside file', () => {
+    withFixture((dir, skillDir) => {
+      const link = path.join(skillDir, 'secret-link.txt');
+      fs.symlinkSync(path.join(dir, 'secret.txt'), link, process.platform === 'win32' ? 'file' : undefined);
+
+      expect(captureError(() => readSkillSupportingFile(skillDir, 'secret-link.txt'))?.code).toBe('EACCES');
+      expect(fs.readFileSync(path.join(dir, 'secret.txt'), 'utf8')).toBe('outside-secret');
+    });
+  });
+
+  test('read refuses an intermediate symlink to an outside directory', () => {
+    withFixture((dir, skillDir) => {
+      const outside = path.join(dir, 'outside');
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, 'nested-secret.txt'), 'nested-outside-secret', 'utf8');
+      fs.symlinkSync(outside, path.join(skillDir, 'outside-link'), process.platform === 'win32' ? 'junction' : 'dir');
+
+      expect(captureError(() => readSkillSupportingFile(skillDir, 'outside-link/nested-secret.txt'))?.code).toBe('EACCES');
+      expect(fs.readFileSync(path.join(outside, 'nested-secret.txt'), 'utf8')).toBe('nested-outside-secret');
+    });
+  });
+
+  test('write refuses a final-component symlink to an outside file', () => {
+    withFixture((dir, skillDir) => {
+      const link = path.join(skillDir, 'secret-link.txt');
+      fs.symlinkSync(path.join(dir, 'secret.txt'), link, process.platform === 'win32' ? 'file' : undefined);
+
+      expect(captureError(() => writeSkillSupportingFile(skillDir, 'secret-link.txt', 'overwrite'))?.code).toBe('EACCES');
+      expect(fs.readFileSync(path.join(dir, 'secret.txt'), 'utf8')).toBe('outside-secret');
+      expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    });
+  });
+
+  test('write refuses an intermediate symlink to an outside directory', () => {
+    withFixture((dir, skillDir) => {
+      const outside = path.join(dir, 'outside');
+      fs.mkdirSync(outside);
+      fs.symlinkSync(outside, path.join(skillDir, 'outside-link'), process.platform === 'win32' ? 'junction' : 'dir');
+
+      expect(captureError(() => writeSkillSupportingFile(skillDir, 'outside-link/pwned.txt', 'pwned'))?.code).toBe('EACCES');
+      expect(fs.existsSync(path.join(outside, 'pwned.txt'))).toBe(false);
+    });
+  });
+
+  test('write refuses a dangling intermediate symlink before creating its outside target', () => {
+    withFixture((dir, skillDir) => {
+      const outside = path.join(dir, 'missing-outside');
+      symlinkDirectory(outside, path.join(skillDir, 'outside-link'));
+
+      expect(captureError(() => writeSkillSupportingFile(skillDir, 'outside-link/nested/pwned.txt', 'pwned'))?.code).toBe('EACCES');
+      expect(fs.existsSync(outside)).toBe(false);
+    });
+  });
+
+  test('delete refuses a final-component symlink to an outside file', () => {
+    withFixture((dir, skillDir) => {
+      const link = path.join(skillDir, 'secret-link.txt');
+      fs.symlinkSync(path.join(dir, 'secret.txt'), link, process.platform === 'win32' ? 'file' : undefined);
+
+      expect(captureError(() => deleteSkillSupportingFile(skillDir, 'secret-link.txt'))?.code).toBe('EACCES');
+      expect(fs.readFileSync(path.join(dir, 'secret.txt'), 'utf8')).toBe('outside-secret');
+      expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    });
+  });
+
+  test('delete removes an in-root symlink entry without removing its target', () => {
+    withFixture((_dir, skillDir) => {
+      const target = path.join(skillDir, 'target.txt');
+      const link = path.join(skillDir, 'link.txt');
+      fs.writeFileSync(target, 'inside-target', 'utf8');
+      symlinkFile(target, link);
+
+      deleteSkillSupportingFile(skillDir, 'link.txt');
+
+      expect(fs.existsSync(link)).toBe(false);
+      expect(fs.readFileSync(target, 'utf8')).toBe('inside-target');
+    });
+  });
+
+  test('delete refuses an intermediate symlink to an outside directory', () => {
+    withFixture((dir, skillDir) => {
+      const outside = path.join(dir, 'outside');
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, 'nested-secret.txt'), 'nested-outside-secret', 'utf8');
+      fs.symlinkSync(outside, path.join(skillDir, 'outside-link'), process.platform === 'win32' ? 'junction' : 'dir');
+
+      expect(captureError(() => deleteSkillSupportingFile(skillDir, 'outside-link/nested-secret.txt'))?.code).toBe('EACCES');
+      expect(fs.readFileSync(path.join(outside, 'nested-secret.txt'), 'utf8')).toBe('nested-outside-secret');
+    });
+  });
+
+  test('read refuses final and intermediate symlinks that escape the skill dir', () => {
+    withFixture((dir, skillDir) => {
+      const outsideDir = path.join(dir, 'outside');
+      fs.mkdirSync(outsideDir);
+      fs.writeFileSync(path.join(outsideDir, 'nested-secret.txt'), 'nested-outside-secret', 'utf8');
+      symlinkFile(path.join(dir, 'secret.txt'), path.join(skillDir, 'secret-link.txt'));
+      symlinkDirectory(outsideDir, path.join(skillDir, 'outside-link'));
+
+      expectEacces(() => readSkillSupportingFile(skillDir, 'secret-link.txt'));
+      expectEacces(() => readSkillSupportingFile(skillDir, 'outside-link/nested-secret.txt'));
+      expect(fs.readFileSync(path.join(dir, 'secret.txt'), 'utf8')).toBe('outside-secret');
+      expect(fs.readFileSync(path.join(outsideDir, 'nested-secret.txt'), 'utf8')).toBe('nested-outside-secret');
+    });
+  });
+
+  test('write refuses final and intermediate symlinks without changing outside files', () => {
+    withFixture((dir, skillDir) => {
+      const outsideDir = path.join(dir, 'outside');
+      fs.mkdirSync(outsideDir);
+      fs.writeFileSync(path.join(outsideDir, 'nested-secret.txt'), 'nested-outside-secret', 'utf8');
+      symlinkFile(path.join(dir, 'secret.txt'), path.join(skillDir, 'secret-link.txt'));
+      symlinkDirectory(outsideDir, path.join(skillDir, 'outside-link'));
+
+      expectEacces(() => writeSkillSupportingFile(skillDir, 'secret-link.txt', 'overwrite'));
+      expectEacces(() => writeSkillSupportingFile(skillDir, 'outside-link/pwned.txt', 'pwned'));
+      expect(fs.readFileSync(path.join(dir, 'secret.txt'), 'utf8')).toBe('outside-secret');
+      expect(fs.readFileSync(path.join(outsideDir, 'nested-secret.txt'), 'utf8')).toBe('nested-outside-secret');
+      expect(fs.existsSync(path.join(outsideDir, 'pwned.txt'))).toBe(false);
+      expect(fs.lstatSync(path.join(skillDir, 'secret-link.txt')).isSymbolicLink()).toBe(true);
+    });
+  });
+
+  test('delete refuses final and intermediate symlinks without removing outside files', () => {
+    withFixture((dir, skillDir) => {
+      const outsideDir = path.join(dir, 'outside');
+      fs.mkdirSync(outsideDir);
+      fs.writeFileSync(path.join(outsideDir, 'nested-secret.txt'), 'nested-outside-secret', 'utf8');
+      symlinkFile(path.join(dir, 'secret.txt'), path.join(skillDir, 'secret-link.txt'));
+      symlinkDirectory(outsideDir, path.join(skillDir, 'outside-link'));
+
+      expectEacces(() => deleteSkillSupportingFile(skillDir, 'secret-link.txt'));
+      expectEacces(() => deleteSkillSupportingFile(skillDir, 'outside-link/nested-secret.txt'));
+      expect(fs.readFileSync(path.join(dir, 'secret.txt'), 'utf8')).toBe('outside-secret');
+      expect(fs.readFileSync(path.join(outsideDir, 'nested-secret.txt'), 'utf8')).toBe('nested-outside-secret');
+      expect(fs.lstatSync(path.join(skillDir, 'secret-link.txt')).isSymbolicLink()).toBe(true);
     });
   });
 
