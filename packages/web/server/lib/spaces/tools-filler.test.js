@@ -44,6 +44,7 @@ describe('FILLER_PROGRAM', () => {
   it('ignores install scripts, leaves no npm cache in the volume, and writes the marker that the place reads', () => {
     expect(FILLER_PROGRAM).toContain("'--ignore-scripts', '--no-audit', '--no-fund', '--cache'");
     expect(FILLER_PROGRAM).toContain(`'${path.posix.basename(TOOLS_MARKER_PATH)}'`);
+    expect(FILLER_PROGRAM).toContain('67108864 byte limit');
   });
 });
 
@@ -94,9 +95,9 @@ chmod +x node_modules/.bin/bun node_modules/.bin/pnpm
     const archive = path.join(root, 'uv.tar.gz');
     execFileSync('tar', ['-czf', archive, '-C', path.join(root, 'release'), UV_NAME]);
     const sum = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
-    program = fillerProgram({ aarch64: sum, x86_64: sum });
+    program = fillerProgram({ aarch64: sum, x86_64: sum }, fs.statSync(archive).size);
     fetchStub = path.join(root, 'fetch-stub.mjs');
-    fs.writeFileSync(fetchStub, `import fs from 'node:fs'; globalThis.fetch = async (url) => { fs.writeFileSync(${JSON.stringify(path.join(root, 'fetched-url'))}, String(url)); return fs.existsSync(${JSON.stringify(path.join(root, 'tampered'))}) ? new Response('not uv') : new Response(fs.readFileSync(${JSON.stringify(archive)})); };`);
+    fs.writeFileSync(fetchStub, `import fs from 'node:fs'; globalThis.fetch = async (url) => { fs.writeFileSync(${JSON.stringify(path.join(root, 'fetched-url'))}, String(url)); if (fs.existsSync(${JSON.stringify(path.join(root, 'tampered'))})) return new Response('not uv'); const bytes = fs.readFileSync(${JSON.stringify(archive)}); if (!fs.existsSync(${JSON.stringify(path.join(root, 'oversized'))})) return new Response(bytes); let offset = 0; let extraSent = false; return new Response(new ReadableStream({ pull(controller) { if (offset < bytes.length) { const end = Math.min(offset + 1024, bytes.length); controller.enqueue(bytes.subarray(offset, end)); offset = end; return; } if (!extraSent) { extraSent = true; controller.enqueue(Buffer.from('x')); } }, cancel() { fs.writeFileSync(${JSON.stringify(path.join(root, 'cancelled'))}, 'yes'); } })); };`);
   });
 
   afterEach(() => {
@@ -106,7 +107,7 @@ chmod +x node_modules/.bin/bun node_modules/.bin/pnpm
   const fill = (stdin) => runCommand(process.execPath, ['--import', fetchStub, '-e', program, tools, staging], { stdin, timeoutMs: 30_000 });
   const rawInput = (header, ...bodies) => Buffer.concat([Buffer.from(`${JSON.stringify(header)}\n`), ...bodies.map((body) => Buffer.from(body))]);
 
-  it('writes package.json to the tools directory, tarballs to staging, installs, and writes the marker last', async () => {
+  it('accepts a uv archive exactly at the configured limit, installs it, and writes the marker last', async () => {
     const bytes = Buffer.from([31, 139, 0, 10, 255, 0]);
     const result = await fill(buildFillInput({ key: KEY, packageJson: '{"name":"x"}', files: [{ name: 'openchamber-web.tgz', bytes }] }));
 
@@ -125,6 +126,19 @@ chmod +x node_modules/.bin/bun node_modules/.bin/pnpm
     expect(fs.readFileSync(path.join(tools, '.filled'), 'utf8')).toBe(KEY);
     // The marker arrives through a rename, so a marker that exists is never half written.
     expect(fs.existsSync(path.join(tools, '.filled.new'))).toBe(false);
+  });
+
+  it('cancels an over-limit uv stream before installing uv or writing the marker', async () => {
+    fs.writeFileSync(path.join(root, 'oversized'), '');
+    const result = await fill(buildFillInput({ key: KEY, packageJson: '{}' }));
+
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(`the uv download exceeds its ${fs.statSync(path.join(root, 'uv.tar.gz')).size} byte limit`);
+    expect(fs.readFileSync(path.join(root, 'cancelled'), 'utf8')).toBe('yes');
+    expect(fs.existsSync(path.join(staging, 'uv.tar.gz'))).toBe(false);
+    expect(fs.existsSync(path.join(tools, 'node_modules', '.bin', 'uv'))).toBe(false);
+    expect(fs.existsSync(path.join(tools, 'node_modules', '.bin', 'uvx'))).toBe(false);
+    expect(fs.existsSync(path.join(tools, '.filled'))).toBe(false);
   });
 
   it('writes no marker when the uv download does not match its pinned checksum', async () => {
