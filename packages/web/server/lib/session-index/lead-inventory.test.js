@@ -95,10 +95,10 @@ describe('lead sleep inventory', () => {
     fixture.connect();
     await expect(fixture.inventory()).resolves.toEqual(full);
     expect(fixture.reads).toEqual([
-      '/api/session?limit=500',
-      '/api/session?limit=500&cursor=3',
-      '/api/session?limit=500&cursor=6',
-      '/api/session?limit=500&cursor=9',
+      '/api/session?limit=200',
+      '/api/session?limit=200&cursor=3',
+      '/api/session?limit=200&cursor=6',
+      '/api/session?limit=200&cursor=9',
     ]);
   });
 
@@ -116,7 +116,7 @@ describe('lead sleep inventory', () => {
     fixture.changeSessions([session('new', 5), session('promoted', 4)]);
     fixture.runtime.observeWirePayload({ type: 'session.model.selected', data: { sessionID: 'new' } });
     await expect(fixture.inventory()).resolves.toEqual([{ id: 'new', directory: '/repo' }, { id: 'promoted', directory: '/repo' }]);
-    expect(fixture.reads).toEqual(['/api/session?limit=500', '/api/session?limit=500', '/api/session/promoted', '/api/session/new']);
+    expect(fixture.reads).toEqual(['/api/session?limit=200', '/api/session?limit=200', '/api/session/promoted', '/api/session/new']);
   });
 
   it('falls back to root pages when the index is unavailable and rejects partial reads', async () => {
@@ -125,7 +125,7 @@ describe('lead sleep inventory', () => {
     fixture.setIncomplete(true);
     fixture.connect();
     await expect(fixture.inventory()).rejects.toThrow('pagination did not advance');
-    expect(fixture.reads).toEqual(['/api/session?limit=500', '/api/session?limit=200&parentID=null', '/api/session?limit=200&parentID=null&cursor=3']);
+    expect(fixture.reads).toEqual(['/api/session?limit=200', '/api/session?limit=200&parentID=null', '/api/session?limit=200&parentID=null&cursor=3']);
     fixture.setIncomplete(false);
     await expect(fixture.inventory()).resolves.toEqual(await fixture.fullWalk());
   });
@@ -140,6 +140,6 @@ describe('lead sleep inventory', () => {
     await expect(fixture.inventory()).resolves.toEqual([{ id: 'restored', directory: '/repo' }]);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(fixture.runtime.index.state()).toBe('ready');
-    expect(fixture.reads).toEqual(['/api/session?limit=200&parentID=null', '/api/session?limit=500']);
+    expect(fixture.reads).toEqual(['/api/session?limit=200&parentID=null', '/api/session?limit=200']);
   });
 });

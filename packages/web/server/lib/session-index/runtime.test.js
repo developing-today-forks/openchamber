@@ -108,4 +108,39 @@ describe('session-index bounded OpenCode reads (#3253)', () => {
     await waitFor(() => runtime.index.state() === 'ready');
     expect(reports.at(-1)).toEqual({ ok: true });
   });
+
+  it('asks OpenCode for at most 200 sessions per page, on every page', async () => {
+    const urls = [];
+    const { runtime, connect } = setup((url) => {
+      urls.push(url);
+      return url.includes('cursor=') ? jsonResponse({ data: [record('s2')] }) : jsonResponse({ data: [record('s1')], cursor: { next: 'c1' } });
+    });
+    connect();
+    await waitFor(() => runtime.index.state() === 'ready');
+    const listUrls = urls.filter((url) => url.startsWith('http://opencode/api/session?'));
+    expect(listUrls).toEqual(['http://opencode/api/session?limit=200', 'http://opencode/api/session?limit=200&cursor=c1']);
+  });
+
+  it('does not report a rejected session-list request as a database failure', async () => {
+    const reports = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { runtime, connect } = setup(() => ({
+      status: 400,
+      ok: false,
+      headers: new Headers(),
+      body: streamed(['{"_tag":"InvalidRequestError","message":"Expected a value less than or equal to 200\\n  at [\\"limit\\"]","kind":"Query"}']).response.body,
+    }), { reportSessionList: (result) => reports.push(result) });
+    connect();
+    await waitFor(() => runtime.index.state() === 'stale');
+    expect(reports).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it('still reports a server error from the session list', async () => {
+    const reports = [];
+    const { runtime, connect } = setup(() => ({ status: 500, ok: false, headers: new Headers(), body: streamed(['boom']).response.body }), { reportSessionList: (result) => reports.push(result) });
+    connect();
+    await waitFor(() => runtime.index.state() === 'stale');
+    expect(reports[0]).toEqual({ ok: false, detail: expect.stringContaining('answered 500') });
+  });
 });
