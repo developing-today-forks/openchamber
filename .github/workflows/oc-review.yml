@@ -85,7 +85,8 @@ jobs:
   # limit. A pull request is checked out as its merge commit, whose first parent
   # is the base; a run started by hand compares the branch with origin/main.
   changed-gate:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # blacksmith (kept, disabled 2026-12-28): runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,7 +108,8 @@ jobs:
   # required check: a scenario that fails and then passes is reported as flaky.
   behavior-net:
     name: behavior-net (${{ matrix.part }}/4)
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # blacksmith (kept, disabled 2026-12-28): runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
