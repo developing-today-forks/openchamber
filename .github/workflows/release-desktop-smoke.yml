@@ -30,7 +30,7 @@ on:
         type: boolean
       sign_windows:
         # blacksmith (kept, disabled 2026-12-28): description: Sign the Windows build through SignPath instead (builds the commit this workflow runs from; turn off macOS and Linux, SignPath refuses runs with Blacksmith jobs)
-        description: Sign the Windows build through SignPath instead (builds the commit this workflow runs from)
+        description: Sign the Windows build through SignPath instead (builds the commit this workflow runs from; every job in the run must be on a GitHub-hosted runner, SignPath refuses otherwise)
         required: false
         default: false
         type: boolean
@@ -332,14 +332,42 @@ jobs:
     steps:
       # SignPath vouches for the commit of this run, so a signed build never
       # takes another repository or ref.
+      # No repository/ref inputs: this checks out the run's own commit, the
+      # one signing vouches for, so the guard below reads the workflow files
+      # exactly as this run executes them.
+      - name: Checkout the run's own commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       # blacksmith (kept, disabled 2026-12-28): - name: Require the run's own repository and ref, without Blacksmith jobs
-      - name: Require the run's own repository and ref
+      - name: Require the run's own repository and ref, on GitHub-hosted runners only
         env:
           REPOSITORY: ${{ inputs.repository || github.repository }}
           REF: ${{ inputs.ref }}
           # blacksmith (kept, disabled 2026-12-28): BLACKSMITH_JOBS: ${{ inputs.build_macos || inputs.build_linux }}
         run: |
           # blacksmith (kept, disabled 2026-12-28): test "$BLACKSMITH_JOBS" = false || { echo "Turn off build_macos and build_linux: SignPath refuses runs with Blacksmith jobs"; exit 1; }
+          # The Blacksmith check above was one instance of a general SignPath
+          # rule, not a Blacksmith-specific one: for OSS projects, SignPath's
+          # GitHub connector requires every job in the run leading to a
+          # signing request to have run on a GitHub-hosted agent
+          # (docs.signpath.io/trusted-build-systems/github), and
+          # windows-signed-build.yml states it the same way — SignPath refuses
+          # the request when any job of the calling run ran on a runner other
+          # than GitHub-hosted. At the time, the macOS and Linux jobs were the
+          # Blacksmith jobs, so their input toggle was an exact proxy. This
+          # general form checks the runner labels themselves, in this
+          # workflow and in the reusable signed-build workflow it calls, and
+          # fails on any label that is not GitHub-hosted (ubuntu-*, macos-*
+          # or windows-*), self-hosted labels included.
+          for workflow in .github/workflows/release-desktop-smoke.yml .github/workflows/windows-signed-build.yml; do
+            while IFS= read -r label; do
+              case "$label" in
+                ubuntu-*|macos-*|windows-*) ;;
+                *matrix.runner*) ;;
+                *) echo "Signing requires GitHub-hosted runners only: $workflow targets '$label'"; exit 1 ;;
+              esac
+            done < <(grep -E '^[[:space:]]*-?[[:space:]]*(runs-on|runner):' "$workflow" | sed -E 's/^[^:]*:[[:space:]]*//')
+          done
           test "$REPOSITORY" = "$GITHUB_REPOSITORY" || { echo "Signing builds only $GITHUB_REPOSITORY, got $REPOSITORY"; exit 1; }
           test -z "$REF" || test "$REF" = "$GITHUB_REF_NAME" || test "$REF" = "$GITHUB_SHA" || { echo "Signing builds the ref this workflow runs from ($GITHUB_REF_NAME), got $REF"; exit 1; }
 
