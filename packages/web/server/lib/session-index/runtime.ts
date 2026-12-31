@@ -26,9 +26,13 @@ const ERROR_DETAIL_MAX_BYTES = 4 * 1024;
 // OpenCode rejects a session-list limit above 200 with a 400.
 const PAGE_SIZE = 200;
 const FALLBACK_PAGE_SIZE = 200;
+
 class OpenCodeReadError extends Error {
-  constructor(message: string, readonly status: number) {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
     super(message);
+    this.status = status;
   }
 }
 

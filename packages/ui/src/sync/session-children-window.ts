@@ -9,6 +9,7 @@ import { sessionParentID } from "@/lib/opencode/projection"
 import { runSessionListNetworkTask } from "@/lib/background-network"
 import { runtimeFetch } from "@/lib/runtime-fetch"
 import { isWindowedChildSession } from "@/lib/windowedChildSession"
+import { SESSION_LIST_MAX_LIMIT } from "@/lib/opencode/sessionListLimit"
 import { isSpaceDirectory } from "@/lib/spaces/space-route"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
 import { listGlobalSessionPages } from "@/stores/globalSessions"
@@ -32,7 +33,7 @@ const linksSchema = z.object({
 
 const LINK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
 const CHILD_PAGE_SIZE = 200
-const FULL_PAGE_SIZE = 500
+const FULL_PAGE_SIZE = SESSION_LIST_MAX_LIMIT
 const MAX_DEPTH = 32
 const BY_ID_READ_LIMIT = 40
 const LINEAGE_ROUNDS = 8
