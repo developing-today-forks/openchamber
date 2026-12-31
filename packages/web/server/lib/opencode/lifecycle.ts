@@ -1026,6 +1026,8 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         await closeRecordedOpenCodeProcess(predecessor);
       },
     });
+    // After a restart the record still names the exited server.
+    void registerAsOwner(predecessor);
   };
 
   const adoptManagedOpenCodeServer = (saved: ManagedOpenCodeRecord, hostname: string) => ({
