@@ -101,7 +101,8 @@ stdenv.mkDerivation {
     cp $electronSrc/package.json $electronSrc/preload.cjs \
       $electronSrc/browser-panel-preload.cjs $resources/app/
     cp $electronSrc/dist-bundle/entry.mjs $electronSrc/dist-bundle/main.mjs \
-      $electronSrc/dist-bundle/early-startup.mjs $electronSrc/dist-bundle/service.mjs \
+      $electronSrc/dist-bundle/early-startup.mjs $electronSrc/dist-bundle/linux-window-blur-start.mjs \
+      $electronSrc/dist-bundle/service.mjs \
       $electronSrc/dist-bundle/agent.mjs $electronSrc/dist-bundle/server-build.json \
       $resources/app/dist-bundle/
     # Keep this custom package aligned with Electron's declared runtime files.
