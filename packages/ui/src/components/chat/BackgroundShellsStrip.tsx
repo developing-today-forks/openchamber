@@ -1,14 +1,17 @@
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { useSessionActivity } from './composer/ui/activityDisclosure';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatSessionActivityDuration } from '@/components/session/sessionActivityDurationFormat';
 import { useDurationTickerNow } from '@/hooks/useDurationTicker';
+import { useRevealWhileOpen } from '@/hooks/useRevealWhileOpen';
 import { useI18n } from '@/lib/i18n';
-import { opencodeClient } from '@/lib/opencode/client';
 import { cn } from '@/lib/utils';
+import { opencodeClient } from '@/lib/opencode/client';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import {
@@ -21,8 +24,12 @@ import {
   type TrackedShell,
 } from '@/sync/background-shells';
 import { isForegroundShellStopping, useForegroundShellStopping, useForegroundShellStoppingIds } from './message/parts/foregroundShellStop';
+import { renderTerminalOutput } from './message/parts/toolOutput';
+import { ShellCallLabel } from './message/parts/toolRow/ShellCallLabel';
+import { ToolScrollableSection } from './message/parts/toolRow/ToolScrollableSection';
+import { useShellOutput } from './message/parts/useShellOutput';
 import { backgroundImagesOfSessions, useBackgroundImagesStore } from '@/sync/background-images';
-import type { RunningImageJob } from '@/lib/opencode/background-image';
+import type { RunningMediaJob } from '@/lib/opencode/background-image';
 
 interface BackgroundShellsStripProps {
   sessionId: string | null;
@@ -71,7 +78,7 @@ const useSessionTreeShells = (sessionId: string): ShellRowItem[] => {
   }, [ended, running]);
 };
 
-const useSessionTreeImages = (sessionId: string): RunningImageJob[] => {
+const useSessionTreeImages = (sessionId: string): RunningMediaJob[] => {
   const treeIds = useTreeIds(sessionId, useBackgroundImagesStore((state) => state.sessionIds));
   return useBackgroundImagesStore(useShallow(React.useCallback((state) => (
     treeIds.size === 0 ? [] : backgroundImagesOfSessions(state.byId, treeIds)
@@ -126,8 +133,8 @@ const ShellEndStatus: React.FC<{ shell: EndedShell }> = ({ shell }) => {
   return <span className={cn('shrink-0 typography-meta tabular-nums', tone)}>{label}</span>;
 };
 
-const STOP_BUTTON_CLASS = 'shrink-0 text-status-error/80 hover:bg-transparent hover:text-status-error';
-const ROW_ACTION_CLASS = 'shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
+const STOP_BUTTON_CLASS = 'typography-meta shrink-0';
+const ROW_ACTION_CLASS = 'typography-meta shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground';
 
 const useStopShells = (rootSessionId: string, rootDirectory: string | undefined) => {
   const { t } = useI18n();
@@ -169,99 +176,179 @@ const useStopShells = (rootSessionId: string, rootDirectory: string | undefined)
 const ShellRow: React.FC<{
   item: ShellRowItem;
   fromSubagent: boolean;
+  expanded: boolean;
+  onToggle: (shellID: string) => void;
   stopping: boolean;
   onStop: (shell: TrackedShell) => void;
-}> = ({ item, fromSubagent, stopping, onStop }) => {
+}> = ({ item, fromSubagent, expanded, onToggle, stopping, onStop }) => {
   const { t } = useI18n();
   const { shell } = item;
   const stoppingFromRow = useForegroundShellStopping(shell.id);
+  const outputId = React.useId();
+  const liveOutput = useShellOutput(shell.id, shell.directory, expanded);
+  const output = React.useMemo(() => renderTerminalOutput(liveOutput).trimEnd(), [liveOutput]);
+  const title = shell.title?.trim() || undefined;
+  const wrapsTitle = title !== undefined && expanded;
+  const hasOutput = output.length > 0;
+  const rowRef = useRevealWhileOpen<HTMLDivElement>(expanded, hasOutput);
 
   return (
-    <div className="flex oc-composer-row items-center gap-2 ps-3 pe-1.5">
-      <Icon name="terminal-box" className="size-3.5 shrink-0 text-muted-foreground" />
-      <Tooltip delayDuration={COMMAND_TOOLTIP_DELAY_MS}>
-        <TooltipTrigger asChild>
-          <span className="min-w-0 flex-1 truncate font-mono typography-code text-foreground">
-            {shell.command}
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="top" sideOffset={6} className="max-w-[min(36rem,90vw)] [text-wrap:wrap]">
-          <ScrollableOverlay as="pre" outerClassName="max-h-[50vh]" className="whitespace-pre-wrap break-words font-mono typography-code" disableHorizontal>
+    <div ref={rowRef}>
+      <div className={cn('flex items-center gap-2 ps-3 pe-1.5', wrapsTitle ? 'min-h-8 pointer-coarse:min-h-10' : 'oc-composer-row')}>
+        <Tooltip delayDuration={COMMAND_TOOLTIP_DELAY_MS}>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => onToggle(shell.id)}
+              onMouseDown={(event) => event.preventDefault()}
+              aria-expanded={expanded}
+              aria-controls={expanded ? outputId : undefined}
+              className={cn(
+                'typography-meta min-w-0 flex-1 shrink justify-start gap-2 px-0 font-normal normal-case has-[>svg]:px-0',
+                wrapsTitle && 'h-auto min-h-8 whitespace-normal',
+              )}
+            >
+              <Icon name="terminal-box" className="size-3.5 shrink-0" aria-hidden="true" />
+              {title ? (
+                <ShellCallLabel
+                  title={title}
+                  command={shell.command}
+                  open={expanded}
+                  className="flex-1 typography-meta"
+                  titleClassName="text-foreground"
+                  commandClassName="font-mono typography-code text-muted-foreground"
+                />
+              ) : (
+                <span dir="ltr" className="min-w-0 flex-1 truncate oc-ui-start-align font-mono typography-code text-foreground">
+                  {shell.command}
+                </span>
+              )}
+              {fromSubagent ? (
+                <span className="shrink-0 typography-meta text-muted-foreground">{t('chat.backgroundShells.subagent')}</span>
+              ) : null}
+              <Icon name={expanded ? 'arrow-up-s' : 'arrow-down-s'} className="size-4 shrink-0" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={6} className="max-w-[min(36rem,90vw)] [text-wrap:wrap]">
+            {title ? (
+              <div dir="auto" className="mb-1 oc-ui-start-align whitespace-pre-wrap break-words typography-ui-label">
+                {title}
+              </div>
+            ) : null}
+            <ScrollableOverlay as="pre" outerClassName="max-h-[50vh]" className="whitespace-pre-wrap break-words font-mono typography-code" disableHorizontal>
+              {shell.command}
+            </ScrollableOverlay>
+          </TooltipContent>
+        </Tooltip>
+        {item.kind === 'running' ? (
+          <>
+            <ShellElapsed startedAt={shell.startedAt} />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex shrink-0">
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={stopping || stoppingFromRow}
+                    aria-busy={stopping || stoppingFromRow}
+                    onClick={() => onStop(item.shell)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    aria-label={t('chat.backgroundShells.stopAria', { command: shell.command })}
+                    className={STOP_BUTTON_CLASS}
+                  >
+                    <ButtonFeedback state={stopping || stoppingFromRow ? 'pending' : null}>{t('chat.backgroundShells.stop')}</ButtonFeedback>
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.shellStop')}</TooltipContent>
+            </Tooltip>
+          </>
+        ) : (
+          <>
+            <ShellEndStatus shell={item.shell} />
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => dismissEndedShells([shell.id])}
+              onMouseDown={(event) => event.preventDefault()}
+              title={t('chat.backgroundShells.dismiss')}
+              aria-label={t('chat.backgroundShells.dismissAria', { command: shell.command })}
+              className={ROW_ACTION_CLASS}
+            >
+              <Icon name="close" className="size-4" aria-hidden="true" />
+            </Button>
+          </>
+        )}
+      </div>
+      {expanded ? (
+        <div id={outputId} className="space-y-1.5 ps-8 pe-3 pb-2">
+          <ScrollableOverlay
+            as="pre"
+            dir="ltr"
+            outerClassName="max-h-[min(6rem,12dvh)]"
+            className="m-0 whitespace-pre-wrap break-words font-mono typography-code text-muted-foreground"
+            disableHorizontal
+          >
             {shell.command}
           </ScrollableOverlay>
-        </TooltipContent>
-      </Tooltip>
-      {fromSubagent ? (
-        <span className="shrink-0 typography-meta text-muted-foreground">{t('chat.backgroundShells.subagent')}</span>
+          {hasOutput ? (
+            <ToolScrollableSection maxHeightClass="max-h-[min(12rem,22dvh)]" followKey={output} disableHorizontal>
+              <pre dir="ltr" className="m-0 whitespace-pre-wrap break-words font-mono typography-code text-foreground">{output}</pre>
+            </ToolScrollableSection>
+          ) : null}
+        </div>
       ) : null}
-      {item.kind === 'running' ? (
-        <>
-          <ShellElapsed startedAt={shell.startedAt} />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-flex shrink-0">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={stopping || stoppingFromRow}
-                  onClick={() => onStop(item.shell)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  aria-label={t('chat.backgroundShells.stopAria', { command: shell.command })}
-                  className={STOP_BUTTON_CLASS}
-                >
-                  {t('chat.backgroundShells.stop')}
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.shellStop')}</TooltipContent>
-          </Tooltip>
-        </>
-      ) : (
-        <>
-          <ShellEndStatus shell={item.shell} />
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => dismissEndedShells([shell.id])}
-            onMouseDown={(event) => event.preventDefault()}
-            title={t('chat.backgroundShells.dismiss')}
-            aria-label={t('chat.backgroundShells.dismissAria', { command: shell.command })}
-            className={ROW_ACTION_CLASS}
-          >
-            <Icon name="close" className="size-4" aria-hidden="true" />
-          </Button>
-        </>
-      )}
     </div>
   );
 };
 
 const imageName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
-const ImageRow: React.FC<{ job: RunningImageJob; fromSubagent: boolean }> = ({ job, fromSubagent }) => {
+const MediaRow: React.FC<{ job: RunningMediaJob; fromSubagent: boolean; directory?: string }> = ({ job, fromSubagent, directory }) => {
   const { t } = useI18n();
+  const video = job.kind === 'video';
+  const [stopping, setStopping] = React.useState(false);
+  const stop = async () => {
+    const owner = useGlobalSessionsStore.getState().entityById.get(job.sessionID);
+    setStopping(true);
+    try {
+      await opencodeClient.cancelBackgroundJob(job.id, owner?.directory ?? directory);
+    } catch {
+      toast.error(t('chat.video.stopFailed'));
+    } finally {
+      setStopping(false);
+    }
+  };
 
   return (
-    <div className="flex oc-composer-row items-center gap-2 ps-3 pe-3">
-      <Icon name="image" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="shrink-0 typography-ui-label text-foreground">{t('chat.backgroundImages.generating')}</span>
+    <div className={cn('flex oc-composer-row items-center gap-2 ps-3 pe-3', video && '@max-[17rem]/jobs:h-auto! @max-[17rem]/jobs:flex-wrap @max-[17rem]/jobs:gap-1 @max-[17rem]/jobs:py-1')}>
+      <Icon name={video ? 'file-video' : 'image'} className={cn('size-3.5 shrink-0 text-muted-foreground', video && '@max-[17rem]/jobs:hidden')} />
+      <span className={cn('truncate typography-meta text-foreground', video ? 'min-w-0 @max-[17rem]/jobs:w-full' : 'shrink-0')}>{t(video ? 'chat.video.generating' : 'chat.backgroundImages.generating')}</span>
       <Tooltip delayDuration={COMMAND_TOOLTIP_DELAY_MS}>
         <TooltipTrigger asChild>
-          <span className="min-w-0 flex-1 truncate font-mono typography-code text-muted-foreground">
+          <span dir="auto" className={cn('min-w-0 flex-1 truncate font-mono typography-code text-muted-foreground', video && '@max-[17rem]/jobs:basis-full')}>
             {imageName(job.path)}
           </span>
         </TooltipTrigger>
         <TooltipContent side="top" sideOffset={6} className="max-w-[min(36rem,90vw)] break-words">
           <div className="font-mono typography-code">{job.path}</div>
-          <div className="typography-meta text-muted-foreground">{job.model}</div>
+          {job.model && <div className="typography-meta text-muted-foreground">{job.model}</div>}
         </TooltipContent>
       </Tooltip>
       {fromSubagent ? (
         <span className="shrink-0 typography-meta text-muted-foreground">{t('chat.backgroundShells.subagent')}</span>
       ) : null}
       <ShellElapsed startedAt={job.startedAt} />
+      {video && (
+        <Button type="button" variant="destructive" size="sm" className={STOP_BUTTON_CLASS} disabled={stopping} aria-busy={stopping}
+          aria-label={t('chat.backgroundShells.stopAria', { command: imageName(job.path) })} onClick={() => void stop()}>
+          <ButtonFeedback state={stopping ? 'pending' : null}>{t('chat.backgroundShells.stop')}</ButtonFeedback>
+        </Button>
+      )}
     </div>
   );
 };
@@ -271,13 +358,20 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
   const shellRows = useSessionTreeShells(sessionId ?? '');
   const images = useSessionTreeImages(sessionId ?? '');
   const [expanded, setExpanded] = React.useState(false);
+  const activity = useSessionActivity();
+  const [expandedShellIds, setExpandedShellIds] = React.useState<ReadonlySet<string>>(() => new Set());
   const listId = React.useId();
   const { stoppingIds, stop } = useStopShells(sessionId ?? '', directory);
   const stopOne = React.useCallback((shell: TrackedShell) => stop([shell]), [stop]);
+  const toggleShell = React.useCallback((shellID: string) => {
+    setExpandedShellIds((current) => {
+      const next = new Set(current);
+      if (next.has(shellID)) next.delete(shellID);
+      else next.add(shellID);
+      return next;
+    });
+  }, []);
   const foregroundStoppingIds = useForegroundShellStoppingIds();
-
-  const count = shellRows.length + images.length;
-  if (!sessionId || count === 0) return null;
 
   const shells: TrackedShell[] = [];
   const endedIds: string[] = [];
@@ -285,7 +379,13 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
     if (item.kind === 'running') shells.push(item.shell);
     else endedIds.push(item.shell.id);
   }
+  const stoppingAll = shells.length > 0 && shells.every((shell) => stoppingIds.has(shell.id) || foregroundStoppingIds.has(shell.id));
+  const count = shellRows.length + images.length;
+  if (!sessionId || count === 0) return null;
 
+  const listHeight = shellRows.some(({ shell }) => expandedShellIds.has(shell.id))
+    ? 'max-h-[min(24rem,45dvh)]'
+    : 'max-h-[min(12rem,25dvh)]';
   const ariaLabel = images.length === 0 ? t('chat.backgroundShells.aria') : t('chat.backgroundWork.aria');
   const rows = [
     ...shellRows.map((item) => (
@@ -293,24 +393,57 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
         key={item.shell.id}
         item={item}
         fromSubagent={item.shell.sessionID !== sessionId}
+        expanded={expandedShellIds.has(item.shell.id)}
+        onToggle={toggleShell}
         stopping={stoppingIds.has(item.shell.id)}
         onStop={stopOne}
       />
     )),
-    ...images.map((job) => <ImageRow key={job.id} job={job} fromSubagent={job.sessionID !== sessionId} />),
+    ...images.map((job) => <MediaRow key={job.id} job={job} directory={directory} fromSubagent={job.sessionID !== sessionId} />),
   ];
 
+  const stopAll = shells.length > 0 && count > 1 ? (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex shrink-0">
+          <Button type="button" variant="destructive" size="sm" disabled={stoppingAll} aria-busy={stoppingAll}
+            onClick={() => stop(shells)} onMouseDown={(event) => event.preventDefault()} className={STOP_BUTTON_CLASS}>
+            <ButtonFeedback state={stoppingAll ? 'pending' : null}>{t('chat.backgroundShells.stopAll')}</ButtonFeedback>
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.shellStopAll')}</TooltipContent>
+    </Tooltip>
+  ) : endedIds.length > 0 && count > 1 ? (
+    // Once no command runs, the header dismisses the ended ones.
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={() => dismissEndedShells(endedIds)}
+      onMouseDown={(event) => event.preventDefault()}
+      className={ROW_ACTION_CLASS}
+    >
+      {t('chat.backgroundShells.dismissAll')}
+    </Button>
+  ) : null;
+  const wrap = (children: React.ReactNode) => (
+    <ActivityItem kind="jobs" icon={shellRows.length ? 'terminal-box' : images.some(job => job.kind === 'video') ? 'file-video' : 'image'}
+      groupAction={stopAll} count={count} title={ariaLabel} label={t('chat.activity.jobs', { count })}>{children}</ActivityItem>
+  );
   if (count === 1) {
-    return (
-      <div role="group" className="border-b border-edge" aria-label={ariaLabel}>
-        {rows}
+    return wrap(
+      <div role="group" className="@container/jobs border-b border-edge" aria-label={ariaLabel}>
+        <ScrollableOverlay outerClassName={listHeight} disableHorizontal preventOverscroll>
+          {rows}
+        </ScrollableOverlay>
       </div>
     );
   }
 
-  return (
-    <div role="group" className="border-b border-edge" aria-label={ariaLabel}>
-      <div className="flex oc-composer-row items-center gap-2 ps-3 pe-1.5">
+  return wrap(
+    <div role="group" className="@container/jobs border-b border-edge" aria-label={ariaLabel}>
+      {!activity && <div className="flex oc-composer-row items-center gap-2 ps-3 pe-1.5">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -321,9 +454,9 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
               onMouseDown={(event) => event.preventDefault()}
               aria-expanded={expanded}
               aria-controls={expanded ? listId : undefined}
-              className="min-w-0 flex-1 shrink justify-start gap-2 px-0 text-sm font-normal normal-case text-muted-foreground hover:!bg-transparent hover:text-foreground has-[>svg]:px-0"
+              className="min-w-0 flex-1 shrink justify-start gap-2 px-0 typography-meta font-normal normal-case has-[>svg]:px-0"
             >
-              <Icon name={shellRows.length === 0 ? 'image' : 'terminal-box'} className="size-3.5 shrink-0" aria-hidden="true" />
+              <Icon name={shellRows.length ? 'terminal-box' : images.some((job) => job.kind === 'video') ? 'file-video' : 'image'} className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate text-start">
                 {images.length === 0
                   ? t('chat.backgroundShells.count', { count })
@@ -334,45 +467,12 @@ export const BackgroundShellsStrip: React.FC<BackgroundShellsStripProps> = React
           </TooltipTrigger>
           <TooltipContent side="top" sideOffset={6}>{t(expanded ? 'contextTooltips.chat.shellsHide' : 'contextTooltips.chat.shellsShow')}</TooltipContent>
         </Tooltip>
-        {shells.length > 0 ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-flex shrink-0">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={shells.every((shell) => stoppingIds.has(shell.id) || foregroundStoppingIds.has(shell.id))}
-                  onClick={() => stop(shells)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  className={STOP_BUTTON_CLASS}
-                >
-                  {t('chat.backgroundShells.stopAll')}
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={6}>{t('contextTooltips.chat.shellStopAll')}</TooltipContent>
-          </Tooltip>
-        ) : endedIds.length > 0 ? (
-          // Once no command runs, the header dismisses the ended ones.
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => dismissEndedShells(endedIds)}
-            onMouseDown={(event) => event.preventDefault()}
-            className={ROW_ACTION_CLASS}
-          >
-            {t('chat.backgroundShells.dismissAll')}
-          </Button>
-        ) : null}
-      </div>
-      {expanded ? (
-        // Four rows, then the list scrolls, so ended commands kept for their
-        // status cannot push the editor off a short screen.
-        <div id={listId} className="max-h-40 overflow-y-auto overscroll-contain">
+        {stopAll}
+      </div>}
+      {expanded || activity ? (
+        <ScrollableOverlay id={listId} outerClassName={listHeight} disableHorizontal preventOverscroll>
           {rows}
-        </div>
+        </ScrollableOverlay>
       ) : null}
     </div>
   );

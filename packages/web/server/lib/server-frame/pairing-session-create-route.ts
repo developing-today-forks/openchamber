@@ -4,7 +4,8 @@ import { isClientRouteScopeList } from '../client-auth/scopes.js';
 import { isLocalOnlyCandidateSet } from '../client-auth/pairing-candidates.js';
 import { isBoolean, isRecord } from '../shared/object-guards.js';
 import type { AuthContext } from '../ui-auth/ui-auth.js';
-import type { createClientPairingRuntime } from '../client-auth/pairing.js';
+import { refusePairingByPolicy, type createClientPairingRuntime } from '../client-auth/pairing.js';
+import { readServerId } from './server-identity.js';
 
 type ManagementAuthContext = Pick<AuthContext, 'type' | 'client' | 'clientId'>;
 type RunWithClientCreateAuth = (
@@ -12,6 +13,7 @@ type RunWithClientCreateAuth = (
   res: Response,
   next: NextFunction,
   handler: (context: ManagementAuthContext) => Promise<void | Response>,
+  options?: { issuesCredential?: boolean },
 ) => Promise<void | Response>;
 
 type PairingSessionCreateBody = PairingInput & {
@@ -35,6 +37,7 @@ export const registerPairingSessionCreateRoute = (app: Application, dependencies
   clientIdFromAuthContext: (context: ManagementAuthContext) => string | null;
   getServerLabel: () => string;
   reconcileRelay: () => Promise<void>;
+  getServerId: () => Promise<string | null>;
 }) => {
   const {
     express,
@@ -44,9 +47,10 @@ export const registerPairingSessionCreateRoute = (app: Application, dependencies
     clientIdFromAuthContext,
     getServerLabel,
     reconcileRelay,
+    getServerId,
   } = dependencies;
 
-  app.post('/api/client-auth/pairing/sessions', express.json({ limit: '64kb' }), async (req, res, next) => {
+  app.post('/api/client-auth/pairing/sessions', express.json({ limit: '64kb' }), refusePairingByPolicy, async (req, res, next) => {
     if (isRecord(req.body) && !isPairingSessionCreateBody(req.body)) {
       return res.status(400).json({ error: 'Invalid client route scopes' });
     }
@@ -60,6 +64,7 @@ export const registerPairingSessionCreateRoute = (app: Application, dependencies
       });
       const result = await clientPairingRuntime.createPairingSession({
         label: body?.label,
+        clientName: body?.clientName,
         allowedClientKinds: body?.allowedClientKinds,
         scopes: body.scopes ?? null,
         createdByClientId: clientIdFromAuthContext(authContext),
@@ -68,10 +73,11 @@ export const registerPairingSessionCreateRoute = (app: Application, dependencies
       } satisfies PairingInput);
       void reconcileRelay();
       res.setHeader('Cache-Control', 'no-store');
+      const serverId = await readServerId(getServerId);
       res.status(201).json({
         ...result,
-        server: { label: getServerLabel(), candidates },
+        server: { label: getServerLabel(), ...(serverId && { serverId }), candidates },
       });
-    });
+    }, { issuesCredential: true });
   });
 };

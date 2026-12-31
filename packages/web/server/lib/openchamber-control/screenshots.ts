@@ -3,6 +3,7 @@ import fsPromises from 'node:fs/promises';
 import { z } from 'zod';
 import { checkProtectedMutationTarget } from '../protected-paths.js';
 import { readToolEnvelope } from './tool-envelope.js';
+import { stageProjectFile } from '../node-self/project-files-disk.js';
 
 export const SCREENSHOT_DIRECTORY = path.join('.openchamber', 'screenshots');
 
@@ -31,6 +32,7 @@ export interface ScreenshotRequest {
   base64: unknown;
   mime?: unknown;
   label?: unknown;
+  machineSessionDirectory?: string | undefined;
   now?: Date;
   fs?: Pick<typeof fsPromises, 'mkdir' | 'writeFile'>;
 }
@@ -42,6 +44,7 @@ export const writeScreenshot = async ({
   base64,
   mime = 'image/jpeg',
   label,
+  machineSessionDirectory,
   now = new Date(),
   fs = fsPromises,
 }: ScreenshotRequest) => {
@@ -60,7 +63,17 @@ export const writeScreenshot = async ({
   if (checkProtectedMutationTarget(screenshotDir, { mode: 'mkdir' }).blocked) {
     throw new Error('Refusing to write screenshot inside a protected OpenCode/OpenChamber path');
   }
-  await fs.mkdir(screenshotDir, { recursive: true });
+  // A capture for another machine's session is staged inside that session's folder.
+  let staging: { root: string; relative: string } | null = null;
+  if (machineSessionDirectory !== undefined) {
+    const root = await fsPromises.realpath(machineSessionDirectory);
+    const target = await fsPromises.realpath(directory);
+    const relative = path.relative(root, target);
+    if (path.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${path.sep}`)) throw new Error('The capture must stay inside the session folder');
+    staging = { root, relative };
+  } else {
+    await fs.mkdir(screenshotDir, { recursive: true });
+  }
 
   // Exclusive-create ('wx') so a capture can never truncate an existing
   // one: two captures with the same label in the same millisecond would
@@ -73,6 +86,11 @@ export const writeScreenshot = async ({
     const absolutePath = path.join(directory, relativePath);
     if (checkProtectedMutationTarget(absolutePath).blocked) {
       throw new Error('Refusing to write screenshot to a protected OpenCode/OpenChamber path');
+    }
+    if (staging) {
+      const stored = await stageProjectFile(staging.root, path.join(staging.relative, relativePath).split(path.sep).join('/'), [], data, 0o600, false);
+      if (stored !== 'written') continue;
+      return { path: relativePath.split(path.sep).join('/'), absolutePath };
     }
     try {
       await fs.writeFile(absolutePath, data, { flag: 'wx' });

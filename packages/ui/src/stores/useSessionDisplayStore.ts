@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { z } from 'zod';
+import { isCapacitorApp } from '@/lib/platform';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { DEFAULT_SIDEBAR_LAYOUT, sidebarLayoutSchema, type SidebarLayout } from './sidebarLayout';
 
 type ProjectSortOrder = 'manual' | 'a-z' | 'z-a' | 'date-added' | 'recent';
@@ -154,11 +156,15 @@ type SessionDisplayStore = {
   setListSessionGrouping: (grouping: ListSessionGrouping) => void;
   /** Mirrors the sessionWorkIncludesPinned setting: pinned sessions may also be in work. */
   pinnedInWork: boolean;
+  splitByComputer: boolean;
+  setSplitByComputer: (split: boolean) => void;
   /** Local display preference; motion remains opt-in. */
   animatedActivityIndicators: boolean;
   setAnimatedActivityIndicators: (enabled: boolean) => void;
   /** The managed Chats block in the sidebar (web and desktop). */
   showChatsSection: boolean;
+  /** The server key whose settings leave the Chats block to follow whether chats exist. */
+  chatsSectionFollowsChats: string | null;
   /** The In work block; hidden, its sessions stay in their projects. */
   showWorkSection: boolean;
   /** The Pinned block above In work; off by default. Hidden, pinned sessions stay in their projects. */
@@ -169,6 +175,10 @@ type SessionDisplayStore = {
   setSessionRowElement: <K extends keyof SessionRowElements>(key: K, value: SessionRowElements[K]) => void;
   /** Whether subagent sessions are listed under their parent rows. */
   showSubagentSessions: boolean;
+  /** Whether sessions and projects on other machines are listed; hidden only for the server that hid them. */
+  showOtherMachines: boolean;
+  showOtherMachinesOwner: string | null;
+  setShowOtherMachines: (show: boolean) => void;
   // VS Code only: the compact webview keeps archived buckets inline because it
   // has no room for the full Archive page. Web/desktop ignore this flag and
   // always route archived sessions to the Archive page instead.
@@ -260,6 +270,12 @@ export const migrateSessionDisplayState = (
   return state;
 };
 
+export const isSplitByComputer = (
+  state: Pick<SessionDisplayStore, 'splitByComputer' | 'projectDisplayMode' | 'sidebarViewMode' | 'listSessionGrouping'>,
+): boolean => state.splitByComputer && (state.projectDisplayMode === 'all' || isCapacitorApp())
+  // The flat by-time List has no project headers to separate.
+  && !(state.sidebarViewMode === 'timeline' && state.listSessionGrouping === 'time');
+
 export const useSessionDisplayStore = create<SessionDisplayStore>()(
   persist(
     (set) => ({
@@ -282,11 +298,20 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       listSessionGrouping: 'project',
       setListSessionGrouping: (grouping) => set({ listSessionGrouping: grouping }),
       pinnedInWork: false,
+      splitByComputer: false,
+      setSplitByComputer: (split) => set({ splitByComputer: split }),
       showChatsSection: true,
+      chatsSectionFollowsChats: null,
       showWorkSection: true,
       showPinnedSection: false,
       sessionRowDisplay: DEFAULT_SESSION_ROW_DISPLAY,
       showSubagentSessions: true,
+      showOtherMachines: true,
+      showOtherMachinesOwner: null,
+      setShowOtherMachines: (showOtherMachines) => set({
+        showOtherMachines,
+        showOtherMachinesOwner: showOtherMachines ? null : getRuntimeKey(),
+      }),
       // Default to HIDDEN so the pre-hydration state matches the quiet/safe
       // option: archived sessions must never flash visible on startup and then
       // disappear once the persisted preference rehydrates.
@@ -295,7 +320,7 @@ export const useSessionDisplayStore = create<SessionDisplayStore>()(
       worktreeSortOrder: 'manual',
       sidebarLayout: DEFAULT_SIDEBAR_LAYOUT,
       setSidebarLayout: (layout) => set({ sidebarLayout: layout }),
-      setShowChatsSection: (show) => set({ showChatsSection: show }),
+      setShowChatsSection: (show) => set({ showChatsSection: show, chatsSectionFollowsChats: null }),
       setShowWorkSection: (show) => set({ showWorkSection: show }),
       setShowPinnedSection: (show) => set({ showPinnedSection: show }),
       setSessionRowDisplay: (patch) => set((state) => ({ sessionRowDisplay: { ...state.sessionRowDisplay, ...patch } })),

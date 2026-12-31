@@ -1,9 +1,12 @@
+import { isInsideOrSameDirectory } from '../git/repository-paths.js';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { BrowserControlApp } from './http-contracts.js';
+import { areRemoteMachineFilesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from '../enterprise-mode.js';
+import { isHubRequest } from '../upstreams/own-origin.js';
 
 export interface UploadFile {
   name: string;
@@ -24,11 +27,6 @@ const UPLOAD_TOKEN_TTL_MS = 2 * 60 * 1000;
 export class UploadRefusedError extends Error {}
 
 const uploadPathsSchema = z.array(z.string().trim().min(1)).min(1);
-
-const isInside = (root: string, candidate: string) => {
-  const relative = path.relative(root, candidate);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
-};
 
 const realRoot = async (folder: string) => {
   try {
@@ -80,7 +78,7 @@ export const resolveUploadFiles = async ({ paths, directory, tempDirectory = pat
     } catch {
       throw new UploadRefusedError(`${raw} does not exist`);
     }
-    if (!roots.some((root) => isInside(root, real))) {
+    if (!roots.some((root) => isInsideOrSameDirectory(root, real))) {
       throw new UploadRefusedError(`${raw} is outside this session's folder and ${tempDirectory}; only files there can be uploaded`);
     }
     const handle = await fsp.open(real, 'r');
@@ -126,6 +124,10 @@ export const createUploadStore = ({ now = () => Date.now() }: { now?: () => numb
 
 export const registerUploadRoute = (app: Pick<BrowserControlApp, 'get'>, { store }: { store: ReturnType<typeof createUploadStore> }) => {
   app.get('/api/browser-control/uploads/:token/:index', (req, res) => {
+    if (isHubRequest(req) && areRemoteMachineFilesBlocked()) {
+      res.status(403).json({ error: REMOTE_MACHINE_FILES_BLOCKED_ERROR });
+      return;
+    }
     const file = store.get(String(req.params.token || ''), Number(req.params.index));
     if (!file) {
       res.status(404).json({ error: 'No such upload, or it expired' });

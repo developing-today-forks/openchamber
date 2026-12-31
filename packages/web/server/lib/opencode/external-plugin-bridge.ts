@@ -1,26 +1,36 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { OpenCodeClient } from '@opencode/client';
+import { z } from 'zod';
 import { createDynamicAgentToolPluginFragment } from '../agent-tool/external-plugin-fragment.js';
 import { isLimitFailoverConfigured } from '../limit-failover/policy.js';
 import { LIMIT_FAILOVER_PLUGIN_HELPERS, createLimitFailoverSetupCode } from '../limit-failover/runtime.js';
-import { PERMISSION_HOOK_PLUGIN_HELPERS, createPermissionHookSetupCode } from '../permission-auto-accept/hook.js';
+import { createPermissionHookPluginHelpers, createPermissionHookSetupCode } from '../permission-auto-accept/hook.js';
+import { AGENT_SHELL_PLUGIN_HELPERS, createAgentShellSetupCode } from '../environment/agent-shell.js';
+import { createShellDescriptionHookCode, SHELL_DESCRIPTION_PLUGIN_HELPERS } from './shell-description-plugin.js';
 import { isSharingAvailable } from '../share-pages/relay-client.js';
-import { isRecord } from '../shared/guards.js';
+import { readProcessInstance } from '../scheduled-tasks/process-instance.js';
+import { asNonEmptyString, isRecord } from '../shared/guards.js';
+import { parseMdContent } from './markdown-files.js';
 import { isString } from '../shared/object-guards.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { OpenCodePluginDelivery } from '../guests/opencode-plugin.js';
 import { waitForWorktreeRemoval } from '../git/service.js';
 import { waitForLocationPlugins } from './location-plugins.js';
 import { CONFIG_READ_ONLY } from './config-files.js';
+import { BRIDGE_CONNECTION_PLUGIN_HELPERS } from './external-plugin-connection.js';
 import { canonicalPluginPath } from './plugin-paths.js';
 import { addGlobalPluginEntry, readGlobalPluginEntries, removeGlobalPluginEntry } from './plugins.js';
 import { SESSION_TITLE_PLUGIN_HELPERS, createSessionTitleSetupCode } from './session-title-plugin.js';
+import { reviewSetup } from './review-plugin.js';
 import type { ManagedConfigSettings } from './managed-config-file.js';
 
 export const EXTERNAL_PLUGIN_ID = 'openchamber';
 export const EXTERNAL_BRIDGE_FILE_NAME = 'runtime-bridge.json';
 export const EXTERNAL_PLUGIN_RPC = { rpcID: EXTERNAL_PLUGIN_ID, method: 'prove' } as const;
 const PROOF_TIMEOUT_MS = 2_000;
+
+const bridgeOwnerSchema = z.object({ pid: z.number().int().positive(), instance: z.string().nullable() });
 
 const bridgeProof = (token: string, nonce: string) => createHmac('sha256', token).update(nonce).digest('base64url');
 
@@ -88,6 +98,7 @@ export interface ExternalBridgeCommandEntry {
 export interface ExternalBridgePayload {
   version: 1;
   pid: number;
+  instance: string | null;
   url: string;
   token: string;
   failoverEnabled: boolean;
@@ -138,7 +149,8 @@ const resolveToolFlags = (settings: ManagedConfigSettings | null): ExternalBridg
 export const createExternalBridgePluginSource = (bridgeFilePath: string) => {
   const agentTool = createDynamicAgentToolPluginFragment();
 
-  return `import { createHmac } from "node:crypto"
+  return `import { execFile } from "node:child_process"
+import { createHmac } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -156,6 +168,55 @@ const isPidAlive = (pid) => {
   }
 }
 
+const runCommand = (file, args) => new Promise((resolve, reject) => {
+  execFile(file, args, { timeout: 2000, windowsHide: true, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }, (error, stdout) => {
+    if (error) reject(error)
+    else resolve(String(stdout).trim())
+  })
+})
+
+const digits = (value) => {
+  if (!/^\\d+$/.test(value ?? "")) throw new Error("no start time")
+  return value
+}
+
+const readProcessInstance = async (pid) => {
+  if (process.platform === "linux") {
+    const boot = (await fs.promises.readFile("/proc/sys/kernel/random/boot_id", "utf8")).trim().toLowerCase()
+    const stat = await fs.promises.readFile("/proc/" + pid + "/stat", "utf8")
+    return "linux:" + boot + ":" + digits(stat.slice(stat.lastIndexOf(")") + 1).trim().split(/\\s+/)[19])
+  }
+  if (process.platform === "darwin") {
+    const boot = (await runCommand("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"])).toLowerCase()
+    const start = (await runCommand("/bin/ps", ["-p", String(pid), "-o", "lstart="])).replace(/\\s+/g, " ")
+    if (!start) throw new Error("no start time")
+    return "darwin:" + boot + ":" + start
+  }
+  if (process.platform === "win32") {
+    const binary = path.win32.join(process.env.SystemRoot || process.env.SYSTEMROOT || "C:\\\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    const script = "$ErrorActionPreference = 'Stop'; $p = [System.Diagnostics.Process]::GetProcessById(" + pid + "); try { $p.StartTime.ToUniversalTime().Ticks.ToString([Globalization.CultureInfo]::InvariantCulture) } finally { $p.Dispose() }"
+    return "win32:" + digits(await runCommand(binary, ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")]))
+  }
+  throw new Error("unsupported platform")
+}
+
+const OWNER_RECHECK_MS = 60000
+let reusedOwner = null
+let checkedOwner = null
+let checkedAt = 0
+
+const verifyOwner = async () => {
+  let parsed = null
+  try { parsed = JSON.parse(fs.readFileSync(BRIDGE_FILE_PATH, "utf8")) } catch {}
+  if (!parsed || typeof parsed.instance !== "string" || !isPidAlive(parsed.pid)) return
+  const owner = parsed.pid + ":" + parsed.instance
+  if (owner === reusedOwner || (owner === checkedOwner && Date.now() - checkedAt < OWNER_RECHECK_MS)) return
+  checkedOwner = owner
+  checkedAt = Date.now()
+  const actual = await readProcessInstance(parsed.pid).catch(() => null)
+  if (actual && actual !== parsed.instance && isPidAlive(parsed.pid)) reusedOwner = owner
+}
+
 const exemptCallbackFromProxy = (endpoint) => {
   if (!endpoint || !URL.canParse(endpoint)) return
   const host = new URL(endpoint).hostname.replace(/^\\[|\\]$/g, "")
@@ -165,26 +226,7 @@ const exemptCallbackFromProxy = (endpoint) => {
   }
 }
 
-const resolveConnection = () => {
-  // Managed OpenCode instances started by OpenChamber already receive dedicated
-  // managed plugins and OPENCHAMBER_AGENT_TOOL_URL; stay dormant there so both
-  // never register duplicate tools or hooks.
-  if (process.env.OPENCHAMBER_AGENT_TOOL_URL) return null
-  try {
-    const raw = fs.readFileSync(BRIDGE_FILE_PATH, "utf8")
-    const parsed = JSON.parse(raw)
-    if (!parsed || typeof parsed !== "object") return null
-    if (typeof parsed.url !== "string" || !URL.canParse(parsed.url)) return null
-    if (typeof parsed.token !== "string" || !parsed.token) return null
-    if (!isPidAlive(parsed.pid)) return null
-    if (!parsed.tools || typeof parsed.tools !== "object") return null
-    exemptCallbackFromProxy(parsed.url)
-    return parsed
-  } catch {
-    return null
-  }
-}
-
+${BRIDGE_CONNECTION_PLUGIN_HELPERS}
 const failoverCallback = () => {
   const connection = resolveConnection()
   if (!connection || !connection.failoverEnabled) return null
@@ -195,6 +237,12 @@ const permissionCallback = () => {
   const connection = resolveConnection()
   if (!connection) return null
   return { url: new URL(PERMISSION_EVALUATE_ROUTE, connection.url).href, token: connection.token }
+}
+
+const agentShellCallback = () => {
+  const connection = resolveConnection()
+  if (!connection) return null
+  return { url: new URL(AGENT_SHELL_ENVIRONMENT_ROUTE, connection.url).href, token: connection.token }
 }
 
 const toolsFingerprint = (connection) => {
@@ -214,12 +262,16 @@ const commandsFingerprint = (connection) => {
 
 ${agentTool.helpers}
 ${LIMIT_FAILOVER_PLUGIN_HELPERS}
-${PERMISSION_HOOK_PLUGIN_HELPERS}
+${createPermissionHookPluginHelpers()}
+${AGENT_SHELL_PLUGIN_HELPERS}
+${SHELL_DESCRIPTION_PLUGIN_HELPERS}
 ${SESSION_TITLE_PLUGIN_HELPERS}
 export default {
   id: ${JSON.stringify(EXTERNAL_PLUGIN_ID)},
   setup: async (ctx) => {
-    const initial = resolveConnection()
+    await verifyOwner()
+    const { connection: initial, reason: dormantReason } = readBridge()
+    warnDormant("at setup", dormantReason)
     let lastActive = Boolean(initial)
     let lastTools = toolsFingerprint(initial)
     let lastSkills = skillsFingerprint(initial)
@@ -235,6 +287,7 @@ export default {
       toolRegistration = await ctx.tool.transform((tools) => {
         const connection = resolveConnection()
         if (!connection) return
+        askForShellDescription(tools)
         const enabled = connection.tools
 ${agentTool.transformBody}
       })
@@ -249,7 +302,8 @@ ${agentTool.transformBody}
       try {
         do {
           syncAgain = false
-          const current = resolveConnection()
+          await verifyOwner()
+          const { connection: current, reason } = readBridge()
           const nextActive = Boolean(current)
           const nextTools = toolsFingerprint(current)
           const nextSkills = skillsFingerprint(current)
@@ -259,6 +313,7 @@ ${agentTool.transformBody}
           const commandsChanged = nextCommands !== lastCommands
           const activeChanged = nextActive !== lastActive
           lastActive = nextActive
+          if (activeChanged) warnDormant("after a live connection was lost", reason)
           lastTools = nextTools
           lastSkills = nextSkills
           lastCommands = nextCommands
@@ -326,6 +381,9 @@ ${agentTool.hooksSetup}
 ${createLimitFailoverSetupCode({ callbackExpr: 'failoverCallback()' })}
 ${createPermissionHookSetupCode({ callbackExpr: 'permissionCallback()', isActiveExpr: '!process.env.OPENCHAMBER_AGENT_TOOL_URL' })}
 ${createSessionTitleSetupCode({ isActiveExpr: 'Boolean(resolveConnection())' })}
+${reviewSetup('resolveConnection()', 'Boolean(resolveConnection())')}
+${createAgentShellSetupCode({ callbackExpr: 'agentShellCallback()' })}
+${createShellDescriptionHookCode()}
 
     let startupReorderTimer = null
     if (lastActive && toolRegistration && typeof toolRegistration.dispose === "function") {
@@ -406,16 +464,6 @@ const writeFileAtomic = async (
   throw lastExistsError;
 };
 
-const isLocalPidAlive = (pid: number) => {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return isRecord(error) && error.code === 'EPERM';
-  }
-};
-
 const parseSkillMarkdown = (raw: string, fallbackId: string, filePath: string): ExternalBridgeSkillEntry => {
   const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
   let name = fallbackId;
@@ -423,13 +471,10 @@ const parseSkillMarkdown = (raw: string, fallbackId: string, filePath: string): 
   let content = raw;
   if (match && match[1] !== undefined && match[2] !== undefined) {
     content = match[2];
-    for (const line of match[1].split(/\r?\n/)) {
-      const idx = line.indexOf(':');
-      if (idx <= 0) continue;
-      const key = line.slice(0, idx).trim();
-      const value = line.slice(idx + 1).trim().replace(/^['"]|['"]$/g, '');
-      if (key === 'name' && value) name = value;
-      if (key === 'description' && value) description = value;
+    const { frontmatter } = parseMdContent(raw, filePath);
+    if (isRecord(frontmatter)) {
+      name = asNonEmptyString(frontmatter.name) || fallbackId;
+      description = asNonEmptyString(frontmatter.description) || undefined;
     }
   }
   return description
@@ -482,11 +527,16 @@ export const createExternalPluginBridgeRuntime = ({
   let active = false;
   let activeToken: string | null = null;
   let stopped = false;
+  let advertised: Pick<ExternalBridgePayload, 'skills' | 'commands'> = { skills: [], commands: [] };
 
   const materializePlugin = async () => {
     await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    await writeFileAtomic(fsPromises, path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON);
-    await writeFileAtomic(fsPromises, path.join(pluginDirectory, 'index.js'), createExternalBridgePluginSource(bridgeFilePath));
+    const files = { 'package.json': PLUGIN_PACKAGE_JSON, 'index.js': createExternalBridgePluginSource(bridgeFilePath) };
+    for (const [name, content] of Object.entries(files)) {
+      const target = path.join(pluginDirectory, name);
+      const current = await fsPromises.readFile(target, 'utf8').catch(() => null);
+      if (current !== content) await writeFileAtomic(fsPromises, target, content);
+    }
     materialized = true;
     return pluginDirectory;
   };
@@ -507,13 +557,20 @@ export const createExternalPluginBridgeRuntime = ({
   };
 
   const isOwnedByAnotherLiveInstance = async () => {
+    let owner;
     try {
-      const raw = await fsPromises.readFile(bridgeFilePath, 'utf8');
-      const parsed: unknown = JSON.parse(raw);
-      return isRecord(parsed) && Number.isInteger(parsed.pid) && parsed.pid !== pid && isLocalPidAlive(Number(parsed.pid));
+      owner = bridgeOwnerSchema.safeParse(JSON.parse(await fsPromises.readFile(bridgeFilePath, 'utf8'))).data;
     } catch {
       return false;
     }
+    if (!owner || owner.pid === pid) return false;
+    let running;
+    try {
+      running = await readProcessInstance(owner.pid);
+    } catch {
+      return true;
+    }
+    return running !== null && (owner.instance === null || running === owner.instance);
   };
 
   let syncing: Promise<{ active: boolean }> | null = null;
@@ -542,29 +599,34 @@ export const createExternalPluginBridgeRuntime = ({
     if (stopped) {
       return { active: false };
     }
+    const connection = {
+      version: 1,
+      pid,
+      instance: await readProcessInstance(pid).catch(() => null),
+      url: credentials.url,
+      token: credentials.token,
+      failoverEnabled: isLimitFailoverConfigured(settings),
+      tools: resolveToolFlags(settings),
+    } as const;
+    const publish = async (extras: typeof advertised) => {
+      const payload: ExternalBridgePayload = { ...connection, ...extras };
+      await writeFileAtomic(fsPromises, bridgeFilePath, `${JSON.stringify(payload, null, 2)}\n`);
+      advertised = extras;
+    };
+    await fsPromises.mkdir(dataDir, { recursive: true });
+    if (stopped) {
+      return { active: false };
+    }
+    await publish(advertised);
+    active = true;
+    activeToken = credentials.token;
     const extras = collectSkillsAndCommands
       ? await collectSkillsAndCommands().catch(() => ({ skills: [], commands: [] }))
       : { skills: [], commands: [] };
     if (stopped) {
       return { active: false };
     }
-    const payload: ExternalBridgePayload = {
-      version: 1,
-      pid,
-      url: credentials.url,
-      token: credentials.token,
-      failoverEnabled: isLimitFailoverConfigured(settings),
-      tools: resolveToolFlags(settings),
-      skills: extras.skills,
-      commands: extras.commands,
-    };
-    await fsPromises.mkdir(dataDir, { recursive: true });
-    if (stopped) {
-      return { active: false };
-    }
-    await writeFileAtomic(fsPromises, bridgeFilePath, `${JSON.stringify(payload, null, 2)}\n`);
-    active = true;
-    activeToken = credentials.token;
+    if (!isDeepStrictEqual(extras, advertised)) await publish(extras);
     return { active: true };
   };
 

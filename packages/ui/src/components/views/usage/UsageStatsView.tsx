@@ -2,7 +2,7 @@ import React from 'react';
 import { Popover } from '@base-ui/react/popover';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-time';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { SettingsChipGroup } from '@/components/sections/shared/SettingsSection';
@@ -50,6 +50,9 @@ import {
   type UsageToolsEntry,
 } from './usageStatsStore';
 import { ActivityChart } from './ActivityChart';
+import { UsageHistorySection } from './UsageHistorySection';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { useUsageHistoryOnOpen } from '@/hooks/useUsageHistoryOnOpen';
 import { Section } from './UsageStatsSection';
 import { parseDay, type Formats } from './usageStatsFormat';
 
@@ -119,6 +122,16 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
   const timeFormatPreference = useUIStore((store) => store.timeFormatPreference);
   const stats = entry?.stats ?? null;
   const loading = entry?.loading ?? true;
+  const historyAvailable = !isVSCodeRuntime();
+  const refreshHistory = useUsageHistoryOnOpen(historyAvailable);
+  const refreshAll = () => {
+    refresh();
+    if (historyAvailable) void refreshHistory();
+  };
+  const projectLabels = React.useMemo(
+    () => projects.map((project) => ({ id: project.id, label: projectDisplayName(project) })),
+    [projects],
+  );
 
   const formats = React.useMemo(() => {
     return {
@@ -127,6 +140,7 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
       decimal: new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }),
       percent: new Intl.NumberFormat(intlLocale, { style: 'percent', maximumFractionDigits: 1 }),
       cost: new Intl.NumberFormat(intlLocale, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }),
+      costCompact: new Intl.NumberFormat(intlLocale, { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 }),
       day: new Intl.DateTimeFormat(intlLocale, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }),
       milliseconds: new Intl.NumberFormat(intlLocale, { style: 'unit', unit: 'millisecond', unitDisplay: 'short', maximumFractionDigits: 0 }),
       seconds: new Intl.NumberFormat(intlLocale, { style: 'unit', unit: 'second', unitDisplay: 'short', maximumFractionDigits: 1 }),
@@ -134,6 +148,15 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
       minutes: new Intl.NumberFormat(intlLocale, { style: 'unit', unit: 'minute', unitDisplay: 'short', maximumFractionDigits: 0 }),
     };
   }, [intlLocale]);
+
+  const history = historyAvailable ? (
+    <UsageHistorySection
+      range={range}
+      project={selectedProject ? { id: selectedProject.id, path: selectedProject.path } : null}
+      projectLabels={projectLabels}
+      formats={formats}
+    />
+  ) : null;
 
   return (
     <ScrollableOverlay outerClassName={cn('h-full', className)} disableHorizontal>
@@ -188,7 +211,7 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
                   variant="ghost"
                   size="icon"
                   className="h-7 w-7 text-muted-foreground"
-                  onClick={refresh}
+                  onClick={refreshAll}
                   disabled={loading}
                   aria-label={t('usageStats.refresh.action')}
                 >
@@ -202,10 +225,13 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
 
         {entry?.stats ? (
           isEmptyReport(entry.stats) ? (
-            <div className="flex flex-col items-center gap-1 py-16 text-center">
-              <p className="typography-ui-label font-semibold text-foreground">{t('usageStats.empty.title')}</p>
-              <p className="typography-micro text-muted-foreground">{t('usageStats.empty.description')}</p>
-            </div>
+            <>
+              <div className="flex flex-col items-center gap-1 py-16 text-center">
+                <p className="typography-ui-label font-semibold text-foreground">{t('usageStats.empty.title')}</p>
+                <p className="typography-micro text-muted-foreground">{t('usageStats.empty.description')}</p>
+              </div>
+              {history}
+            </>
           ) : (
             <UsageReport
               stats={entry.stats}
@@ -214,21 +240,28 @@ export function UsageStatsView({ className }: { className?: string }): React.Rea
               projectDirectory={selectedProject?.path ?? null}
               formats={formats}
               tools={tools}
+              history={history}
             />
           )
         ) : loading ? (
-          <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground" role="status">
-            <Icon name="loader-4" className="size-4 animate-spin" />
-            <span className="typography-ui-label">{t('usageStats.loading')}</span>
-          </div>
+          <>
+            <div className="flex items-center justify-center gap-2 py-16 text-muted-foreground" role="status">
+              <Icon name="loader-4" className="size-4 animate-spin" />
+              <span className="typography-ui-label">{t('usageStats.loading')}</span>
+            </div>
+            {history}
+          </>
         ) : (
-          <div className="flex flex-col items-center gap-3 py-16 text-center" role="alert">
-            <p className="typography-ui-label font-semibold text-foreground">{t('usageStats.error.title')}</p>
-            <p className="max-w-md break-words typography-micro text-muted-foreground">{entry?.error}</p>
-            <Button type="button" variant="outline" size="sm" onClick={refresh}>
-              {t('usageStats.error.retry')}
-            </Button>
-          </div>
+          <>
+            <div className="flex flex-col items-center gap-3 py-16 text-center" role="alert">
+              <p className="typography-ui-label font-semibold text-foreground">{t('usageStats.error.title')}</p>
+              <p className="max-w-md break-words typography-micro text-muted-foreground">{entry?.error}</p>
+              <Button type="button" variant="outline" size="sm" onClick={refreshAll}>
+                {t('usageStats.error.retry')}
+              </Button>
+            </div>
+            {history}
+          </>
         )}
       </div>
     </ScrollableOverlay>
@@ -330,6 +363,7 @@ function UsageReport({
   projectDirectory,
   formats,
   tools,
+  history,
 }: {
   stats: UsageStats;
   timeZone: string;
@@ -337,6 +371,7 @@ function UsageReport({
   projectDirectory: string | null;
   formats: Formats;
   tools: ToolsState;
+  history: React.ReactNode;
 }): React.ReactNode {
   const { t } = useI18n();
   const cache = stats.tokens.cacheRead + stats.tokens.cacheWrite;
@@ -370,6 +405,8 @@ function UsageReport({
 
       {today ? null : <ActivityChart stats={stats} timeZone={timeZone} formats={formats} projectDirectory={projectDirectory} />}
 
+      {history}
+
       <TokenComposition stats={stats} formats={formats} />
 
       <EfficiencyTiles stats={stats} formats={formats} />
@@ -383,7 +420,7 @@ function UsageReport({
 
 function StatTile({ label, value, hint }: { label: string; value: string; hint?: string }): React.ReactNode {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5 rounded-lg border border-edge bg-[var(--surface-elevated)] px-3 py-2.5">
+    <div className="flex min-w-0 flex-col gap-0.5 oc-tile rounded-xl px-3 py-2.5">
       <span className="truncate typography-micro text-muted-foreground">{label}</span>
       <span className="truncate text-xl font-semibold tabular-nums text-foreground">{value}</span>
       {hint ? <span className="truncate typography-micro text-muted-foreground" title={hint}>{hint}</span> : null}
@@ -397,7 +434,7 @@ function TokenComposition({ stats, formats }: { stats: UsageStats; formats: Form
   if (stats.tokens.total <= 0) return null;
   return (
     <Section title={t('usageStats.tokens.title')}>
-      <div className="flex flex-col gap-2.5 rounded-lg border border-edge bg-[var(--surface-elevated)] px-3 py-3">
+      <div className="flex flex-col gap-2.5 oc-tile rounded-xl px-3 py-3">
         <div className="flex h-2.5 w-full overflow-hidden rounded-full" aria-hidden="true">
           {segments
             .filter((segment) => segment.value > 0)
@@ -488,8 +525,7 @@ function ToolsSection({ state, formats }: { state: ToolsState; formats: Formats 
         ) : (
           <div>
             <Button type="button" variant="outline" size="sm" onClick={state.load} disabled={loading} aria-busy={loading}>
-              {loading ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}
-              {t('usageStats.tools.load')}
+              <ButtonFeedback state={loading ? 'pending' : null}>{t('usageStats.tools.load')}</ButtonFeedback>
             </Button>
           </div>
         )}
@@ -507,7 +543,7 @@ function ToolsSection({ state, formats }: { state: ToolsState; formats: Formats 
         <StatTile label={t('usageStats.tools.unfinished')} value={formats.integer.format(tools.totals.unfinished)} />
       </div>
       {rows.length > 0 ? (
-        <ul className="flex flex-col gap-2.5 rounded-lg border border-edge bg-[var(--surface-elevated)] px-3 py-3">
+        <ul className="flex flex-col gap-2.5 oc-tile rounded-xl px-3 py-3">
           {rows.map((tool) => (
             <li key={tool.name} className="flex min-w-0 flex-col gap-1">
               <div className="flex min-w-0 items-baseline gap-2">

@@ -82,7 +82,7 @@ async function withStatusFrame(run: (fixture: {
   const themeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
     reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-    isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+    themeMode: 'light', setThemeMode: () => {},
     lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
   };
   const container = document.createElement('div');
@@ -173,6 +173,19 @@ test('an open Work Status frame can read fresh state over the relay after using 
     await read('after');
     expect(calls).toEqual(['direct GET /state', 'relay GET /state']);
     expect(result('after')).toMatchObject({ ok: true, payload: { status: 200, body: lockedState } });
+  });
+});
+
+test('a malformed tracker request from the owning frame gets HOST_REJECTED before any tracker call', async () => {
+  await withStatusFrame(async ({ send, result, calls }) => {
+    // SAFETY: a frame can send any payload; the extra provider field is exactly what the message parser must refuse.
+    const malformed = {
+      ...envelope, id: 'tracker-bad', type: 'tracker',
+      payload: { op: 'list', options: { state: 'open', provider: 'linear' } },
+    } as GuestMessage;
+    await send(malformed);
+    expect(result('tracker-bad')).toMatchObject({ ok: false, code: 'HOST_REJECTED' });
+    expect(calls).toEqual([]);
   });
 });
 

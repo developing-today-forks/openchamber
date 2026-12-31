@@ -1,19 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import os from 'os';
 import path from 'path';
-import { configureClaudeCredentialEnvironment, configureClaudeCredentialSources, findClaudeCredential, loadClaudeCredential, readClaudeCredentialContext } from './auth.js';
+import { configureClaudeCredentialEnvironment, configureClaudeCredentialSources, findClaudeCredential, readClaudeCredentialContext } from './auth.js';
 
 const execFileSync = vi.fn();
 const files = new Map();
-const openCodeAuth = vi.fn(() => ({}));
+const CLAUDE_AGENT = { 'claude-agent': { type: 'oauth' } };
+const openCodeAuth = vi.fn(() => CLAUDE_AGENT);
 
-// The Keychain command, the credentials file and OpenCode's credential store
-// are injected through the module's source seam, served from these fakes.
+// The Keychain command and the credentials file are injected through the
+// module's source seam, served from these fakes.
 const sources = {
   execFileSync: (...args) => execFileSync(...args),
   readJsonFile: (filePath) => (files.has(filePath) ? JSON.parse(files.get(filePath)) : null),
-  readOpenCodeCredentials: async () => openCodeAuth(),
 };
+
 
 const claudeCodeBlob = (accessToken) => JSON.stringify({
   mcpOAuth: { 'linear|abc': { accessToken: 'unrelated-mcp-token' } },
@@ -39,7 +40,7 @@ beforeEach(() => {
   files.clear();
   execFileSync.mockReset();
   execFileSync.mockImplementation(() => { throw new Error('no keychain entry'); });
-  openCodeAuth.mockReturnValue({});
+  openCodeAuth.mockReturnValue(CLAUDE_AGENT);
   configureClaudeCredentialSources(sources);
   vi.stubEnv('CLAUDE_CONFIG_DIR', undefined);
   vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', undefined);
@@ -55,6 +56,7 @@ const findLocal = () => findClaudeCredential(openCodeAuth());
 
 describe('Claude credential discovery', () => {
   it('prefers the macOS Keychain over a stale credentials file', () => {
+    openCodeAuth.mockReturnValue({ anthropic: { access: 'opencode-token', label: 'Work' } });
     execFileSync.mockReturnValue(claudeCodeBlob('keychain-token'));
     files.set(path.join(os.homedir(), '.claude', '.credentials.json'), claudeCodeBlob('file-token'));
 
@@ -64,6 +66,7 @@ describe('Claude credential discovery', () => {
     expect(credential.refreshToken).toBe('keychain-token-refresh');
     expect(credential.planLabel).toBe('max');
     expect(credential.source).toBe('keychain');
+    expect(credential.accountLabel).toBeUndefined();
   });
 
   it('reads the credentials file on Linux, where there is no Keychain', () => {
@@ -95,18 +98,17 @@ describe('Claude credential discovery', () => {
     expect(execFileSync.mock.calls[1][1][2]).toBe('Claude Code-credentials-801f8946');
   });
 
-  it('uses the injected home live for both discovery paths and sanitizes reader failures', async () => {
+  it('uses the injected home live and sanitizes reader failures', () => {
     let configDir = '/first';
     configureClaudeCredentialEnvironment(() => ({ CLAUDE_CONFIG_DIR: configDir }));
     files.set('/first/.credentials.json', claudeCodeBlob('first-token'));
     files.set('/second/.credentials.json', claudeCodeBlob('second-token'));
     expect(withPlatform('linux', findLocal).accessToken).toBe('first-token');
     configDir = '/second';
-    expect((await loadClaudeCredential()).accessToken).toBe('second-token');
+    expect(withPlatform('linux', findLocal).accessToken).toBe('second-token');
     configureClaudeCredentialEnvironment(() => { throw new Error('private value'); });
     expect(readClaudeCredentialContext()).toEqual({ configDir: null, error: 'Cannot read Claude usage environment settings.' });
     expect(findLocal()).toBeNull();
-    expect(await loadClaudeCredential()).toBeNull();
   });
 
   it('uses the selected home file after an unreadable or malformed Keychain entry', () => {
@@ -119,7 +121,7 @@ describe('Claude credential discovery', () => {
     expect(withPlatform('darwin', findLocal)).toBeNull();
   });
 
-  it('never substitutes another account when an explicit home has no credential', async () => {
+  it('never substitutes another account when an explicit home has no credential', () => {
     process.env.CLAUDE_CONFIG_DIR = '/missing/claude-home';
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'other-env-token';
     openCodeAuth.mockReturnValue({ anthropic: { access: 'other-opencode-token' } });
@@ -129,19 +131,17 @@ describe('Claude credential discovery', () => {
     });
 
     expect(withPlatform('darwin', findLocal)).toBeNull();
-    openCodeAuth.mockClear();
-    expect(await loadClaudeCredential()).toBeNull();
-    expect(openCodeAuth).not.toHaveBeenCalled();
     expect(execFileSync.mock.calls.every(([, args]) => args[2] !== 'Claude Code-credentials')).toBe(true);
   });
 
   it('falls back to the OpenCode auth entry when Claude Code is not signed in', () => {
-    openCodeAuth.mockReturnValue({ anthropic: { access: 'opencode-token', refresh: 'opencode-refresh', expires: 1786735755912 } });
+    openCodeAuth.mockReturnValue({ anthropic: { access: 'opencode-token', refresh: 'opencode-refresh', expires: 1786735755912, label: 'Work' } });
 
     const credential = withPlatform('linux', findLocal);
 
     expect(credential.accessToken).toBe('opencode-token');
     expect(credential.source).toBe('opencode-auth');
+    expect(credential.accountLabel).toBe('Work');
     expect(credential.planLabel).toBeNull();
   });
 
@@ -165,14 +165,18 @@ describe('Claude credential discovery', () => {
     expect(withPlatform('darwin', findLocal)).toBeNull();
   });
 
-  it('asks OpenCode only when the local Claude Code sources are empty', async () => {
-    openCodeAuth.mockClear();
-    openCodeAuth.mockReturnValue({ anthropic: { access: 'opencode-token', refresh: 'opencode-refresh', expires: 1 } });
+  it('leaves the Claude Code sign-in unread until a Claude provider is connected in OpenCode', () => {
+    execFileSync.mockReturnValue(claudeCodeBlob('keychain-token'));
     files.set(path.join(os.homedir(), '.claude', '.credentials.json'), claudeCodeBlob('file-token'));
-    expect((await withPlatform('linux', loadClaudeCredential)).source).toBe('credentials-file');
-    expect(openCodeAuth).not.toHaveBeenCalled();
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'env-token';
+    openCodeAuth.mockReturnValue({ 'github-copilot': { type: 'oauth', access: 'copilot-token' } });
 
-    files.clear();
-    expect((await withPlatform('linux', loadClaudeCredential)).source).toBe('opencode-auth');
+    expect(withPlatform('darwin', findLocal)).toBeNull();
+    expect(execFileSync).not.toHaveBeenCalled();
+
+    for (const providerId of ['claude-agent', 'claude-code', 'anthropic', 'claude']) {
+      openCodeAuth.mockReturnValue({ [providerId]: { type: 'api', key: 'sk-ant-key' } });
+      expect(withPlatform('darwin', findLocal).source).toBe('keychain');
+    }
   });
 });

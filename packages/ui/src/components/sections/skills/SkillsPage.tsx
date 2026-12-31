@@ -1,13 +1,16 @@
 import React from 'react';
+import { captureDraftGuard } from '@/lib/settings/draft-guard';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import type { JsonValue } from '@openchamber/sdk';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
+import { usePendingWork } from '@/components/sections/usePendingWork';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { CodeMirrorEditor } from '@/components/ui/CodeMirrorEditor';
 import { toast } from '@/components/ui';
-import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
-import { selectSkillsForDirectory, selectSkillsLoadedForDirectory, useSkillsStore, type SkillConfig, type SkillScope, type SupportingFile, type PendingFile } from '@/stores/useSkillsStore';
+import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { selectSkillsForDirectory, selectSkillsLoadedForDirectory, useSkillsStore, type SkillScope, type SupportingFile, type PendingFile } from '@/stores/useSkillsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
@@ -48,12 +51,12 @@ import { useDraftFill } from './useDraftFill';
 import { useSupportingFileDialog } from './useSupportingFileDialog';
 import {
   SKILL_LOCATION_OPTIONS,
-  locationPartsFrom,
+  SKILL_LOCATION_TEXT,
   locationValueFrom, mcpSkillServer,
-  type SkillLocationValue,
 } from './skillLocations';
 import { useI18n } from '@/lib/i18n';
 import { languageByExtension } from '@/lib/codemirror/languageByExtension';
+import { proseEditing } from '@/lib/codemirror/proseEditing';
 import { createFlexokiCodeMirrorTheme } from '@/lib/codemirror/flexokiTheme';
 import { codeHighlightExtension } from '@/lib/codemirror/codeHighlight';
 import { getCodeTokenTheme } from '@/lib/shiki/appThemeRegistry';
@@ -67,10 +70,6 @@ import type { Extension } from '@codemirror/state';
 interface SkillsPageProps {
   view?: 'installed' | 'catalog';
 }
-
-const SkillsCatalogStandalone: React.FC = () => (
-  <SkillsCatalogPage mode="external" onModeChange={() => {}} showModeTabs={false} />
-);
 
 type SkillDocumentParseResult = {
   description: string | null;
@@ -113,11 +112,6 @@ const parseSkillMarkdown = (value: string): SkillDocumentParseResult => {
     description,
     instructions: match[2].replace(/^\r?\n/, ''),
   };
-};
-
-const replaceSkillMarkdownDescription = (value: string, description: string): string => {
-  const parsed = parseSkillMarkdown(value);
-  return buildSkillMarkdown(description, parsed.instructions);
 };
 
 const SkillsInstalledPage: React.FC = () => {
@@ -182,40 +176,6 @@ const SkillsInstalledPage: React.FC = () => {
   const [deleteFilePath, setDeleteFilePath] = React.useState<string | null>(null);
   const [isDeletingFile, setIsDeletingFile] = React.useState(false);
   
-  const locationLabelText = React.useCallback((value: SkillLocationValue) => {
-    switch (value) {
-      case 'project-opencode':
-        return t('settings.skills.location.option.projectOpencode.label');
-      case 'user-claude':
-        return t('settings.skills.location.option.userClaude.label');
-      case 'project-claude':
-        return t('settings.skills.location.option.projectClaude.label');
-      case 'user-agents':
-        return t('settings.skills.location.option.userAgents.label');
-      case 'project-agents':
-        return t('settings.skills.location.option.projectAgents.label');
-      default:
-        return t('settings.skills.location.option.userOpencode.label');
-    }
-  }, [t]);
-
-  const locationDescriptionText = React.useCallback((value: SkillLocationValue) => {
-    switch (value) {
-      case 'project-opencode':
-        return t('settings.skills.location.option.projectOpencode.description');
-      case 'user-claude':
-        return t('settings.skills.location.option.userClaude.description');
-      case 'project-claude':
-        return t('settings.skills.location.option.projectClaude.description');
-      case 'user-agents':
-        return t('settings.skills.location.option.userAgents.description');
-      case 'project-agents':
-        return t('settings.skills.location.option.projectAgents.description');
-      default:
-        return t('settings.skills.location.option.userOpencode.description');
-    }
-  }, [t]);
-
   const skillEditorKey = JSON.stringify([settingsDirectory, selectedSkillName, selectedSkill?.path, isNewSkill]);
   const hydratedSkill = React.useRef<string | null>(null);
   const draftNeedsFill = useDraftFill<NonNullable<typeof skillDraft>>();
@@ -257,7 +217,7 @@ const SkillsInstalledPage: React.FC = () => {
         setOriginalDisableModelInvocation(false);
         setSupportingFiles([]);
         setSupportingFilesTruncated(false);
-        setPendingFiles(skillDraft.pendingFiles || []);
+        setPendingFiles([]);
       } else if (selectedSkillName && selectedSkill) {
         setIsLoading(hydratedSkill.current !== skillEditorKey);
         try {
@@ -287,16 +247,15 @@ const SkillsInstalledPage: React.FC = () => {
   }, [selectedSkill, isNewSkill, selectedSkillName, settingsDirectory, skills, skillDraft, getSkillDetail, skillEditorKey, draftNeedsFill]);
 
   const editorFontSize = useUIStore((state) => state.editorFontSize);
+  const isMobile = useUIStore((state) => state.isMobile);
 
   const skillEditorExtensions = React.useMemo<Extension[]>(() => {
     const extensions: Extension[] = [createFlexokiCodeMirrorTheme(currentTheme, { fontSize: editorFontSize })];
     const markdownExtension = languageByExtension(SKILL_DOCUMENT_PATH);
-    if (markdownExtension) {
-      extensions.push(markdownExtension);
-    }
-    extensions.push(EditorView.lineWrapping);
+    if (markdownExtension) extensions.push(markdownExtension);
+    extensions.push(proseEditing(isMobile));
     return extensions;
-  }, [currentTheme, editorFontSize]);
+  }, [currentTheme, editorFontSize, isMobile]);
 
   const supportingFileEditorExtensions = React.useMemo<Extension[]>(() => {
     const filePath = fileDialog.fileName.trim() || 'supporting-file.md';
@@ -319,7 +278,7 @@ const SkillsInstalledPage: React.FC = () => {
 
   const handleDescriptionChange = React.useCallback((nextDescription: string) => {
     setDescription(nextDescription);
-    setSkillMarkdown((current) => replaceSkillMarkdownDescription(current, nextDescription));
+    setSkillMarkdown((current) => buildSkillMarkdown(nextDescription, parseSkillMarkdown(current).instructions));
   }, []);
 
   const handleSkillMarkdownChange = React.useCallback((nextMarkdown: string) => {
@@ -411,8 +370,9 @@ const SkillsInstalledPage: React.FC = () => {
     }
 
     setIsCreating(true);
+    const { runtimeActive, draftActive } = captureDraftGuard(skillDraft, () => useSkillsStore.getState().skillDraft);
     try {
-      const config: SkillConfig = {
+      const success = await createSkill({
         name: skillName,
         description: description.trim(),
         instructions: instructions.trim() || undefined,
@@ -420,8 +380,8 @@ const SkillsInstalledPage: React.FC = () => {
         source: draftSource,
         supportingFiles: pendingFiles.length > 0 ? pendingFiles : undefined,
         disableModelInvocation,
-      };
-      const success = await createSkill(config, settingsDirectory);
+      }, settingsDirectory);
+      if (!draftActive() || useSkillsStore.getState().selectedSkillName !== selectedSkillName) return;
       if (success) {
         setSkillDraft(null);
         setPendingFiles([]);
@@ -431,6 +391,7 @@ const SkillsInstalledPage: React.FC = () => {
         toast.error(t('settings.skills.page.toast.createSkillFailed'));
       }
     } catch (error) {
+      if (!runtimeActive()) return;
       console.error('Error creating skill:', error);
       toast.error(t('settings.skills.page.toast.saveUnexpectedError'));
     } finally {
@@ -464,6 +425,7 @@ const SkillsInstalledPage: React.FC = () => {
     fileDialog.dismiss();
   };
 
+  const [writingFile, trackFileWrite] = usePendingWork();
   const handleSaveFile = async () => {
     if (!fileDialog.fileName.trim()) {
       toast.error(t('settings.skills.page.toast.fileNameRequired'));
@@ -497,7 +459,9 @@ const SkillsInstalledPage: React.FC = () => {
     }
 
     const { writeSupportingFile } = useSkillsStore.getState();
-    const success = await writeSupportingFile(selectedSkillName, filePath, fileDialog.getContentToSave(), settingsDirectory);
+    const write = writeSupportingFile(selectedSkillName, filePath, fileDialog.getContentToSave(), settingsDirectory);
+    trackFileWrite(write);
+    const success = await write;
     
     if (success) {
       toast.success(isEditing ? t('settings.skills.page.toast.fileUpdated', { path: filePath }) : t('settings.skills.page.toast.fileCreated', { path: filePath }));
@@ -578,7 +542,7 @@ const SkillsInstalledPage: React.FC = () => {
         title={isNewSkill ? t('settings.skills.page.title.newSkill') : selectedSkillName}
         description={mcpSkillServer(selectedSkill) ? t('settings.skills.page.subtitle.mcpSkill', { server: mcpSkillServer(selectedSkill) }) : selectedSkill
           ? t('settings.skills.page.subtitle.skillLocation', {
-              location: locationLabelText(locationValueFrom(selectedSkill.scope, selectedSkill.source)),
+              location: t(SKILL_LOCATION_TEXT[locationValueFrom(selectedSkill.scope, selectedSkill.source)].label),
             })
           : t('settings.skills.page.subtitle.newSkill')}
         onBlurCapture={autosave.onBlurCapture}
@@ -601,12 +565,14 @@ const SkillsInstalledPage: React.FC = () => {
                   value={draftName}
                   onChange={(e) => setDraftName(e.target.value.toLowerCase().replace(/\s+/g, '-'))}
                   placeholder={t('settings.skills.page.field.skillNamePlaceholder')}
-                  className="h-7 w-40 px-2"
+                  className="w-40 px-2"
+                  inputSize="compact"
                 />
                 <Select
                   value={locationValueFrom(draftScope, draftSource)}
                   onValueChange={(v) => {
-                    const next = locationPartsFrom(v as SkillLocationValue);
+                    const next = SKILL_LOCATION_OPTIONS.find((option) => option.value === v);
+                    if (!next) return;
                     setDraftScope(next.scope);
                     setDraftSource(next.source === 'agents' ? 'agents' : 'opencode');
                   }}
@@ -618,18 +584,18 @@ const SkillsInstalledPage: React.FC = () => {
                       <Icon name="folder" className="h-3.5 w-3.5" />
                     )}
                     {draftSource === 'agents' ? <Icon name="robot-2" className="h-3.5 w-3.5" /> : null}
-                    <span>{locationLabelText(locationValueFrom(draftScope, draftSource))}</span>
+                    <span>{t(SKILL_LOCATION_TEXT[locationValueFrom(draftScope, draftSource)].label)}</span>
                   </SelectTrigger>
                   <SelectContent align="start">
                     {SKILL_LOCATION_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
+                      <SelectItem key={option.value} value={option.value} disabled={option.scope === 'project' && !hasSettingsCheckout(settingsDirectory)}>
                         <div className="flex flex-col gap-0.5">
                           <div className="flex items-center gap-2">
                             {option.scope === 'user' ? <Icon name="user-3" className="h-3.5 w-3.5" /> : <Icon name="folder" className="h-3.5 w-3.5" />}
                             {option.source === 'agents' ? <Icon name="robot-2" className="h-3.5 w-3.5" /> : null}
-                            <span>{locationLabelText(option.value)}</span>
+                            <span>{t(SKILL_LOCATION_TEXT[option.value].label)}</span>
                           </div>
-                          <span className="typography-micro text-muted-foreground ms-6">{locationDescriptionText(option.value)}</span>
+                          <span className="typography-micro text-muted-foreground ms-6">{t(SKILL_LOCATION_TEXT[option.value].description)}</span>
                         </div>
                       </SelectItem>
                     ))}
@@ -647,7 +613,7 @@ const SkillsInstalledPage: React.FC = () => {
               info={t('settings.skills.page.field.descriptionHint')}
               controlClassName="w-full max-w-none"
             >
-              <Textarea
+              <ProseTextarea
                 value={description}
                 onChange={(e) => handleDescriptionChange(e.target.value)}
                 placeholder={t('settings.skills.page.field.descriptionPlaceholder')}
@@ -718,7 +684,7 @@ const SkillsInstalledPage: React.FC = () => {
         <SettingsSection
           title={t('settings.skills.page.section.supportingFiles')}
           headerAction={(
-            <Button variant="outline" size="xs" className="!font-normal gap-1" onClick={() => fileDialog.show(null, '')} disabled={isReadOnlySkill}>
+            <Button variant="outline" size="sm" onClick={() => fileDialog.show(null, '')} disabled={isReadOnlySkill}>
               <Icon name="add" className="h-3.5 w-3.5" /> {t('settings.skills.page.actions.addFile')}
             </Button>
           )}
@@ -756,9 +722,9 @@ const SkillsInstalledPage: React.FC = () => {
                         </span>
                       )}
                       {!isReadOnlySkill && (
-                        <Button size="sm"
-                          variant="ghost"
-                          className="h-5 w-5 px-0 flex-shrink-0 text-muted-foreground hover:text-[var(--status-error)] opacity-0 group-hover:opacity-100 transition-opacity"
+                        <Button size="icon"
+                          variant="destructive"
+                          className="size-5 flex-shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 transition-opacity"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleDeleteFile(file.path);
@@ -780,17 +746,14 @@ const SkillsInstalledPage: React.FC = () => {
               <Button
                 onClick={() => void handleCreate()}
                 disabled={isCreating || !draftName.trim() || !description.trim()}
-                size="xs"
-                className="!font-normal"
+                aria-busy={isCreating}
               >
-                {isCreating ? t('settings.common.actions.saving') : t('settings.skills.page.actions.createSkill')}
+                <ButtonFeedback state={isCreating ? 'pending' : null}>{t('settings.skills.page.actions.createSkill')}</ButtonFeedback>
               </Button>
               <Button
                 variant="ghost"
                 onClick={handleCancelCreate}
                 disabled={isCreating}
-                size="xs"
-                className="!font-normal"
               >
                 {t('settings.common.actions.cancel')}
               </Button>
@@ -817,15 +780,14 @@ const SkillsInstalledPage: React.FC = () => {
           </DialogHeader>
           <DialogFooter>
             <Button
-              size="sm"
               variant="ghost"
               onClick={() => setDeleteFilePath(null)}
               disabled={isDeletingFile}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" variant="destructive" onClick={handleConfirmDeleteFile} disabled={isDeletingFile}>
-              {t('settings.common.actions.delete')}
+            <Button variant="destructive-confirm" onClick={handleConfirmDeleteFile} aria-busy={isDeletingFile} disabled={isDeletingFile}>
+              <ButtonFeedback state={isDeletingFile ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -860,7 +822,6 @@ const SkillsInstalledPage: React.FC = () => {
                   value={fileDialog.fileName}
                   onChange={(e) => fileDialog.setFileName(e.target.value)}
                   placeholder={t('settings.skills.page.fileDialog.field.filePathPlaceholder')}
-                  className="text-foreground placeholder:text-muted-foreground focus-visible:ring-ring"
                   disabled={editingFilePath !== null}
                 />
               </div>
@@ -883,7 +844,6 @@ const SkillsInstalledPage: React.FC = () => {
           <DialogFooter className="mt-4">
             {editingFilePath ? (
               <Button
-                size="sm"
                 onClick={closeFileDialog}
                 disabled={fileDialog.isLoading}
               >
@@ -892,15 +852,14 @@ const SkillsInstalledPage: React.FC = () => {
             ) : (
               <>
                 <Button
-                  size="sm"
                   variant="ghost"
                   onClick={fileDialog.dismiss}
                 >
                   {t('settings.common.actions.cancel')}
                 </Button>
-                <Button size="sm" onClick={() => void handleSaveFile()} disabled={fileDialog.isLoading || !fileDialog.hasChanges}>
+                <BusyButton onClick={() => void handleSaveFile()} busy={writingFile} pending={writingFile} disabled={fileDialog.isLoading || !fileDialog.hasChanges}>
                   {t('settings.skills.page.actions.createFile')}
-                </Button>
+                </BusyButton>
               </>
             )}
           </DialogFooter>
@@ -912,5 +871,5 @@ const SkillsInstalledPage: React.FC = () => {
 };
 
 export const SkillsPage: React.FC<SkillsPageProps> = ({ view = 'installed' }) => {
-  return view === 'catalog' ? <SkillsCatalogStandalone /> : <SkillsInstalledPage />;
+  return view === 'catalog' ? <SkillsCatalogPage /> : <SkillsInstalledPage />;
 };

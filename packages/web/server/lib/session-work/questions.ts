@@ -18,7 +18,7 @@ export interface TurnEndRequestInput {
   history: { role: string; text: string }[];
   request: string;
   answer: string;
-  ask: { wrapUp: boolean; nextStep: boolean; reviewReady: boolean; recap: boolean };
+  ask: { wrapUp: boolean; nextStep: boolean; reviewReady: boolean; recap: boolean; waitingOnYou?: boolean };
 }
 
 interface Question {
@@ -62,7 +62,7 @@ const SIGNS = {
   offers_agent: 'Does `answer` offer optional extra work the agent could do?',
 };
 const LOOKS_DONE_SIGNS: (keyof typeof SIGNS)[] = ['report', 'agent_continues', 'waits_reader', 'offers_agent'];
-const NEXT_STEP_SIGNS: (keyof typeof SIGNS)[] = ['agent_continues', 'waits_reader'];
+const NEXT_STEP_SIGNS: (keyof typeof SIGNS)[] = ['agent_continues', 'waits_reader', 'offers_agent'];
 const SIGN_THRESHOLD = 0.5;
 
 const REVIEW_READY = {
@@ -109,6 +109,7 @@ export const buildTurnEndRequest = ({ history, request, answer, ask }: TurnEndRe
     questions.toward_change = noul(TURN_END_CONTEXT, TOWARD_CHANGE);
   }
   const signs = new Set([...(ask.wrapUp ? LOOKS_DONE_SIGNS : []), ...(ask.nextStep ? NEXT_STEP_SIGNS : [])]);
+  if (ask.waitingOnYou) signs.add('waits_reader');
   for (const id of signs) questions[id] = noul(MESSAGE_CONTEXT, { question: SIGNS[id] });
   if (ask.reviewReady) questions.review_ready = noul(TURN_END_CONTEXT, REVIEW_READY);
   if (ask.recap) questions.recap = noul(TURN_END_CONTEXT, RECAP);
@@ -137,6 +138,8 @@ export const decideWrapUp = (answers: TurnEndAnswers | null | undefined) => sign
   && signOf(answers, 'waits_reader') === false
   && signOf(answers, 'offers_agent') === false;
 
+export const decideWaitingOnYou = (answers: TurnEndAnswers | null | undefined) => signOf(answers, 'waits_reader') === true;
+
 export const decideReviewReady = (answers: TurnEndAnswers | null | undefined) => {
   const score = answerOf(answers, 'review_ready');
   return score !== null && score >= REVIEW_READY_THRESHOLD;
@@ -144,10 +147,8 @@ export const decideReviewReady = (answers: TurnEndAnswers | null | undefined) =>
 
 export const decideAssist = (answers: TurnEndAnswers | null | undefined) => {
   const recap = answerOf(answers, 'recap');
-  const continues = signOf(answers, 'agent_continues');
-  const waits = signOf(answers, 'waits_reader');
   return {
     recap: recap === null || recap >= RECAP_SKIP_BELOW,
-    suggestion: continues === null || waits === null || (continues && !waits),
+    suggestion: NEXT_STEP_SIGNS.some((id) => signOf(answers, id) !== false),
   };
 };

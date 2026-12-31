@@ -15,25 +15,33 @@ import { INTEGRATION_SERVICE_ACTION_DEFINITIONS } from './integration-service-ac
 import { ENVIRONMENT_ACTION_DEFINITIONS } from './environment-actions.js';
 import { PROJECT_SETUP_ACTION_DEFINITIONS } from './project-setup-actions.js';
 import { MODEL_CHOICE_ACTION_DEFINITIONS } from './model-choice-actions.js';
+import { squadActions } from '../pools/actions.js';
 
 
 export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
-  { action: 'projects.list', title: 'List session destinations', description: 'Projects and Chats, with each project\'s settings; use an id as projectId for session.create. No parameters' },
+  { action: 'watch.start', title: 'Watch reports or usage', description: 'Quota (only option for leads): providerId and remainingPercent or reset:true. Choose window if several. Reports (other owners): batch every 5 minutes or mode:"immediate". Optional childIds. Specific then newest wins. Decisions, failures and cancellations bypass batches. Reuse watchId to replace.' },
+  { action: 'watch.list', title: 'List watches', description: 'Subscriptions of this session, including the next check and latest usage reading' },
+  { action: 'watch.read', title: 'Read watch activity', description: 'Full reports for this session, oldest first. Optional watchId and limit, at most 100. Pass the returned cursor to continue.' },
+  { action: 'watch.stop', title: 'Stop watching', description: 'Stop the sole watch, watchId or all:true. Pending reports arrive together. History stays.' },
+  ...squadActions,
+  { action: 'projects.list', title: 'List session destinations', description: 'Projects and Chats on the target machine, by default the one running this agent, with each project\'s settings; use an id as projectId for session.create' },
   { action: 'projects.update', title: 'Change project settings', description: 'Change projectId\'s per-project settings: projectSettings is an object of label, icon, color, iconBackground (#hex), sidebarCollapsed, defaultModel (provider/model), defaultAgent or defaultVariant; null removes one. A value OpenChamber would not keep is refused and nothing is saved' },
   { action: 'projects.add', title: 'Add a project', description: 'Add directory as a configured project; creates it first if create is true. An already-configured directory returns that project unchanged. projectLabel sets its display name; default: the directory\'s own name' },
   { action: 'projects.remove', title: 'Remove a project', description: 'Remove projectId from configured projects. Only the configured entry goes; the checkout, its sessions and worktrees stay on disk' },
-  { action: 'models.list', title: 'Show model preferences', description: 'Default, favorite and recent models; no parameters' },
+  { action: 'models.list', title: 'Show model preferences', description: 'Default, favorite and recent models on the target machine, by default the one running this agent' },
   { action: 'models.search', title: 'Search models', description: 'The model catalog, favorites and recent models first; optional query, provider, all, limit, offset' },
   ...MODEL_CHOICE_ACTION_DEFINITIONS,
-  { action: 'session.list', title: 'List sessions', description: 'Newest top-level sessions here; each has inWork (in the sidebar\'s In work) and doneSuggested (its last turn looks finished), and lead: true on a lead. Filters inWork, busy (running now), leads, mine (sessions you created with ownWork, with their status), query (title words); inWork, busy, leads and mine span every project unless scoped and return all matches. Optional limit, all, children, withStatus (status as in session.status)' },
+  { action: 'machines.list', title: 'List machines', description: 'This computer and other machines: name, reach, version and project folders as directory keys. A machine with refusesAgents takes no work from you. No parameters' },
+  { action: 'session.list', title: 'List sessions', description: 'Newest top-level sessions here. Filter by busy, inWork, leads, mine, peers or query. Pass the returned cursor with the same filters to continue. allProjects:true spans projects. Optional target, children, all, withStatus.' },
+  { action: 'session.stop', title: 'Stop delegated work', description: 'Interrupt your own worker by sessionId. Its work so far stays on the board.' },
+  { action: 'session.archive', title: 'Archive a session', description: 'Archive your own worker by sessionId (directory defaults to that session\'s own). It stays stored; session.unarchive or sending more work restores it. Use session.stop to interrupt work.' },
   { action: 'session.markDone', title: 'Mark a session done', description: 'Take sessionId (default: this session) out of In work, as the Done button does. Only on the user\'s word; a later message puts it back' },
   { action: 'session.track', title: 'Put a session in work', description: 'Put sessionId back in In work, as the Track button does, such as to undo a markDone' },
-  { action: 'session.create', title: 'Create a session', description: 'Prompt optional. projectId from projects.list selects a project or openchamber:chats for a new Chat; use the returned directory for later session actions. A session of a git project runs in a new git worktree by default, named from the prompt by the session model (worktreeNameModel overrides); worktree names it (absolute when it starts with /), newWorktree false uses the directory itself. The branch starts from startRef, else where the user\'s Settings say. pullRequest checks out that request\'s branch, or branches off its head with branchOff true; omit branchOff to follow Settings. A directory that is not a git repository stays in place. subagentPolicy ({ models, excludedModels, agentOverrides }) limits the models its subsessions may run' },
-  { action: 'session.send', title: 'Send a prompt', description: 'New prompt to sessionId' },
+  { action: 'session.create', title: 'Create a session', description: 'Delegate with {outcome,authority}. Optional prompt adds context. Use prompt alone for a session the user will follow. projectId from projects.list selects another project or openchamber:chats for a new Chat; use the returned directory for later session actions. A session of a git project runs in a new git worktree by default, named from the prompt by the session model (worktreeNameModel overrides); worktree names it (absolute when it starts with /), newWorktree false uses the directory itself. The branch starts from startRef, else where the user\'s Settings say. pullRequest checks out that request\'s branch, or branches off its head with branchOff true; omit branchOff to follow Settings. A directory that is not a git repository stays in place. subagentPolicy ({ models, excludedModels, agentOverrides }) limits the models its subsessions may run' },
+  { action: 'session.send', title: 'Send a prompt', description: 'New prompt to sessionId. When the result has waitingOn, the prompt waits until the user answers that in the session' },
   { action: 'session.fork', title: 'Fork a session', description: 'Fork sessionId at messageId; prompt optional' },
-  { action: 'session.status', title: 'Check session status', description: 'Status of sessionId: busy, idle, or waiting when it cannot go on until the user answers it. An unknown id is an error. Directory defaults to that session\'s own' },
-  { action: 'session.messages', title: 'Read session messages', description: 'Text messages and sessionStatus of sessionId; directory defaults to that session\'s own, limit to 10' },
-  { action: 'session.archive', title: 'Archive a session', description: 'Archive sessionId so it leaves the active session list; it stays stored and session.unarchive brings it back. Archive a session you created with ownWork once you used its result. Directory defaults to that session\'s own' },
+  { action: 'session.status', title: 'Check session status', description: 'Status of sessionId: busy, idle, or waiting when it cannot go on until the user answers it, with waitingOn listing each page, form or permission it waits on. An unknown id is an error. Directory defaults to that session\'s own' },
+  { action: 'session.messages', title: 'Read session messages', description: 'Text and status for sessionId. Use role, limit and offset. Last reply: role:"assistant", limit:1. Directory defaults to that session\'s own, limit to 10.' },
   { action: 'session.unarchive', title: 'Restore an archived session', description: 'Restore an archived sessionId to the active session list; directory defaults to that session\'s own' },
   { action: 'session.delete', title: 'Delete a session', description: 'Permanently delete sessionId and its messages; this cannot be undone. CLI only: the agent tool cannot delete sessions', agentExposed: false },
   { action: 'session.moveToWorktree', title: 'Move a session into a new worktree', description: 'Move sessionId (default: this session) and its carry files into a new worktree, made the way the New worktree dialog makes one; requires worktree. Nothing moves when carry cannot be applied; directory is ignored' },
@@ -41,12 +49,17 @@ export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
   { action: 'session.unlink', title: 'Remove a link from a session', description: 'Remove a link from sessionId (default: this session), named by the url or identifier it was linked with' },
   { action: 'pr.watch', title: 'Wait on a pull request', description: 'Requires url of a GitHub pull request or GitLab merge request. Same as wait.start with source "pr"', agentExposed: false },
   { action: 'pr.unwatch', title: 'Stop waiting on a pull request', description: 'This session stops waiting on the pull request at url, or on every one without url', agentExposed: false },
-  { action: 'wait.list', title: 'List waits', description: "This session's waits, and the sources to wait on (the built-in timer, pull requests, and what extensions offer), with the args each takes" },
-  { action: 'wait.start', title: 'Wait on a timer, a script, a pull request or an extension', description: 'Requires source and args: "timer" with { "minutes": N } (1 to 1440); "script" with { "code": "<Code Mode script>", "minutes": N, "hours"?: N }, which runs the script every N minutes without a model for up to hours (24 by default, at most 168) and wakes the session when it returns a non-empty string or { wake }, keeping { state } between runs, with tools.<ns>.<tool>(...) and fetch allowed when their permission does not ask; "pr" with { "url": "<GitHub pull request or GitLab merge request address>" }, which wakes the session when a check fails or every check passes, someone comments or reviews, the branch conflicts or falls behind, GitHub removes it from the merge queue, or it is merged or closed; or a source from wait.list with args as its params say. Each pull request is its own wait, so a session can wait on several. One wake ends the wait, so start it again to keep waiting. End your turn while you wait. Never wait with a sleep loop' },
-  { action: 'wait.stop', title: 'Stop a wait', description: 'Stop waitId (a pull request wait\'s waitId is its address), or every wait of this session without it' },
+  { action: 'wait.list', title: 'List waits', description: "This session's waits and available sources, starting with alarm conditions and examples" },
+  { action: 'wait.start', title: 'Wake this session once', description: 'Only for pending work without its own wake. args:{when:{all:[ids]},note?} or an array in when for the first match within 7 days. wait.list has conditions and extensions. Other sources: timer {minutes,note?}, pr {url} for GitHub/GitLab changes, script {code,minutes,hours?} runs Code Mode without a model every 1–1440 whole minutes for 1–168 hours (default 24). Return {state} to continue or {wake:"reason"} to finish. Errors and expiry end the wait and report why.' },
+  { action: 'wait.stop', title: 'Stop a wait', description: 'Stop the sole wait, waitId (URL for a PR) or all:true.' },
   { action: 'work.name', title: 'Name the task', description: 'Name the worktree\'s or isolated space\'s task for sessionId (default: this session), never a session; a lead\'s name is its session title, so for a lead it renames the session. In title: at most 4 words in the user\'s latest language; rename only for a different task. A user-given name stays. Main checkout and plain folders need no naming. A worktree on an OpenChamber-generated placeholder branch also requires branch, the English branch name after the task, and renames it; any other branch stays' },
-  { action: 'lead.brief', title: "Keep the lead's brief", description: 'Only in a lead session. Without parameters it returns the brief. brief replaces the free text (goal, outcomes, rules) and edits changes parts of it; strands sets or closes strands of work by id. The answer says how full the brief is. A refusal throws inside a script' },
-  { action: 'lead.digest', title: "Update the lead's digest", description: 'Only in a lead session. Replaces the digest the user reads above the chat with needsYou, now, news and suggestions. A refusal throws inside a script' },
+  { action: 'lead.publish', title: 'Send an answer to Chat', description: 'Lead background turn: send text to Chat (Markdown, up to 32,000 characters). Ordinary replies stay in Activity. If new user messages come back, revise and retry. Never resend a saved reply. On user turns reply normally.' },
+  { action: 'lead.board', title: 'Read your board', description: 'One short text about decisions, unjudged results, stopped or stuck work and why, who works on what, what each child waits for, since when, last command output time if known, and spend. Any session with ownWork sessions, squads or workflow runs may call it. No parameters for the board. item with one id, such as squad_…/build, ses_… or wf_…, gives that item in full: report, evidence, attempts and individual waits. item "unfinished" or "finished" gives that whole list. judged with a list of ids, or ["finished"] for all work that ended with nothing open, takes finished or stopped work you have dealt with off the board; accept, rework, new work and archive do that by themselves' },
+  { action: 'lead.wake', title: 'Change a finish wake', description: 'Lead only. item from lead.board (ses_… or squad_…#1), wakeOnDone:false to clear, true or {note} to set. Results stay on the board.' },
+  { action: 'lead.team', title: "Read the lead's team", description: 'Lead only. The data behind the session part of lead.board, for scripts: who works, waits, is blocked or idle, what each spent and what every unfinished Squad has queued and why. No parameters' },
+  { action: 'lead.decisions', title: 'Read or record a lead decision', description: 'Lead only. Read newest decisions first, or pass nextBefore as before for older ones. Record your own choice with topic, decision and reason. supersedes replaces a current decision of yours by id. User answers are recorded automatically.' },
+  { action: 'lead.brief', title: "Find the lead's brief", description: 'Lead only. No parameters. Returns the Markdown path, character count, recommended size and excess. Edit the file directly. Keep the goal, outcomes, rules and user corrections there. Read work status on lead.board' },
+  { action: 'lead.digest', title: "Update the lead's digest", description: 'Lead only. Read with no parameters. Add or update questions, or replace suggestions. Omitted sections stay. Overview summarizes changes automatically.' },
   ...SESSION_EXTRA_ACTION_DEFINITIONS,
   ...PROVIDER_ACTION_DEFINITIONS,
   ...CONFIG_ACTION_DEFINITIONS,
@@ -57,7 +70,7 @@ export const OPENCHAMBER_CONTROL_ACTION_DEFINITIONS = Object.freeze([
   { action: 'schedule.status', title: 'Check scheduler status', description: 'No parameters', agentExposed: false },
   { action: 'schedule.list', title: 'List scheduled tasks', description: 'Tasks and scheduler status' },
   { action: 'schedule.get', title: 'View a scheduled task', description: 'One task by taskId, with its schedule, prompt, model and run state' },
-  { action: 'schedule.create', title: 'Create a scheduled task', description: 'Requires name, prompt, one schedule selector, and model unless targetSessionId is set. That session keeps its model and agent unless the task names others, which then become the session\'s. A named model is checked against the catalog when the task is written. runInWorktree (git only) runs each run in a fresh worktree on baseBranch (default HEAD); cleanupWorktree false keeps it. check is a shell command that decides before each run whether there is anything to do' },
+  { action: 'schedule.create', title: 'Create a scheduled task', description: 'Give name, prompt and one of daily, weekly, once or cron. A local check for a lead or owner defaults to this session. Otherwise starts new sessions unless targetSessionId is set.' },
   { action: 'schedule.update', title: 'Change a scheduled task', description: 'Change taskId in place, keeping its id and run state; pass only what changes. runInWorktree, baseBranch and cleanupWorktree switch a task to run in an isolated worktree (git only)' },
   { action: 'schedule.run', title: 'Run a scheduled task', description: 'Run taskId now' },
   { action: 'schedule.delete', title: 'Delete a scheduled task', description: 'Delete taskId' },
@@ -148,7 +161,7 @@ export const OPENCHAMBER_NOTIFY_ACTIONS = Object.freeze(
 );
 
 export const OPENCHAMBER_RENDER_ACTION_DEFINITIONS = Object.freeze([
-  { action: 'render.page', title: 'Show a page', description: 'Requires html and title' },
+  { action: 'render.page', title: 'Show a page', description: 'ui or html. Title optional.' },
   { action: 'render.tierChooser', title: 'Ask for a model tier', description: 'Build the tier chooser card (tiers: [{ tier, model }]); returns the page html to show with render.page awaitAnswer — the pick returns as that call\'s answer { tier, model }' },
   { action: 'render.quotaFallback', title: 'Ask how to ride out a quota limit', description: 'Build the quota fallback card (tiers: [{ tier, model }], currentTier, resetAt when known); returns the page html to show with render.page awaitAnswer — the choice returns as that call\'s answer { action: "fallback", provider, tier }' },
 ]);
@@ -168,6 +181,7 @@ export const OPENCHAMBER_IMAGE_ACTIONS = Object.freeze(
 export const OPENCHAMBER_SECRET_ACTION_DEFINITIONS = Object.freeze([
   { action: 'secret.run', title: 'Run with secrets', description: 'Requires program, reason and inputs; optional args and timeoutMs' },
   { action: 'secret.request', title: 'Ask for a secret', description: 'Requires label and reason' },
+  { action: 'secret.list', title: 'List saved secrets', description: 'Names of the secrets saved for this project and for all projects, never values. Check it before asking for a secret' },
   { action: 'secret.forget', title: 'Forget remembered secrets', description: 'Optional saved: true, only when the user asks, to forget the project\'s saved secrets too' },
 ]);
 
@@ -184,7 +198,7 @@ export const OPENCHAMBER_USAGE_ACTIONS = Object.freeze(
 );
 
 export const OPENCHAMBER_TERMINAL_ACTION_DEFINITIONS = Object.freeze([
-  { action: 'terminal.list', title: 'List terminals', description: "This folder's terminal panels: sessionId, cwd, status, createdAt, mode and purpose, without their output; directory lists another folder's" },
+  { action: 'terminal.list', title: 'List terminals', description: "This folder’s terminals: terminalId, cwd, status, createdAt, mode and purpose, without output." },
   { action: 'terminal.read', title: 'Read a terminal', description: 'The output a terminal from terminal.list printed, as plain text end-aligned to a line; maxBytes caps it, truncated says older output was dropped and retainedBytes how much this server still holds' },
 ]);
 
@@ -206,6 +220,7 @@ export const OPENCHAMBER_PROJECT_ACTIONS_ACTIONS = Object.freeze(
 export const OPENCHAMBER_WORKFLOW_ACTION_DEFINITIONS = Object.freeze([
   { action: 'workflow.check', title: 'Check a workflow', description: 'Compile script, or a saved workflow by name, without running it: its name, description and phases' },
   { action: 'workflow.run', title: 'Propose a workflow run', description: 'script, or name of a saved workflow, with optional args. The run waits for the user to approve it in the chat, or starts at once when their settings allow that; the report arrives here as a message when the run ends. Returns runId and state at once' },
+  { action: 'workflow.advance', title: 'Advance an approved round', description: 'Only the proposing session. runId and args: release or read up to 8 approved job keys, or close: true to end the round' },
   { action: 'workflow.status', title: 'Check a workflow run', description: 'Phases, agents with their state, key and session id, recent log lines and a result preview of runId' },
   { action: 'workflow.result', title: 'Read a workflow result', description: "The whole result of runId; with agent (its key or session id) that agent's prompt and full answer" },
   { action: 'workflow.stop', title: 'Stop a workflow run', description: 'Stop runId; its running agents are interrupted' },
@@ -221,35 +236,56 @@ export const OPENCHAMBER_WORKFLOW_ACTIONS = Object.freeze(
 export const WORKFLOW_ANSWER_TOOL = 'openchamber_workflow_answer';
 
 export const CONTROL_ONLY_PARAMETER_PROPERTIES = Object.freeze({
-  url: { type: 'string', description: 'session.unlink: the address of the link to remove' },
+  watchId: { type: 'string', description: 'A subscription in this session' },
+  mode: { type: 'string', enum: ['immediate', 'batch', 'quota'] },
+  childIds: { type: 'array', items: { type: 'string' }, description: 'IDs of sessions returning reports here' },
+  minutes: { type: 'integer', minimum: 1, maximum: 1440, description: 'Default 5' },
+  cursor: { type: 'string', description: 'From session.list or watch.read' },
+  providerId: { type: 'string', description: 'Provider ID as usage.read or providers.list shows it, such as anthropic' },
+  window: { type: 'string', description: 'Usage window key from the provider' },
+  remainingPercent: { type: 'number', minimum: 0, maximum: 100 },
+  reset: { type: 'boolean', description: 'Wake on a confirmed usage window reset' },
+  item: { type: 'string', description: 'lead.board: one item id from the board. It also takes unfinished or finished for a whole list' },
+  judged: { type: 'array', items: { type: 'string' }, description: 'lead.board: ids of finished or stopped items that need nothing more from you; a squadId stands for its tasks that need no squad.answer or squad.accept, and "finished" for all work that ended with nothing open' },
+  topic: { type: 'string', description: 'lead.decisions: the question settled, up to 200 characters' },
+  decision: { type: 'string', description: 'lead.decisions: what you chose, up to 2000 characters' },
+  reason: { type: 'string', description: 'lead.decisions: why you chose it, up to 2000 characters' },
+  supersedes: { type: 'string', description: 'lead.decisions: id of the decision this replaces' },
+  before: { type: 'integer', minimum: 1, description: 'lead.decisions: nextBefore from the previous page' },
+  squadId: { type: 'string', description: 'The squad returned by squad.create' },
+  squad: { type: 'object', description: 'Squad inputs as described by the action', additionalProperties: true },
+  url: { type: 'string', description: 'session.unlink: the address of the link to remove; wait.start with source pr: the pull request' },
   identifier: { type: 'string', description: 'session.unlink: the identifier of the link to remove, when no url' },
-  source: { type: 'string', description: 'wait.start: "timer", "script", "pr", or <extension>/<wait> as wait.list names it' },
-  args: { type: 'object', description: 'wait.start: the arguments the source\'s params list, such as { "minutes": 10 } or { "url": "https://github.com/o/r/pull/1" }' },
-  waitId: { type: 'string', description: 'wait.stop: the wait to stop; without it every wait of this session' },
-  brief: { type: 'string', description: "lead.brief: the brief's free text as markdown: the user's goal and agreed outcomes in their words, and rules. The strands stay; together at most 12000 characters" },
-  edits: {
+  source: { type: 'string', description: 'wait.start: "alarm", "timer", "script", "pr", or <extension>/<wait> from wait.list' },
+  args: { type: 'object', description: 'wait.start: for alarm, {note:"Check results",when:{all:["ses_a","ses_b"]}}. See wait.list for each source.' },
+  waitId: { type: 'string', description: 'Wait to stop or replace' },
+  questions: {
     type: 'array',
-    items: { type: 'object', properties: { find: { type: 'string' }, replace: { type: 'string' } }, required: ['find', 'replace'] },
-    description: 'lead.brief: changes to the free text, applied in order, each replacing the exact text find, which must appear once, with replace; nothing is saved when one fails',
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string', description: 'What is being decided, at most 120 characters' },
+        about: { type: 'string', description: 'Which part of the product this is and what is being done to it, for a reader who was not in this session; 40 to 800 characters' },
+        question: { type: 'string', description: 'At most 300 characters' },
+        options: {
+          type: 'array',
+          items: { type: 'object', properties: { label: { type: 'string', description: 'At most 60 characters' }, recommended: { type: 'boolean' }, effect: { type: 'string', description: 'What the user will notice, up to 200 characters' } }, required: ['label'] },
+          description: 'Omit for a fact. For a choice give 2–5, marking one recommended:true.',
+        },
+        sessionId: { type: 'string', description: 'The child the question came from' },
+        close: { type: 'boolean' },
+      },
+    },
+    description: 'lead.digest: ask in the user’s language. Name the feature and where it is. Omit id to add, give id to replace, {id,close:true} to close. At most 12 open.',
   },
-  strands: {
-    type: 'array',
-    items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, close: { type: 'boolean' } }, required: ['id'] },
-    description: 'lead.brief: strands to change, the others stay. { id, text } sets or replaces one, at most 600 characters: the expected result, its session, where it stands now. { id, close: true } removes a finished one. id is a short name such as relay-push',
-  },
-  needsYou: {
-    type: 'array',
-    items: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } }, recommended: { type: 'string' } }, required: ['question'] },
-    description: 'lead.digest: at most 3 questions to the user, each with up to 4 short options and the recommended one, word for word',
-  },
-  now: { type: 'array', items: { type: 'string' }, description: 'lead.digest: one line per strand of work, where it stands' },
-  news: { type: 'array', items: { type: 'string' }, description: 'lead.digest: at most 5 lines, only what changed the picture since the user last wrote' },
-  suggestions: { type: 'array', items: { type: 'string' }, description: 'lead.digest: at most 3 lines, work worth doing outside what the user gave you, with why' },
+  suggestions: { type: 'array', items: { type: 'string' }, description: 'lead.digest: replaces the list; at most 3 lines, work worth doing outside what the user gave you, with why' },
   mine: { type: 'boolean', description: 'session.list: only the sessions you created with ownWork, each with its status' },
+  peers: { type: 'boolean', description: 'session.list: the other sessions of the agent that runs you, to reach one with session.send' },
   leads: { type: 'boolean', description: 'session.list: only lead sessions' },
   folder: { type: ['string', 'null'], description: 'Sidebar folder id or name (created if it does not exist yet), or null for no folder. On folder.move: the destination folder. On session.create or session.moveToWorktree: places the new worktree or session in that folder; omitting inherits the caller\'s folder when filed, null leaves it unfiled. Use when the user or workflow calls for it' },
   parentId: { type: ['string', 'null'], description: 'folder.create: existing parent folder id to nest under' },
-  name: { type: 'string', description: 'folder.create: sidebar folder name' },
+  name: { type: 'string', description: 'folder.create: sidebar folder name; MCP server name for mcp.toggle; skill name for skills.toggle; display name of the model for provider.models.add' },
 });
 
 export const OPENCHAMBER_WORKFLOW_ANSWER_ACTION_DEFINITIONS = Object.freeze([
@@ -260,7 +296,17 @@ export const OPENCHAMBER_WORKFLOW_ANSWER_ACTIONS = Object.freeze(
   OPENCHAMBER_WORKFLOW_ANSWER_ACTION_DEFINITIONS.map(({ action }) => action),
 );
 
-const ACTIONS_BY_TOOL: Readonly<Record<string, readonly string[]>> = Object.freeze({
+export const REPORT_TOOL = 'openchamber_report';
+
+export const OPENCHAMBER_REPORT_ACTION_DEFINITIONS = Object.freeze([
+  { action: 'report.send', title: 'Report status', description: 'Only for a session another agent runs: where this session stands as its turn ends. Fields: see parameters. Checked on the spot; a mismatch says what to fix' },
+]);
+
+export const OPENCHAMBER_REPORT_ACTIONS = Object.freeze(
+  OPENCHAMBER_REPORT_ACTION_DEFINITIONS.map(({ action }) => action),
+);
+
+export const ACTIONS_BY_TOOL: Readonly<Record<string, readonly string[]>> = Object.freeze({
   openchamber: OPENCHAMBER_AGENT_TOOL_ACTIONS,
   openchamber_schedule: OPENCHAMBER_SCHEDULE_ACTIONS,
   openchamber_web: OPENCHAMBER_WEB_ACTIONS,
@@ -275,6 +321,7 @@ const ACTIONS_BY_TOOL: Readonly<Record<string, readonly string[]>> = Object.free
   openchamber_actions: OPENCHAMBER_PROJECT_ACTIONS_ACTIONS,
   openchamber_workflow: OPENCHAMBER_WORKFLOW_ACTIONS,
   [WORKFLOW_ANSWER_TOOL]: OPENCHAMBER_WORKFLOW_ANSWER_ACTIONS,
+  [REPORT_TOOL]: OPENCHAMBER_REPORT_ACTIONS,
 });
 
 export const AGENT_TOOL_ACTION_TITLES: Readonly<Record<string, string>> = Object.freeze(Object.fromEntries([
@@ -292,12 +339,19 @@ export const AGENT_TOOL_ACTION_TITLES: Readonly<Record<string, string>> = Object
   ...OPENCHAMBER_PROJECT_ACTIONS_ACTION_DEFINITIONS,
   ...OPENCHAMBER_WORKFLOW_ACTION_DEFINITIONS,
   ...OPENCHAMBER_WORKFLOW_ANSWER_ACTION_DEFINITIONS,
+  ...OPENCHAMBER_REPORT_ACTION_DEFINITIONS,
 ].map(({ action, title }) => [action, title])));
 
 const bareName = (action: string) => {
   const separator = action.indexOf('.');
   return separator === -1 ? action : action.slice(separator + 1);
 };
+
+export const bareActionAliases = (actions: readonly string[]) => Object.fromEntries(
+  actions
+    .filter((action) => bareName(action) !== action && uniqueMatch(actions, bareName(action)) === action)
+    .map((action) => [bareName(action), action]),
+);
 
 const uniqueMatch = (candidates: readonly string[], requested: string) => {
   const matches = candidates.filter((candidate) => bareName(candidate) === requested);
@@ -326,7 +380,7 @@ export const resolveAgentToolAction = (requested: string | null, toolName: strin
   };
 };
 
-export const OPENCHAMBER_USER_ACTIONS = Object.freeze(['lead.handover']);
+export const OPENCHAMBER_USER_ACTIONS = Object.freeze(['lead.handover', 'lead.answer', 'lead.avatar', 'lead.overview', 'lead.readBrief', 'lead.readReview', 'lead.poolDetails', 'lead.refreshOverview', 'lead.strategy', 'lead.boardView']);
 
 export const OPENCHAMBER_ALL_ACTIONS = Object.freeze([
   ...OPENCHAMBER_USER_ACTIONS,
@@ -343,4 +397,5 @@ export const OPENCHAMBER_ALL_ACTIONS = Object.freeze([
   ...OPENCHAMBER_PROJECT_ACTIONS_ACTIONS,
   ...OPENCHAMBER_WORKFLOW_ACTIONS,
   ...OPENCHAMBER_WORKFLOW_ANSWER_ACTIONS,
+  ...OPENCHAMBER_REPORT_ACTIONS,
 ]);

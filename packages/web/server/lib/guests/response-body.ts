@@ -1,3 +1,4 @@
+export type BoundedResponseBytes = { tooLarge: false; bytes: Buffer } | { tooLarge: true };
 export type BoundedResponseText = { tooLarge: false; text: string } | { tooLarge: true };
 
 // The bounded response readers live in lib/shared (design #802 phase 1,

@@ -42,17 +42,19 @@ export const useSidebarGroupStatus = ({
     void bootstrapSnapshot;
     const statuses = new Map<string, SessionSidebarGroupStatus>();
     for (const { key, archived, directories: groupDirectories } of groups) {
-      const failedDirectory = groupDirectories.find((directory) => (
-        childStores.getBootstrapState(directory) === 'failed' || childStores.getInitializationState(directory) === 'failed'
-      ));
-      if (failedDirectory) {
-        const listFailed = childStores.getBootstrapState(failedDirectory) === 'failed';
-        const failure = listFailed ? childStores.getBootstrapFailure(failedDirectory) : childStores.getInitializationFailure(failedDirectory);
-        statuses.set(key, {
+      const failures = groupDirectories.flatMap((directory): SessionSidebarGroupStatus | [] => {
+        const listFailed = childStores.getBootstrapState(directory) === 'failed';
+        if (!listFailed && childStores.getInitializationState(directory) !== 'failed') return [];
+        const failure = listFailed ? childStores.getBootstrapFailure(directory) : childStores.getInitializationFailure(directory);
+        return {
           state: failure === 'os-permission' ? 'permission-denied' : listFailed ? 'load-failed' : 'initialization-failed',
-          directory: failedDirectory,
+          directory,
           canGrantAccess: failure === 'os-permission' && canGrantAccess,
-        });
+        };
+      });
+      const [first, ...others] = failures;
+      if (first) {
+        statuses.set(key, others.length > 0 ? { ...first, others } : first);
       } else {
         // Unopened directories rely on the global list. A previous complete
         // list keeps empty groups ready during background refreshes.

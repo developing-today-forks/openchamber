@@ -6,6 +6,7 @@ import { isString } from '../shared/object-guards.js';
 import { assertPathWithinSkillDir } from './skill-supporting-file-path.js';
 import { writeFileAtomic } from './atomic-write.js';
 import { createTraversalBudget } from '../shared/traversal-budget.js';
+import { SKILL_INSTALLATION_MARKER } from '../skills-catalog/installed-skill-files.js';
 import type { MarkdownDocument } from './markdown-files.js';
 
 // Skill supporting files are hand-maintained docs and scripts shipped with
@@ -224,7 +225,7 @@ async function listSkillSupportingFiles(skillDir: string) {
         if (!(await walkDir(fullPath, relPath))) {
           return false;
         }
-      } else if (entry.name !== 'SKILL.md') {
+      } else if (entry.name !== 'SKILL.md' && entry.name !== SKILL_INSTALLATION_MARKER) {
         if (!budget.visitEntry()) {
           return false;
         }

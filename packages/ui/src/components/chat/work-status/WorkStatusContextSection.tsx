@@ -3,7 +3,8 @@ import { toast } from 'sonner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { Icon } from '@/components/icon/Icon';
-import { selectAvailableSkillsForDirectory, selectSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
+import { selectModelSkillIds, selectSkillPoliciesForDirectory, selectSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
+import { findIntegrationPolicy, matchesWildcard } from '@/lib/opencode/projection';
 import { useMcpStore } from '@/stores/useMcpStore';
 import { useSession, useSessionMessagesSelector } from '@/sync/sync-context';
 import type { State } from '@/sync/types';
@@ -19,12 +20,14 @@ import { useFreshestSourceControlVisualSummaryForBranch, type PrVisualSummary } 
 import { useEffectiveGitDirectory, useGitStore } from '@/stores/useGitStore';
 import { useTrackedIssueStates, useTrackedPullVisualSummaries, useTrackedWorkItemStates } from '@/stores/useTrackedItemsStore';
 import { useTrackedItems } from '@/lib/trackedItems/interest';
-import { repositoryThread, workItem } from '@/lib/trackedItems/fromLinks';
+import { linkedWorkItem, repositoryThread } from '@/lib/trackedItems/fromLinks';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import { useTrackerDescriptors } from '@/lib/trackers/registry';
 import { getPrStatusLabel } from '@/components/session/sidebar/prStatusLabel';
 import { getIssueStateLook, getTrackerItemStateLook } from '@/components/session/sidebar/sessions/sessionPrSummaries';
-import { fetchSessionKnowledgeSummary, setSessionProjectContextPin, type SessionKnowledgeSummary } from '@/lib/sessionKnowledgeApi';
+import type { SessionKnowledgeSummary } from '@/lib/sessionKnowledgeApi';
+import { useSessionKnowledge } from '@/hooks/useSessionKnowledge';
+import { loadSessionKnowledge, writeSessionKnowledgePin } from '@/stores/useSessionKnowledgeStore';
 import * as sessionActions from '@/sync/session-actions';
 import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
@@ -32,11 +35,11 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { resolveProjectContextId, type ProjectPlanLink, type ProjectRef } from '@/lib/projectContextApi';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useOutsideRepository } from '@/components/sourceBoard/useOutsideRepository';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
-import { useCopyReferenceLink } from '@/components/references/useCopyReferenceLink';
-import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from './WorkStatusPrimitives';
+import { CopyLinkedReferenceButton } from './CopyLinkedReferenceButton';
+import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowFold, WorkStatusValue } from './WorkStatusPrimitives';
 import { useReportWorkStatusPresence } from './presenceContext';
 import { resolveDraftPinnedKnowledge } from './draftKnowledge';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
@@ -48,8 +51,12 @@ import { observeProjectContext } from '@/lib/projectContextSync';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMobileAppActions } from '@/apps/mobileAppContext';
+import { useSessionImages } from '@/hooks/useSessionImages';
+import { WorkStatusImages } from './WorkStatusImages';
 
+const LINKED_LIMIT = 3;
 const EMPTY_PLANS: ProjectPlanLink[] = [];
+const NO_KNOWLEDGE: SessionKnowledgeSummary = { notes: [], plans: [], memory: { global: 0, project: 0 } };
 
 const selectSessionLoadedSkills = (messages: Message[], state: State): LoadedSkill[] => selectLoadedSkills(messages, state.part);
 
@@ -75,6 +82,7 @@ const useSessionLinkedPlans = (sessionId: string | null, projectRef: ProjectRef 
 type Props = {
   sessionId: string | null;
   directory: string | null;
+  visible?: boolean;
 };
 
 const LinkedReference: React.FC<{ reference: string; status?: string | null; url: string; directory: string | null }> = ({ reference, status, url, directory }) => {
@@ -82,7 +90,7 @@ const LinkedReference: React.FC<{ reference: string; status?: string | null; url
   return <>{[reference, repository, status].filter(Boolean).join(' · ')}</>;
 };
 
-export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory }) => {
+export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory, visible = true }) => {
   const { t } = useI18n();
 
   const session = useSession(sessionId ?? '', directory ?? undefined);
@@ -91,7 +99,17 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
   const projects = useProjectsStore((state) => state.projects);
   const isDraft = sessionId === null && newSessionDraft.open;
-  const skills = useSkillsStore((state) => selectAvailableSkillsForDirectory(state));
+  const modelSkillIds = useSkillsStore((state) => selectModelSkillIds(state, directory));
+  const ignoreCase = useSkillsStore((state) => state.skillRulesIgnoreCase);
+  const policies = useSkillsStore((state) => selectSkillPoliciesForDirectory(state, directory));
+  const agentPermissions = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory)
+    .find((agent) => agent.name === (session?.agent ?? state.currentAgentName))?.permissions);
+  const skills = React.useMemo(() => {
+    const rules = [...(agentPermissions ?? []), ...(session?.permissions ?? [])]
+      .filter((rule) => matchesWildcard('skill', rule.action, ignoreCase)).reverse();
+    return modelSkillIds.filter((id) => findIntegrationPolicy(policies ?? [], `skill:${id}`, ignoreCase)?.effect !== 'deny'
+      && rules.find((rule) => matchesWildcard(id, rule.resource, ignoreCase))?.effect !== 'deny');
+  }, [agentPermissions, ignoreCase, modelSkillIds, policies, session?.permissions]);
   const installedSkills = useSkillsStore((state) => selectSkillsForDirectory(state, directory));
   const loadedSkills = useSessionMessagesSelector(sessionId ?? '', directory ?? undefined, selectSessionLoadedSkills, sameLoadedSkills, true);
   const mcpStatus = useMcpStore(
@@ -101,18 +119,13 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   const loadSkills = useSkillsStore((state) => state.loadSkills);
   const isConnected = useConfigStore((state) => state.isConnected);
   React.useEffect(() => {
-    void loadSkills();
-    if (directory) void loadSkills(directory);
+    void loadSkills(directory);
   }, [directory, isConnected, loadSkills]);
-
-  const [knowledge, setKnowledge] = React.useState<SessionKnowledgeSummary>(
-    { notes: [], plans: [], memory: { global: 0, project: 0 } },
-  );
 
   const contextEntries = useProjectContextStore((state) => state.entries);
   const loadProjectContext = useProjectContextStore((state) => state.load);
-  const memoryProject = useAgentMemoryStore((state) => state.project);
-  const memoryGlobal = useAgentMemoryStore((state) => state.global);
+  const memoryRevision = useAgentMemoryStore((state) => state.storedRevision);
+  const readMemoryRevisionRef = React.useRef(memoryRevision);
 
   const draftProject = React.useMemo(() => {
     if (!isDraft) return null;
@@ -135,14 +148,15 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     void loadProjectContext({ id: draftProject.id, path: draftProject.path });
   }, [draftProject, isDraft, loadProjectContext]);
 
-  const openchamberMetadataKey = JSON.stringify(session?.metadata?.openchamber ?? null);
+  const projectRef = useProjectContextOwner(directory);
+  const knowledgeEntry = useSessionKnowledge(directory, sessionId, { project: sessionId ? projectRef : null }).entry;
+  const knowledge = knowledgeEntry?.summary ?? NO_KNOWLEDGE;
+  const knowledgePending = Boolean(sessionId && directory) && !knowledgeEntry?.summary && knowledgeEntry?.status !== 'failed';
   React.useEffect(() => {
-    let cancelled = false;
-    void fetchSessionKnowledgeSummary(directory, sessionId).then((summary) => {
-      if (!cancelled) setKnowledge(summary);
-    });
-    return () => { cancelled = true; };
-  }, [directory, sessionId, openchamberMetadataKey, contextEntries, memoryProject, memoryGlobal]);
+    const memoryChanged = readMemoryRevisionRef.current !== memoryRevision;
+    readMemoryRevisionRef.current = memoryRevision;
+    void loadSessionKnowledge(directory, sessionId, { force: memoryChanged });
+  }, [directory, sessionId, memoryRevision]);
 
   const visibleKnowledge = React.useMemo<SessionKnowledgeSummary>(() => {
     if (!isDraft) return knowledge;
@@ -160,9 +174,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
       return;
     }
     if (!directory || !sessionId) return;
-    void setSessionProjectContextPin(directory, sessionId, 'note', noteId, false).then((pins) => {
-      if (pins) setKnowledge((current) => ({ ...current, notes: current.notes.filter((note) => note.id !== noteId) }));
-    });
+    void writeSessionKnowledgePin(directory, sessionId, 'note', noteId, false);
   }, [directory, isDraft, sessionId, setDraftProjectContextPin]);
   const unpinPlan = React.useCallback((planId: string) => {
     if (isDraft) {
@@ -170,9 +182,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
       return;
     }
     if (!directory || !sessionId) return;
-    void setSessionProjectContextPin(directory, sessionId, 'plan', planId, false).then((pins) => {
-      if (pins) setKnowledge((current) => ({ ...current, plans: current.plans.filter((plan) => plan.id !== planId) }));
-    });
+    void writeSessionKnowledgePin(directory, sessionId, 'plan', planId, false);
   }, [directory, isDraft, sessionId, setDraftProjectContextPin]);
 
   const unlinkLinkedThread = React.useCallback((issue: LinkedIssue) => {
@@ -182,7 +192,6 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     });
   }, [directory, sessionId, t]);
 
-  const projectRef = useProjectContextOwner(directory);
   const linkedPlans = useSessionLinkedPlans(sessionId, projectRef);
   const linkedPlanIds = React.useMemo(() => new Set(linkedPlans.map((plan) => plan.id)), [linkedPlans]);
   const pinnedPlanIds = React.useMemo(() => new Set(visibleKnowledge.plans.map((plan) => plan.id)), [visibleKnowledge.plans]);
@@ -198,9 +207,9 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   const runtimeApis = React.useContext(RuntimeAPIContext);
   const leaveWorkStatus = useLeaveWorkStatus();
   const openLoadedSkill = (skill: LoadedSkill) => {
-    const target = resolveLoadedSkillTarget(skill, installedSkills);
+    const target = resolveLoadedSkillTarget(skill, installedSkills, directory);
     if (target.kind === 'settings') {
-      openSkillSettings(target.name);
+      openSkillSettings(target.name, directory);
       leaveWorkStatus?.();
       return;
     }
@@ -232,7 +241,9 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
   );
   const repositoryIssueItems = React.useMemo(() => repositoryIssueRefs.map((ref) => repositoryThread(ref.thread, ref)), [repositoryIssueRefs]);
   const linkedTrackerEntries = React.useMemo(
-    () => linkedSidebarIssues.flatMap((issue) => (issue.source === 'tracker' ? [{ key: issue.key, identifier: issue.identifier, item: workItem(issue.provider, issue.identifier) }] : [])),
+    () => linkedSidebarIssues.flatMap((issue) => (issue.source === 'tracker'
+      ? [{ key: issue.key, identifier: issue.identifier, item: linkedWorkItem(issue) }]
+      : [])),
     [linkedSidebarIssues],
   );
   const linkedWorkItems = React.useMemo(() => linkedTrackerEntries.map((entry) => entry.item), [linkedTrackerEntries]);
@@ -291,19 +302,23 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     return looks;
   }, [branchPrSummary, changeSummaries, linkedTrackerEntries, linkedWorkItemStates, repositoryChanges, repositoryIssueRefs, repositoryIssueStates, t, urlMatcher]);
   const openTrackerItem = useOpenTrackerItem();
-  const copyLink = useCopyReferenceLink();
   const trackerDescriptors = useTrackerDescriptors();
   const mcpCount = React.useMemo(
     () => Object.values(mcpStatus ?? {}).filter((entry) => entry?.status.status === 'connected').length,
     [mcpStatus],
   );
 
-  useReportWorkStatusPresence(
-    'context-sources',
-    linked.length > 0 || linkedPlans.length > 0 || loadedSkills.length > 0 || skills.length > 0 || mcpCount > 0 || pinnedCount > 0 || memoryCount > 0,
-  );
+  const hasSources = linked.length > 0 || linkedPlans.length > 0 || loadedSkills.length > 0 || skills.length > 0 || mcpCount > 0 || pinnedCount > 0 || memoryCount > 0;
+  const contextOpen = useUIStore((state) => state.workStatusExpandedSections['context-sources'] === true);
+  const galleryWanted = visible && (contextOpen || !hasSources);
+  const gallery = useSessionImages(sessionId, directory, galleryWanted, contextOpen, session?.revert?.messageID);
+  const pending = knowledgePending || (galleryWanted && Boolean(sessionId && directory) && !gallery.known);
+  const [shownBefore, setShownBefore] = React.useState(false);
+  const present = hasSources || gallery.count > 0 || (pending && shownBefore);
+  if (present !== shownBefore) setShownBefore(present);
+  useReportWorkStatusPresence('context-sources', present);
 
-  if (linked.length === 0 && linkedPlans.length === 0 && loadedSkills.length === 0 && skills.length === 0 && mcpCount === 0 && pinnedCount === 0 && memoryCount === 0) {
+  if (!present) {
     return null;
   }
 
@@ -336,7 +351,8 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
       ? t('chat.workStatus.breakdown.pinnedKnowledgeSingle', { count: pinnedCount })
       : t('chat.workStatus.breakdown.pinnedKnowledgePlural', { count: pinnedCount }));
   }
-  if (summaryParts.length === 0) {
+  const ambientSummary = summaryParts.length === 0;
+  if (ambientSummary) {
     if (skills.length > 0) {
       summaryParts.push(skills.length === 1
         ? t('chat.workStatus.breakdown.skillCountSingle', { count: skills.length })
@@ -348,6 +364,12 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
         : t('chat.workStatus.breakdown.mcpCountPlural', { count: mcpCount }));
     }
   }
+
+  const ambientCounts = [
+    memoryCount > 0 ? t(memoryCount === 1 ? 'chat.workStatus.breakdown.memoryCountSingle' : 'chat.workStatus.breakdown.memoryCountPlural', { count: memoryCount }) : null,
+    skills.length > 0 ? t(skills.length === 1 ? 'chat.workStatus.breakdown.skillCountSingle' : 'chat.workStatus.breakdown.skillCountPlural', { count: skills.length }) : null,
+    mcpCount > 0 ? t(mcpCount === 1 ? 'chat.workStatus.breakdown.mcpCountSingle' : 'chat.workStatus.breakdown.mcpCountPlural', { count: mcpCount }) : null,
+  ].filter((part): part is string => part !== null);
 
   const liveLookOf = (entry: (typeof linked)[number]) => {
     if (entry.kind === 'tracker') return liveLookById.get(entry.id.toLowerCase());
@@ -374,7 +396,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
     return (
       <Icon
         name={isLinkedChange(entry) ? 'git-pull-request' : entry.kind === 'tracker' ? trackerPresentation(entry.provider).icon : 'record-circle'}
-        className={cn('size-[13px] shrink-0', color ? 'oc-ref-tint' : 'text-muted-foreground')}
+        className={cn('size-[0.8125rem] shrink-0', color ? 'oc-ref-tint' : 'text-muted-foreground')}
         style={color ? refTintStyle(color) : undefined}
       />
     );
@@ -406,7 +428,7 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
             }}
             className="-m-0.5 shrink-0 rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 disabled:opacity-40"
           >
-            <Icon name="pushpin-2-fill" className="size-[13px]" style={{ color: 'var(--primary)' }} />
+            <Icon name="pushpin-2-fill" className="size-[0.8125rem]" style={{ color: 'var(--primary)' }} />
           </button>
         </span>
       </TooltipTrigger>
@@ -419,129 +441,115 @@ export const WorkStatusContextSection: React.FC<Props> = ({ sessionId, directory
       id="context-sources"
       title={t('chat.workStatus.section.contextBreakdown')}
       icon="stack"
-      summary={summaryParts.join(' · ')}
+      summary={ambientSummary && contextOpen ? undefined : summaryParts.join(' · ')}
+      hold={pending}
     >
-      {linkedPlans.map((plan) => (
-        <WorkStatusRow
-          key={`plan:${plan.id}`}
-          muted
-          leading={pinnedPlanIds.has(plan.id)
-            ? renderUnpinButton(() => unpinPlan(plan.id))
-            : <Icon name="file-text" className="size-[13px] shrink-0 text-muted-foreground" />}
-          label={<span dir="auto">{plan.title}</span>}
-          tooltip={plan.title}
-          onClick={projectRef && directory ? () => {
-            openLinkedPlan(plan);
-            leaveWorkStatus?.();
-          } : undefined}
-          ariaLabel={t('chat.workStatus.linkedPlans.open', { title: plan.title })}
-          value={plan.progress ? (
-            plan.progress.done >= plan.progress.total
-              ? <WorkStatusValue tone="success">{t('rightSidebar.contextNotesTodo.plans.progress.done')}</WorkStatusValue>
-              : <WorkStatusValue tone="muted">{`${plan.progress.done}/${plan.progress.total}`}</WorkStatusValue>
-          ) : <WorkStatusValue tone="muted">{t('chat.workStatus.breakdown.pinnedPlan')}</WorkStatusValue>}
-        />
-      ))}
-
-      {linked.map((entry) => (
-        <WorkStatusRow
-          key={entry.id}
-          leading={renderLinkedIcon(entry)}
-          label={renderLinkedLabel(entry)}
-          tooltip={entry.title ? renderLinkedLabel(entry) : undefined}
-          onClick={(event) => {
-            if (openTrackerItem(entry.url, directory, event) !== 'guest-panel') leaveWorkStatus?.();
-          }}
-          className="group/linked"
-          value={(
-            <>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={t('references.link.copy')}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      copyLink(entry.url);
-                    }}
-                    className="hidden shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground group-focus-within/linked:block group-hover/linked:block pointer-coarse:block pointer-coarse:p-2"
-                  >
-                    <Icon name="link" className="size-[13px]" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={4}>{t('references.link.copy')}</TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="pointer-events-auto inline-flex shrink-0">
-                    <button
-                      type="button"
-                      disabled={!sessionId || !directory}
-                      aria-label={t('chat.workStatus.linkedIssues.unlink')}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        unlinkLinkedThread(entry);
-                      }}
-                      className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40 disabled:hover:text-muted-foreground pointer-coarse:p-2"
-                    >
-                      <Icon name="close" className="size-[13px]" />
-                    </button>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={4}>{t('chat.workStatus.linkedIssues.unlink')}</TooltipContent>
-              </Tooltip>
-            </>
-          )}
-          ariaLabel={entry.kind === 'tracker'
-            ? t('chat.workStatus.linkedIssues.openTrackerItem', { identifier: entry.identifier, provider: trackerNameOf(entry.provider) })
-            : entry.kind === 'guest' || entry.kind === 'external'
-              ? t('chat.workStatus.linkedIssues.openGuest', { id: entry.identifier })
-              : openLinkedAriaLabel(entry)}
-        />
-      ))}
-
-      {visibleKnowledge.notes.map((note) => (
-        <WorkStatusRow
-          key={note.id}
-          leading={renderUnpinButton(() => unpinNote(note.id))}
-          label={note.body.trim().split('\n')[0] || note.body.trim()}
-          value={<WorkStatusValue tone="muted">{t('chat.workStatus.breakdown.pinnedNote')}</WorkStatusValue>}
-        />
-      ))}
-      {pinnedOnlyPlans.map((plan) => (
-        <WorkStatusRow
-          key={plan.id}
-          leading={renderUnpinButton(() => unpinPlan(plan.id))}
-          label={plan.title}
-          value={<WorkStatusValue tone="muted">{t('chat.workStatus.breakdown.pinnedPlan')}</WorkStatusValue>}
-        />
-      ))}
-      {loadedSkills.map((skill) => (
-        <WorkStatusRow
-          key={`skill:${skill.id}`}
-          muted
-          icon="book"
-          label={<span dir="auto">{skill.name}</span>}
-          tooltip={skill.name}
-          onClick={() => openLoadedSkill(skill)}
-          ariaLabel={t('chat.workStatus.loadedSkills.open', { name: skill.name })}
-        />
-      ))}
-      {memoryCount > 0 ? (
-        <WorkStatusRow
-          label={t('chat.workStatus.breakdown.memory')}
-          value={<WorkStatusValue>{memoryCount}</WorkStatusValue>}
-        />
+      {visible && sessionId && directory && gallery.count > 0 ? (
+        <WorkStatusImages key={gallery.owner} sessionId={sessionId} directory={directory} gallery={gallery} />
       ) : null}
+      <WorkStatusRowFold
+        resetKey={sessionId}
+        limit={LINKED_LIMIT}
+        rows={[
+          ...linkedPlans.map((plan) => (
+            <WorkStatusRow
+              key={`plan:${plan.id}`}
+              muted
+              leading={pinnedPlanIds.has(plan.id)
+                ? renderUnpinButton(() => unpinPlan(plan.id))
+                : <Icon name="file-text" className="size-[0.8125rem] shrink-0 text-muted-foreground" />}
+              label={<span dir="auto">{plan.title}</span>}
+              tooltip={plan.title}
+              onClick={projectRef && directory ? () => {
+                openLinkedPlan(plan);
+                leaveWorkStatus?.();
+              } : undefined}
+              ariaLabel={t('chat.workStatus.linkedPlans.open', { title: plan.title })}
+              value={plan.progress ? (
+                plan.progress.done >= plan.progress.total
+                  ? <WorkStatusValue tone="success">{t('rightSidebar.contextNotesTodo.plans.progress.done')}</WorkStatusValue>
+                  : <WorkStatusValue tone="muted">{`${plan.progress.done}/${plan.progress.total}`}</WorkStatusValue>
+              ) : <WorkStatusValue tone="muted">{t('chat.workStatus.breakdown.pinnedPlan')}</WorkStatusValue>}
+            />
+          )),
 
-      <WorkStatusRow
-        label={t('chat.workStatus.breakdown.skills')}
-        value={<WorkStatusValue>{skills.length}</WorkStatusValue>}
+          ...linked.map((entry) => (
+            <WorkStatusRow
+              key={entry.id}
+              leading={renderLinkedIcon(entry)}
+              label={renderLinkedLabel(entry)}
+              tooltip={entry.title ? renderLinkedLabel(entry) : undefined}
+              muted
+              onClick={(event) => {
+                if (openTrackerItem(entry.url, directory, event) !== 'guest-panel') leaveWorkStatus?.();
+              }}
+              className="group/linked hover:[&_.truncate]:[mask-image:linear-gradient(to_right,black_calc(100%-1.75rem),transparent_calc(100%-0.75rem))] has-[:focus-visible]:[&_.truncate]:[mask-image:linear-gradient(to_right,black_calc(100%-1.75rem),transparent_calc(100%-0.75rem))] rtl:hover:[&_.truncate]:[mask-image:linear-gradient(to_left,black_calc(100%-1.75rem),transparent_calc(100%-0.75rem))] rtl:has-[:focus-visible]:[&_.truncate]:[mask-image:linear-gradient(to_left,black_calc(100%-1.75rem),transparent_calc(100%-0.75rem))] pointer-coarse:[&_.truncate]:[mask-image:none]!"
+              value={(
+                <span className="relative flex shrink-0 items-center gap-1.5">
+                  <CopyLinkedReferenceButton url={entry.url} />
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="pointer-events-auto inline-flex shrink-0">
+                        <button
+                          type="button"
+                          disabled={!sessionId || !directory}
+                          aria-label={t('chat.workStatus.linkedIssues.unlink')}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            unlinkLinkedThread(entry);
+                          }}
+                          className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40 disabled:hover:text-muted-foreground pointer-coarse:p-2"
+                        >
+                          <Icon name="close" className="size-[0.8125rem]" />
+                        </button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" sideOffset={4}>{t('chat.workStatus.linkedIssues.unlink')}</TooltipContent>
+                  </Tooltip>
+                </span>
+              )}
+              ariaLabel={entry.kind === 'tracker'
+                ? t('chat.workStatus.linkedIssues.openTrackerItem', { identifier: entry.identifier, provider: trackerNameOf(entry.provider) })
+                : entry.kind === 'guest' || entry.kind === 'external'
+                  ? t('chat.workStatus.linkedIssues.openGuest', { id: entry.identifier })
+                  : openLinkedAriaLabel(entry)}
+            />
+          )),
+
+          ...visibleKnowledge.notes.map((note) => (
+            <WorkStatusRow
+              key={note.id}
+              muted
+              leading={renderUnpinButton(() => unpinNote(note.id))}
+              label={note.body.trim().split('\n')[0] || note.body.trim()}
+              value={<WorkStatusValue tone="muted">{t('chat.workStatus.breakdown.pinnedNote')}</WorkStatusValue>}
+            />
+          )),
+          ...pinnedOnlyPlans.map((plan) => (
+            <WorkStatusRow
+              key={plan.id}
+              muted
+              leading={renderUnpinButton(() => unpinPlan(plan.id))}
+              label={plan.title}
+              value={<WorkStatusValue tone="muted">{t('chat.workStatus.breakdown.pinnedPlan')}</WorkStatusValue>}
+            />
+          )),
+          ...loadedSkills.map((skill) => (
+            <WorkStatusRow
+              key={`skill:${skill.id}`}
+              muted
+              icon="book"
+              label={<span dir="auto">{skill.name}</span>}
+              tooltip={skill.name}
+              onClick={() => openLoadedSkill(skill)}
+              ariaLabel={t('chat.workStatus.loadedSkills.open', { name: skill.name })}
+            />
+          )),
+        ]}
       />
-      <WorkStatusRow
-        label={t('chat.workStatus.breakdown.mcp')}
-        value={<WorkStatusValue>{mcpCount}</WorkStatusValue>}
-      />
+      {ambientCounts.length > 0 ? (
+        <WorkStatusRow muted icon="book" label={ambientCounts.join(' · ')} />
+      ) : null}
     </WorkStatusCollapsibleSection>
   );
 };

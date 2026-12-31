@@ -22,6 +22,7 @@ import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { buildGuestMessageItem, guestMessageActionsFor } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
+import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 import type { AgentMentionInfo } from './message/types';
 import type { StreamPhase, ToolPopupContent } from './message/types';
 import { deriveMessageRole } from './message/messageRole';
@@ -29,7 +30,7 @@ import { filterVisibleParts, normalizeParts } from './message/partUtils';
 import { normalizeUserDisplayParts } from './message/normalizeUserDisplayParts';
 import { useSourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { hasVisibleUserMessageContent, isHiddenUserMessage } from './message/hiddenUserMessage';
-import { flattenAssistantTextParts, flattenUserTextParts } from '@/lib/messages/messageText';
+import { flattenAssistantTextParts } from '@/lib/messages/messageText';
 import { assistantErrorNotice } from '@/lib/messages/assistantError';
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { formatModelRef } from '@/lib/opencode/modelRef';
@@ -44,6 +45,7 @@ import { areOptionalRenderRelevantMessagesEqual, areRenderRelevantMessagesEqual,
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import { toast } from 'sonner';
 import { useCopyMessageLink } from './message/useCopyMessageLink';
+import { useCopyConfirmation } from './useCopyConfirmation';
 import { useI18n } from '@/lib/i18n';
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -51,14 +53,14 @@ import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { useChatColumnActions } from './chatColumnSession';
+import { useChatColumnActions, useChatColumnSession } from './chatColumnSession';
 import { MessageSelectionMark } from './messageSelection/MessageSelectionMark';
 import { MESSAGE_SELECT_UNIT_ATTRIBUTE } from './messageSelection/useMessageSelectionClicks';
 import { useMessageSelectionEntry } from './messageSelection/useMessageSelectionEntry';
 import { useShownSteerWait } from '@/hooks/useShownSteerWait';
 import { SteerWaitOutline } from './message/SteerWaitOutline';
 import { useConsumeUserAnimation, useExpandedTools, useHasEverStreamedMessage, useStartedStreamingHeader, useStickyDisplayValue } from '@/hooks/useChatMessagePresentation';
-import { afterDelay } from '@/lib/timing/afterDelay';
+import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 const ToolOutputDialog = lazyWithChunkRecovery(() => import('./message/ToolOutputDialog'));
@@ -114,8 +116,8 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const providers = useConfigStore((state) => state.providers);
     const showReasoningTraces = useUIStore((state) => state.showReasoningTraces);
 
-    const [copiedCode, setCopiedCode] = React.useState<string | null>(null);
-    const [copiedMessage, setCopiedMessage] = React.useState(false);
+    const { copied: copiedCode, confirm: confirmCopiedCode } = useCopyConfirmation();
+    const [copiedMessage, confirmCopiedMessage] = useTransientFlag();
     const handleCopyLink = useCopyMessageLink(message.info.sessionID, message.info.id);
     const sliceBounds = slice ? `${sliceName ?? ''}-${slice.to?.partId ?? ''}:${slice.to?.offset ?? ''}` : '';
     const { expandedTools, toggleTool: handleToggleTool } = useExpandedTools(message.info.id, sliceBounds);
@@ -359,10 +361,9 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
             if (!result.ok) {
                 return;
             }
-            setCopiedCode(code);
-            afterDelay(2000, () => setCopiedCode(null));
+            confirmCopiedCode(code);
         });
-    }, []);
+    }, [confirmCopiedCode]);
 
     const headerVariantRaw = !isUser
         ? ((message.info.role === 'assistant' ? message.info.variant?.trim() : undefined) || turnGroupingContext?.assistantVariant)
@@ -417,14 +418,19 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
 
     const messageTextContent = React.useMemo(() => {
         if (isUser) {
-            return flattenUserTextParts(visibleParts);
+            return flattenAssistantTextParts(visibleParts);
+        }
+
+        const text = flattenAssistantTextParts(visibleParts);
+        if (text.length > 0) {
+            return text;
         }
 
         if (assistantErrorText && assistantErrorText.trim().length > 0) {
             return assistantErrorText;
         }
 
-        return flattenAssistantTextParts(visibleParts);
+        return '';
     }, [assistantErrorText, visibleParts, isUser]);
 
     const hasTextContent = messageTextContent.length > 0;
@@ -442,15 +448,16 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
             return false;
         }
         if (isUser) {
-            setCopiedMessage(true);
-            afterDelay(2000, () => setCopiedMessage(false));
+            confirmCopiedMessage();
         }
         return true;
-    }, [isUser, messageTextContent]);
+    }, [confirmCopiedMessage, isUser, messageTextContent]);
 
+    const columnDirectory = useChatColumnSession()?.directory;
     const handleSaveAsSnippet = React.useCallback(() => {
-        useSnippetsStore.getState().openQuickCreate({ content: messageTextContent });
-    }, [messageTextContent]);
+        const directory = (sessionId ? useSessionUIStore.getState().getDirectoryForSession(sessionId) : null) ?? columnDirectory ?? undefined;
+        useSnippetsStore.getState().openQuickCreate({ content: messageTextContent, directory });
+    }, [columnDirectory, messageTextContent, sessionId]);
 
     const handleCopyTurn = React.useCallback(async () => {
         const turnText = [...(earlierAssistantText ?? []), messageTextContent].filter((text) => text.length > 0).join('\n\n');
@@ -464,6 +471,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     }, [sessionId, message.info.id]);
 
     const guestActionEntries = useGuestActions();
+    const chatScope = useChatGuestScope();
     const messageRecordRef = React.useRef(message);
     messageRecordRef.current = message;
     const guestMessageActions = React.useMemo<MessageExtraAction[] | undefined>(() => {
@@ -478,10 +486,10 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                 const sessionTitle = useGlobalSessionsStore.getState().entityById.get(sessionId)?.title ?? null;
                 const directory = useSessionUIStore.getState().getDirectoryForSession(sessionId);
                 const item = buildGuestMessageItem(entry.action.id, { sessionId, sessionTitle, directory }, messageRecordRef.current);
-                void runGuestAction(entry, item, t);
+                void runGuestAction(entry, item, t, undefined, chatScope);
             },
         }));
-    }, [guestActionEntries, isUser, sessionId, t]);
+    }, [chatScope, guestActionEntries, isUser, sessionId, t]);
 
     const { onSelectMessages, promptUnitKey } = useMessageSelectionEntry({
         sessionId, messageId: message.info.id, isUser, turnId: turnGroupingContext?.turnId, hasTextContent,
@@ -495,17 +503,11 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const isStreamingPhase = streamPhase === 'streaming' || streamPhase === 'cooldown';
     const hasEverStreamed = useHasEverStreamedMessage(message.info.id, isStreamingPhase);
 
-    const setImagePreviewOpen = useUIStore((state) => state.setImagePreviewOpen);
-
-    const handleShowPopup = React.useCallback((content: ToolPopupContent) => {
-        setPopupContent(content);
-        setImagePreviewOpen(true);
-    }, [setImagePreviewOpen]);
+    const handleShowPopup = setPopupContent;
 
     const handlePopupChange = React.useCallback((open: boolean) => {
         setPopupContent((prev) => ({ ...prev, open }));
-        setImagePreviewOpen(open);
-    }, [setImagePreviewOpen]);
+    }, []);
 
     const isAnimationSettled = 'animationSettled' in message.info && Boolean(message.info.animationSettled);
     const allowAnimation = shouldAnimateMessage && !isAnimationSettled && !isStreamingPhase && !hasEverStreamed;
@@ -558,6 +560,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                             }}
                                             className={cn('px-5 py-3 shadow-none border', showSteerWait ? 'relative border-transparent' : 'border-primary/5')}
                                             data-user-message-bubble=""
+                                            data-theme-part="user-message"
                                             data-user-message-waiting={showSteerWait ? '' : undefined}
                                         >
                                             {showSteerWait ? <SteerWaitOutline /> : null}

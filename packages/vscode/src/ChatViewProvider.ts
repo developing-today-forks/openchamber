@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { createTrustReviewDelivery } from './opencodeTrust';
 import { scheduleCachedStateRetries } from './webviewCachedStateRetry';
 import { clearSettingsShortcutFocus, handleSettingsShortcutFocus } from './settingsShortcutFocus';
 import { handleBridgeMessage, type BridgeRequest, type BridgeResponse } from './bridge';
@@ -59,6 +60,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
   private readonly _pendingMessages = new Set<string>();
   private readonly _messageTimeouts = new Map<string, NodeJS.Timeout>();
+  private readonly _trustReview = createTrustReviewDelivery((directory) => {
+    void this._view?.webview.postMessage({
+      type: 'command',
+      command: 'reviewOpenCodeTrust',
+      payload: { directory },
+    });
+  });
   private readonly _MESSAGE_TIMEOUT = 5000;
   private readonly _MAX_RETRIES = 3;
 
@@ -86,7 +94,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   constructor(
     private readonly _context: vscode.ExtensionContext,
     private readonly _extensionUri: vscode.Uri,
-    private readonly _openCodeManager?: OpenCodeManager
+    private readonly _openCodeManager?: OpenCodeManager,
+    private readonly _sessionTabs = false,
   ) {
     this._webviewDevServerUrl = resolveWebviewDevServerUrl(this._context);
 
@@ -101,6 +110,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   ) {
     this._clearPendingMessages();
     this._view = webviewView;
+    this._trustReview.webviewOpening();
     const webview = webviewView.webview;
 
     const distUri = vscode.Uri.joinPath(this._extensionUri, 'dist');
@@ -143,6 +153,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }
       this._lastActiveEditorFilePayload = null;
       this._clearPendingMessages();
+      this._trustReview.webviewClosed();
       this._view = undefined;
     });
 
@@ -158,6 +169,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         if (this._view === webviewView) {
           this._clearPendingMessages();
           this._sendCachedState();
+          this._trustReview.webviewReady();
         }
         return;
       }
@@ -333,6 +345,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       command: 'openSession',
       payload: messageId ? { sessionId, messageId } : { sessionId },
     });
+  }
+
+  public reviewOpenCodeTrust(directory: string) {
+    this._trustReview.request(directory);
   }
 
   /** @public Called by sessionActivityWatcher through the provider it is handed; knip does not follow it there. */
@@ -553,15 +569,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  private _buildSseHeaders(extra?: Record<string, string>) {
-    return {
-      Accept: 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      ...(extra || {}),
-    };
-  }
-
   private async _startSseProxy(message: BridgeRequest): Promise<BridgeResponse> {
     const { id, type, payload } = message;
 
@@ -587,7 +594,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const start = await openSseProxy({
         manager: this._openCodeManager,
         path: normalizedPath,
-        headers: this._buildSseHeaders(headers),
+        headers,
         signal: controller.signal,
         onChunk: (chunk) => {
           this._view?.webview.postMessage({ type: 'api:sse:chunk', streamId, chunk });
@@ -658,6 +665,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       workspaceFolders,
       initialStatus,
       cliAvailable,
+      sessionTabs: this._sessionTabs,
       extensionVersion: String(this._context.extension?.packageJSON?.version || ''),
       devServerUrl: this._webviewDevServerUrl,
     });

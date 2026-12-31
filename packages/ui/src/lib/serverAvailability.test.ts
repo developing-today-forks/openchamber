@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { useConfigStore } from '@/stores/useConfigStore';
-import { checkServerAvailability, unansweredHealthVerdict, useServerAvailabilityStore } from './serverAvailability';
+import { markMiniChatWindow } from './miniChatWindow';
+import { checkServerAvailability, startServerAvailabilityWatch, unansweredHealthVerdict, useServerAvailabilityStore } from './serverAvailability';
 
 // The health-endpoint fields these tests vary; the endpoint's `status`
 // field is fixed to 'ok' by the helper below.
@@ -65,4 +66,23 @@ describe('an unanswered health check', () => {
     expect(unansweredHealthVerdict(true)).toBe('starting');
     expect(unansweredHealthVerdict(false)).toBe('server');
   });
+});
+
+test('Mini Chat checks an outage without running the proxy warning on connect', async () => {
+  const connected = useConfigStore.getState().isConnected;
+  const read = spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Fixture offline'));
+  markMiniChatWindow();
+  useConfigStore.setState({ isConnected: true });
+  const stop = startServerAvailabilityWatch();
+  try {
+    expect(read).not.toHaveBeenCalled();
+    useConfigStore.setState({ isConnected: false });
+    await checkServerAvailability();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(useServerAvailabilityStore.getState().unavailable).toBe('server');
+  } finally {
+    stop();
+    useConfigStore.setState({ isConnected: connected });
+    read.mockRestore();
+  }
 });

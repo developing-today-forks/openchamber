@@ -1,12 +1,16 @@
 import React, { useRef, useCallback } from "react"
 import type { StoreApi } from "zustand"
 import type { Message, Part } from "@/lib/opencode/model"
+import { isSubagentTool, subagentSessionId } from "@/lib/opencode/tools"
+import { subagentFollowUpID } from "@/lib/opencode/subagent-run"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface"
-import { subscribeDirectorySessionMessages, type DirectoryStore } from "./child-store"
+import { type DirectoryStore } from "./child-store"
+import { subscribeDirectorySessionMessages } from "./session-message-subscribers"
 import { countSyncPerformance } from "./performance-diagnostics"
-import { Binary } from "./binary"
+import { isPartAppend } from "./part-appends"
 import { messagesBefore } from "./message-ordering"
+import { resolveSessionRevertMessageID, subscribeArchivedRevertMessageID } from "./session-revert-resolver"
 import type { State } from "./types"
 import { EMPTY_PARTS, EMPTY_MESSAGES } from "./sync-empty-values"
 import { useDirectoryStore } from "./directory-sync-hooks"
@@ -77,6 +81,17 @@ const readCachedSessionMessageRecordsSnapshot = (
   return cached
 }
 
+const readLatestSessionMessageRecordsSnapshot = (
+  store: StoreApi<DirectoryStore>,
+  sessionID: string,
+): SessionMessageRecordsSnapshot | undefined => {
+  let latest: SessionMessageRecordsSnapshot | undefined
+  for (const snapshot of sessionMessageRecordsCache.get(store)?.values() ?? []) {
+    if (snapshot.sessionID === sessionID) latest = snapshot
+  }
+  return latest
+}
+
 const rememberSessionMessageRecordsSnapshot = (
   store: StoreApi<DirectoryStore>,
   snapshot: SessionMessageRecordsSnapshot,
@@ -131,27 +146,23 @@ export function dropCachedSessionMessageRecordsSnapshots(
 type TaskToolPart = Extract<Part, { type: "tool" }>
 
 const isTaskToolPart = (part: Part | undefined): part is TaskToolPart => (
-  part?.type === "tool" && part.tool?.trim().toLowerCase() === "task"
+  part?.type === "tool" && (isSubagentTool(part.tool) || part.tool?.trim().toLowerCase() === "task")
 )
 
-const readTaskSessionId = (part: Part | undefined): string | undefined => {
-  if (!isTaskToolPart(part)) return undefined
-  // SAFETY: part is a tool part here, so its state is a ToolState object whose optional metadata is read as unknown and checked below.
-  const metadata = (part.state as { metadata?: unknown } | undefined)?.metadata
-  if (!metadata || typeof metadata !== "object") return undefined
-  // SAFETY: metadata is a non-null object per the guard above; sessionId and sessionID are read as unknown and typeof-checked as strings before use.
-  const record = metadata as { sessionId?: unknown; sessionID?: unknown }
-  const value = typeof record.sessionId === "string" ? record.sessionId : record.sessionID
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined
-}
+const readTaskSessionId = (part: TaskToolPart) => part.state.status === "pending" ? undefined : subagentSessionId(part.state.metadata)
+
+const followUpTarget = (part: TaskToolPart) => part.state.status === "pending" || part.state.status === "error" ? undefined : subagentFollowUpID(part)
 
 const hasTaskSessionIdentityChange = (previous: Part[], current: Part[] | undefined): boolean => {
+  if (previous === current || (current && isPartAppend(previous, current))) return false
   let previousTaskCount = 0
   for (const part of previous) {
     if (!isTaskToolPart(part)) continue
     previousTaskCount += 1
-    const currentPart = current?.find((candidate) => candidate.id === part.id && isTaskToolPart(candidate))
-    if (!currentPart || readTaskSessionId(part) !== readTaskSessionId(currentPart)) return true
+    const currentPart = current?.find((candidate) => candidate.id === part.id)
+    if (currentPart === part) continue
+    if (!isTaskToolPart(currentPart) || readTaskSessionId(part) !== readTaskSessionId(currentPart)
+      || followUpTarget(part) !== followUpTarget(currentPart)) return true
   }
 
   let currentTaskCount = 0
@@ -180,11 +191,6 @@ const snapshotPartsMatchState = (snapshot: SessionMessageRecordsSnapshot, state:
   return true
 }
 
-export const getSessionRevertMessageID = (sessions: State["session"], sessionID: string): string | undefined => {
-  const result = Binary.search(sessions, sessionID, (session) => session.id)
-  return result.found ? sessions[result.index]?.revert?.messageID : undefined
-}
-
 const getReusableSessionMessageRecordsSnapshot = (
   store: StoreApi<DirectoryStore>,
   state: State,
@@ -195,7 +201,7 @@ const getReusableSessionMessageRecordsSnapshot = (
   const cached = readCachedSessionMessageRecordsSnapshot(store, sessionID, suspendPartUpdates, suspendedPartUpdatesMessageID)
   if (!cached) return undefined
   const sourceMessages = state.message[sessionID] ?? EMPTY_MESSAGES
-  const revertMessageID = getSessionRevertMessageID(state.session, sessionID)
+  const revertMessageID = resolveSessionRevertMessageID(state.session, sessionID)
   if (
     cached.sourceMessages === sourceMessages
     && cached.revertMessageID === revertMessageID
@@ -210,7 +216,7 @@ const getReusableSessionMessageRecordsSnapshot = (
 
 function getVisibleMessagesForSession(state: State, sessionID: string, previous?: SessionMessageRecordsSnapshot): VisibleMessagesForSession {
   const sourceMessages = state.message[sessionID] ?? EMPTY_MESSAGES
-  const revertMessageID = getSessionRevertMessageID(state.session, sessionID)
+  const revertMessageID = resolveSessionRevertMessageID(state.session, sessionID)
 
   if (
     previous
@@ -302,13 +308,13 @@ export function readSessionMessageRecordsSnapshot(
   const previousSnapshot = sameSession
     ? current
     : readCachedSessionMessageRecordsSnapshot(store, sessionID, suspendPartUpdates, suspendedPartUpdatesMessageID)
-  const nextSnapshot = buildSessionMessageRecordsSnapshot(
-    state,
-    sessionID,
-    previousSnapshot,
-    suspendPartUpdates,
-    suspendedPartUpdatesMessageID,
-  )
+  const nextSnapshot = previousSnapshot
+    ? buildSessionMessageRecordsSnapshot(state, sessionID, previousSnapshot, suspendPartUpdates, suspendedPartUpdatesMessageID)
+    : {
+        ...buildSessionMessageRecordsSnapshot(state, sessionID, readLatestSessionMessageRecordsSnapshot(store, sessionID)),
+        suspendPartUpdates,
+        suspendedPartUpdatesMessageID,
+      }
   rememberSessionMessageRecordsSnapshot(store, nextSnapshot)
   return nextSnapshot
 }
@@ -316,7 +322,7 @@ export function readSessionMessageRecordsSnapshot(
 export function useSessionMessageRecords(
   sessionID: string,
   directory?: string,
-  options?: { enabled?: boolean; suspendPartUpdates?: boolean; suspendPartUpdatesForMessageId?: string | null },
+  options?: { enabled?: boolean; readsOnceDisabled?: boolean; suspendPartUpdates?: boolean; suspendPartUpdatesForMessageId?: string | null },
 ) {
   const store = useDirectoryStore(directory)
   const snapshotRef = useRef<SessionMessageRecordsSnapshot>({
@@ -335,7 +341,8 @@ export function useSessionMessageRecords(
       return EMPTY_SESSION_MESSAGE_RECORDS
     }
     if (options?.enabled === false) {
-      return snapshotRef.current.sessionID === sessionID ? snapshotRef.current.list : EMPTY_SESSION_MESSAGE_RECORDS
+      const held = snapshotRef.current.sessionID === sessionID ? snapshotRef.current.list : EMPTY_SESSION_MESSAGE_RECORDS
+      if (held.length > 0 || !options.readsOnceDisabled) return held
     }
 
     snapshotRef.current = readSessionMessageRecordsSnapshot(
@@ -346,7 +353,7 @@ export function useSessionMessageRecords(
       options?.suspendPartUpdatesForMessageId ?? undefined,
     )
     return snapshotRef.current.list
-  }, [options?.enabled, options?.suspendPartUpdates, options?.suspendPartUpdatesForMessageId, sessionID, store])
+  }, [options?.enabled, options?.readsOnceDisabled, options?.suspendPartUpdates, options?.suspendPartUpdatesForMessageId, sessionID, store])
 
   const subscribe = useCallback((notify: () => void) => {
     if (!sessionID || options?.enabled === false) return () => undefined
@@ -373,11 +380,13 @@ export function useSessionMessageRecords(
     })
     const unsubscribeSession = store.subscribe((state, previous) => {
       if (state.session === previous.session) return
-      if (getSessionRevertMessageID(state.session, sessionID) !== getSessionRevertMessageID(previous.session, sessionID)) notify()
+      if (resolveSessionRevertMessageID(state.session, sessionID) !== resolveSessionRevertMessageID(previous.session, sessionID)) notify()
     })
+    const unsubscribeRevert = subscribeArchivedRevertMessageID(sessionID, notify)
     return () => {
       unsubscribeMessages()
       unsubscribeSession()
+      unsubscribeRevert()
     }
   }, [options?.enabled, options?.suspendPartUpdates, options?.suspendPartUpdatesForMessageId, sessionID, store])
 

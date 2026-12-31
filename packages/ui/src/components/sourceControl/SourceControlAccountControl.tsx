@@ -12,13 +12,14 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { SourceControlAuthAccount, SourceControlAuthStatus, SourceControlIdentity } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { VAULT_ACCOUNT_SOURCE_LABEL } from '@/lib/source-control/identity';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { cn } from '@/lib/utils';
 import { getManagedCredentialSourceLabelKey } from '@/lib/source-control/identity';
 import { useSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { useSourceControlAuthEntry, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { ProviderIcon } from './ProviderIcon';
 
-const AVATAR_CLASS = 'flex h-6 w-6 items-center justify-center overflow-hidden rounded-full border border-edge bg-muted/80';
+const AVATAR_CLASS = 'flex h-6 w-6 items-center justify-center overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)]';
 
 
 /**
@@ -27,13 +28,15 @@ const AVATAR_CLASS = 'flex h-6 w-6 items-center justify-center overflow-hidden r
  * nothing while that host is disconnected — connecting happens in Settings →
  * Integrations.
  */
-export const SourceControlAccountControl: React.FC<{ className?: string; identity: SourceControlIdentity }> = ({
-  className,
+export const SourceControlAccountControl: React.FC<{ identity: SourceControlIdentity; directory?: string }> = ({
   identity,
+  directory,
 }) => {
   const { t } = useI18n();
   const { sourceControl } = useRuntimeAPIs();
-  const entry = useSourceControlAuthEntry(identity);
+  const scope = nodeIdOfLocation(directory) ? directory : undefined;
+  const scopedIdentity = React.useMemo(() => ({ ...identity, directory: scope }), [identity, scope]);
+  const entry = useSourceControlAuthEntry(scopedIdentity);
   const descriptor = useSourceControlProvider(identity.provider);
   const provider = descriptor.label;
   const status: SourceControlAuthStatus | null = entry?.status ?? null;
@@ -44,13 +47,13 @@ export const SourceControlAccountControl: React.FC<{ className?: string; identit
     if (!accountId || isSwitching) return;
     setIsSwitching(true);
     try {
-      setStatus(identity, await sourceControl.authActivate(identity, accountId));
+      setStatus(scopedIdentity, await sourceControl.authActivate(identity, accountId, scope), accountId);
     } catch (error) {
       console.error('Failed to switch source control account:', error);
     } finally {
       setIsSwitching(false);
     }
-  }, [identity, isSwitching, setStatus, sourceControl]);
+  }, [identity, isSwitching, scope, scopedIdentity, setStatus, sourceControl]);
 
   if (status?.status !== 'connected') {
     return null;
@@ -74,7 +77,7 @@ export const SourceControlAccountControl: React.FC<{ className?: string; identit
 
   if (accounts.length <= 1) {
     return (
-      <div className={cn(AVATAR_CLASS, className)} title={title}>
+      <div className={AVATAR_CLASS} title={title}>
         {avatar}
       </div>
     );
@@ -85,15 +88,16 @@ export const SourceControlAccountControl: React.FC<{ className?: string; identit
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className={cn(AVATAR_CLASS, 'p-0 hover:ring-2 hover:ring-primary/40 disabled:opacity-50', className)}
+          className={cn(AVATAR_CLASS, 'oc-control-focus p-0 outline-none transition-[filter] hover:brightness-110 disabled:opacity-50')}
           title={title}
           disabled={isSwitching}
+          aria-busy={isSwitching}
         >
           {avatar}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel className="typography-ui-header font-semibold text-foreground">
+        <DropdownMenuLabel>
           {t('header.sourceControl.accountsTitle', { provider })}
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
@@ -116,12 +120,12 @@ export const SourceControlAccountControl: React.FC<{ className?: string; identit
                 <img
                   src={accountUser.avatarUrl}
                   alt={accountUser.username ? t('header.sourceControl.avatarWithLogin', { login: accountUser.username }) : t('header.sourceControl.avatar', { provider })}
-                  className="h-6 w-6 rounded-full border border-edge bg-muted object-cover"
+                  className="h-6 w-6 rounded-full object-cover"
                   loading="lazy"
                   referrerPolicy="no-referrer"
                 />
               ) : (
-                <div className="flex h-6 w-6 items-center justify-center rounded-full border border-edge bg-muted">
+                <div className="flex h-6 w-6 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)]">
                   <ProviderIcon descriptor={descriptor} variant="fill" className="h-3 w-3 text-muted-foreground" />
                 </div>
               )}
@@ -132,12 +136,12 @@ export const SourceControlAccountControl: React.FC<{ className?: string; identit
                 {accountUser.username ? (
                   <span className="truncate typography-micro text-muted-foreground">
                     <span className="font-mono">{accountUser.username}</span>
-                    <span className="mx-1 opacity-50">·</span>
+                    <span className="mx-1">·</span>
                     <span>{sourceLabel}</span>
                   </span>
                 ) : null}
               </span>
-              {isCurrent ? <Icon name="check" className="h-4 w-4 text-primary" /> : null}
+              {isCurrent ? <Icon name="check" className="h-4 w-4 text-foreground" /> : null}
             </DropdownMenuItem>
           );
         })}

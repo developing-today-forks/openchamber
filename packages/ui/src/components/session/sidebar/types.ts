@@ -6,11 +6,20 @@ export type SessionNode = {
   session: Session;
   children: SessionNode[];
   worktree: WorktreeMetadata | null;
+  unlisted?: boolean;
 };
 
 export type SessionGroupFolderScope = {
   scopeKey: string;
   directory: string | null;
+};
+
+export type RowPlace = 'space' | 'machine';
+
+export type SidebarMachineWork = {
+  nodeId: string;
+  name: string;
+  directory: string;
 };
 
 export type SessionGroup = {
@@ -23,6 +32,7 @@ export type SessionGroup = {
   worktree: WorktreeMetadata | null;
   /** The isolated space this group shows, with the state of its last answer. */
   space?: SpaceMark;
+  machine?: SidebarMachineWork;
   directory: string | null;
   folderScopeKey?: string | null;
   /**
@@ -35,6 +45,8 @@ export type SessionGroup = {
   draftTarget?: 'chat' | 'project';
   emptyMessage?: string;
   sessions: SessionNode[];
+  listedSessions?: SessionNode[];
+  navigationSessions?: SessionNode[];
 };
 
 export type GroupSearchData = {
@@ -44,3 +56,5 @@ export type GroupSearchData = {
   groupMatches: boolean;
   hasMatch: boolean;
 };
+
+export type WorktreePin = { directory: string; list: string };

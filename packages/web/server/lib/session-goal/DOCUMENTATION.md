@@ -38,6 +38,14 @@ the UI owns arming goals and presenting their state.
 - The job list is read again after the message tail so work started by that
   turn, including subagent shells and images, holds the audit before it nudges
   the agent over running work.
+- A wait on other work is a wait on work OpenCode reports live. A subagent
+  job counts only while its child session is in `/api/session/active`
+  (`../opencode/session-activity.js`), so a job record left `running` by an
+  OpenCode that stopped mid-subagent holds no goal.
+- No tick ends on an active goal without either an armed recheck or an event
+  that is certain to follow. Unknown state rechecks a bounded number of times
+  and then blocks with a reason; the dormant cases are listed under
+  *Why a note at the tail leaves the goal dormant*.
 - A wakeup received during an in-flight tick remains pending until that tick
   ends. Mid-goal edits leave its pending read intact. An abort invalidates the
   tick and pauses the goal even when a resumed tick is in flight, unless it is
@@ -123,9 +131,14 @@ before touching the filesystem). Rationale: metadata rides every
   client can tell an older server cut the text (an older server answers
   `{ ok }` alone) (OpenChamber-owned, registered before the generic proxy; JSON
   parsing via the `/api/goals` family in core-routes). The UI writes the file
-  BEFORE patching the goal metadata and falls back to an inline objective when
+  BEFORE patching the goal metadata, because the loop reads the file as soon
+  as the metadata lets it run, and falls back to an inline objective when
   the write fails; `clearSessionGoal` deletes the file and its history
-  best-effort. `GET .../versions` lists id and savedAt (no text);
+  best-effort. An edit sends `goalId` with the PUT, and the route writes the
+  file only while that goal is the stored one and not complete (`409`
+  otherwise) and answers with the `goalId` it checked. A server without the
+  check ignores the field and answers without it, so the UI knows which
+  servers decide the edit at the write. `GET .../versions` lists id and savedAt (no text);
   `GET/DELETE .../versions/:versionId` read and drop one version.
 - The tick resolves the effective objective fresh on every cycle (the file
   is live-editable mid-goal) and falls back to the inline `objective` when
@@ -236,7 +249,9 @@ progress check judges against. `spec-writer.js` owns it.
       background work is still going. The loop rechecks after
       another quiet window so a missed parent idle event cannot strand the
        goal when the child finishes. Historical children are never paged.
-       Unknown status, child, job or shell activity skips the audit and
+       The wait has no upper bound: a subagent may work for hours, and the
+       strip says "Waiting for subagents…" for it (*UI consumers*).
+       Unknown status, child, job, shell or message-list activity skips the audit and
        continuation and retries after 15, 30, then 60 seconds. A fourth failure
        blocks the goal with a resumable reason. Confirmed running work or a
        complete activity check resets this separate activity-failure counter;
@@ -260,9 +275,13 @@ progress check judges against. `spec-writer.js` owns it.
      stamps `time.completed` from it: every "finished" check in the tick reads
      `time.completed`, and without it a compaction looks still running. Other
      plumbing roles are dropped from the view;
-   - quiescence check via the message tail (trailing user message or
-     unfinished assistant reply → bail; the next idle transition re-arms,
-     except after an unchecked continuation, below);
+   - quiescence check via the message tail. A trailing prompt or an
+     unfinished assistant reply on an idle session is a turn that died, such
+     as an OpenCode killed mid-turn: no idle event follows, so the tick
+     rechecks after 15, 30 and 60 seconds and then blocks the goal with a
+     resumable reason ("The last turn left no reply to check"). A trailing
+     synthetic note bails without a timer unless a continuation is pending
+     (below);
    - background commands: the shells in the job list, read again after the
      messages so a command of the turn just read is listed; it includes the
      commands the session's subagents started. An OpenCode without the job
@@ -310,7 +329,7 @@ progress check judges against. `spec-writer.js` owns it.
      An archive made while the server was down is not seen: restart recovery
      lists only unarchived sessions, so that goal stays active and idle until
      the next message;
-    - a turn that ended in an error is recovered (`recovery.js`), not settled:
+    - a turn that ended in an error is recovered (`turn-error-recovery.js`), not settled:
       a refusal (`provider.content-filter`) moves the session to another
       model through `POST /api/session/:id/model`, trying other efforts of the
       same model, then the same model from another provider (same `modelID`
@@ -330,6 +349,11 @@ progress check judges against. `spec-writer.js` owns it.
       after output started;
     - terminal checks, cheapest first: `tokensUsed >= tokenBudget` → `budgetLimited`;
       `turnsUsed >= ` the turn limit (Settings → Goal, `sessionGoalMaxAutoTurns`, 1–200, default 20; read on every tick) → `blocked`;
+    - the progress audit's deadline is Settings → Goal, `sessionGoalAuditTimeout` (`default` or `custom`) with
+      `sessionGoalAuditTimeoutSeconds` (1–3600), read on every tick. `default` keeps today's deadlines (15 s on the
+      classifier path, the prompt-size budget on the small-model path); `custom` sets one
+      budget for the primary check and any fallback, starting at 60 s if only
+      the mode was saved;
     - error classification is independent of `finish`: `aborted` and `MessageAbortedError`
       keeps the pause/resume behavior; only a `finish: "length"` with no
       error, or `MessageOutputLengthError`, is an in-progress truncation that
@@ -392,7 +416,7 @@ progress check judges against. `spec-writer.js` owns it.
      after a restart, from the persisted streak alone. An idle session whose
      tail is the continuation itself, or an unfinished reply, is waited on
      after 15, 30 and 60 seconds, then the goal is `blocked` with a resumable
-     reason ("The continuation produced no reply to check"); Resume on the
+     reason ("The last turn left no reply to check"); Resume on the
      same stuck tail waits and blocks again the same way. Recovery never
      sends a second continuation, and an unreadable message list during it
      follows the activity-failure backoff. A healthy checker arms none of
@@ -416,7 +440,8 @@ progress check judges against. `spec-writer.js` owns it.
    `emitGoalNotification` so the user hears about it even with the UI closed:
    desktop + UI broadcast + the standard push fanout (web-push with full
    text; APNs with a generic per-type title and the session name as body).
-   It obeys the notify-on-completion setting. Conversely, while a goal is
+   `../notifications/goal-notice.ts` words it in the interface language and
+   applies the switches and focus rules of a finished turn. Conversely, while a goal is
    ACTIVE the notifications runtime suppresses per-turn "ready"
    notifications on every channel — they would only echo the loop's own
    continuations; error/question/permission notifications are untouched.
@@ -455,6 +480,11 @@ root sessions (`GET /api/session`, global, starts no location) and arms a
 kickoff for each one whose goal is active and has no timer or tick. The tick
 re-reads the goal from the store and checks the session is idle, so a busy
 session or a settled goal costs one read.
+
+If the session list fails or is malformed, recovery retries up to 6 times on
+an unref'd timer, beginning at 1 second and doubling the delay each time. An
+authoritative empty list ends recovery. A disconnect, new connection or
+runtime stop aborts the current read and clears the retry timer.
 
 ## UI consumers (packages/ui)
 
@@ -505,6 +535,10 @@ session or a settled goal costs one read.
   records it as a new version. `lib/goalObjectiveFiles.ts` backs it with
   `fetchGoalObjectiveVersions`/`fetchGoalObjectiveVersionContent` and
   `deleteGoalObjectiveVersion`.
+  The row's spinner label is
+  "Evaluating…" for an active goal on an idle session, and "Waiting for
+  subagents…" while a session under it runs, read from the live status index
+  (`hasActiveSubagent` in `sync/global-session-status.ts`).
 - `components/chat/GoalWriterPicker.tsx` — the writer model and effort in a
   goal window. A pick applies to that window; Remember, or
   `sessionGoalWriterRememberChoice`, saves it as the Settings default.
@@ -639,6 +673,12 @@ ordering used by create and scheduled goals.
 
 ## Limitations
 
+- An edit's objective file is live as soon as the server accepts it, because
+  the file is keyed by session. When the goal completes, or another client
+  replaces it, between that file write and the edit's metadata write, the Save
+  fails and the goal keeps its status, id, budget and turn count, while its
+  objective already reads the edited text.
+
 - If goal metadata cannot be read or saved at retry exhaustion, settlement
   cannot be persisted or notified. The tick logs the failure and stops until
   another event or Resume arms it.
@@ -692,8 +732,7 @@ Creation coerces its objective with `String(objective ?? '')` before fitting it.
 Warning causes retain arbitrary thrown values and the existing `message || cause`
 logging fallback. The persistence callback's return value is ignored, but its
 completion is awaited before the goal is returned. Small-model generation owns
-the string contract for distilled text and accepts the existing `sessionID` and
-omitted options.
+the string contract for distilled text and accepts omitted options.
 
 ### Why the loop checks fields at their point of use
 
@@ -758,6 +797,29 @@ Archive, so the loop must not prompt an archived session. Skipping it while
 archived was rejected: the goal would stay active, and the first idle event
 after a restore would continue it without the user asking. A pause keeps the
 goal and its counters, shows as paused after a restore, and Resume continues it.
+
+### Why a subagent job needs a running child session and not only its job record
+
+OpenCode stores a background job's row when it starts and clears it when the
+job settles. The OpenCode that OpenChamber manages runs no restart sweep
+(`../opencode/DOCUMENTATION.md`, *Why restart recovery has one continuation
+per user turn*), so a subagent job whose OpenCode stopped mid-run stays listed
+as `running` for good, and the goal waited on it through every restart until
+the user deleted the child session (#8350). The running-session list is live
+state of the current OpenCode process, so the job counts only while its child
+is on it. A time limit on the wait was rejected: a real subagent can outlast
+any limit, and a stale record would still hold the goal until it expired.
+
+### Why a note at the tail leaves the goal dormant
+
+A synthetic message that wakes nobody (a child's silent status, a stopped
+workflow) leaves an idle session with a user-shaped tail, and the session
+continues when the work the note belongs to reports back. Blocking there would
+stop goals that wait on a child's timer or pull request. A trailing prompt or
+unfinished reply has no such later event, so only those are bounded. A goal
+on a session with no reply yet is dormant the same way until its first turn,
+and so is one whose objective file is unreadable with no inline text, until
+the next idle event reads the file again.
 
 ### Why failed session and activity reads retry before blocking
 
@@ -825,3 +887,20 @@ couple clients to its wording, and a later uncertain release could be missed;
 the job instead records `sendUncertain`, and the UI picks the "may have been
 sent" heading from that flag. Jobs without the flag keep the certain heading,
 so an older jobs file or server reads as before.
+
+### Why the audit deadline is configurable and not longer by default
+
+A local, single-slot evaluator endpoint queues the audit behind other work for
+longer than the default deadline (#7383). Custom gives the goal audit a single
+budget. It starts before evaluator selection, and fallback receives only the
+remaining time after an early failure or unusable answer. A goal's Jev request
+does not linger after a timeout. The connection to OpenCode or the classifier
+uses a request-local transport deadline for Custom; upstream providers and
+proxies may still end a request sooner. Default keeps the built-in budgets.
+
+Pausing, stopping, clearing or editing the goal invalidates the current audit.
+Its signal aborts the evaluator request, and a late answer cannot settle the
+goal or start fallback. Only audit failures or expiration count toward the
+two-failure rule. Expiration or cancellation stops waiting for the classifier
+endpoint without cancelling the underlying credential read. A late lookup
+cannot start an evaluator or keep the next tick parked.

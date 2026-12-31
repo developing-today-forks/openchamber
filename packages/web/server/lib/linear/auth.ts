@@ -1,11 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { isVaultReference } from '../environment/vault.js';
 import { updateRawSettingsFile } from '../settings/settings-update-read.js';
+import { publishFileChange } from '../shared/file-publication.js';
 import { isPlainObject, readEnv, readFiniteNumber, readTrimmedString } from './parse.js';
+import { writeJsonFile } from './json-file.js';
 
 export interface LinearUser {
   id: string;
@@ -116,13 +117,6 @@ function settingsFile() {
   return path.join(resolveDataDir(), 'settings.json');
 }
 
-function ensureStorageDir() {
-  const dir = resolveDataDir();
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-}
-
 export class LinearAuthError extends Error {
   code: string;
   constructor(message: string, code: string) {
@@ -212,28 +206,6 @@ function readJsonFile(filePath: string, maxBytes: number) {
       console.error('Failed to read Linear auth file:', error);
     }
     return null;
-  }
-}
-
-function writeJsonFile(filePath: string, payload: { workspaces: LinearAuth[] } | LinearSettings) {
-  ensureStorageDir();
-  const tmpFile = writeFileSyncExclusiveTemp(
-    (target, contents, options) => fs.writeFileSync(target, contents, options),
-    filePath,
-    JSON.stringify(payload, null, 2),
-  );
-  // Best-effort only: the temp file is already created 0600 above, so a
-  // chmod failure here cannot leave a world-readable credential file.
-  try {
-    fs.chmodSync(tmpFile, 0o600);
-  } catch {
-    void 0;
-  }
-  renameSyncWithRetry((from, to) => fs.renameSync(from, to), tmpFile, filePath);
-  try {
-    fs.chmodSync(filePath, 0o600);
-  } catch {
-    void 0;
   }
 }
 
@@ -375,15 +347,17 @@ function readAuthListForUpdate() {
   return normalizeAuthList(data).list;
 }
 
-function writeAuthList(list: LinearAuth[]) {
+function writeAuthList(list: LinearAuth[], user = false) {
+  const filePath = storageFile();
   if (!list.length) {
-    const filePath = storageFile();
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
+      publishFileChange(filePath, user);
     }
     return;
   }
-  writeJsonFile(storageFile(), { workspaces: list });
+  writeJsonFile(filePath, { workspaces: list });
+  publishFileChange(filePath, user);
 }
 
 function readSettings(): LinearSettings {
@@ -445,6 +419,21 @@ export const configureLinearVaultReader = (reader: LinearVaultReader | null) => 
 export const readLinearVaultToken = (reference: string): Promise<LinearVaultOutcome> => (readVaultSecret
   ? readVaultSecret(reference)
   : Promise.resolve({ ok: false, reason: 'vault-unavailable' }));
+
+export function listLinearOAuthAccounts(file = storageFile()) {
+  const result = readBoundedFileSync(file, LINEAR_AUTH_FILE_MAX_BYTES);
+  if (!result.ok) {
+    if (result.reason === 'missing') return [];
+    throw new Error('Linear auth is unavailable');
+  }
+  const parsed: unknown = JSON.parse(result.buffer.toString('utf8'));
+  if (!isPlainObject(parsed)) throw new Error('Linear auth is unavailable');
+  const entries = Array.isArray(parsed.workspaces) ? parsed.workspaces : [parsed];
+  if (entries.some((entry) => !isPlainObject(entry) || !normalizeAuthEntry(entry))) throw new Error('Linear auth is unavailable');
+  return normalizeAuthList(parsed).list.map(({ workspaceId, organization, user }) => ({
+    provider: 'linear', instance: null, account: workspaceId, label: organization?.name ?? user?.displayName ?? workspaceId,
+  }));
+}
 
 export function setLinearAuth(input: LinearAuthInput, options: { activate?: boolean } = {}) {
   const tokenReference = readTrimmedString(input?.tokenReference);
@@ -524,7 +513,7 @@ export function setLinearAuth(input: LinearAuthInput, options: { activate?: bool
     next.current = wasCurrent;
   }
 
-  writeAuthList(list);
+  writeAuthList(list, options.activate !== false);
   return next;
 }
 
@@ -541,7 +530,7 @@ export function activateLinearAuth(workspaceId: string) {
   list.forEach((entry, idx) => {
     entry.current = idx === index;
   });
-  writeAuthList(list);
+  writeAuthList(list, true);
   return true;
 }
 
@@ -556,14 +545,14 @@ export function clearLinearAuth(workspaceId?: string | null) {
       ? list.filter((entry) => entry.workspaceId !== id)
       : list.filter((entry) => !entry.current);
     if (!remaining.length) {
-      writeAuthList([]);
+      writeAuthList([], true);
       return true;
     }
     if (!remaining.some((entry) => entry.current)) {
       const first = remaining[0];
       if (first) first.current = true;
     }
-    writeAuthList(remaining);
+    writeAuthList(remaining, true);
     return true;
   } catch (error) {
     console.error('Failed to clear Linear auth file:', error);

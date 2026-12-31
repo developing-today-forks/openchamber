@@ -19,7 +19,8 @@ function createChildDirectories(directory, count) {
   }
   return fs.readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b));
 }
 
 function directoryAt(directories, index) {
@@ -55,8 +56,8 @@ describe('agent directory walk limits', () => {
     const projectRoot = path.join(projectDir, '.opencode', 'agents');
     const userDirectories = createChildDirectories(userRoot, 5000);
     const projectDirectories = createChildDirectories(projectRoot, 5000);
-    const userOverCap = directoryAt([...userDirectories].sort((a, b) => a.localeCompare(b)), -1);
-    const userInCap = directoryAt(userDirectories, userDirectories[0] === userOverCap ? 1 : 0);
+    const userOverCap = directoryAt(userDirectories, -1);
+    const userInCap = directoryAt(userDirectories, 0);
     const projectInCap = directoryAt(projectDirectories, 0);
     const projectOverCap = directoryAt(projectDirectories, -1);
 
@@ -70,17 +71,16 @@ describe('agent directory walk limits', () => {
     expect(listNames(projectDir)).toEqual([
       `${projectInCap}/project-in`,
       'project-second-root',
-      'user-in',
+      `${userInCap}/user-in`,
       'user-second-root',
     ].sort((a, b) => a.localeCompare(b)));
-    expect(getAgentConfig('user-in', projectDir).path).toBe(path.join(userRoot, userInCap, 'user-in.md'));
-    expect(getAgentConfig('user-out', projectDir).source).toBe('none');
+    expect(getAgentConfig(`${userInCap}/user-in`, projectDir).path).toBe(path.join(userRoot, userInCap, 'user-in.md'));
   });
 
   it('returns complete results when a root has exactly 5000 directories', () => {
     const userRoot = path.join(process.env.XDG_CONFIG_HOME, 'opencode', 'agents');
     const projectRoot = path.join(projectDir, '.opencode', 'agents');
-    const userDirectories = createChildDirectories(userRoot, 4999).sort((a, b) => a.localeCompare(b));
+    const userDirectories = createChildDirectories(userRoot, 4999);
     const projectDirectories = createChildDirectories(projectRoot, 4999);
     const userLastDirectory = directoryAt(userDirectories, -1);
     const projectLastDirectory = directoryAt(projectDirectories, -1);
@@ -91,7 +91,7 @@ describe('agent directory walk limits', () => {
     expect(listNames(projectDir)).toEqual([
       `${projectLastDirectory}/project-at-cap`,
     ].sort((a, b) => a.localeCompare(b)));
-    expect(getAgentConfig('user-at-cap', projectDir).path)
+    expect(getAgentConfig(`${userLastDirectory}/user-at-cap`, projectDir).path)
       .toBe(path.join(userRoot, userLastDirectory, 'user-at-cap.md'));
   });
 
@@ -101,7 +101,7 @@ describe('agent directory walk limits', () => {
     const userPath = writeAgent(userRoot, 'business/operations', 'user-oncall');
     writeAgent(projectRoot, 'ops/oncall', 'project-incident');
 
-    expect(getAgentConfig('user-oncall', projectDir).path).toBe(userPath);
-    expect(listNames(projectDir)).toEqual(['ops/oncall/project-incident', 'user-oncall']);
+    expect(getAgentConfig('business/operations/user-oncall', projectDir).path).toBe(userPath);
+    expect(listNames(projectDir)).toEqual(['business/operations/user-oncall', 'ops/oncall/project-incident']);
   });
 });

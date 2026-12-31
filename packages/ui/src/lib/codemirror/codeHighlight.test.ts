@@ -4,7 +4,8 @@ import { codeToTokens } from '@pierre/highlights';
 
 import { getCodeTokenTheme } from '@/lib/shiki/appThemeRegistry';
 import { themes } from '@/lib/theme/themes';
-import { loadHighlights } from '@/components/chat/markdown/highlightsEngine';
+import { getLanguageFromExtension } from '@/lib/toolHelpers';
+import { MAX_HIGHLIGHTED_LINE_LENGTH, loadHighlights } from '@/components/chat/markdown/highlightsEngine';
 
 const dom = new Window();
 Object.assign(globalThis, {
@@ -52,6 +53,26 @@ const expectedColors = (code: string): string[][] =>
   codeToTokens(code, { lang: 'typescript', theme }).tokens.map((line) =>
     line.flatMap((token) => Array.from({ length: token.content.length }, () => token.color ?? '')));
 
+test('Blood edits carry multiline string state across editor lines', async () => {
+  const language = getLanguageFromExtension('clipboard.blood');
+  if (language !== 'blood') throw new Error('Expected Blood');
+  const view = new EditorView({
+    doc: 'let s = "first\nsecond"; let x = 1',
+    extensions: [codeHighlightExtension({ language, theme })],
+    parent: document.body,
+  });
+  views.push(view);
+  await loadHighlights();
+  jest.advanceTimersByTime(20);
+  const [first, second] = paintedColors(view);
+  expect(first[9]).toBeTruthy();
+  expect(second[0]).toBe(first[9]);
+  expect(second[9]).toBe(first[0]);
+  expect(second[0]).not.toBe(second[9]);
+  view.dispatch({ changes: { from: 8, to: 9 } });
+  expect(paintedColors(view)[1][9]).toBe(first[9]);
+});
+
 test('incremental colors match a full pass after typing and multi-range edits', async () => {
   const view = new EditorView({
     doc: 'const a = 1;\nlet b = "x";\n',
@@ -70,4 +91,21 @@ test('incremental colors match a full pass after typing and multi-range edits', 
 
   view.dispatch({ changes: [{ from: 0, to: 3 }, { from: view.state.doc.length, insert: '// end\nconst c = `t`;' }] });
   expect(paintedColors(view)).toEqual(expectedColors(view.state.doc.toString()));
+});
+
+test('a line at the highlight limit keeps its text but loses syntax colors, shorter lines keep theirs', async () => {
+  const longLine = `const x = "${'a'.repeat(MAX_HIGHLIGHTED_LINE_LENGTH - 13)}";`;
+  const view = new EditorView({
+    doc: `const a = 1;\n${longLine}`,
+    extensions: [codeHighlightExtension({ language: 'typescript', theme })],
+    parent: document.body,
+  });
+  views.push(view);
+  await loadHighlights();
+  jest.advanceTimersByTime(20);
+
+  const [short, long] = paintedColors(view);
+  expect(short).toEqual(expectedColors('const a = 1;')[0]);
+  expect(long).toHaveLength(MAX_HIGHLIGHTED_LINE_LENGTH);
+  expect(new Set(long).size).toBe(1);
 });

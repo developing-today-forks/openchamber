@@ -5,7 +5,7 @@ import type { IndexerSession } from '../message-search/indexer.js';
 import type { Application } from '../shared/http-contracts.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { readBoundedResponseText } from '../shared/response-body.js';
-import { createSessionIndex, toIndexedSession, type ArchiveOverlay, type IndexedSession } from './index.js';
+import { createSessionIndex, toIndexedSession, type ArchiveOverlay, type IndexedSession, type SessionIndexChange } from './index.js';
 import { registerSessionIndexRoutes } from './routes.js';
 import { namesDatabaseError } from '../opencode/database-health.js';
 
@@ -13,6 +13,7 @@ const jsonSchema: z.ZodType<JsonValue> = z.json();
 const pageSchema = z.object({
   data: z.array(jsonSchema),
   cursor: z.object({ next: z.string().min(1).nullish() }).nullish(),
+  next: z.string().min(1).nullish(),
 });
 const wrappedSchema = z.object({ data: jsonSchema });
 const READ_TIMEOUT_MS = 15_000;
@@ -42,6 +43,7 @@ const newestFirst = (left: IndexedSession, right: IndexedSession) =>
   right.updated - left.updated || Buffer.compare(Buffer.from(right.id), Buffer.from(left.id));
 
 interface SessionIndexRuntimeOptions {
+  observeHidden?: (record: JsonValue) => void;
   buildOpenCodeUrl: (route: string, prefix: string) => string;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   globalEventHub: Pick<GlobalMessageStreamHub, 'subscribeStatus'>;
@@ -59,6 +61,7 @@ export const createSessionIndexRuntime = ({
   readArchiveOverlay,
   hiddenSessions,
   reportSessionList = () => {},
+  observeHidden,
 }: SessionIndexRuntimeOptions) => {
   const readJson = async (route: string, maxBytes: number): Promise<JsonValue | undefined> => {
     const response = await fetch(buildOpenCodeUrl(route, ''), { headers: getOpenCodeAuthHeaders(), signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
@@ -73,6 +76,7 @@ export const createSessionIndexRuntime = ({
     return jsonSchema.parse(JSON.parse(bounded.text));
   };
 
+  const changeListeners = new Set<(change?: SessionIndexChange) => void>();
   const index = createSessionIndex({
     listPage: async (cursor) => {
       let page;
@@ -87,7 +91,7 @@ export const createSessionIndexRuntime = ({
         throw error;
       }
       reportSessionList({ ok: true });
-      return { data: page.data, next: page.cursor?.next ?? null };
+      return { data: page.data, next: page.cursor ? page.cursor.next ?? null : page.next ?? null };
     },
     getSession: async (sessionID) => {
       const record = await readJson(`/api/session/${encodeURIComponent(sessionID)}`, SESSION_DETAIL_MAX_BYTES);
@@ -98,8 +102,12 @@ export const createSessionIndexRuntime = ({
       return session;
     },
     readArchiveOverlay,
-    onEntry: (entry) => {
+    onEntry: (entry, record) => {
       if (entry.hidden) hiddenSessions.add(entry.id);
+      if (entry.hidden && entry.kind === 'lead-review') observeHidden?.(record);
+    },
+    onChange: (change) => {
+      for (const listener of changeListeners) listener(change);
     },
     onStale: () => {
       scheduleRebuild(connection, 0);
@@ -171,7 +179,7 @@ export const createSessionIndexRuntime = ({
         seenIds.add(entry.id);
         if (entry.leadDirectory !== null) leads.push({ id: entry.id, directory: entry.leadDirectory });
       }
-      const next = page.cursor?.next;
+      const next = page.cursor ? page.cursor.next : page.next;
       if (!next) return leads;
       if (seenCursors.has(next) || page.data.length === 0) throw new Error('Session list pagination did not advance');
       seenCursors.add(next);
@@ -180,12 +188,24 @@ export const createSessionIndexRuntime = ({
     throw new Error('Session list pagination did not settle');
   };
 
+  const noteArchiveChange = (sessionID: string) => index.touch(sessionID);
   return {
     index,
+    subscribe: (listener: (change?: SessionIndexChange) => void) => {
+      changeListeners.add(listener);
+      return () => { changeListeners.delete(listener); };
+    },
     listLeads,
     markStale,
     observeWirePayload: (payload: JsonValue | undefined) => index.observe(payload),
-    noteArchiveChange: (sessionID: string) => index.touch(sessionID),
+    noteArchiveChange,
+    sessionHooks: (notifyArchive: (sessionID: string, archivedAt: number | null) => void) => ({
+      indexCreated: index.created,
+      onSessionArchived(sessionID: string, archivedAt: number | null) {
+        noteArchiveChange(sessionID);
+        notifyArchive(sessionID, archivedAt);
+      },
+    }),
     registerRoutes: (app: Application) => registerSessionIndexRoutes(app, index, (sessionID) => hiddenSessions.has(sessionID)),
     listRootSessions: async (): Promise<IndexerSession[] | null> => {
       if (!(await index.whenSettled())) return null;

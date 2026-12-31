@@ -1,10 +1,11 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@/styles/fonts';
 import '@/styles/katex-css';
 import '@/index.css';
 import '@/lib/debug';
 import { SessionAuthGate } from '@/components/auth/SessionAuthGate';
+import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
+import { startConnectionRecoveryWatch } from '@/components/connection/watchConnectionRecovery';
 import { preloadMarkdownRenderer } from '@/components/chat/markdownRendererLoader';
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
 import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
@@ -16,13 +17,21 @@ import { prefetchSessionBeforeMount } from '@/sync/sync-context';
 import { ElectronMiniChatApp } from './ElectronMiniChatApp';
 import { readMiniChatConfig } from './miniChatConfig';
 import { initializeSharedPreferences } from './initializeSharedPreferences';
+import { installPenDragRelay } from '@/lib/penDragRelay';
+import { installPointerFocus } from '@/lib/pointerFocus';
+import { desktopSideRelay } from '@/lib/desktopSideRelay';
+import { provideSideRelay } from '@/lib/relay/side-relay';
 
 export function renderElectronMiniChatApp(apis: RuntimeAPIs) {
+  installPenDragRelay();
+  installPointerFocus();
+  provideSideRelay(desktopSideRelay);
   // Mini Chat shares the device id but not the main window's layout state.
   markMiniChatWindow();
+  startConnectionRecoveryWatch();
   initializeSharedPreferences({ logLabel: '[mini-chat-main]', reportDeviceSettings: false });
   leaveLastActiveSessionToMainWindow();
-  preloadMarkdownRenderer();
+  void preloadMarkdownRenderer();
   const { mode, sessionId, directory } = readMiniChatConfig();
   if (mode === 'session' && sessionId && directory) {
     prefetchSessionBeforeMount({ sessionID: sessionId, directory });
@@ -40,6 +49,7 @@ export function renderElectronMiniChatApp(apis: RuntimeAPIs) {
           <ThemeProvider>
             <SessionAuthGate>
               <ElectronMiniChatApp apis={apis} />
+              <ServerUnavailableScreen apis={apis} warmOnly />
             </SessionAuthGate>
           </ThemeProvider>
         </ThemeSystemProvider>

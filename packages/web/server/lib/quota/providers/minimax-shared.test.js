@@ -275,3 +275,7 @@ describe('MiniMax credential selection (#1755)', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+it('keeps the aliases the provider registry lists', () => {
+  expect(provider.aliases).toEqual(['minimax-test']);
+});

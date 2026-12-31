@@ -3,14 +3,15 @@ import React from 'react';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { resolveModelRefs } from '@/lib/modelRefs';
+import type { ModelRef } from '@/lib/settings/parsers';
 
-export const useModelLists = (directory?: string) => {
+export const useModelLists = (directory?: string | null, targetHidden?: readonly ModelRef[]) => {
   const providers = useConfigStore((state) => (directory === undefined
     ? state.providers
     : selectProvidersForDirectory(state, directory)));
   const favoriteModels = useUIStore((state) => state.favoriteModels);
   const recentModels = useUIStore((state) => state.recentModels);
-  const hiddenModels = useUIStore((state) => state.hiddenModels);
+  const hiddenModels = useUIStore((state) => targetHidden ?? state.hiddenModels);
 
   // OpenCode's own `hidden` (its config) keeps a model out of every picker too.
   useLoadedOpenCodeModelSettings();

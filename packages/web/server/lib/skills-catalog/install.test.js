@@ -261,7 +261,8 @@ describe.skipIf(WIN)('installSkillsFromRepository against a real clone', () => {
     expect(result.installed).toEqual([]);
     expect(result.skipped).toHaveLength(1);
     expect(result.skipped[0]).toMatchObject({ skillName: 'evil-skill' });
-    expect(result.skipped[0].reason).toMatch(/symlink/i);
+    // The selection check refuses a link before the copier would.
+    expect(result.skipped[0].reason).toBe('Selected skill path is not a plain directory');
     expect(fs.existsSync(path.join(userSkillDir, 'evil-skill'))).toBe(false);
   });
 });

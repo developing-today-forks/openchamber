@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { clampPercent, compactQuotaValueLabel, formatPercent, formatQuotaResetShort, formatQuotaRowValue, formatQuotaValueLabel, formatQuotaWindowValueLabel, formatWindowLabel } from './utils';
+import { clampPercent, compactQuotaValueLabel, formatPercent, formatQuotaResetDuration, formatQuotaResetRelative, formatQuotaResetShort, formatQuotaRowValue, formatQuotaValueLabel, formatQuotaWindowValueLabel, formatWindowLabel } from './utils';
 import type { UsageWindow } from '@/types';
 import { formatMessage } from '@/lib/i18n';
 import { dict } from '@/lib/i18n/messages/en';
@@ -48,12 +48,8 @@ describe('quota utils', () => {
     expect(formatWindowLabel('premium_interactions')).toBe('AI Credits');
   });
 
-  test('labels the OpenRouter key cap apart from credit balances', () => {
+  test('labels the OpenRouter key cap and dollar usage apart from credit balances', () => {
     expect(formatWindowLabel('key_limit')).toBe('Key Limit');
-    expect(formatWindowLabel('credits')).toBe('Credits');
-  });
-
-  test('labels dollar usage separately from credits', () => {
     expect(formatWindowLabel('usage')).toBe('Usage');
     expect(formatWindowLabel('credits')).toBe('Credits');
   });
@@ -122,6 +118,26 @@ describe('short reset times and compact counts for a narrow row', () => {
     const lateNow = new Date(2026, 10, 12, 23, 59, 55);
     const elapsed = new Date(2026, 10, 12, 23, 59, 45).getTime();
     expect(formatQuotaResetShort(elapsed, null, '24h', { providerId: 'claude', now: lateNow })).toBe('23:59');
+  });
+
+  test('the time left before a reset reads in minutes, hours and minutes, days and hours, or whole days', () => {
+    expect(formatQuotaResetRelative(at(0, 10, 45), { now })).toBe('in 45m');
+    expect(formatQuotaResetRelative(at(0, 12, 35), { now })).toBe('in 2h 35m');
+    expect(formatQuotaResetRelative(at(0, 17), { now })).toBe('in 7h');
+    expect(formatQuotaResetRelative(at(1, 12), { now })).toBe('in 1d 2h');
+    expect(formatQuotaResetRelative(at(1, 10), { now })).toBe('in 1d');
+    expect(formatQuotaResetRelative(at(2, 9), { now })).toBe('in 1d 23h');
+    expect(formatQuotaResetRelative(at(7, 9), { now })).toBe('in 6d 23h');
+    expect(formatQuotaResetRelative(at(7, 10), { now })).toBe('in 7d');
+    expect(formatQuotaResetRelative(at(8, 9), { now })).toBe('in 7d');
+    expect(formatQuotaResetRelative(at(12, 10), { now })).toBe('in 12d');
+    expect(formatQuotaResetRelative(new Date(now.getTime() + 30_000).getTime(), { now })).toBe('in less than a minute');
+  });
+
+  test('a passed or missing reset has no countdown, so the absolute label stays', () => {
+    expect(formatQuotaResetRelative(at(0, 9), { now })).toBeNull();
+    expect(formatQuotaResetRelative(null, { now })).toBeNull();
+    expect(formatQuotaResetDuration(Number.NaN, { now })).toBeNull();
   });
 
   test('numbers from a thousand up compact as token counts do; smaller ones stay as written', () => {

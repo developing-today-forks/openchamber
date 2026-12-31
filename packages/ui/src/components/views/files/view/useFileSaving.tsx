@@ -43,7 +43,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
   diagram: Pick<ReturnType<typeof useFileDiagram>, 'diagramSavedXmlRef' | 'diagramXmlRef'>;
   draft: Pick<ReturnType<typeof useFileDraft>, 'autoSaveEnabled' | 'autoSaveTimerRef' | 'draftContent' | 'isSaving' | 'setAutoSaveStatus' | 'setDraftContent' | 'setIsSaving'>;
   fileDocument: Pick<ReturnType<typeof useFileDocument>, 'contentDetectedBinary' | 'fileContent' | 'fileLoading' | 'lastLoadedFileContentRef' | 'lastLoadedFileRevisionRef' | 'lastLoadedFileStatRef' | 'loadedFileEncoding' | 'loadedFileLineEnding' | 'loadedFilePath' | 'pendingPathMoveRef' | 'setFileContent' | 'setFileContentRevision' | 'setLoadedFileLineEnding'>;
-  scope: Pick<ReturnType<typeof useFileScope>, 'root'>;
+  scope: Pick<ReturnType<typeof useFileScope>, 'parked' | 'root'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'openPaths' | 'removeUnselectedOpenPath' | 'resolveFileReadOptions' | 'selectedFile' | 'selectedFilePathRef'>;
   files: ReturnType<typeof useRuntimeAPIs>['files'];
   t: ReturnType<typeof useI18n>['t'];
@@ -52,7 +52,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
   const { diagramSavedXmlRef, diagramXmlRef } = diagram;
   const { autoSaveEnabled, autoSaveTimerRef, draftContent, isSaving, setAutoSaveStatus, setDraftContent, setIsSaving } = draft;
   const { contentDetectedBinary, fileContent, fileLoading, lastLoadedFileContentRef, lastLoadedFileRevisionRef, lastLoadedFileStatRef, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, pendingPathMoveRef, setFileContent, setFileContentRevision, setLoadedFileLineEnding } = fileDocument;
-  const { root } = scope;
+  const { parked, root } = scope;
   const { openPaths, removeUnselectedOpenPath, resolveFileReadOptions, selectedFile, selectedFilePathRef } = tabs;
 
   const readFile = React.useCallback(async (path: string, cacheOptions?: { fresh?: boolean }): Promise<{ content: string; encoding?: FileTextEncoding }> => {
@@ -191,7 +191,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
     });
   }, [afterFileWritten, files, t]);
 
-  useFileDraftAutoSaver(autoSaveEnabled ? saveKeptDraft : null);
+  useFileDraftAutoSaver(autoSaveEnabled && !parked ? saveKeptDraft : null);
 
   const autoSavedDraftsRef = React.useRef(new WeakSet<FileDraft>());
   const saveDraftsLeftBehind = React.useCallback((shownPath: string) => {
@@ -203,6 +203,11 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
       void saveKeptDraft(kept.path);
     }
   }, [autoSaveEnabled, saveKeptDraft]);
+
+  const recordWrittenStat = React.useCallback(async (path: string) => {
+    const stat = await readFileStat(path).catch(() => null);
+    if (stat) lastLoadedFileStatRef.current = stat;
+  }, [readFileStat]);
 
   const saveDraft = React.useCallback(async () => {
     if (!selectedFile || !files.writeFile) {
@@ -267,6 +272,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
           toast.error(t('filesView.toast.writeFileFailed'));
           return false;
         }
+        await recordWrittenStat(selectedFile.path);
         canvasEditorRef.current?.markSaved(canvasSnapshot.signature);
       } else {
         const contentToWrite = serializeEditorContent(canvasSnapshot ? canvasSnapshot.content : draftContent, loadedFileLineEnding);
@@ -276,6 +282,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
           toast.error(t('filesView.toast.writeFileFailed'));
           return false;
         }
+        await recordWrittenStat(selectedFile.path);
         if (canvasSnapshot) {
           applyLoadedTextContent(contentToWrite, false);
           canvasEditorRef.current?.markSaved(canvasSnapshot.signature);
@@ -292,13 +299,6 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
         diagramXmlRef.current = draftContent;
         diagramSavedXmlRef.current = draftContent;
       }
-      void readFileStat(selectedFile.path)
-        .then((stat) => {
-          if (stat) {
-            lastLoadedFileStatRef.current = stat;
-          }
-        })
-        .catch(() => {});
       return true;
     } catch (error) {
       const encodingMessage = fileEncodingSaveErrorMessage(error, t);
@@ -311,7 +311,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
     } finally {
       setIsSaving(false);
     }
-  }, [afterFileWritten, applyLoadedTextContent, contentDetectedBinary, draftContent, canvasDirty, fileContent, fileLoading, files, isDirty, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, readFileStat, root, selectedFile, t]);
+  }, [afterFileWritten, applyLoadedTextContent, contentDetectedBinary, draftContent, canvasDirty, fileContent, fileLoading, files, isDirty, loadedFileEncoding, loadedFileLineEnding, loadedFilePath, recordWrittenStat, root, selectedFile, t]);
 
   React.useEffect(() => {
     if (autoSaveEnabled) {
@@ -328,6 +328,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
   const AUTO_SAVE_DELAY = 1500;
 
   React.useEffect(() => {
+    if (parked) return;
     const canWrite = Boolean(selectedFile && files.writeFile);
     const selectedIsBinary = Boolean(selectedFile?.path && (isBinaryFile(selectedFile.path) || contentDetectedBinary)) && !binaryCanvasRef.current;
     if (!shouldScheduleFileAutosave({
@@ -365,7 +366,7 @@ export function useFileSaving({ canvasState, diagram, draft, fileDocument, scope
         autoSaveTimerRef.current = null;
       }
     };
-  }, [autoSaveEnabled, contentDetectedBinary, draftContent, fileContent, fileLoading, isDirty, loadedFilePath, selectedFile, files.writeFile, isSaving, saveDraft]);
+  }, [autoSaveEnabled, contentDetectedBinary, draftContent, fileContent, fileLoading, isDirty, loadedFilePath, selectedFile, files.writeFile, isSaving, parked, saveDraft]);
 
   React.useEffect(() => {
     setAutoSaveStatus('idle');

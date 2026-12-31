@@ -22,8 +22,14 @@ let settleFrame: number | null = null;
 let holds = 0;
 let widthHolds = 0;
 const pending = new Set<() => void>();
-const startListeners = new Set<() => void>();
+const startReadListeners = new Set<() => void>();
+const startWriteListeners = new Set<() => void>();
 const widthDragListeners = new Set<() => void>();
+
+const notifyAnimationStart = (): void => {
+  startReadListeners.forEach((listener) => listener());
+  startWriteListeners.forEach((listener) => listener());
+};
 
 export const isLayoutAnimating = (): boolean => holds > 0 || settleTimer !== null || settleFrame !== null;
 
@@ -62,17 +68,17 @@ export const beginLayoutAnimation = (durationMs: number = LAYOUT_ANIMATION_MS): 
     // No rAF in this environment: the timer alone settles the animation.
     settleTimer = setTimeout(settle, delay);
   }
-  if (starting) startListeners.forEach((listener) => listener());
+  if (starting) notifyAnimationStart();
 };
 
-export const holdLayoutAnimation = (axis: 'width' | 'height' = 'width'): (() => void) => {
+const acquireHold = (axis: 'width' | 'height' | null): (() => void) => {
   if (!globalThis.document) return () => {};
   const starting = !isLayoutAnimating();
   const widthStarting = axis === 'width' && widthHolds === 0;
   holds += 1;
   if (axis === 'width') widthHolds += 1;
   document.documentElement.setAttribute(ROOT_ATTRIBUTE, '');
-  if (starting) startListeners.forEach((listener) => listener());
+  if (starting) notifyAnimationStart();
   if (widthStarting) widthDragListeners.forEach((listener) => listener());
   let released = false;
   return () => {
@@ -85,6 +91,10 @@ export const holdLayoutAnimation = (axis: 'width' | 'height' = 'width'): (() => 
   };
 };
 
+export const holdLayoutTransition = (): (() => void) => acquireHold(null);
+
+export const holdLayoutAnimation = (axis: 'width' | 'height' = 'width'): (() => void) => acquireHold(axis);
+
 export const onWidthDragStart = (listener: () => void): (() => void) => {
   widthDragListeners.add(listener);
   return () => {
@@ -92,10 +102,14 @@ export const onWidthDragStart = (listener: () => void): (() => void) => {
   };
 };
 
-export const onLayoutAnimationStart = (listener: () => void): (() => void) => {
-  startListeners.add(listener);
+export const onLayoutAnimationStart = (
+  listener: () => void,
+  options?: { phase?: 'read' | 'write' },
+): (() => void) => {
+  const bucket = options?.phase === 'write' ? startWriteListeners : startReadListeners;
+  bucket.add(listener);
   return () => {
-    startListeners.delete(listener);
+    bucket.delete(listener);
   };
 };
 

@@ -22,13 +22,11 @@ export type FlatJsonNode =
 export interface JsonTreeOptions {
   maxDepth?: number;
   maxNodes?: number;
-  initiallyExpandedDepth?: number;
 }
 
 const DEFAULT_OPTIONS: Required<JsonTreeOptions> = {
   maxDepth: 50,
   maxNodes: 100_000,
-  initiallyExpandedDepth: 2,
 };
 
 function getType(value: JsonValue): JsonTreeNodeType {
@@ -142,25 +140,6 @@ export function flattenTree(root: JsonTreeNode | null, collapsedPaths: Set<strin
 
   walk(root);
   return result;
-}
-
-export function getAllExpandableIds(root: JsonTreeNode | null): string[] {
-  if (!root) return [];
-  const ids: string[] = [];
-
-  function walk(node: JsonTreeNode) {
-    if (node.isExpandable) {
-      ids.push(node.id);
-      if (node.children) {
-        for (const child of node.children) {
-          walk(child);
-        }
-      }
-    }
-  }
-
-  walk(root);
-  return ids;
 }
 
 export function getExpandableIdsAboveDepth(root: JsonTreeNode | null, maxDepth: number): string[] {

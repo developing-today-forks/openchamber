@@ -1,5 +1,9 @@
 import { constants as fsConstants } from 'node:fs';
 import { isString } from '../shared/object-guards.js';
+import { isProcessAlive } from '../shared/process-alive.js';
+
+export const MANAGED_CONFIG_FILE_NAME = 'opencode.managed.json';
+
 export interface InstanceDirDependencies {
   fsPromises: Pick<typeof import('node:fs/promises'), 'readdir' | 'rm' | 'mkdir' | 'writeFile' | 'open'>;
   path: Pick<typeof import('node:path'), 'join' | 'dirname' | 'basename'>;
@@ -14,7 +18,6 @@ export interface InstanceDirDependencies {
   getProtectedIds?: () => Promise<Set<string>>;
 }
 
-const hasCode = (error: unknown): error is { code?: unknown } => error != null;
 export const isManagedInstanceId = (value: unknown): value is string => typeof value === 'string'
   && /^\d+(?:-[a-f0-9-]{36})?$/.test(value);
 
@@ -91,14 +94,5 @@ const readOwner = async (fsPromises: Pick<typeof import('node:fs/promises'), 'op
     return fallback;
   } finally {
     await handle.close().catch(() => {});
-  }
-};
-
-const isProcessAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return hasCode(error) && error.code === 'EPERM';
   }
 };

@@ -4,42 +4,54 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 const ObjectiveResponseSchema = z.object({ content: z.string() });
 // `length` arrived in 2026-10; an older server answers `{ ok: true }` alone.
 // `versionId` (the recorded history version, null when unchanged) arrived with
-// #1830; an older server omits it.
+// #1830; an older server omits it. `goalId` confirms the server checked the
+// goal an edit names; an older server ignores it.
 const WriteResponseSchema = z.object({
   length: z.number().int().nonnegative().optional(),
   versionId: z.string().nullable().optional(),
+  goalId: z.string().optional().catch(undefined),
 }).catch({});
 // What an OpenChamber server from before the goal length setting keeps of an objective.
 const LEGACY_SERVER_OBJECTIVE_LIMIT = 5_000;
-
 
 const objectiveUrl = (sessionId: string): string =>
   `/api/goals/objective/${encodeURIComponent(sessionId)}`;
 
 export type GoalObjectiveFileWrite =
-  | { saved: false }
-  /** `truncated`: the server kept less than was sent, so the goal lost its end. */
-  | { saved: true; truncated: boolean; versionId: string | null };
+  /** `refused`: the named goal completed or was replaced, so nothing was written. */
+  | { saved: false; refused?: boolean }
+  /**
+   * `truncated`: the server kept less than was sent, so the goal lost its end.
+   * `checked`: the server confirmed the named goal before writing.
+   */
+  | { saved: true; truncated: boolean; versionId: string | null; checked?: boolean };
 
 /**
  * Write the session's objective file. `record: false` restores the file
  * without recording a history version — an internal rollback, not a save.
+ * `goalId` names the goal an edit was made for.
  */
 export async function writeGoalObjectiveFile(
   sessionId: string,
   content: string,
-  { record = true }: { record?: boolean } = {},
+  { record = true, goalId }: { record?: boolean; goalId?: string } = {},
 ): Promise<GoalObjectiveFileWrite> {
+  const body: { content: string; record?: false; goalId?: string } = { content };
+  if (!record) body.record = false;
+  if (goalId !== undefined) body.goalId = goalId;
   try {
     const response = await runtimeFetch(objectiveUrl(sessionId), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(record ? { content } : { content, record: false }),
+      body: JSON.stringify(body),
     });
+    if (goalId !== undefined && response.status === 409) return { saved: false, refused: true };
     if (!response.ok) return { saved: false };
-    const { length, versionId } = WriteResponseSchema.parse(await response.json().catch(() => ({})));
-    const kept = length ?? Math.min(content.trim().length, LEGACY_SERVER_OBJECTIVE_LIMIT);
-    return { saved: true, truncated: kept < content.trim().length, versionId: versionId ?? null };
+    const parsed = WriteResponseSchema.parse(await response.json().catch(() => ({})));
+    const kept = parsed.length ?? Math.min(content.trim().length, LEGACY_SERVER_OBJECTIVE_LIMIT);
+    const write: GoalObjectiveFileWrite = { saved: true, truncated: kept < content.trim().length, versionId: parsed.versionId ?? null };
+    if (goalId !== undefined) write.checked = parsed.goalId === goalId;
+    return write;
   } catch {
     return { saved: false };
   }

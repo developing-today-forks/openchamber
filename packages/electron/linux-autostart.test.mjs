@@ -52,6 +52,13 @@ test('builds a background autostart desktop entry', () => {
   assert.match(entry, /X-OpenChamber-Managed=true/);
 });
 
+test('keeps percent signs, quotes and backslashes of the launch path', () => {
+  const execOf = (executable) => buildLinuxAutostartDesktopEntry({ executable }).split('\n').find((line) => line.startsWith('Exec='));
+  assert.equal(execOf('/home/u/100%free/OpenChamber.AppImage'), 'Exec=/home/u/100%%free/OpenChamber.AppImage');
+  assert.equal(execOf("/home/bob's/OpenChamber.AppImage"), `Exec="/home/bob's/OpenChamber.AppImage"`);
+  assert.equal(execOf('/home/u/a\\b/OpenChamber.AppImage'), 'Exec="/home/u/a\\\\\\\\b/OpenChamber.AppImage"');
+});
+
 test('writes and removes the XDG autostart file', async () => {
   const { env, homeDir, filePath } = await makeLab();
 

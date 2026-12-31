@@ -49,10 +49,17 @@ export type CurrentVariantSelection = {
     inherited: string | null | undefined;
 };
 
+export type PickedSelection = Pick<ConfigStore,
+    'currentProviderId' | 'currentModelId' | 'currentVariant' | 'currentVariantSelection'
+    | 'currentAgentName' | 'selectionSource' | 'agentSelectionSource'>;
+
 export type SetAgentOptions = {
     keepModel?: boolean;
     pick?: boolean;
 };
+
+export type VoiceProvider = 'browser' | 'local' | 'openai' | 'openai-compatible' | 'opencode' | 'say';
+export type SttProvider = 'local' | 'openai-compatible' | 'opencode';
 
 export interface ConfigStore {
 
@@ -103,8 +110,12 @@ export interface ConfigStore {
     settingsDefaultFileViewerPreview: boolean;
     settingsZenModel: string | undefined;
     settingsMessageStreamTransport: 'auto' | 'ws' | 'sse';
-    voiceProvider: 'browser' | 'local' | 'openai' | 'openai-compatible' | 'say';
-    setVoiceProvider: (provider: 'browser' | 'local' | 'openai' | 'openai-compatible' | 'say') => void;
+    voiceProvider: VoiceProvider;
+    setVoiceProvider: (provider: VoiceProvider) => void;
+    opencodeTtsModel: string;
+    opencodeTtsVoice: string;
+    setOpencodeTtsModel: (model: string, voice: string) => void;
+    setOpencodeTtsVoice: (voice: string) => void;
     speechRate: number;
     speechPitch: number;
     speechVolume: number;
@@ -122,7 +133,8 @@ export interface ConfigStore {
     openaiCompatibleKeyProvider: string | undefined;
     dictationEnabled: boolean;
     dictationAutoSend: boolean;
-    sttProvider: 'local' | 'openai-compatible';
+    sttProvider: SttProvider;
+    sttOpencodeModel: string;
     sttServerUrl: string;
     sttModel: string;
     sttEndpointPath: string;
@@ -156,7 +168,8 @@ export interface ConfigStore {
     setOpenaiCompatibleKeyProvider: (providerId: string) => void;
     setDictationEnabled: (enabled: boolean) => void;
     setDictationAutoSend: (enabled: boolean) => void;
-    setSttProvider: (provider: 'local' | 'openai-compatible') => void;
+    setSttProvider: (provider: SttProvider) => void;
+    setSttOpencodeModel: (model: string) => void;
     setSttServerUrl: (url: string) => void;
     setSttModel: (model: string) => void;
     setSttEndpointPath: (path: string) => void;
@@ -173,7 +186,7 @@ export interface ConfigStore {
     setSummarizeCharacterThreshold: (threshold: number) => void;
     setSummarizeMaxLength: (maxLength: number) => void;
 
-    activateDirectory: (directory: string | null | undefined, options?: { preserveManualModel?: boolean }) => Promise<void>;
+    activateDirectory: (directory: string | null | undefined, options?: { preserveManualModel?: boolean; keepSelection?: boolean }) => Promise<void>;
 
     loadProviders: (options?: { directory?: string | null; source?: string; fresh?: boolean }) => Promise<void>;
     loadSessionDefaults: () => Promise<boolean>;
@@ -192,7 +205,8 @@ export interface ConfigStore {
     getLockedVariantForModel: (providerId: string, modelId: string) => string | undefined;
     setAgent: (agentName: string | undefined, options?: SetAgentOptions) => void;
     applyDefaultModelAgentSelection: (options?: { projectDefaultAgent?: string; projectDefaultModel?: string; projectDefaultVariant?: string }) => void;
-    resolveDirectoryDefaultSelection: (directory: string) => Promise<DirectoryDefaultSelection | null>;
+    restoreSelection: (selection: PickedSelection) => void;
+    resolveDirectoryDefaultSelection: (directory: string, options?: { toPin?: boolean }) => Promise<DirectoryDefaultSelection | null>;
     dropStaleAutoSelection: () => void;
     applyOpenCodeConfigDefaults: (directory?: string | null, source?: string, config?: Config) => void;
     setSelectedProvider: (providerId: string) => void;

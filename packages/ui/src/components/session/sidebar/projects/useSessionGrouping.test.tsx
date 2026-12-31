@@ -7,6 +7,7 @@ import type { WorktreeMetadata } from '@/types/worktree';
 import { I18nProvider } from '@/lib/i18n';
 import { useSessionActions } from '../sessions/useSessionActions';
 import { createSessionOwnershipIndex } from '../sessions/sessionOwnership';
+import { machineWorksOf } from '../list/machineProjects';
 import { useSessionGrouping } from './useSessionGrouping';
 import type { SessionNode } from '../types';
 
@@ -304,5 +305,109 @@ describe('useSessionGrouping malformed hierarchy fallbacks', () => {
     expect(rootGroup?.sessions.map((node) => node.session.id)).toEqual(['active-parent', 'child-of-unloaded']);
     expect(collectIds(rootGroup?.sessions ?? [])).toEqual(['active-parent', 'active-child', 'active-grandchild', 'child-of-unloaded']);
     expect(collectIds(archiveGroup?.sessions ?? [])).toEqual(['archived-parent']);
+  });
+
+  type Grouping = ReturnType<typeof useSessionGrouping>['buildGroupedSessions'];
+  const renderGrouping = (args: Partial<Parameters<typeof useSessionGrouping>[0]>): Grouping => {
+    const state: { build?: Grouping } = {};
+    const Harness = () => {
+      state.build = useSessionGrouping({
+        homeDirectory: null,
+        worktreeMetadata: new Map(),
+        pinnedSessionIds: new Set(),
+        sessionOrderRanks: new Map(),
+        gitBranches: new Map(),
+        isVSCode: false,
+        worktreeSortOrder: 'recent',
+        ...args,
+      }).buildGroupedSessions;
+      return null;
+    };
+    renderToStaticMarkup(React.createElement(I18nProvider, null, React.createElement(Harness)));
+    if (!state.build) throw new Error('grouping callback was not mounted');
+    return state.build;
+  };
+
+  test('keeps a worktree row named while a rebase leaves its HEAD detached', () => {
+    const alpha: WorktreeMetadata = {
+      source: 'sdk', name: 'alpha', path: '/workspace/.wt/alpha', projectDirectory: '/workspace', branch: '', label: 'alpha',
+    };
+    const build = renderGrouping({ gitBranches: new Map([['/workspace/.wt/alpha', 'HEAD']]) });
+
+    const worktreeGroup = build([], '/workspace', [alpha], null, true).find((group) => group.worktree);
+
+    expect(worktreeGroup).toMatchObject({ label: 'alpha', branch: null });
+  });
+
+  test('lists machine checkout sessions among the project root sessions and a machine worktree as a worktree beside them', () => {
+    const island = 'a1b2c3d4e5f6';
+    const machineRoot = `/nodes/${island}/home/me/app`;
+    const machineWorktree = `/nodes/${island}/home/me/.wt/app-fix`;
+    const unmatchedCheckout = `/nodes/${island}/home/me/other`;
+    const records = [
+      { ...session('local'), directory: '/workspace' },
+      { ...session('on-island'), directory: machineRoot, projectID: 'oc-app' },
+      { ...session('island-fix'), directory: machineWorktree, projectID: 'oc-app' },
+      { ...session('other-project'), directory: unmatchedCheckout, projectID: 'oc-other' },
+    ];
+    const project = { id: 'workspace', normalizedPath: '/workspace' };
+    const machineWorks = machineWorksOf(new Map([[island, {
+      id: island, name: 'island', state: 'complete', reach: 'online', route: 'ssh', serverId: null, slots: null, conflicts: 0, chatsRoots: [],
+      projects: [
+        { directory: machineRoot, path: '/home/me/app', name: 'app', identity: null, hubProjectDirectory: '/closed-clone', hubProjectDirectories: ['/workspace'], worktrees: [machineWorktree, `${machineRoot}/old`], worktreeDetails: [{ directory: machineWorktree, branch: 'fix', title: 'My fix' }], chosenWorktrees: [] },
+        { directory: unmatchedCheckout, path: '/home/me/other', name: 'other', identity: null, hubProjectDirectory: null, hubProjectDirectories: [], worktrees: [], chosenWorktrees: [] },
+      ],
+    }]]), new Set([project.normalizedPath]));
+    const ownership = createSessionOwnershipIndex(records, [project], new Map(), false, [], [], [], undefined, machineWorks.ownership);
+    const build = renderGrouping({
+      sessionOwners: ownership.bySessionId,
+      machineWorksByProject: machineWorks.worksByProject,
+      machineWorktrees: machineWorks.worktrees,
+      machineNames: new Map([[island, 'island']]),
+    });
+
+    const groups = build(ownership.sessionsByProject.get(project.id) ?? [], project.normalizedPath, [], null, true);
+
+    expect(groups.map((group) => [group.label, group.machine?.name ?? null, collectIds(group.sessions)])).toEqual([
+      ['project root', null, ['local', 'on-island']],
+      ['app-fix · Machine: island', 'island', ['island-fix']],
+    ]);
+    // The checkout's folders and its load failure belong to the project's root group now.
+    expect(groups.find((group) => group.directory === machineWorktree)?.worktree).toMatchObject({ projectDirectory: machineRoot, branch: 'fix', title: 'My fix' });
+    expect(machineWorks.worktrees.has(`${machineRoot}/old`)).toBe(false);
+    expect(groups[0]?.folderScopes).toEqual([{ scopeKey: '/workspace', directory: '/workspace' }, { scopeKey: machineRoot, directory: machineRoot }]);
+  });
+
+  test('resolves worktree metadata for a child session living in another registered project worktree', () => {
+    const lead = session('lead');
+    const foreignChild = { ...session('foreign-child', 'lead'), directory: '/other/.wt/docs' };
+    const foreignWorktree: WorktreeMetadata = {
+      source: 'sdk', name: 'docs', path: '/other/.wt/docs', projectDirectory: '/other', branch: 'docs/refresh', label: 'docs/refresh',
+    };
+    const build = renderGrouping({ allWorktreeByPath: new Map([['/other/.wt/docs', { meta: foreignWorktree }]]) });
+
+    const groups = build([lead, foreignChild], '/workspace', [], 'main', true);
+    const childNode = groups.find((group) => group.isMain)?.sessions[0]?.children[0];
+
+    expect(childNode?.session.id).toBe('foreign-child');
+    expect(childNode?.worktree).toBe(foreignWorktree);
+  });
+
+  test('a session in a checkout registered inside a worktree does not take that worktree', () => {
+    const lead = session('lead');
+    const worker = { ...session('worker', 'lead'), directory: '/wt/feat/tools' };
+    const sameWorktree = { ...session('same', 'lead'), directory: '/wt/feat/src' };
+    const feat: WorktreeMetadata = { source: 'sdk', name: 'feat', path: '/wt/feat', projectDirectory: '/workspace', branch: 'feat', label: 'feat' };
+    const build = renderGrouping({
+      sessionOwners: new Map([
+        ['lead', { scopeDirectory: '/workspace' }], ['same', { scopeDirectory: '/wt/feat' }], ['worker', { scopeDirectory: '/wt/feat/tools' }],
+      ]),
+      allWorktreeByPath: new Map([['/wt/feat', { meta: feat }]]),
+    });
+
+    const groups = build([lead, worker, sameWorktree], '/workspace', [feat], 'main', true);
+    const children = groups.find((group) => group.isMain)?.sessions[0]?.children ?? [];
+
+    expect(Object.fromEntries(children.map((child) => [child.session.id, child.worktree]))).toEqual({ worker: null, same: feat });
   });
 });

@@ -1,8 +1,9 @@
 import type { JsonValue } from '@openchamber/sdk';
 import { z } from 'zod';
 
-import { hasDesktopInvoke, invokeDesktop, isDesktopShell } from '@/lib/desktop';
+import { getDesktopBridge, hasDesktopInvoke, invokeDesktop, isDesktopShell } from '@/lib/desktop';
 import { getRuntimeKey, isSshForwardedRuntime } from '@/lib/runtime-switch';
+import { isRecord } from '@/lib/utils';
 
 type DesktopInvoke = (cmd: string, args?: Record<string, JsonValue>) => Promise<JsonValue>;
 
@@ -13,17 +14,6 @@ type DesktopSshStatusArgs = {
 type DesktopSshLogsArgs = {
   id: string;
   limit?: number;
-};
-
-type DesktopBridgeGlobal = {
-  listen?: (
-    event: string,
-    handler: (evt: { payload?: JsonValue }) => void,
-  ) => Promise<() => void>;
-};
-
-type DesktopWindowView = Window & {
-  __OPENCHAMBER_DESKTOP__?: DesktopBridgeGlobal;
 };
 
 type DesktopSshRemoteMode = 'managed' | 'external';
@@ -113,10 +103,6 @@ export type DesktopSshImportCandidate = {
   pattern: boolean;
   source: string;
   sshCommand: string;
-};
-
-const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> => {
-  return typeof value === 'object' && value !== null;
 };
 
 const readString = (obj: Record<string, JsonValue>, key: string): string | null => {
@@ -458,10 +444,19 @@ export const openDesktopProjectInAppOverSsh = async (projectPath: string, appId:
   }
 };
 
+export const SSH_CONNECT_CANCELLED_ERROR = 'SSH connection cancelled';
+const WHOLE_CANCELLED_CONNECT_INVOKE_ERROR = new RegExp(`^Error invoking remote method '[^']+': SshConnectCancelled: ${SSH_CONNECT_CANCELLED_ERROR}$`);
+
 export const desktopSshConnect = async (id: string): Promise<void> => {
   const invoke = getInvoke();
   if (!invoke) return;
-  await invoke('desktop_ssh_connect', { id });
+  try {
+    await invoke('desktop_ssh_connect', { id });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (WHOLE_CANCELLED_CONNECT_INVOKE_ERROR.test(message)) throw new Error(SSH_CONNECT_CANCELLED_ERROR);
+    throw error;
+  }
 };
 
 export const desktopSshDisconnect = async (id: string): Promise<void> => {
@@ -509,15 +504,13 @@ export const listenDesktopSshStatus = async (
     return async () => {};
   }
 
-  // SAFETY: the desktop shell stamps this global on its own window before the UI loads, and the listen member is typeof-checked before it is called.
-  const desktop = (window as DesktopWindowView).__OPENCHAMBER_DESKTOP__;
-  const listen = desktop?.listen;
+  const listen = getDesktopBridge()?.listen;
   if (typeof listen !== 'function') {
     return async () => {};
   }
 
   const unlisten = await listen('openchamber:ssh-instance-status', (event) => {
-    const status = parseStatus(event?.payload);
+    const status = parseStatus(z.json().safeParse(event?.payload).data);
     if (!status) return;
     listener(status);
   });

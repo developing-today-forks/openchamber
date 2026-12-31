@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  buildExtensionLinksPatch,
   buildLinkedIssuesPatch,
   parseLinkOperation,
   LinkedIssuesLimitError,
@@ -9,6 +10,7 @@ import {
   MAX_LINKED_ISSUE_URL_LENGTH,
   MAX_LINKED_ISSUES,
   MAX_LINKED_ISSUES_SERIALIZED_LENGTH,
+  parseExtensionLinkOperation,
 } from './session-linked-issues.js';
 
 const issue = (overrides = {}) => ({
@@ -198,5 +200,54 @@ describe('linked-issue bounds (#2138)', () => {
       expect(error).toBeInstanceOf(LinkedIssuesLimitError);
       expect(error.statusCode).toBe(400);
     }
+  });
+});
+
+describe('extension links', () => {
+  const extension = { id: 'tasknotes', storageId: 'store-1' };
+  const owner = { sessionId: 's1', storageId: 'store-1' };
+  const note = (identifier, url) => ({ id: identifier, identifier, title: identifier, url, kind: 'guest', linkedAt: 1 });
+  const link = (entry) => parseExtensionLinkOperation({ operation: 'link', extension, entry });
+  const unlink = (url) => parseExtensionLinkOperation({ operation: 'unlink', extension, url });
+
+  test('an extension links and unlinks a durable app link, never a script or file address', () => {
+    expect(link(note('a', 'obsidian://open?vault=V&file=A')).success).toBe(true);
+    expect(link(note('a', 'https://tasks.example.com/a')).success).toBe(true);
+    for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'openchamber://session/1', 'not a url']) {
+      expect(link(note('a', url)).success).toBe(false);
+      expect(unlink(url).success).toBe(false);
+    }
+  });
+
+  test('unlinking one app link removes only that link', () => {
+    let metadata = {};
+    for (const [identifier, url] of [['a', 'obsidian://open?vault=V&file=A'], ['b', 'obsidian://open?vault=V&file=B']]) {
+      const parsed = link(note(identifier, url));
+      metadata = buildExtensionLinksPatch(metadata, parsed.data, owner);
+    }
+    expect(metadata.openchamber.linked_issues).toHaveLength(2);
+    const patch = buildExtensionLinksPatch(metadata, unlink('obsidian://open?vault=V&file=A').data, owner);
+    expect(patch.openchamber.linked_issues.map((entry) => entry.url)).toEqual(['obsidian://open?vault=V&file=B']);
+  });
+
+  test('stores a machine panel provider key and canonical link id without duplicating it', () => {
+    const panel = 'node:abcdef123456:tasknotes';
+    const request = { ...note('a', 'obsidian://open?vault=V&file=A'), providerId: panel };
+    const parsed = link(request);
+    expect(parsed.success).toBe(true);
+    let metadata = buildExtensionLinksPatch({}, parsed.data, owner);
+    expect(metadata.openchamber.linked_issues).toMatchObject([{
+      id: `guest:${panel}:a`, providerId: panel, identifier: 'a', extensionLinkOwner: owner,
+    }]);
+    expect(buildExtensionLinksPatch(metadata, parsed.data, owner)).toBeNull();
+
+    const legacy = {
+      ...note('a', 'obsidian://open?vault=V&file=A'),
+      id: 'guest:tasknotes:a', providerId: 'tasknotes', extensionLinkOwner: owner,
+    };
+    const migrated = buildExtensionLinksPatch({ openchamber: { linked_issues: [legacy] } }, parsed.data, owner);
+    expect(migrated.openchamber.linked_issues).toMatchObject([{
+      id: `guest:${panel}:a`, providerId: panel, extensionLinkOwner: owner,
+    }]);
   });
 });

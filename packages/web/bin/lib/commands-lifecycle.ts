@@ -122,7 +122,7 @@ async function stopCommand(options: StopOptions) {
           finish('nothing to stop');
         }
         printQuietStopResults();
-        return;
+        return true;
       }
 
       const explicitInstance = runningInstances[0];
@@ -137,7 +137,7 @@ async function stopCommand(options: StopOptions) {
           finish('no changes applied');
         }
         printQuietStopResults();
-        return;
+        return true;
       }
 
       if (explicitInstance.source === 'probe') {
@@ -202,7 +202,7 @@ async function stopCommand(options: StopOptions) {
           }
           printQuietStopResults();
         }
-        return;
+        return stopped || requested;
       }
 
       if (explicitInstance.source === 'registry-unconfirmed') {
@@ -231,7 +231,7 @@ async function stopCommand(options: StopOptions) {
             finish('stop complete');
           }
           printQuietStopResults();
-          return;
+          return true;
         }
 
         unconfirmedStopSpin?.error(`Could not stop OpenChamber PID ${explicitInstance.pid}`);
@@ -249,7 +249,7 @@ async function stopCommand(options: StopOptions) {
           finish('failed');
         }
         printQuietStopResults();
-        return;
+        return false;
       }
     } else if (runningInstances.length === 0) {
       if (isJsonMode(options)) {
@@ -260,7 +260,7 @@ async function stopCommand(options: StopOptions) {
         finish('nothing to stop');
       }
       printQuietStopResults();
-      return;
+      return true;
     }
 
     for (const instance of runningInstances) {
@@ -294,26 +294,24 @@ async function stopCommand(options: StopOptions) {
           assertLifecycleFailure(error);
           const detail = error.message;
           logStatus('error', `error stopping port ${instance.port}`, detail ? `${detail}` : undefined);
-        } else if (!isJsonMode(options) && !isQuietMode(options)) {
-          assertLifecycleFailure(error);
-          console.error(`Error stopping port ${instance.port}: ${error.message}`);
         }
       }
     }
 
+    const hasFailure = jsonResults.some((entry) => !entry.stopped);
     if (isJsonMode(options)) {
       const stoppedCount = jsonResults.filter((entry) => entry.stopped).length;
-      const hasFailure = jsonResults.some((entry) => !entry.stopped);
       printJson({
-        status: hasFailure ? 'warning' : 'ok',
+        status: hasFailure ? 'error' : 'ok',
         stoppedCount,
         results: jsonResults,
       });
-      return;
+      return !hasFailure;
     }
 
     finish(`${runningInstances.length} instance(s)`);
     printQuietStopResults();
+    return !hasFailure;
 }
 
 async function restartCommand(this: RestartContext, options: RestartOptions, serveCommand: ServeCommand) {
@@ -382,7 +380,7 @@ async function restartCommand(this: RestartContext, options: RestartOptions, ser
       }
       restartSpin?.start(`Restarting OpenChamber on port ${instance.port}...`);
       try {
-        await runStop({
+        const stopped = await runStop({
           explicitPort: true,
           port: instance.port,
           host: instanceHost,
@@ -391,6 +389,7 @@ async function restartCommand(this: RestartContext, options: RestartOptions, ser
         });
 
         if (isForeground) {
+          if (!stopped) throw new Error(`Could not stop OpenChamber on port ${instance.port}.`);
           restarted.push({ fromPort: instance.port, toPort: restartPort, launchMode, ok: true });
           restartSpin?.stop(`Stopped foreground instance on port ${instance.port} (process manager will restart)`);
           if (showOutput && !restartSpin) {
@@ -643,7 +642,7 @@ async function rotateCredentialsCommand(this: RestartContext, options: RotateOpt
       }
       rotateSpin?.start(`Rotating credentials for OpenChamber on port ${instance.port}...`);
       try {
-        await runStop({
+        const stopped = await runStop({
           explicitPort: true,
           port: instance.port,
           host: instanceHost,
@@ -656,6 +655,7 @@ async function rotateCredentialsCommand(this: RestartContext, options: RotateOpt
         // the saved managed state, so the restarted server generates a
         // fresh pair on its next start; there is nothing to serve here.
         if (isForeground) {
+          if (!stopped) throw new Error(`Could not stop OpenChamber on port ${instance.port}.`);
           rotated.push({ fromPort: instance.port, toPort: restartPort, launchMode, ok: true });
           rotateSpin?.stop(`Stopped foreground instance on port ${instance.port} (process manager will restart it with fresh credentials)`);
           if (showOutput && !rotateSpin) {

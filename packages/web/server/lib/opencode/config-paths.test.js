@@ -32,7 +32,7 @@ describe('OpenCode global config paths', () => {
     const xdgConfigHome = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-xdg-'));
     process.env.XDG_CONFIG_HOME = xdgConfigHome;
 
-    const [{ OPENCODE_CONFIG_DIR, AGENT_DIR, COMMAND_DIR, SKILL_DIR, CONFIG_FILE }] = await loadOpenCodeModules();
+    const { OPENCODE_CONFIG_DIR, AGENT_DIR, COMMAND_DIR, SKILL_DIR, CONFIG_FILE } = await import('./config-files.js');
     const configDir = path.join(xdgConfigHome, 'opencode');
     expect(OPENCODE_CONFIG_DIR).toBe(configDir);
     expect(AGENT_DIR).toBe(path.join(configDir, 'agents'));
@@ -47,7 +47,7 @@ describe('OpenCode global config paths', () => {
     if (xdgConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
     else process.env.XDG_CONFIG_HOME = xdgConfigHome;
 
-    const [{ OPENCODE_CONFIG_DIR }] = await loadOpenCodeModules();
+    const { OPENCODE_CONFIG_DIR } = await import('./config-files.js');
     expect(OPENCODE_CONFIG_DIR).toBe(path.join(os.homedir(), '.config', 'opencode'));
   });
 
@@ -58,7 +58,13 @@ describe('OpenCode global config paths', () => {
     process.env.XDG_CONFIG_HOME = xdgConfigHome;
     delete process.env.OPENCODE_CONFIG;
 
-    const [, agents, commands, skills, snippets, plugins] = await loadOpenCodeModules();
+    const [agents, commands, skills, snippets, plugins] = await Promise.all([
+      import('./agents.js'),
+      import('./commands.js'),
+      import('./skills.js'),
+      import('../snippets/snippets.js'),
+      import('./plugins.js'),
+    ]);
     agents.createAgent('global-agent', { description: 'Global', prompt: 'Global prompt' }, projectDir, 'user');
     commands.createCommand('global-command', { description: 'Global', template: 'Global template' }, projectDir, 'user');
     await skills.createSkill('global-skill', { description: 'Global', instructions: 'Global instructions' }, projectDir, 'user');
@@ -88,7 +94,7 @@ describe('OpenCode global config paths', () => {
     process.env.XDG_CONFIG_HOME = path.join(root, 'xdg');
     delete process.env.OPENCODE_CONFIG;
 
-    const [, , , , , , routes] = await loadOpenCodeModules();
+    const routes = await import('./routes.js');
     const handlers = new Map();
     const app = {
       get(route, ...callbacks) { handlers.set(`GET ${route}`, callbacks.at(-1)); },

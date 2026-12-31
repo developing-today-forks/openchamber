@@ -1,4 +1,5 @@
 import React from 'react';
+import { MobileInstanceButton } from './MobileInstanceButton';
 import { useSessionTurnActivity } from '@/sync/global-session-status';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import { createPortal } from 'react-dom';
@@ -154,7 +155,9 @@ import {
 } from './mobileProjectVisibility';
 import { buildRunLaneNode } from './mobileRunLaneTree';
 import { MobileProjectEditSurface } from './MobileProjectEditSurface';
-import { useEdgeSwipe } from './useEdgeSwipe';
+import { useDrawerDrag, useEdgeSwipe, type DrawerDragRef } from './useEdgeSwipe';
+import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS } from '@/components/ui/mobileHeader';
+import { useProjectListConfirmed } from '@/hooks/useProjectListConfirmed';
 import { ArrowsMerge } from '@/components/icons/ArrowsMerge';
 import { CollapsedActivityIndicator } from '@/components/session/sidebar/sessions/collapsedActivityIndicator';
 import { useCollapsedSessionActivityState } from '@/components/session/sidebar/sessions/collapsedActivityState';
@@ -174,6 +177,8 @@ type MobileSessionsSheetProps = {
   /** 'drawer' (default) renders a full-width left drawer over the app;
       'sidebar' renders the same content inline for the iPad persistent sidebar. */
   variant?: 'drawer' | 'sidebar';
+  /** Lets the app's edge swipe drag the closed drawer in. */
+  dragRef?: DrawerDragRef;
   /** App-level footer bar (desktop-sidebar-style): current instance on the
       left, settings (and, on hosted web, a pending update) on the right. */
   footer?: {
@@ -730,6 +735,9 @@ const SortableWorktreeReorderRow: React.FC<{ worktree: WorktreeMetadata }> = ({ 
 /** Reorder-mode project card: drag handle reorders projects globally; tapping
     the rest of the row collapses/expands its worktrees, which reorder within
     the project through their own nested DndContext. */
+const SESSIONS_HEADER_CLASS = '@container/sessions-header';
+const HEADER_ICON_BUTTON_CLASS = 'max-w-[var(--oc-mobile-header-height)]';
+
 const SortableProjectRow: React.FC<{
   project: ProjectMeta;
   expanded: boolean;
@@ -762,8 +770,8 @@ const SortableProjectRow: React.FC<{
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : 1 }}
       className={cn(
-        'rounded-2xl border border-border/70 bg-[var(--surface-elevated)] px-1.5 py-1.5 transition-colors',
-        isDragging && 'shadow-lg shadow-black/20',
+        'rounded-lg px-1.5 py-1.5 forced-colors:border',
+        isDragging ? 'bg-[var(--surface-elevated)] shadow-md' : 'oc-tile',
       )}
     >
       <div className="flex items-center gap-1">
@@ -843,8 +851,10 @@ const SortableSectionReorderRow: React.FC<{ sectionId: string; icon: React.React
   );
 };
 
-export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, onOpenChange, variant = 'drawer', footer }) => {
+export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, onOpenChange, variant = 'drawer', footer, dragRef }) => {
   const { t } = useI18n();
+  const [dragging, setDragging] = React.useState(false);
+  const projectListConfirmed = useProjectListConfirmed();
   const { git } = useRuntimeAPIs();
   const ensureGitStatus = useGitStore((state) => state.ensureStatus);
   const liveSessions = useAllLiveSessions();
@@ -855,7 +865,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   // through its exit slide, and swapping pins, order or branches to empty at
   // that moment reshuffles rows and drops branch lines mid-animation. A held
   // reference is stable, so the closed drawer still never re-renders on changes.
-  const presented = open || variant === 'sidebar';
+  const presented = open || dragging || variant === 'sidebar';
   const heldPinnedIdsRef = React.useRef(EMPTY_PINNED_SESSION_IDS);
   const pinnedSessionIds = useSessionPinnedStore(React.useCallback(
     (state) => {
@@ -882,7 +892,6 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
   const archiveSession = useSessionUIStore((state) => state.archiveSession);
   const archiveSessions = useSessionUIStore((state) => state.archiveSessions);
-  const deleteSession = useSessionUIStore((state) => state.deleteSession);
   const deleteSessions = useSessionUIStore((state) => state.deleteSessions);
   const updateSessionTitle = useSessionUIStore((state) => state.updateSessionTitle);
   const openNewSessionDraft = useSessionUIStore((state) => state.openNewSessionDraft);
@@ -1723,7 +1732,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       action,
       session,
       collectSessionSubtreeIds(session.id, getDescendantIds(childrenBySessionId, session.id), action === 'delete'),
-      { archiveSession, archiveSessions, deleteSession, deleteSessions },
+      { archiveSession, archiveSessions, deleteSessions },
       t,
     );
   };
@@ -1892,7 +1901,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   const renderMenuChoice = (key: string, labelKey: I18nKey, checked: boolean, onSelect: () => void): React.ReactNode => (
     <DropdownMenuItem key={key} onClick={onSelect} className={MOBILE_MENU_ITEM_CLASS}>
       <span>{t(labelKey)}</span>
-      {checked ? <Icon name="check" className="size-4 text-primary" /> : null}
+      {checked ? <Icon name="check" className="size-4 text-foreground" /> : null}
     </DropdownMenuItem>
   );
 
@@ -2040,7 +2049,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       const location = locations.get(session.id);
       const project = location ? projectsMeta.find((candidate) => candidate.id === location.projectId) : null;
       if (!project || !location) continue;
-      contexts.set(session.id, { project, branch: location.branchLabel, inSpace: location.inSpace });
+      contexts.set(session.id, { project, branch: location.branchLabel, inSpace: location.place === 'space' });
     }
     return contexts;
   }, [gitBranchesByDirectory, needsTimelineContext, projectSessions, projectsMeta, sessionOwnership, spaceLabelById]);
@@ -2586,6 +2595,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
           type="button"
           variant="chip"
           size="sm"
+          className={cn(HEADER_ICON_BUTTON_CLASS, 'active:text-foreground')}
           aria-label={t('sessions.sidebar.header.displayMode.label')}
           title={t('sessions.sidebar.header.displayMode.label')}
           style={{ touchAction: 'manipulation' }}
@@ -2659,10 +2669,9 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   const doneEditingButton = editingOrder ? (
     <Button
       type="button"
-      variant="chip"
+      variant="outline"
       size="sm"
       aria-label={t('mobile.sessions.doneEditing')}
-      aria-pressed
       onClick={() => setEditingOrder(false)}
       style={{ touchAction: 'manipulation' }}
     >
@@ -2676,12 +2685,13 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         type="button"
         variant="default"
         size="sm"
+        className="@max-[18rem]/sessions-header:max-w-[var(--oc-mobile-header-height)]"
         aria-label={t('mobile.sessions.newChat')}
         onClick={handleStartNewChat}
         style={{ touchAction: 'manipulation' }}
       >
         <RiAddLine className="size-4" />
-        {t('mobile.sessions.newChat')}
+        <span className="@max-[18rem]/sessions-header:hidden">{t('mobile.sessions.newChat')}</span>
       </Button>
     ) : null;
 
@@ -2690,6 +2700,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       type="button"
       variant="chip"
       size="sm"
+      className={cn(HEADER_ICON_BUTTON_CLASS, 'active:text-foreground')}
       aria-label={t('sessions.sidebar.header.actions.addProject')}
       title={t('sessions.sidebar.header.actions.addProject')}
       onClick={() => setDirectoryDialogOpen(true)}
@@ -2732,20 +2743,15 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
             />
           </div>
           {projectsMeta.length === 0 && chatSessions.length === 0 ? (
-            <MobileSessionsEmpty
-              title={t('mobile.sessions.empty.noProjectsTitle')}
-              description={t('mobile.sessions.empty.noProjectsDescription')}
+            projectListConfirmed ? <MobileSessionsEmpty
+              description={t('sessions.sidebar.empty.noProjects.description')}
               action={
-                <button
-                  type="button"
-                  className="flex items-center justify-center gap-2 rounded-2xl bg-primary px-5 py-3 typography-ui-label text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => setDirectoryDialogOpen(true)}
-                >
+                <Button type="button" size="lg" onClick={() => setDirectoryDialogOpen(true)}>
                   <RiFolderAddLine className="size-4" />
                   {t('sessions.sidebar.header.actions.addProject')}
-                </button>
+                </Button>
               }
-            />
+            /> : null
           ) : hasNoMatches ? (
             <MobileSessionsEmpty
               title={t('mobile.sessions.empty.searchTitle')}
@@ -3075,18 +3081,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
             style={{ paddingBottom: 'calc(0.375rem + var(--oc-safe-area-bottom, 0px))' }}
           >
             {footer.instanceLabel && footer.onOpenInstances ? (
-              <Button
-                type="button"
-                variant="info"
-                size="lg"
-                className="min-w-0 shrink justify-start"
-                onClick={footer.onOpenInstances}
-                aria-label={t('mobile.menu.instances')}
-                style={{ touchAction: 'manipulation' }}
-              >
-                <Icon name="server" className="size-[18px]" />
-                <span className="block min-w-0 truncate">{footer.instanceLabel}</span>
-              </Button>
+              <MobileInstanceButton label={footer.instanceLabel} onClick={footer.onOpenInstances} />
             ) : (
               <div className="min-w-0 flex-1" />
             )}
@@ -3094,9 +3089,9 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
               {footer.onOpenUpdate ? (
                 <Button
                   type="button"
-                  variant="default"
+                  variant="chip"
                   size="lg"
-                  className="w-10 px-0"
+                  className="w-10 px-0 active:text-foreground"
                   onClick={footer.onOpenUpdate}
                   aria-label={t('mobile.menu.update')}
                   title={t('mobile.menu.update')}
@@ -3108,9 +3103,9 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
               ) : null}
               <Button
                 type="button"
-                variant="default"
+                variant="chip"
                 size="lg"
-                className="w-10 px-0"
+                className="w-10 px-0 active:text-foreground"
                 onClick={footer.onOpenSourceBoard}
                 aria-label={t('sourceBoard.title')}
                 title={t('sourceBoard.title')}
@@ -3120,9 +3115,9 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
               </Button>
               <Button
                 type="button"
-                variant="default"
+                variant="chip"
                 size="lg"
-                className="w-10 px-0"
+                className="w-10 px-0 active:text-foreground"
                 onClick={footer.onOpenSettings}
                 aria-label={t('mobile.menu.settings')}
                 title={t('mobile.menu.settings')}
@@ -3136,9 +3131,9 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
                 <DropdownMenuTrigger asChild>
                   <Button
                     type="button"
-                    variant="default"
+                    variant="chip"
                     size="lg"
-                    className="w-10 px-0"
+                    className="w-10 px-0 active:text-foreground"
                     aria-label={t('mobile.sessions.footer.more')}
                     title={t('mobile.sessions.footer.more')}
                     style={{ touchAction: 'manipulation' }}
@@ -3223,7 +3218,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
     return (
       <div className="flex h-full min-h-0 flex-col">
         {/* No title: the list below says what this is, and the actions need the width. */}
-        <div className="flex h-[var(--oc-header-height,56px)] shrink-0 items-center justify-end gap-2 border-b border-border/70 px-4">
+        <div className={cn(MOBILE_HEADER_CLASS, SESSIONS_HEADER_CLASS, 'justify-end border-b border-border/70')}>
           {trailingActions ? (
             <div className="flex shrink-0 items-center gap-2">{trailingActions}</div>
           ) : null}
@@ -3235,11 +3230,14 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
 
   return (
     <MobileSessionsDrawerContainer
+      dragRef={dragRef}
+      onDragChange={setDragging}
       open={open}
       onClose={() => onOpenChange(false)}
       // The mirror of the swipe that opened the drawer closes it again —
       // except while a row has its actions out: then the same swipe is the
       // user putting those away, so it only clears them.
+      canDragClose={!revealedSessionId && !revealedRowId}
       onSwipeClose={() => {
         if (revealedSessionId || revealedRowId) {
           setRevealedSessionId(null);
@@ -3252,10 +3250,10 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       }}
       ariaLabel={t('mobile.sessions.sheet.title')}
     >
-      <div className="flex h-[var(--oc-header-height,56px)] shrink-0 items-center gap-2 px-3">
+      <div className={cn(MOBILE_HEADER_CLASS, SESSIONS_HEADER_CLASS)}>
         <button
           type="button"
-          className="-ms-1 flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className={MOBILE_HEADER_BUTTON_CLASS}
           aria-label={t('mobile.surface.closeAria')}
           onClick={() => onOpenChange(false)}
           style={{ touchAction: 'manipulation' }}
@@ -3272,11 +3270,6 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
 };
 
 const DRAWER_ROOT_ID = 'mobile-surface-root';
-const DRAWER_ENTER_DELAY_MS = 16;
-// Slightly long, decelerating slide — matches the workspace drawer so both
-// sides feel like the same piece of chrome.
-const DRAWER_ENTER_DURATION_MS = 320;
-const DRAWER_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 /** Full-width left drawer for the phone sessions list: covers the whole app
     and slides in from the left edge. Closes via the header X, a right-edge
@@ -3286,22 +3279,25 @@ const DRAWER_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
     Stays MOUNTED while closed (parked off-screen, hidden): the sessions
     sheet's project/worktree state stays warm, so reopening shows the tree
     instantly instead of refetching from scratch — and the close slide can
-    actually play instead of the drawer vanishing on unmount. */
+    actually play instead of the drawer vanishing on unmount. The slide and
+    the finger-following drag are styled by `[data-phone-drawer]`. */
 const MobileSessionsDrawerContainer: React.FC<{
   open: boolean;
   onClose: () => void;
   /** What the closing edge swipe does; the drawer's owner may want it to undo
       a lighter state first. Falls back to `onClose`. */
   onSwipeClose?: () => void;
+  /** Whether a swipe may drag the drawer closed; false while a row has its actions out. */
+  canDragClose: boolean;
+  onDragChange: (dragging: boolean) => void;
+  dragRef?: DrawerDragRef;
   ariaLabel: string;
   children: React.ReactNode;
-}> = ({ open, onClose, onSwipeClose, ariaLabel, children }) => {
+}> = ({ open, onClose, onSwipeClose, canDragClose, onDragChange, dragRef, ariaLabel, children }) => {
   const { direction } = useI18n();
   const rootRef = React.useRef<HTMLElement | null>(null);
   const drawerRef = React.useRef<HTMLElement>(null);
-  const [entered, setEntered] = React.useState(false);
-  // Kept visible through the exit slide; flipped to hidden once it finishes.
-  const [visible, setVisible] = React.useState(open);
+  const drag = useDrawerDrag(drawerRef, dragRef, onDragChange);
   const onCloseRef = React.useRef(onClose);
   React.useEffect(() => {
     onCloseRef.current = onClose;
@@ -3315,9 +3311,12 @@ const MobileSessionsDrawerContainer: React.FC<{
   // reverse of the start-edge swipe that opened it from the chat. Rows inside
   // reveal their actions in the opposite direction, so the two never fight.
   const closeFromEdge = () => (onSwipeCloseRef.current ?? onCloseRef.current)();
+  const dragClose = (offset: number | null) => {
+    if (offset === null || canDragClose) drag(offset);
+  };
   useEdgeSwipe(drawerRef, {
     enabled: open,
-    ...(direction === 'rtl' ? { onLeftEdgeSwipe: closeFromEdge } : { onRightEdgeSwipe: closeFromEdge }),
+    ...(direction === 'rtl' ? { onLeftEdgeSwipe: closeFromEdge, onLeftDrag: dragClose } : { onRightEdgeSwipe: closeFromEdge, onRightDrag: dragClose }),
   });
 
   if (typeof document !== 'undefined' && !rootRef.current) {
@@ -3329,17 +3328,6 @@ const MobileSessionsDrawerContainer: React.FC<{
     }
     rootRef.current = root;
   }
-
-  React.useEffect(() => {
-    if (open) {
-      setVisible(true);
-      const id = window.setTimeout(() => setEntered(true), DRAWER_ENTER_DELAY_MS);
-      return () => window.clearTimeout(id);
-    }
-    setEntered(false);
-    const id = window.setTimeout(() => setVisible(false), DRAWER_ENTER_DURATION_MS + 40);
-    return () => window.clearTimeout(id);
-  }, [open]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -3360,19 +3348,14 @@ const MobileSessionsDrawerContainer: React.FC<{
   return createPortal(
     <section
       ref={drawerRef}
+      data-phone-drawer={direction === 'rtl' ? 'right' : 'left'}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
       aria-hidden={!open}
-      className="oc-keyboard-inset-surface fixed inset-0 z-50 flex flex-col bg-background text-foreground"
+      className="oc-keyboard-inset-surface oc-side-safe-area oc-window-top fixed inset-0 z-50 flex flex-col bg-background text-foreground"
       style={{
-        paddingTop: 'var(--oc-safe-area-top, 0px)',
-        // Settled state drops the transform entirely so the drawer isn't kept
-        // on a compositing layer (iOS clips those to the safe-area viewport).
-        transform: entered ? 'none' : direction === 'rtl' ? 'translateX(100%)' : 'translateX(-100%)',
-        transition: `transform ${DRAWER_ENTER_DURATION_MS}ms ${DRAWER_EASING}`,
-        visibility: visible ? 'visible' : 'hidden',
-        pointerEvents: open ? 'auto' : 'none',
+        paddingTop: 'var(--oc-mobile-header-top, 0px)',
       }}
     >
       <div className="flex h-full min-h-0 flex-col">
@@ -3384,12 +3367,12 @@ const MobileSessionsDrawerContainer: React.FC<{
 };
 
 const MobileSessionsEmpty: React.FC<{
-  title: string;
+  title?: string;
   description?: string;
   action?: React.ReactNode;
 }> = ({ title, description, action }) => (
   <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-    <p className="typography-ui-label text-foreground">{title}</p>
+    {title ? <p className="typography-ui-label text-foreground">{title}</p> : null}
     {description ? <p className="typography-meta text-muted-foreground">{description}</p> : null}
     {action ? <div className="pt-2">{action}</div> : null}
   </div>

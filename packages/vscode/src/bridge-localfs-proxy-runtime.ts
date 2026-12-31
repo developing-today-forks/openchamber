@@ -1,11 +1,18 @@
 import * as fs from 'fs';
+import * as path from 'path';
+import { parseFileNameQuery } from '../../web/server/lib/fs/relative-path-query.js';
+import { createWorkspaceFileNameIndex } from '../../web/server/lib/fs/workspace-file-names.js';
 import { getFsMimeType, normalizeFsPath, resolveFileReadPath, type FsReadPathResolution } from './bridge-fs-helpers-runtime';
+import { spawnGit } from './bridge-git-process-runtime';
+import { getGitApi } from './gitService';
 
 type ApiProxyResponsePayload = {
   status: number;
   headers: Record<string, string>;
   bodyBase64: string;
 };
+
+const workspaceFileNames = createWorkspaceFileNameIndex({ spawn: spawnGit, resolveGitBinary: async () => (await getGitApi())?.git.path || 'git' });
 
 export const base64EncodeUtf8 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 
@@ -40,10 +47,9 @@ export const sanitizeForwardHeaders = (input: Record<string, string> | undefined
 // string, payload copy). The text route is capped tighter because its body
 // is ALSO a UTF-8 string copy: 16 MiB of text is already a ~21 MiB payload,
 // and no legitimate editor text file approaches it. The raw route serves
-// the same previews/media as the web /api/fs/raw, so it takes the web
-// preview cap MAX_SERVE_BYTES (packages/web/server/lib/fs/routes.js).
+// previews and media, so it takes the larger of the two caps.
 export const LOCAL_FS_READ_MAX_BYTES = 16 * 1024 * 1024;
-export const LOCAL_FS_RAW_MAX_BYTES = 100 * 1024 * 1024;
+export const LOCAL_FS_RAW_MAX_BYTES = 50 * 1024 * 1024;
 
 // During-read bounded file read, mirroring the web server's shared
 // standard (packages/web/server/lib/shared/bounded-file-read.js,
@@ -85,12 +91,6 @@ const readBoundedLocalFile = async (
   }
 };
 
-const throwMissingFile = (filePath: string): never => {
-  const error = new Error('ENOENT: no such file or directory, open ' + filePath) as NodeJS.ErrnoException;
-  error.code = 'ENOENT';
-  throw error;
-};
-
 const buildProxyJsonError = (status: number, error: string): ApiProxyResponsePayload => ({
   status,
   headers: { 'content-type': 'application/json' },
@@ -104,12 +104,32 @@ const normalizeFsProxyPath = (pathname: string): '/api/fs/stat' | '/api/fs/read'
   return null;
 };
 
-export const tryHandleLocalFsProxy = async (method: string, requestPath: string): Promise<ApiProxyResponsePayload | null> => {
+export const tryHandleLocalFsProxy = async (method: string, requestPath: string, requestDirectory: string | null): Promise<ApiProxyResponsePayload | null> => {
   let parsed: URL;
   try {
     parsed = new URL(requestPath, 'https://openchamber.local');
   } catch {
     return buildProxyJsonError(400, 'Invalid request path');
+  }
+
+  const readMethod = method === 'GET' || method === 'HEAD';
+
+  if (parsed.pathname === '/api/fs/find-by-name') {
+    if (!readMethod) return buildProxyJsonError(405, 'Method not allowed');
+    const name = parseFileNameQuery(parsed.searchParams.get('name') ?? '');
+    if (!name) return buildProxyJsonError(400, 'A plain file name or a relative path suffix is required');
+    const directory = requestDirectory?.trim() ?? '';
+    if (!path.isAbsolute(directory)) return buildProxyJsonError(400, 'Active workspace is required');
+    const access = await resolveFileReadPath(directory, directory);
+    if (!access.ok) return buildProxyJsonError(access.status, access.error);
+    const find = parsed.searchParams.get('live') === 'true' ? workspaceFileNames.findLive : workspaceFileNames.find;
+    const paths = await find(path.resolve(directory), name);
+    if (!paths) return buildProxyJsonError(500, 'Could not list the workspace files');
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      bodyBase64: base64EncodeUtf8(JSON.stringify({ paths })),
+    };
   }
 
   const fsProxyPath = normalizeFsProxyPath(parsed.pathname);
@@ -123,7 +143,7 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string)
     return null;
   }
 
-  if (method !== 'GET' && method !== 'HEAD') {
+  if (!readMethod) {
     return buildProxyJsonError(405, 'Method not allowed');
   }
 
@@ -169,54 +189,43 @@ export const tryHandleLocalFsProxy = async (method: string, requestPath: string)
       };
     }
 
-    if (fsProxyPath === '/api/fs/read') {
-      if (stats.size > LOCAL_FS_READ_MAX_BYTES) {
-        return buildProxyJsonError(413, `File exceeds maximum size of ${LOCAL_FS_READ_MAX_BYTES} bytes`);
-      }
-      const bounded = await readBoundedLocalFile(resolution.resolvedPath, LOCAL_FS_READ_MAX_BYTES);
-      if (bounded.ok) {
-        return {
-          status: 200,
-          headers: {
-            'content-type': 'text/plain; charset=utf-8',
-            'cache-control': 'no-store',
-          },
-          bodyBase64: base64EncodeUtf8(bounded.buffer.toString('utf8')),
-        };
-      }
+    const maxBytes = fsProxyPath === '/api/fs/read' ? LOCAL_FS_READ_MAX_BYTES : LOCAL_FS_RAW_MAX_BYTES;
+    const tooLarge = () => buildProxyJsonError(413, `File exceeds maximum size of ${maxBytes} bytes`);
+    if (stats.size > maxBytes) {
+      return tooLarge();
+    }
+
+    const bounded = await readBoundedLocalFile(resolution.resolvedPath, maxBytes);
+    if (!bounded.ok) {
       if (bounded.reason === 'too-large') {
-        return buildProxyJsonError(413, 'File exceeds maximum size of ' + LOCAL_FS_READ_MAX_BYTES + ' bytes');
+        return tooLarge();
       }
       if (bounded.reason === 'not-regular') {
         return buildProxyJsonError(400, 'Specified path is not a file');
       }
-      throwMissingFile(resolution.resolvedPath);
+      // 'missing': the file vanished between the stat and the read.
+      return buildProxyJsonError(404, 'File not found');
     }
 
-    if (stats.size > LOCAL_FS_RAW_MAX_BYTES) {
-      return buildProxyJsonError(413, `File exceeds maximum size of ${LOCAL_FS_RAW_MAX_BYTES} bytes`);
-    }
-
-    const boundedRaw = await readBoundedLocalFile(resolution.resolvedPath, LOCAL_FS_RAW_MAX_BYTES);
-    if (boundedRaw.ok) {
+    if (fsProxyPath === '/api/fs/read') {
       return {
         status: 200,
         headers: {
-          'content-type': getFsMimeType(resolution.resolvedPath),
+          'content-type': 'text/plain; charset=utf-8',
           'cache-control': 'no-store',
         },
-        bodyBase64: Buffer.from(boundedRaw.buffer).toString('base64'),
+        bodyBase64: base64EncodeUtf8(bounded.buffer.toString('utf8')),
       };
     }
-    if (boundedRaw.reason === 'too-large') {
-      return buildProxyJsonError(413, 'File exceeds maximum size of ' + LOCAL_FS_RAW_MAX_BYTES + ' bytes');
-    }
-    if (boundedRaw.reason === 'not-regular') {
-      return buildProxyJsonError(400, 'Specified path is not a file');
-    }
-    // 'missing': the file vanished between the stat and the read —
-    // the same 404 the readFile ENOENT produced via the catch below.
-    return buildProxyJsonError(404, 'File not found');
+
+    return {
+      status: 200,
+      headers: {
+        'content-type': getFsMimeType(resolution.resolvedPath),
+        'cache-control': 'no-store',
+      },
+      bodyBase64: bounded.buffer.toString('base64'),
+    };
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err?.code === 'ENOENT') {

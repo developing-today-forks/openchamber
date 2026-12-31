@@ -2,11 +2,10 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
-import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
 import { getCurrentIntlLocale } from '@/lib/i18n/intl';
 import {
@@ -17,6 +16,8 @@ import {
   type WebhookTrigger,
 } from '@/lib/workflows/api';
 import { useSavedWorkflowsStore } from '@/lib/workflows/saved';
+import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
+import { CopyValueButton } from './WorkflowResultView';
 
 
 const SERVICE_NAMES = new Map([
@@ -50,7 +51,13 @@ const OUTCOME_KEYS = {
 const isKnownOutcome = (outcome: string): outcome is keyof typeof OUTCOME_KEYS => outcome in OUTCOME_KEYS;
 const GOOD_OUTCOMES = new Set(['started', 'queued', 'ping', 'duplicate', 'filtered']);
 
+const useWebhooksReadOnly = (trigger: WebhookTrigger) => {
+  const forced = useEnterprisePolicyStore((state) => state.workflows.webhooksReadOnly);
+  return forced || trigger.readOnly === true;
+};
+
 export const WebhookTriggerLine: React.FC<{ trigger: WebhookTrigger }> = ({ trigger }) => {
+  const readOnly = useWebhooksReadOnly(trigger);
   const { t } = useI18n();
   const events = trigger.events?.join(', ');
   const text = trigger.webhook === 'generic'
@@ -62,7 +69,7 @@ export const WebhookTriggerLine: React.FC<{ trigger: WebhookTrigger }> = ({ trig
     <div className="flex min-w-0 items-center gap-1.5 typography-micro text-muted-foreground">
       <Icon name="link" className="size-3 shrink-0" />
       <span className="min-w-0 truncate" dir="auto" title={text}>{text}</span>
-      {trigger.readOnly ? (
+      {readOnly ? (
         <>
           <span aria-hidden className="opacity-60">·</span>
           <span className="shrink-0 text-foreground">{t('workflows.panel.webhook.readOnly')}</span>
@@ -73,11 +80,12 @@ export const WebhookTriggerLine: React.FC<{ trigger: WebhookTrigger }> = ({ trig
 };
 
 export const WebhookWarning: React.FC<{ trigger: WebhookTrigger }> = ({ trigger }) => {
+  const readOnly = useWebhooksReadOnly(trigger);
   const { t } = useI18n();
   const service = serviceName(trigger.webhook);
   const text = trigger.webhook === 'generic'
-    ? (trigger.readOnly ? t('workflows.panel.webhook.warningAnyReadOnly') : t('workflows.panel.webhook.warningAny'))
-    : (trigger.readOnly ? t('workflows.panel.webhook.warningReadOnly', { service }) : t('workflows.panel.webhook.warning', { service }));
+    ? (readOnly ? t('workflows.panel.webhook.warningAnyReadOnly') : t('workflows.panel.webhook.warningAny'))
+    : (readOnly ? t('workflows.panel.webhook.warningReadOnly', { service }) : t('workflows.panel.webhook.warning', { service }));
   return (
     <div className="flex min-w-0 items-start gap-1.5 typography-micro" style={{ color: 'var(--status-warning)' }}>
       <Icon name="error-warning" className="mt-0.5 size-3 shrink-0" />
@@ -88,18 +96,7 @@ export const WebhookWarning: React.FC<{ trigger: WebhookTrigger }> = ({ trigger 
 
 const CopyButton: React.FC<{ value: string; label: string }> = ({ value, label }) => {
   const { t } = useI18n();
-  const copy = async () => {
-    const result = await copyTextToClipboard(value);
-    if (result.ok) toast.success(t('workflows.panel.webhook.copied'));
-    else toast.error(result.error);
-  };
-  return (
-    <ButtonTooltip label={label} className="shrink-0">
-      <Button type="button" size="xs" variant="ghost" onClick={() => void copy()} aria-label={label}>
-        <Icon name="file-copy" className="size-3.5" />
-      </Button>
-    </ButtonTooltip>
-  );
+  return <CopyValueButton size="xs" value={value} label={label} copiedLabel={t('workflows.panel.webhook.copied')} />;
 };
 
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
@@ -143,8 +140,10 @@ const SecretField: React.FC<{ directory: string; name: string; webhook: WebhookV
             className="h-6 min-w-0 flex-1 font-mono typography-micro"
             autoComplete="off"
           />
-          <Button type="button" size="xs" variant="outline" disabled={saving || draft.trim().length < 8} onClick={() => void save()}>
-            {t('workflows.panel.webhook.secretSave')}
+          <Button type="button" size="xs" variant="outline" disabled={saving || draft.trim().length < 8} aria-busy={saving} onClick={() => void save()}>
+            <ButtonFeedback state={saving ? 'pending' : null}>
+              {t('workflows.panel.webhook.secretSave')}
+            </ButtonFeedback>
           </Button>
         </Field>
         <span className="ps-[4.5rem] typography-micro text-muted-foreground" dir="auto">{t('workflows.panel.webhook.secretFromService', { service })}</span>
@@ -205,7 +204,8 @@ export const SavedWorkflowWebhook: React.FC<{ directory: string; name: string; t
   const { t } = useI18n();
   const { confirm, dialog } = useConfirmDialog();
   const load = useSavedWorkflowsStore((state) => state.load);
-  const [busy, setBusy] = React.useState(false);
+  const [pending, setPending] = React.useState<'register' | 'rotate' | null>(null);
+  const busy = pending !== null;
   const service = serviceName(trigger.webhook);
 
   if (!webhook) return <span className="typography-micro text-muted-foreground" dir="auto">{t('workflows.panel.webhook.notYet')}</span>;
@@ -218,7 +218,7 @@ export const SavedWorkflowWebhook: React.FC<{ directory: string; name: string; t
       action: t('workflows.panel.webhook.rotateAction'),
     });
     if (!confirmed) return;
-    setBusy(true);
+    setPending('rotate');
     try {
       const result = await rotateWorkflowWebhook({ directory, name });
       if (result.githubError) toast.error(t('workflows.panel.webhook.githubFailed'), { description: result.githubError });
@@ -226,12 +226,12 @@ export const SavedWorkflowWebhook: React.FC<{ directory: string; name: string; t
     } catch (error) {
       toast.error(t('workflows.panel.webhook.rotateFailed'), { description: error instanceof Error ? error.message : undefined });
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   };
 
   const register = async () => {
-    setBusy(true);
+    setPending('register');
     try {
       const { repository } = await registerWorkflowWebhookOnGitHub({ directory, name });
       toast.success(t('workflows.panel.webhook.githubDone', { repository }));
@@ -239,7 +239,7 @@ export const SavedWorkflowWebhook: React.FC<{ directory: string; name: string; t
     } catch (error) {
       toast.error(t('workflows.panel.webhook.githubFailed'), { description: error instanceof Error ? error.message : undefined });
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   };
 
@@ -265,14 +265,18 @@ export const SavedWorkflowWebhook: React.FC<{ directory: string; name: string; t
       ) : null}
       <div className="flex flex-wrap items-center gap-1.5">
         {trigger.webhook === 'github' ? (
-          <Button type="button" size="xs" variant="outline" disabled={busy || !webhook.relayUrl} onClick={() => void register()}>
-            <Icon name="github" className="size-3.5" />
-            {webhook.github ? t('workflows.panel.webhook.githubUpdate', { repository: webhook.github }) : t('workflows.panel.webhook.github')}
+          <Button type="button" size="xs" variant="outline" disabled={busy || !webhook.relayUrl} aria-busy={pending === 'register'} onClick={() => void register()}>
+            <ButtonFeedback state={pending === 'register' ? 'pending' : null}>
+              <Icon name="github" className="size-3.5" />
+              {webhook.github ? t('workflows.panel.webhook.githubUpdate', { repository: webhook.github }) : t('workflows.panel.webhook.github')}
+            </ButtonFeedback>
           </Button>
         ) : null}
-        <Button type="button" size="xs" variant="ghost" disabled={busy} onClick={() => void rotate()}>
-          <Icon name="refresh" className="size-3.5" />
-          {t('workflows.panel.webhook.rotate')}
+        <Button type="button" size="xs" variant="ghost" disabled={busy} aria-busy={pending === 'rotate'} onClick={() => void rotate()}>
+          <ButtonFeedback state={pending === 'rotate' ? 'pending' : null}>
+            <Icon name="refresh" className="size-3.5" />
+            {t('workflows.panel.webhook.rotate')}
+          </ButtonFeedback>
         </Button>
       </div>
       <DeliveryLog log={webhook.log} />

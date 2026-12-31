@@ -68,6 +68,9 @@ export function redactSensitiveText<Value>(value: Value) {
       return `${redactRemoteUrl(remote)}${suffix}`;
     })
     .replace(/([a-z][a-z0-9+.-]*:\/\/)([^\s/@]+)@/gi, '$1')
+    // The `token <value>` scheme: without this the assignment pattern below takes
+    // the scheme word as the value and leaves the credential.
+    .replace(/\b(authorization|private-token|oauth-token)(["']?\s*[:=]\s*["']?)token\s+[^\s"',;]+/gi, '$1$2[redacted]')
     .replace(/\b(authorization\s*:\s*(?:bearer|basic))\s+[^\s,;]+/gi, '$1 [redacted]')
     // #2074/#2128: quoted values (JSON/Python-dumped headers/config) — the quote between
     // key and colon defeated both neighbours, and a quoted value must keep

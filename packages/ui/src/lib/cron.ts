@@ -1,20 +1,20 @@
 import { CronExpressionParser } from 'cron-parser';
 
+import type { I18nKey } from '@/lib/i18n';
+
 export type CronValidationResult = {
   valid: boolean;
-  error?: string;
 };
 
 export function isValidCronExpression(expression: string): CronValidationResult {
   if (!expression || !expression.trim()) {
-    return { valid: false, error: 'required' };
+    return { valid: false };
   }
   try {
     CronExpressionParser.parse(expression);
     return { valid: true };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Invalid cron expression';
-    return { valid: false, error: message };
+  } catch {
+    return { valid: false };
   }
 }
 
@@ -41,7 +41,7 @@ export function getNextRuns(
 
 export const CRON_EXAMPLES: ReadonlyArray<{
   expression: string;
-  labelKey: string;
+  labelKey: I18nKey;
 }> = [
   { expression: '*/5 * * * *', labelKey: 'sessions.scheduledTasks.editor.cronExpression.examples.every5min' },
   { expression: '0 * * * *', labelKey: 'sessions.scheduledTasks.editor.cronExpression.examples.everyHour' },

@@ -1,6 +1,7 @@
 import type { SessionSidebarRenderContext } from '../sessionSidebarRowModel';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { matchesRankQuery } from '@/lib/search/fuzzySearch';
+import { listedChildren } from '../listedChildren';
 import { normalizePath } from '@/lib/pathNormalization';
 import { isChatDirectoryPath } from '@/lib/chatDirectories';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
@@ -124,8 +125,11 @@ export const selectBlockingBadgeSessionScopes = (
   node: SessionNode,
   isExpanded: boolean,
   fallbackDirectory: string | null,
+  childRows: readonly SessionNode[] = listedChildren(node),
 ): BlockingBadgeSessionScope[] => {
   const sessionIDsByDirectory = new Map<string, string[]>();
+  // An expanded row leaves each child that has a row of its own to count itself.
+  const ownRows = new Set(isExpanded ? childRows : []);
   const visit = (current: SessionNode): void => {
     const directory = resolveGlobalSessionDirectory(current.session)
       ?? normalizePath(current.worktree?.path)
@@ -135,8 +139,9 @@ export const selectBlockingBadgeSessionScopes = (
       sessionIDs.push(current.session.id);
       sessionIDsByDirectory.set(directory, sessionIDs);
     }
-    if (current === node && isExpanded) return;
-    for (const child of current.children) visit(child);
+    for (const child of current.children) {
+      if (current !== node || !ownRows.has(child)) visit(child);
+    }
   };
   visit(node);
   return [...sessionIDsByDirectory].map(([directory, sessionIDs]) => ({ directory, sessionIDs }));

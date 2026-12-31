@@ -2,7 +2,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
@@ -10,6 +10,7 @@ import type { I18nKey } from '@/lib/i18n/messages/en';
 import { updateDesktopSettings } from '@/lib/persistence';
 import type { NewWorkflowPreset, NewWorkflowStart } from '@/lib/workflows/newWorkflow';
 import { useUIStore } from '@/stores/useUIStore';
+import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
 
 export type { NewWorkflowPreset };
 
@@ -64,6 +65,7 @@ export const WorkflowsEmptyState: React.FC<{ onNew: (preset: NewWorkflowPreset |
 export const WorkflowsEnableState: React.FC = () => {
   const { t } = useI18n();
   const setEnabled = useUIStore((state) => state.setAgentWorkflowToolEnabled);
+  const allowedByPolicy = useEnterprisePolicyStore((state) => state.workflows.enabled);
   const [busy, setBusy] = React.useState(false);
   const enable = async () => {
     setBusy(true);
@@ -80,13 +82,15 @@ export const WorkflowsEnableState: React.FC = () => {
   return (
     <ScrollableOverlay outerClassName="h-full min-h-0" className="px-4 py-8" disableHorizontal>
       <div className="mx-auto flex max-w-md flex-col gap-4">
-        <Intro title={t('workflows.panel.enable.title')} body={t('workflows.panel.enable.body')} />
-        <div className="flex justify-center">
-          <Button type="button" disabled={busy} onClick={() => void enable()}>
-            <Icon name="flow-chart" className="size-4" />
-            {t('workflows.panel.enable.action')}
+        <Intro title={t('workflows.panel.enable.title')} body={t(allowedByPolicy ? 'workflows.panel.enable.body' : 'workflows.panel.enable.managed')} />
+        {allowedByPolicy ? <div className="flex justify-center">
+          <Button type="button" disabled={busy} aria-busy={busy} onClick={() => void enable()}>
+            <ButtonFeedback state={busy ? 'pending' : null}>
+              <Icon name="flow-chart" className="size-4" />
+              {t('workflows.panel.enable.action')}
+            </ButtonFeedback>
           </Button>
-        </div>
+        </div> : null}
       </div>
     </ScrollableOverlay>
   );

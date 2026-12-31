@@ -1,6 +1,14 @@
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { getSpaceMark, hasIsolatedSpaces, isDirectoryOfKnownSpace, isSpaceDirectoryStopped, knownSpaceIds, refreshSpacesJourney, spaceIdsGone, spaceMarkSchema, spacesOfProject, spacesWithoutProject, useSpacesStore, type SpaceMark } from './spaces-store';
+import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
+import { getSpaceMark, isDirectoryOfKnownSpace, isSpaceDirectoryStopped, knownSpaceIds, refreshSpacesJourney, spaceIdsGone, spaceMarkSchema, spacesOfProject, spacesWithoutProject, useSidebarSpaces, useSpacesStore, type SpaceMark } from './spaces-store';
 import type { SpaceEntry } from './spaces-api';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 const ID = 'a1b2c3d4e5f6';
 const mark = (state: SpaceMark['state'] = 'complete'): SpaceMark => ({ id: ID, name: 'One', state, projectDirectory: '/home/me/app', directory: `/spaces/${ID}/app` });
@@ -9,12 +17,12 @@ describe('useSpacesStore', () => {
   beforeEach(() => useSpacesStore.getState().resetForRuntimeSwitch());
 
   test('holds the marks of the last complete list, and answers whether any space exists', () => {
-    expect(hasIsolatedSpaces()).toBe(false);
+    expect(useSpacesStore.getState().spaces.size).toBe(0);
     useSpacesStore.getState().applyMarks([mark()]);
-    expect(hasIsolatedSpaces()).toBe(true);
+    expect(useSpacesStore.getState().spaces.size).toBe(1);
     expect(getSpaceMark(ID)?.name).toBe('One');
     useSpacesStore.getState().applyMarks([]);
-    expect(hasIsolatedSpaces()).toBe(false);
+    expect(useSpacesStore.getState().spaces.size).toBe(0);
   });
 
   test('a lost stream marks the space stale; a stream back changes nothing until a read answers', () => {
@@ -33,7 +41,7 @@ describe('useSpacesStore', () => {
   test('a runtime switch forgets every space', () => {
     useSpacesStore.getState().applyMarks([mark('partial')]);
     useSpacesStore.getState().resetForRuntimeSwitch();
-    expect(hasIsolatedSpaces()).toBe(false);
+    expect(useSpacesStore.getState().spaces.size).toBe(0);
   });
 
   test('parses the mark the host sends, with its optional fields defaulted', () => {
@@ -143,6 +151,36 @@ describe('the journey list and creation progress', () => {
     expect(useSpacesStore.getState().journey?.get(ID)).toMatchObject({ state: 'failed', failure: { code: 'place_unavailable' } });
   });
 
+  test('a step moves the space to a folder of its own only', () => {
+    useSpacesStore.getState().applyJourney([entry()], 0);
+    // A host that does not keep a space from announcing steps forwards whatever the space sends.
+    for (const directory of [
+      '/home/me/app',
+      `/spaces/${ID}/../../home/me/app`,
+      '/spaces/0f0f0f0f0f0f/app',
+      // The server reads a backslash as a separator, decodes a percent escape in a plain header and resolves dot segments before it routes.
+      `/spaces/${ID}/app\\..\\..\\..\\home\\me`,
+      `/spaces/${ID}/app\\..\\..\\0f0f0f0f0f0f\\app`,
+      `/spaces/${ID}//..//..//home/me`,
+      `/spaces/${ID}/app\\..\\..\\..\\home\\me `,
+      `/spaces/${ID}/%2e%2e/%2e%2e/home/me`,
+      `/spaces/${ID}/app%2f..%2f..%2f..%2fhome%2fme`,
+      `/spaces/${ID}/a%2fb%2fc/../../../home/me`,
+      `/home/../spaces/${ID}/app`,
+    ]) {
+      useSpacesStore.getState().applyJourney([entry()], useSpacesStore.getState().progressRevision);
+      useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'giving_access', failure: null, directory });
+      expect(useSpacesStore.getState().journey?.get(ID)?.directory).toBe(`/spaces/${ID}/app`);
+      // A ready step whose folder the store cannot take leaves the folder to the host's list.
+      useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory });
+      expect(useSpacesStore.getState().journey?.get(ID)?.directory).toBeNull();
+    }
+    for (const directory of [`/spaces/${ID}/mono/packages/my app`, `/spaces/${ID}/mono/packages/app%20demo`, `/spaces/${ID}/mono/packages/app%20`]) {
+      useSpacesStore.getState().noteProgress({ spaceId: ID, step: 'ready', failure: null, directory });
+      expect(useSpacesStore.getState().journey?.get(ID)?.directory).toBe(directory);
+    }
+  });
+
   test('a step announced while a read is out wins over that read\'s older answer', async () => {
     useSpacesStore.getState().applyJourney([entry()], 0);
     const release = heldList();
@@ -237,5 +275,27 @@ describe('the lists of spaces', () => {
 
   test('the spaces without a project are the ones the host resolved to none', () => {
     expect(spacesWithoutProject(journey).map((entry) => entry.id)).toEqual(['cccccccccccc']);
+  });
+
+  test('the sidebar opens a space in the folder the journey names, over a mark read while the code was on its way', async () => {
+    const dom = installHookTestDom();
+    const root = createRoot(dom.container);
+    let shown: SpaceMark[] = [];
+    const Harness = () => {
+      shown = useSidebarSpaces();
+      return null;
+    };
+    try {
+      const store = useSpacesStore.getState();
+      store.resetForRuntimeSwitch();
+      store.applyMarks([mark()]);
+      store.applyJourney([{ ...space(ID, '/home/me/app'), directory: `/spaces/${ID}/mono/packages/app` }], store.progressRevision);
+      await act(async () => root.render(React.createElement(Harness)));
+      expect(shown.map((entry) => entry.directory)).toEqual([`/spaces/${ID}/mono/packages/app`]);
+    } finally {
+      await act(async () => root.unmount());
+      dom.restore();
+      useSpacesStore.getState().resetForRuntimeSwitch();
+    }
   });
 });

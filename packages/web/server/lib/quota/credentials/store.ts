@@ -1,19 +1,15 @@
 import { randomBytes } from 'node:crypto';
+import { isMissingFileError } from '../../shared/file-errors.js';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { renameSyncWithRetry } from '../../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../../shared/bounded-file-read.js';
 import type { CredentialJson, ManagedCredential } from './contracts.js';
+import { openChamberDataDir } from '../../shared/data-dir.js';
 
 const MANAGED_QUOTA_PROVIDERS = new Set(['exe-dev', 'cursor', 'zenmux', 'opendesign']);
 
-const credentialsDirectory = () => path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'quota',
-);
+const credentialsDirectory = () => path.join(openChamberDataDir(), 'quota');
 
 const credentialPath = (providerId: string) => {
   if (!MANAGED_QUOTA_PROVIDERS.has(providerId)) throw new Error('Unsupported credential provider');
@@ -27,9 +23,6 @@ const credentialPath = (providerId: string) => {
 // synchronous read that would block the whole server (#1613). A refusal
 // answers exactly like an unreadable file always has here: warn + null.
 const QUOTA_CREDENTIAL_MAX_BYTES = 64 * 1024;
-const isMissingFile = (value: unknown): value is { code: 'ENOENT' } => value !== null
-  && (typeof value === 'object' || typeof value === 'function')
-  && 'code' in value && value.code === 'ENOENT';
 const isExistsFile = (value: unknown): value is { code: 'EEXIST' } => value !== null
   && (typeof value === 'object' || typeof value === 'function')
   && 'code' in value && value.code === 'EEXIST';
@@ -45,7 +38,7 @@ export const readQuotaCredential = <T>(providerId: string, normalize: (value: Cr
     const value: CredentialJson = JSON.parse(result.buffer.toString('utf8'));
     return normalize(value);
   } catch (error) {
-    if (!isMissingFile(error)) console.warn(`Failed to read ${providerId} quota credentials`);
+    if (!isMissingFileError(error)) console.warn(`Failed to read ${providerId} quota credentials`);
     return null;
   }
 };
@@ -96,7 +89,7 @@ export const writeQuotaCredential = (providerId: string, credential: ManagedCred
 
 export const deleteQuotaCredential = (providerId: string) => {
   try { fs.unlinkSync(credentialPath(providerId)); } catch (error) {
-    if (!isMissingFile(error)) throw error;
+    if (!isMissingFileError(error)) throw error;
   }
 };
 
@@ -104,14 +97,14 @@ export const deleteLegacyOpenCodeGoCredential = () => {
   try {
     fs.unlinkSync(path.join(credentialsDirectory(), 'opencode-go.json'));
   } catch (error) {
-    if (!isMissingFile(error)) throw error;
+    if (!isMissingFileError(error)) throw error;
   }
 };
 
 export const deleteLegacyOllamaCloudCredential = () => {
   const directory = credentialsDirectory();
   const report = (cause: unknown) => {
-    if (!isMissingFile(cause)) {
+    if (!isMissingFileError(cause)) {
       console.warn('Failed to remove obsolete Ollama Cloud credential:', cause);
     }
   };

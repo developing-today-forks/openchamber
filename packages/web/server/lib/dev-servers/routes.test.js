@@ -150,6 +150,24 @@ const discover = ({ lsofOutput, procTables, ownPorts, cwdOutput = null }) => {
 };
 
 describe('dev server scanner', () => {
+  test('keeps other app and OpenCode servers out of the tunnel candidates', async () => {
+    const { spawn } = fakeSpawn((command, args) => {
+      if (args.includes('pid=,args=')) return '10 bun /home/u/.bun/bin/openchamber serve --foreground\n11 /usr/bin/opencode serve\n12 node /projects/openchamber/site/node_modules/vite/bin/vite.js';
+      return args.includes('cwd') ? null : 'p10\ncbun\nn*:3002\np11\ncopencode\nn*:4096\np12\ncnode\nn*:5173';
+    });
+    const scanner = createDevServerScanner({ spawn, platform: 'linux', readFile: proc({}) });
+    expect((await scanner.discover()).servers.map(({ port }) => port)).toEqual([5173]);
+    expect((await scanner.discover({ ownPorts: [5173] })).servers).toEqual([]);
+  });
+
+  test('finds a Windows server that listens only on IPv6 loopback', async () => {
+    const { spawn } = fakeSpawn((_command, args) => (args.includes('TCP')
+      ? '  TCP    127.0.0.1:3000    0.0.0.0:0    LISTENING    1'
+      : '  TCP    127.0.0.1:3000    0.0.0.0:0    LISTENING    1\n  TCP    [::1]:5173    [::]:0    LISTENING    2\n  UDP    0.0.0.0:5353    *:*    3'));
+    const scanner = createDevServerScanner({ spawn, platform: 'win32', readFile: proc({}) });
+    expect((await scanner.discover()).servers.map(({ port }) => port).sort()).toEqual([3000, 5173]);
+  });
+
   test('reports the folder each server runs in', async () => {
     const { spawn, calls } = fakeSpawn((_command, args) => (
       args.includes('cwd') ? ['p10', 'fcwd', 'n/Users/me/site', 'p11', 'fcwd', 'n/'].join('\n') : LISTENERS

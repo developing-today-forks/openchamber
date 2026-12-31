@@ -60,4 +60,12 @@ export const trackerVaultI18n = {
     'settings.integrations.linear.vault.label': 'מפתח API מ-1Password',
     'settings.integrations.linear.vault.info': 'מוסיף סביבת עבודה באמצעות מפתח API אישי של Linear השמור ב-1Password. OpenChamber קורא את המפתח בכל שימוש בחשבון ושומר רק את ההפניה.',
   },
+  it: {
+    'settings.integrations.linear.vault.label': 'Chiave API da 1Password',
+    'settings.integrations.linear.vault.info': 'Aggiunge uno spazio di lavoro da una chiave API personale di Linear conservata in 1Password. OpenChamber legge la chiave ogni volta che usa l\'account e salva solo il riferimento.',
+  },
+  gl: {
+    'settings.integrations.linear.vault.label': 'Clave de API desde 1Password',
+    'settings.integrations.linear.vault.info': 'Engade un espazo de traballo desde unha clave de API persoal de Linear gardada en 1Password. OpenChamber le a clave cada vez que usa a conta e só garda a referencia.',
+  },
 } as const;

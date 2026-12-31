@@ -102,6 +102,8 @@ const { opencodeClient } = await import('@/lib/opencode/client');
 const { applyBackgroundShellEvents } = await import('@/sync/background-shells');
 const { applyPersistentPtyEvents } = await import('@/sync/persistent-ptys');
 const { OpenCode } = await import('@opencode/client');
+const { ActivityRowContext } = await import('@/hooks/useActivityRow');
+const { createActivityRow } = await import('../composer/state/activityRow');
 
 const DIRECTORY = '/workspace';
 const SESSION = 'ses_jobs';
@@ -123,7 +125,7 @@ const sdk = OpenCode.make({
 
 // SAFETY: Mounting and typing read only the runtime descriptor and the
 // source-control object's identity; no runtime API method is invoked.
-const runtimeAPIs = { runtime: { platform: 'web', isDesktop: false, isVSCode: false }, sourceControl: {} } as RuntimeAPIs;
+const runtimeAPIs = { runtime: { platform: 'web', isDesktop: false, isVSCode: false }, sourceControl: {}, git: { checkIsGitRepository: async () => false } } as object as RuntimeAPIs;
 
 const devServer: RunningShell = {
   id: 'shl_dev', sessionID: SESSION, command: 'bun run dev', file: '/tmp/shl_dev.out', startedAt: Date.now() - 5_000,
@@ -184,7 +186,9 @@ test('a session with a background command and an agent terminal shows each strip
           <ThemeSystemProvider>
             <I18nProvider>
               <SyncProvider sdk={sdk} directory={DIRECTORY}>
-                <ChatInput />
+                <ActivityRowContext.Provider value={createActivityRow()}>
+                  <ChatInput />
+                </ActivityRowContext.Provider>
               </SyncProvider>
             </I18nProvider>
           </ThemeSystemProvider>

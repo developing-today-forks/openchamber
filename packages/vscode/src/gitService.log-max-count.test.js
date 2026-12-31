@@ -58,7 +58,6 @@ describe('VS Code git service getGitLog maxCount normalization (#641)', () => {
 
     for (const bad of [-5, 2.5, Number.POSITIVE_INFINITY, Number.NaN, 0, 'abc']) {
       const result = await getGitLog(dir, { maxCount: bad });
-      expect(result.total).toBe(50);
       expect(result.all).toHaveLength(50);
     }
   });
@@ -69,7 +68,6 @@ describe('VS Code git service getGitLog maxCount normalization (#641)', () => {
     const dir = makeRepo();
 
     const result = await getGitLog(dir, { maxCount: -5, all: true });
-    expect(result.total).toBe(50);
     expect(result.all).toHaveLength(50);
   });
 
@@ -86,11 +84,9 @@ describe('VS Code git service getGitLog maxCount normalization (#641)', () => {
     const dir = makeRepo();
 
     const plain = await getGitLog(dir, { maxCount: 1_000_000_000 });
-    expect(plain.total).toBe(55);
     expect(plain.all).toHaveLength(55);
 
     const allRefs = await getGitLog(dir, { maxCount: 1_000_000_000, all: true });
-    expect(allRefs.total).toBe(55);
     expect(allRefs.all).toHaveLength(55);
   });
 
@@ -100,14 +96,10 @@ describe('VS Code git service getGitLog maxCount normalization (#641)', () => {
     const dir = makeRepo();
 
     const two = await getGitLog(dir, { maxCount: 2 });
-    expect(two.total).toBe(2);
     expect(two.all).toHaveLength(2);
 
     const omitted = await getGitLog(dir, {});
-    expect(omitted.total).toBe(50);
-
-    const noOptions = await getGitLog(dir);
-    expect(noOptions.total).toBe(50);
+    expect(omitted.all).toHaveLength(50);
   });
 });
 

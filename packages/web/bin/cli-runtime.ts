@@ -1,3 +1,4 @@
+import { accountsEnabled } from '../server/lib/openchamber-account/endpoint.js';
 import fs from 'fs';
 import path from 'path';
 import { spawnSync } from 'child_process';
@@ -24,8 +25,6 @@ import {
   parseArgs,
   showHelp,
   showControlHelp,
-  showStartupHelp,
-  showConnectUrlHelp,
   showTunnelHelp,
   generateCompletionScript,
   findClosestMatch,
@@ -42,6 +41,8 @@ import { projectsCommand } from './lib/commands-projects.js';
 import { createQuotaCommand } from './lib/commands-quota.js';
 import { createUpdateCommand } from './lib/commands-update.js';
 import { createConnectUrlCommand } from './lib/commands-connect-url.js';
+import { createHostCommand } from './lib/commands-host.js';
+import { showConnectUrlHelp, showHostHelp, showStartupHelp } from './lib/cli-help.js';
 import { createLifecycleCommands } from './lib/commands-lifecycle.js';
 import { createServeCommand } from './lib/commands-serve.js';
 import { createTunnelCommand, isValidTunnelDoctorResponse, shouldDisplayTunnelQr } from './lib/commands-tunnel.js';
@@ -104,7 +105,7 @@ function shouldWarnForTunnelProfileFile() {
 }
 
 function ensureTunnelProfilesMigrated() {
-  return ensureTunnelProfilesMigratedBase({ shouldWarn: shouldWarnForTunnelProfileFile() });
+  return ensureTunnelProfilesMigratedBase({ shouldWarn: shouldWarnForTunnelProfileFile(), dryRun: activeCommandOptions?.dryRun === true });
 }
 
 const HAS_PLAIN_FLAG = process.argv.includes('--plain');
@@ -238,6 +239,8 @@ const connectUrlCommand = createConnectUrlCommand({
   serveCommand,
 });
 
+const hostCommand = createHostCommand({ serveCommand, checkOpenCode: () => checkOpenCodeCLI(() => undefined) });
+
 const updateCommand = createUpdateCommand({
   importFromFilePath,
   packageManagerPath: fileURLToPath(new URL('../server/lib/package-manager.js', import.meta.url)),
@@ -248,6 +251,8 @@ const commands = {
   serve: serveCommand,
 
   'connect-url': connectUrlCommand,
+
+  host: hostCommand,
 
   stop: lifecycleCommands.stop,
 
@@ -279,7 +284,7 @@ const commands = {
 };
 
 function isCommandName(name: string): name is keyof typeof commands {
-  return name in commands;
+  return Object.hasOwn(commands, name);
 }
 
 async function main() {
@@ -320,6 +325,8 @@ async function main() {
       showStartupHelp();
     } else if (command === 'connect-url') {
       showConnectUrlHelp();
+    } else if (command === 'host' && accountsEnabled()) {
+      showHostHelp();
     } else if (command === 'schedule') {
       await commands.schedule(options, 'help');
     } else if (command === 'session') {
@@ -378,6 +385,11 @@ async function main() {
       throw new TunnelCliError(`Unknown control command '${controlAction}'.`, EXIT_CODE.USAGE_ERROR);
     }
     showControlHelp();
+    return;
+  }
+
+  if (command === 'stop') {
+    if (!(await commands.stop(options))) process.exitCode = EXIT_CODE.GENERAL_ERROR;
     return;
   }
 

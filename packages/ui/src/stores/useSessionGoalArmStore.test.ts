@@ -81,7 +81,8 @@ const choiceCallSites = chatInputLines
   .filter((index) => index >= 0);
 
 const nextStatement = (index: number): string => {
-  const line = chatInputLines.slice(index + 1).find((candidate) => candidate.trim().length > 0);
+  // endPreparation only releases the Send lock ahead of the exit.
+  const line = chatInputLines.slice(index + 1).find((candidate) => !['', 'endPreparation();'].includes(candidate.trim()));
   return line?.trim() ?? '';
 };
 

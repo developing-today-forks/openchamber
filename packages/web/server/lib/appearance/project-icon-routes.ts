@@ -268,14 +268,9 @@ export const registerProjectIconRoutes = (app: Application, dependencies: Projec
     return `project-${hash}`;
   };
 
-  const projectIconPathForMime = (projectId: string, mime: string) => {
-    const normalizedMime = normalizeProjectIconMime(mime);
-    if (!normalizedMime) {
-      return null;
-    }
-    const ext = projectIconMimeToExtension[normalizedMime];
-    return path.join(projectIconsDirPath, `${projectIconBaseName(projectId)}.${ext}`);
-  };
+  const projectIconPathForMime = (projectId: string, mime: string) => (
+    path.join(projectIconsDirPath, `${projectIconBaseName(projectId)}.${projectIconMimeToExtension[mime]}`)
+  );
 
   const projectIconPathCandidates = (projectId: string) => {
     const base = projectIconBaseName(projectId);
@@ -362,19 +357,14 @@ export const registerProjectIconRoutes = (app: Application, dependencies: Projec
       return { ok: false, error: 'Icon must be PNG, JPEG, or SVG' };
     }
 
-    try {
-      const base64 = (match[2] ?? '').replace(/\s+/g, '');
-      const bytes = Buffer.from(base64, 'base64');
-      if (bytes.length === 0) {
-        return { ok: false, error: 'Icon content is empty' };
-      }
-      if (bytes.length > projectIconMaxBytes) {
-        return { ok: false, error: 'Icon exceeds size limit (5 MB)' };
-      }
-      return { ok: true, mime, bytes };
-    } catch {
-      return { ok: false, error: 'Failed to decode icon data' };
+    const bytes = Buffer.from(match[2] ?? '', 'base64');
+    if (bytes.length === 0) {
+      return { ok: false, error: 'Icon content is empty' };
     }
+    if (bytes.length > projectIconMaxBytes) {
+      return { ok: false, error: 'Icon exceeds size limit (5 MB)' };
+    }
+    return { ok: true, mime, bytes };
   };
 
   const normalizeProjectIconThemeVariant = (value: string) => {
@@ -551,9 +541,6 @@ export const registerProjectIconRoutes = (app: Application, dependencies: Projec
       }
 
       const iconPath = projectIconPathForMime(projectId, parsed.mime);
-      if (!iconPath) {
-        return res.status(400).json({ error: 'Unsupported icon format' });
-      }
 
       await fsPromises.mkdir(projectIconsDirPath, { recursive: true });
       const stagedPath = await stageProjectIconFile(iconPath, parsed.bytes);
@@ -683,9 +670,6 @@ export const registerProjectIconRoutes = (app: Application, dependencies: Projec
       const { bytes } = discovered;
 
       const iconPath = projectIconPathForMime(projectId, mime);
-      if (!iconPath) {
-        return res.status(415).json({ error: 'Unsupported favicon format' });
-      }
 
       const { project: latest } = findProjectById(await readSettingsFromDiskMigrated(), projectId);
       if (!latest) {

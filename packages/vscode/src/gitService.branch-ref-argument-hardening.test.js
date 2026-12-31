@@ -73,9 +73,9 @@ describe('VS Code git branch/ref arguments with option-like values', () => {
     fs.writeFileSync(path.join(repository, 'README.md'), 'stashed\n');
     runGit(repository, ['stash', 'push', '-m', 'keep-me']);
     expect(runGit(repository, ['stash', 'list'])).toContain('keep-me');
-    await expect(applyGitStash(repository, { ref: '--index' })).rejects.toThrow(/option-like/);
-    await expect(dropGitStash(repository, { ref: '--force' })).rejects.toThrow(/option-like/);
-    await expect(popGitStash(repository, { ref: '--force' })).rejects.toThrow(/option-like/);
+    await expect(applyGitStash(repository, { ref: '--index' })).rejects.toThrow(/Invalid stash reference/);
+    await expect(dropGitStash(repository, { ref: '--force' })).rejects.toThrow(/Invalid stash reference/);
+    await expect(popGitStash(repository, { ref: '--force' })).rejects.toThrow(/Invalid stash reference/);
     await expect(countGitStashFiles(repository, ['--name-only'])).rejects.toThrow(/option-like/);
     expect(runGit(repository, ['stash', 'list'])).toContain('keep-me');
     const counts = await countGitStashFiles(repository, ['stash@{0}']);

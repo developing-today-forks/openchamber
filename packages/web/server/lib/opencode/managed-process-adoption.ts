@@ -6,6 +6,7 @@ import { waitForManagedPortRelease } from './network-runtime.js';
 import type { ManagedProcessCandidate, ManagedProcessRecovery, ManagedProcessRegistry } from './managed-process-registry.js';
 import type { ManagedOpenCodeLaunchSpec, OpenCodeLifecycleDependencies } from './lifecycle.js';
 import { MANAGED_PROXY_KEYS, sameProxyValue } from './managed-proxy-env.js';
+import { isUiPasswordVariable } from '../ui-auth/password-env.js';
 import type { ProcessEnvironment } from '../environment/variables.js';
 
 interface AdoptionTarget {
@@ -33,7 +34,7 @@ export const managedLaunchFingerprint = async (binary: string, args: string[]) =
 
 export const managedUserEnvironmentKeyList = 'OPENCHAMBER_MANAGED_USER_ENV_KEYS';
 export const managedLaunchEnvironmentKeys = (env: ProcessEnvironment, userEnvironment: ProcessEnvironment) => [...new Set([
-  ...Object.keys(env).filter(name => /^(OPENCODE_|XDG_|HOME$|OPENCHAMBER_AGENT_TOOL_URL$|OPENCHAMBER_CHATS_DIR$|OPENCHAMBER_ENTERPRISE_MODE$)/.test(name)),
+  ...Object.keys(env).filter(name => /^(OPENCODE_|XDG_|HOME$|OPENCHAMBER_AGENT_TOOL_URL$|OPENCHAMBER_CHATS_DIR$|OPENCHAMBER_ENTERPRISE_MODE$|OPENCHAMBER_PLUGIN_KEY_FILE$)/.test(name)),
   ...Object.keys(userEnvironment),
 ])].sort().join(',');
 
@@ -53,6 +54,7 @@ const verifyManagedOpenCode = async (candidate: ManagedProcessCandidate, target:
   const worker = await readWorker(pid, port, target.cwd, hostname, target.launch.binary);
   if (!worker) return null;
   const { env, origin } = worker;
+  if (Object.keys(env).some(isUiPasswordVariable)) return null;
   const password = env.OPENCODE_PASSWORD;
   if (!password || password !== env.OPENCODE_SERVER_PASSWORD || (target.password && password !== target.password)) return null;
 
@@ -80,23 +82,24 @@ const verifyManagedOpenCode = async (candidate: ManagedProcessCandidate, target:
   return info?.version === target.version ? { env, password, origin } : null;
 };
 
-type RecoveryDependencies = Pick<OpenCodeLifecycleDependencies, 'env' | 'state' | 'setOpenCodePort' | 'setDetectedOpenCodeApiPrefix' | 'syncToHmrState' | 'diagnosticJournal'> & {
+type RecoveryDependencies = Pick<OpenCodeLifecycleDependencies, 'env' | 'state' | 'setOpenCodePort' | 'syncToHmrState' | 'diagnosticJournal'> & {
   registry: ManagedProcessRegistry;
   adoption: ManagedOpenCodeAdoptionOptions | undefined;
   allowAdoption: boolean;
+  signal: AbortSignal;
   prepareTarget: () => Promise<Pick<AdoptionTarget, 'env' | 'version' | 'launch'>>;
   serveArgs: (hostname: string, port: number) => string[];
   publishEnvironment: (env: ProcessEnvironment) => void;
 };
 
 export const recoverManagedOpenCode = async ({
-  registry, adoption, allowAdoption, env, state, prepareTarget, serveArgs,
-  setOpenCodePort, setDetectedOpenCodeApiPrefix, syncToHmrState, diagnosticJournal, publishEnvironment,
+  registry, adoption, allowAdoption, env, state, prepareTarget, serveArgs, signal,
+  setOpenCodePort, syncToHmrState, diagnosticJournal, publishEnvironment,
 }: RecoveryDependencies) => {
   if (!registry.recovery) return false;
   const { readWorker } = registry.recovery;
   const hostname = env.ENV_CONFIGURED_OPENCODE_HOSTNAME;
-  const { adopted, portOwnedByAnotherListener, legacyPortPid } = await registry.recoverOrphanedProcess(async (candidate) => {
+  const { adopted, portOwnedByAnotherListener, legacyPortPid, timedOut } = await registry.recoverOrphanedProcess(async (candidate) => {
     if (!allowAdoption || !adoption || !candidate.instanceId || candidate.appVersion !== adoption.appVersion) return null;
     if (!['127.0.0.1', 'localhost', '0.0.0.0', '::', '[::]', '::1', '[::1]'].includes(hostname)) return null;
     if (env.ENV_CONFIGURED_OPENCODE_PORT && candidate.port !== env.ENV_CONFIGURED_OPENCODE_PORT) return null;
@@ -114,9 +117,10 @@ export const recoverManagedOpenCode = async ({
       password: adoption.configuredPassword,
     }, hostname, readWorker);
     if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');
-    return verified ? { ...verified, directory: previousDirectory, port: candidate.port } : null;
-  }, { log: console.log, callbackUrl: adoption?.callbackUrl?.(), requestedPort: env.ENV_CONFIGURED_OPENCODE_PORT });
+    return verified ? { ...verified, directory: previousDirectory, port: candidate.port, launch: target.launch, cwd: state.openCodeWorkingDirectory } : null;
+  }, { log: console.log, callbackUrl: adoption?.callbackUrl?.(), requestedPort: env.ENV_CONFIGURED_OPENCODE_PORT, signal });
   if (!adopted && !env.ENV_CONFIGURED_OPENCODE_HOST && !env.ENV_SKIP_OPENCODE_START) {
+    if (timedOut) throw new Error('OpenCode recovery did not finish before the startup deadline');
     if (portOwnedByAnotherListener) {
       throw new Error(`OpenCode port ${env.ENV_CONFIGURED_OPENCODE_PORT} is reserved by a different OpenChamber listener`);
     }
@@ -130,11 +134,13 @@ export const recoverManagedOpenCode = async ({
     return false;
   }
 
-  const { env: childEnv, password, origin, directory, port } = adopted.value;
+  const { env: childEnv, password, origin, directory, port, launch, cwd } = adopted.value;
   let closing: Promise<void> | null = null;
   let exited = false;
   const verifyAlive = adopted.verifyAlive;
+  const launchContext = { binary: launch.binary, args: launch.args, cwd, env: childEnv, wrapperType: launch.wrapperType ?? null };
   state.openCodeProcess = {
+    readLaunch: () => launchContext,
     pid: adopted.pid,
     url: origin,
     get exitCode() { return !exited && adopted.isAlive() ? null : 1; },
@@ -154,7 +160,6 @@ export const recoverManagedOpenCode = async ({
   state.openCodeBaseUrl = origin;
   state.isExternalOpenCode = false;
   setOpenCodePort(port);
-  setDetectedOpenCodeApiPrefix('');
   state.isOpenCodeReady = true;
   state.lastOpenCodeError = null;
   state.openCodeNotReadySince = 0;

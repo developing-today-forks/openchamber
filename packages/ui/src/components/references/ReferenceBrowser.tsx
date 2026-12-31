@@ -2,6 +2,7 @@
 import * as React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PICKER_SEARCH_INPUT_CLASS } from '@/components/ui/MobileSheetList';
@@ -27,6 +28,7 @@ import {
     repositoryKindTabs,
     peopleQualifierIn,
     stateQualifierIn,
+    trackerSavedFilterOptions,
     trackerStateFilterLabel,
     type ReferencePickerItem,
 } from './referencePickerItems';
@@ -62,7 +64,7 @@ const NO_LABEL_NAMES: readonly string[] = [];
 const ReferenceFilterMenu: React.FC<{ browser: ReferenceBrowser }> = ({ browser }) => {
     const { t } = useI18n();
     const { source, trackerDescriptor } = browser;
-    const { state, people, priority } = browser.trackerFilter;
+    const { state, people, priority, saved } = browser.trackerFilter;
     const { filters } = trackerDescriptor.capabilities;
     const repository = browser.repositoryFilter;
     const applied = repository.labels;
@@ -82,7 +84,11 @@ const ReferenceFilterMenu: React.FC<{ browser: ReferenceBrowser }> = ({ browser 
     const peopleText = peopleFromSearch ? peopleQualifier : source === 'repository'
         ? (repository.people === 'any' ? null : t(REPOSITORY_PEOPLE_LABEL_KEYS[repository.people]))
         : (people === 'any' ? null : t(TRACKER_PEOPLE_LABEL_KEYS[people]));
-    const summary = [statusText, peopleText, source === 'repository' ? labelSummary : priority === 'all' ? null : t(TRACKER_PRIORITY_LABEL_KEYS[priority])]
+    const savedName = saved
+        ? browser.savedFilters.find((filter) => filter.id === saved)?.name
+            ?? (browser.savedFiltersSettled && browser.savedFiltersConnected ? null : t('references.picker.filter.group.saved'))
+        : null;
+    const summary = [savedName, statusText, peopleText, source === 'repository' ? labelSummary : priority === 'all' ? null : t(TRACKER_PRIORITY_LABEL_KEYS[priority])]
         .filter(Boolean)
         .join(' · ');
     const title = source === 'repository' ? [statusText, peopleText, appliedNames || null].filter(Boolean).join(' · ') : summary;
@@ -111,6 +117,14 @@ const ReferenceFilterMenu: React.FC<{ browser: ReferenceBrowser }> = ({ browser 
             group(t('references.picker.filter.group.people'), repository.people, REPOSITORY_PEOPLE[browser.repositoryKind], (option) => t(REPOSITORY_PEOPLE_LABEL_KEYS[option]), (option) => browser.selectRepositoryFilter({ people: option }), peopleQualifier),
         ]
         : [
+            ...(filters.saved ? [{
+                label: t('references.picker.filter.group.saved'),
+                value: saved,
+                options: trackerSavedFilterOptions(browser.savedFilters, t('references.picker.filter.state.all')),
+                onSelect: (next: string) => browser.selectTrackerFilter({ saved: next }),
+                taken: false,
+                searchable: true,
+            }] : []),
             group(t('references.picker.filter.group.status'), state, trackerDescriptor.stateFilters, (option) => trackerStateFilterLabel(option, t), (option) => browser.selectTrackerFilter({ state: option })),
             ...(filters.people ? [group(t('references.picker.filter.group.people'), people, TRACKER_PEOPLE_FILTERS, (option) => t(TRACKER_PEOPLE_LABEL_KEYS[option]), (option) => browser.selectTrackerFilter({ people: option }))] : []),
             ...(filters.priority ? [group(t('references.picker.filter.group.priority'), priority, TRACKER_PRIORITY_FILTERS, (option) => t(TRACKER_PRIORITY_LABEL_KEYS[option]), (option) => browser.selectTrackerFilter({ priority: option }))] : []),
@@ -180,7 +194,7 @@ export const ReferenceBrowserSearch: React.FC<{
                                 browser.setQuery('');
                                 searchRef.current?.focus();
                             }}
-                            className="flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+                            className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
                             aria-label={t('references.picker.actions.clearSearch')}
                             title={t('references.picker.actions.clearSearch')}
                         >
@@ -280,10 +294,9 @@ export const ReferenceBrowserList: React.FC<{
             {notice}
             <div role="listbox" aria-label={label} aria-multiselectable={multiselectable} className="flex flex-col gap-1 p-1.5">
                 {list.error ? (
-                    <div className="mb-1 flex items-center gap-2 rounded-lg bg-[var(--status-error-background)] px-2.5 py-1.5 typography-meta text-[var(--status-error-text)]">
-                        <span className="min-w-0 flex-1 break-words">{t('references.picker.error.refresh', { error: list.error })}</span>
-                        <Button size="xs" variant="ghost" onClick={list.retry}>{t('references.picker.actions.retry')}</Button>
-                    </div>
+                    <Banner tone="error" className="mb-1" action={<Button size="sm" variant="outline" onClick={list.retry}>{t('references.picker.actions.retry')}</Button>}>
+                        {t('references.picker.error.refresh', { error: list.error })}
+                    </Banner>
                 ) : null}
                 {items.length === 0 && !list.hasMore ? centered(emptyText()) : null}
                 {items.map((item) => {

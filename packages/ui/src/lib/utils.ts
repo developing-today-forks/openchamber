@@ -1,6 +1,5 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { matchesFuzzyQuery } from "@/lib/search/fuzzySearch";
 import type { I18nKey } from "@/lib/i18n";
 import type { JsonValue } from "@openchamber/sdk";
 
@@ -112,8 +111,4 @@ export function formatDirectoryName(path: string | null | undefined, homeDirecto
   const segments = normalizedPath.split("/");
   const name = segments.pop() || normalizedPath;
   return name || "/";
-}
-
-export function fuzzyMatch(target: string, query: string): boolean {
-  return matchesFuzzyQuery(target, query);
 }

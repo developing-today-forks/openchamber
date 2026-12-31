@@ -10,6 +10,7 @@ import {
   fetchNgrokPublicUrl,
   pollNgrokPublicUrl,
   startNgrokQuickTunnel,
+  ngrokPublicUrlFor,
   summarizeNgrokOutput,
 } from './ngrok-tunnel.js';
 
@@ -54,6 +55,17 @@ describe('summarizeNgrokOutput', () => {
     ]);
 
     expect(summary).toBe('authentication failed ERR_NGROK_121');
+  });
+});
+
+describe('ngrokPublicUrlFor', () => {
+  const tunnel = (proto, name, addr) => ({ proto, public_url: `${proto}://${name}.ngrok-free.app`, config: { addr } });
+
+  it('takes the address of the tunnel to this port and never another agent\'s', () => {
+    const foreign = tunnel('https', 'foreign', 'http://localhost:9000');
+    expect(ngrokPublicUrlFor([foreign, tunnel('https', 'own', 'http://127.0.0.1:3000')], 3000)).toBe('https://own.ngrok-free.app');
+    expect(ngrokPublicUrlFor([foreign, { proto: 'https', public_url: 'https://bare.ngrok-free.app' }], 3000)).toBeNull();
+    expect(ngrokPublicUrlFor([tunnel('https', 'longer', 'http://localhost:13000')], 3000)).toBeNull();
   });
 });
 
@@ -125,13 +137,16 @@ describe('ngrok availability checks', () => {
 });
 
 describe('fetchNgrokPublicUrl', () => {
-  const tunnelPayload = (tunnels) => new Response(JSON.stringify({ tunnels }), {
+  const tunnelPayload = (tunnels) => new Response(JSON.stringify({
+    tunnels: tunnels.map((entry) => ({ ...entry, config: { addr: 'http://localhost:3000' } })),
+  }), {
     status: 200,
     headers: { 'content-type': 'application/json' },
   });
 
   it('prefers the https tunnel and falls back to any tunnel', async () => {
     const preferred = await fetchNgrokPublicUrl({
+      port: 3000,
       fetchImpl: async () => tunnelPayload([
         { proto: 'http', public_url: 'https://fallback.ngrok-free.app' },
         { proto: 'https', public_url: 'https://demo.ngrok-free.app' },
@@ -140,6 +155,7 @@ describe('fetchNgrokPublicUrl', () => {
     expect(preferred).toBe('https://demo.ngrok-free.app');
 
     const fallback = await fetchNgrokPublicUrl({
+      port: 3000,
       fetchImpl: async () => tunnelPayload([
         { proto: 'http', public_url: 'https://fallback.ngrok-free.app' },
       ]),
@@ -149,6 +165,7 @@ describe('fetchNgrokPublicUrl', () => {
 
   it('returns null for a non-ok response', async () => {
     const result = await fetchNgrokPublicUrl({
+      port: 3000,
       fetchImpl: async () => new Response('{}', { status: 404 }),
     });
     expect(result).toBeNull();
@@ -159,7 +176,7 @@ describe('fetchNgrokPublicUrl', () => {
       signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
     });
     const startedAt = Date.now();
-    const result = await fetchNgrokPublicUrl({ fetchImpl: neverAnswers, timeoutMs: 40 });
+    const result = await fetchNgrokPublicUrl({ port: 3000, fetchImpl: neverAnswers, timeoutMs: 40 });
     expect(result).toBeNull();
     expect(Date.now() - startedAt).toBeLessThan(2000);
   });
@@ -174,17 +191,18 @@ describe('fetchNgrokPublicUrl', () => {
       return new Response(body, { status: 200 });
     };
     const startedAt = Date.now();
-    const result = await fetchNgrokPublicUrl({ fetchImpl: stalledBody, timeoutMs: 40 });
+    const result = await fetchNgrokPublicUrl({ port: 3000, fetchImpl: stalledBody, timeoutMs: 40 });
     expect(result).toBeNull();
     expect(Date.now() - startedAt).toBeLessThan(2000);
   });
 
   it('returns null for a tunnels body over the byte cap', async () => {
     const oversized = {
-      tunnels: [{ proto: 'https', public_url: 'https://demo.ngrok-free.app', padding: 'x'.repeat(128 * 1024) }],
+      tunnels: [{ proto: 'https', public_url: 'https://demo.ngrok-free.app', config: { addr: 'http://localhost:3000' }, padding: 'x'.repeat(128 * 1024) }],
     };
     const startedAt = Date.now();
     const result = await fetchNgrokPublicUrl({
+      port: 3000,
       fetchImpl: async () => new Response(JSON.stringify(oversized), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -196,6 +214,7 @@ describe('fetchNgrokPublicUrl', () => {
 
   it('returns null for an invalid JSON body', async () => {
     const result = await fetchNgrokPublicUrl({
+      port: 3000,
       fetchImpl: async () => new Response('not json', { status: 200 }),
     });
     expect(result).toBeNull();
@@ -207,7 +226,7 @@ describe('fetchNgrokPublicUrl', () => {
       signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
     });
     const startedAt = Date.now();
-    const pending = fetchNgrokPublicUrl({ fetchImpl: neverAnswers, timeoutMs: 10000, signal: caller.signal });
+    const pending = fetchNgrokPublicUrl({ port: 3000, fetchImpl: neverAnswers, timeoutMs: 10000, signal: caller.signal });
     setTimeout(() => caller.abort(), 20);
     expect(await pending).toBeNull();
     expect(Date.now() - startedAt).toBeLessThan(2000);
@@ -229,7 +248,7 @@ describe('pollNgrokPublicUrl', () => {
         signal.addEventListener('abort', () => { inFlight -= 1; reject(new Error('aborted')); }, { once: true });
       });
     };
-    const poller = pollNgrokPublicUrl({ fetchImpl: neverAnswers, timeoutMs: 40, intervalMs: 10, onPublicUrl: () => {} });
+    const poller = pollNgrokPublicUrl({ port: 3000, fetchImpl: neverAnswers, timeoutMs: 40, intervalMs: 10, onPublicUrl: () => {} });
     await wait(180);
     poller.stop();
     await wait(20);
@@ -245,6 +264,7 @@ describe('pollNgrokPublicUrl', () => {
       signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
     });
     const poller = pollNgrokPublicUrl({
+      port: 3000,
       fetchImpl: neverAnswers,
       timeoutMs: 10000,
       intervalMs: 10,
@@ -267,7 +287,7 @@ describe('pollNgrokPublicUrl', () => {
         signal.addEventListener('abort', () => { inFlight -= 1; reject(new Error('aborted')); }, { once: true });
       });
     };
-    const poller = pollNgrokPublicUrl({ fetchImpl: neverAnswers, timeoutMs: 10000, intervalMs: 10, onPublicUrl: () => {} });
+    const poller = pollNgrokPublicUrl({ port: 3000, fetchImpl: neverAnswers, timeoutMs: 10000, intervalMs: 10, onPublicUrl: () => {} });
     await wait(50);
     expect(inFlight).toBe(1);
     poller.stop();

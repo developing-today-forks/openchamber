@@ -108,9 +108,9 @@ function RunSidebarRowComponent({
         // like the session rows beside them; List rows stay flat.
         style={{ paddingInlineStart: isTreeOneLineRow ? sessionTreeRowPaddingLeft(depth) : TIMELINE_ROW_LEFT_PX }}
         className={cn(
-          'group relative my-0.5 flex w-full cursor-pointer items-center rounded-md pe-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'group relative my-0.5 flex w-full cursor-pointer items-center rounded-md pe-2.5 text-start oc-control-focus outline-none',
           isOneLineRow ? 'gap-1.5 py-1' : 'py-1.5',
-          isActive ? 'bg-interactive-selection/70 text-interactive-selection-foreground' : 'hover:bg-interactive-hover/60',
+          isActive ? 'oc-selected session-row-raised text-interactive-selection-foreground' : 'hover:bg-interactive-hover/60',
         )}
       >
         {isTreeOneLineRow ? <span className="inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center">{activity}</span> : null}
@@ -155,7 +155,7 @@ function RunSidebarRowComponent({
       style={{ paddingInlineStart: sessionTreeRowPaddingLeft(depth) }}
       className={cn(
         'group relative my-0.5 flex cursor-pointer items-center gap-1.5 rounded-md py-[3px] pe-2.5',
-        isActive ? 'bg-interactive-selection/70 text-interactive-selection-foreground' : 'hover:bg-interactive-hover/60',
+        isActive ? 'oc-selected session-row-raised text-interactive-selection-foreground' : 'hover:bg-interactive-hover/60',
       )}
     >
       <button
@@ -167,7 +167,7 @@ function RunSidebarRowComponent({
             toggle(event);
           }
         }}
-        className="inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none"
         aria-expanded={expanded}
         aria-label={expanded ? t('sessions.sidebar.run.collapse') : t('sessions.sidebar.run.expand')}
       >
@@ -179,7 +179,7 @@ function RunSidebarRowComponent({
           event.stopPropagation();
           openOverview();
         }}
-        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-start oc-control-focus outline-none"
         aria-label={t('sessions.sidebar.run.openOverviewAria', { title: run.title })}
       >
         <ArrowsMerge className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />

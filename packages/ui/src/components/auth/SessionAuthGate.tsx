@@ -1,25 +1,39 @@
 import React from 'react';
 import { browserSupportsWebAuthn } from '@simplewebauthn/browser';
 import { Button } from '@/components/ui/button';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
-import { invokeDesktop, isDesktopLocalOriginActive, isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
+import { isDesktopLocalOriginActive, isDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
 import { syncDesktopSettings, initializeAppearancePreferences } from '@/lib/persistence';
 import { applyPersistedDirectoryPreferences } from '@/lib/directoryPersistence';
 import { ensureHomeDirectoryResolved, useDirectoryStore } from '@/stores/useDirectoryStore';
-import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcher';
+import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcherInline';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 import type { JsonValue } from '@/lib/opencode/model';
 import { installAuthSessionFocusWatch, useAuthSessionStore } from '@/lib/runtime-auth-expiry';
 import { AuthExpiredBanner } from './AuthExpiredBanner';
-import { applyDesktopClientToken, captureRuntimeIdentity, installRenewedClientTokenAdoption, isRuntimeIdentityActive } from './desktopClientToken';
+import { applyDesktopClientToken, captureRuntimeIdentity, installRenewedClientTokenAdoption, isRuntimeIdentityActive, type AnsweredByOtherMachine } from './desktopClientToken';
 import { getRuntimeBearerTokenSync, getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
-import { getRuntimeApiBaseUrl, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { normalizeHostUrl } from '@/lib/desktopHosts';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { failedCheckState, initialGateState, type GateState, type RuntimeIdentity } from './sessionAuthGateState';
+import { AccountSignIn } from './AccountSignIn';
+import {
+  TRUST_DEVICE_STORAGE_KEY,
+  desktopClientAuthMetadata,
+  fetchSessionStatus,
+  issueDesktopClientToken,
+  issueDesktopClientTokenViaShell,
+  readIssuedClientToken,
+  type IssuedClientToken,
+  type LoginAnswer,
+  readStoredTrustDevice,
+  shouldIssueDesktopClientToken,
+  shouldUseDesktopShellPasswordLogin,
+  submitPassword,
+} from './sessionAuthRequests';
 import {
   authenticateWithPasskey,
   cancelPasskeyCeremony,
@@ -30,74 +44,9 @@ import {
   registerCurrentDevicePasskey,
 } from '@/lib/passkeys';
 
-const STATUS_CHECK_ENDPOINT = '/auth/session';
 const HOME_RESOLUTION_WAIT_MS = 10_000;
 const TRANSIENT_RETRY_MAX_ATTEMPTS = 4;
 const TRANSIENT_RETRY_BASE_DELAY_MS = 1_500;
-const TRUST_DEVICE_STORAGE_KEY = 'openchamber.uiAuth.trustDevice';
-const LOCAL_DESKTOP_CLIENT_KIND = 'desktop-local';
-const LOCAL_DESKTOP_CLIENT_DEDUPE_KEY = 'desktop-local';
-
-const readLocalOrigin = (): string => {
-  if (typeof window === 'undefined') return '';
-  const injected = (window as typeof window & { __OPENCHAMBER_LOCAL_ORIGIN__?: string }).__OPENCHAMBER_LOCAL_ORIGIN__;
-  return typeof injected === 'string' ? injected.trim() : '';
-};
-
-const sameOrigin = (left: string, right: string): boolean => {
-  const normalizedLeft = normalizeHostUrl(left);
-  const normalizedRight = normalizeHostUrl(right);
-  if (!normalizedLeft || !normalizedRight) return false;
-  try {
-    return new URL(normalizedLeft).origin === new URL(normalizedRight).origin;
-  } catch {
-    return false;
-  }
-};
-
-const shouldIssueDesktopClientToken = (): boolean => {
-  return isDesktopShell();
-};
-
-const isLoopbackHostname = (hostname: string): boolean => {
-  const clean = hostname.replace(/^\[|\]$/g, '');
-  return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1';
-};
-
-const isLocalDesktopRuntime = (): boolean => {
-  if (!isDesktopShell()) return false;
-  const localOrigin = readLocalOrigin();
-  if (!localOrigin) return false;
-  const apiBaseUrl = getRuntimeApiBaseUrl();
-  const effectiveTarget = apiBaseUrl || (typeof window !== 'undefined' ? window.location.origin : '');
-  if (sameOrigin(localOrigin, effectiveTarget)) return true;
-  try {
-    const normalized = normalizeHostUrl(effectiveTarget);
-    return Boolean(normalized && isLoopbackHostname(new URL(normalized).hostname));
-  } catch {
-    return false;
-  }
-};
-
-const desktopClientAuthMetadata = () => {
-  if (!isLocalDesktopRuntime()) return {};
-  return {
-    clientKind: LOCAL_DESKTOP_CLIENT_KIND,
-    dedupeKey: LOCAL_DESKTOP_CLIENT_DEDUPE_KEY,
-  };
-};
-
-const fetchSessionStatus = async (): Promise<Response> => {
-  const response = await runtimeFetch(STATUS_CHECK_ENDPOINT, {
-    method: 'GET',
-    credentials: 'include',
-    headers: {
-      Accept: 'application/json',
-    },
-  });
-  return response;
-};
-
 /**
  * Parse a response body as a JSON object. The parsed value is untrusted:
  * valid JSON can still be `null`, an array, or a primitive, and reading
@@ -117,90 +66,6 @@ const parseJsonObjectBody = (text: string): Record<string, JsonValue> => {
   return {};
 };
 
-const readStoredTrustDevice = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  return window.localStorage.getItem(TRUST_DEVICE_STORAGE_KEY) === 'true';
-};
-
-const submitPassword = async (password: string, trustDevice: boolean): Promise<Response> => {
-  const issueClientToken = shouldIssueDesktopClientToken();
-  const response = await runtimeFetch(STATUS_CHECK_ENDPOINT, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify({
-      password,
-      trustDevice,
-      issueClientToken,
-      clientLabel: 'OpenChamber Desktop',
-      ...desktopClientAuthMetadata(),
-    }),
-  });
-  return response;
-};
-
-const issueDesktopClientToken = async (): Promise<string> => {
-  if (!isDesktopShell()) {
-    return '';
-  }
-
-  const response = await runtimeFetch('/api/client-auth/clients', {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify({ label: 'OpenChamber Desktop', ...desktopClientAuthMetadata() }),
-  }).catch(() => null);
-  if (!response?.ok) {
-    return '';
-  }
-
-  const payload = await response.json().catch(() => null) as { token?: unknown } | null;
-  return typeof payload?.token === 'string' ? payload.token.trim() : '';
-};
-
-const shouldUseDesktopShellPasswordLogin = (): boolean => {
-  return isDesktopShell() && !isLocalDesktopRuntime();
-};
-
-type DesktopPasswordLoginResult = {
-  token: string;
-  status?: number;
-};
-
-const issueDesktopClientTokenViaShell = async (
-  password: string,
-  trustDevice: boolean,
-  runtime: RuntimeIdentity,
-  requestHeaders: Record<string, string>,
-): Promise<DesktopPasswordLoginResult | null> => {
-  if (!isDesktopShell() || typeof window === 'undefined') {
-    return null;
-  }
-  const response = await invokeDesktop('desktop_remote_password_login', {
-    url: runtime.apiBaseUrl,
-    password,
-    trustDevice,
-    requestHeaders,
-  }).catch(() => null);
-  if (!response || typeof response !== 'object') {
-    return null;
-  }
-  const token = (response as { token?: unknown }).token;
-  const status = (response as { status?: unknown }).status;
-  const result: DesktopPasswordLoginResult = {
-    token: typeof token === 'string' ? token.trim() : '',
-  };
-  if (typeof status === 'number') result.status = status;
-  return result;
-};
 
 export const AuthShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const titlebarDragStyle = React.useMemo<React.CSSProperties>(() => {
@@ -249,7 +114,7 @@ const ErrorScreen: React.FC<ErrorScreenProps> = ({ onRetry, errorType = 'network
     <AuthShell>
       <div className="flex flex-col items-center gap-6 text-center">
         <div className="space-y-2">
-          <h1 className="typography-ui-header font-semibold text-destructive">
+          <h1 className="typography-ui-header font-semibold text-foreground">
             {isRateLimit ? t('sessionAuth.error.rateLimitTitle') : t('sessionAuth.error.networkTitle')}
           </h1>
           <p className="typography-meta text-muted-foreground max-w-xs">
@@ -294,6 +159,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   const [errorMessage, setErrorMessage] = React.useState('');
   const [retryAfter, setRetryAfter] = React.useState<number | undefined>(undefined);
   const [isTunnelLocked, setIsTunnelLocked] = React.useState(false);
+  const [accountLoginStatus, setAccountLoginStatus] = React.useState<{ available?: boolean; ended?: string } | undefined>(undefined);
   const [passkeyStatus, setPasskeyStatus] = React.useState<PasskeyStatus>(defaultPasskeyStatus);
   const [supportsPasskeys, setSupportsPasskeys] = React.useState(false);
   const [isPasskeyBusy, setIsPasskeyBusy] = React.useState(false);
@@ -305,15 +171,10 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   const [homeChecked, setHomeChecked] = React.useState(skipAuth);
 
   React.useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
     window.localStorage.setItem(TRUST_DEVICE_STORAGE_KEY, trustDevice ? 'true' : 'false');
   }, [trustDevice]);
 
-  const refreshPasskeyStatus = React.useCallback(async (runtime = captureRuntimeIdentity()) => {
-    if (skipAuth) return defaultPasskeyStatus;
-
+  const refreshPasskeyStatus = React.useCallback(async (runtime: RuntimeIdentity) => {
     try {
       const nextStatus = await fetchPasskeyStatus();
       if (isRuntimeIdentityActive(runtime)) {
@@ -326,36 +187,11 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       }
       return defaultPasskeyStatus;
     }
-  }, [skipAuth]);
+  }, []);
 
   React.useEffect(() => {
-    let cancelled = false;
-
-    if (skipAuth) {
-      return;
-    }
-
-    void (async () => {
-      try {
-        if (!window.isSecureContext || !browserSupportsWebAuthn()) {
-          if (!cancelled) {
-            setSupportsPasskeys(false);
-          }
-          return;
-        }
-        if (!cancelled) {
-          setSupportsPasskeys(true);
-        }
-      } catch {
-        if (!cancelled) {
-          setSupportsPasskeys(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    if (skipAuth) return;
+    setSupportsPasskeys(window.isSecureContext && browserSupportsWebAuthn());
   }, [skipAuth]);
 
   const transientRetryAttemptRef = React.useRef(0);
@@ -388,11 +224,6 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   React.useEffect(() => clearTransientRetry, [clearTransientRetry]);
 
   const checkStatus = React.useCallback(async () => {
-    if (skipAuth) {
-      setState('authenticated');
-      return;
-    }
-
     const runtime = captureRuntimeIdentity();
     setState((prev) => (prev === 'authenticated' ? prev : 'pending'));
     try {
@@ -420,10 +251,11 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         if (response.status === 401) {
           const data = parseJsonObjectBody(responseText) as {
             tunnelLocked?: boolean;
-            debug?: { hasRefreshToken: boolean; message: string };
+            accountLogin?: { available?: boolean; ended?: string };
           };
           resetTransientRetry();
           setIsTunnelLocked(data.tunnelLocked === true);
+          setAccountLoginStatus(data.accountLogin);
           setPasskeyStatus(latestPasskeyStatus);
           setState('locked');
           setRetryAfter(undefined);
@@ -449,7 +281,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       setState(failedCheckState(localWindowTrusted()));
       setIsTunnelLocked(false);
     }
-  }, [localWindowTrusted, refreshPasskeyStatus, resetTransientRetry, scheduleTransientRetry, skipAuth]);
+  }, [localWindowTrusted, refreshPasskeyStatus, resetTransientRetry, scheduleTransientRetry]);
 
   React.useEffect(() => {
     checkStatusRef.current = checkStatus;
@@ -572,6 +404,11 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
     setIsPasskeyBusy(false);
   }, []);
 
+  const showOtherMachine = React.useCallback((machines: AnsweredByOtherMachine) => {
+    setErrorMessage(t('sessionAuth.error.otherMachine', machines));
+    setState('locked');
+  }, [t]);
+
   const handlePasswordUnlock = React.useCallback(async (enrollPasskey: boolean) => {
     if (isTunnelLocked) {
       return;
@@ -596,7 +433,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         if (shellLogin?.token) {
           setPassword('');
           setIsTunnelLocked(false);
-          if (!await applyDesktopClientToken(shellLogin.token, runtime, requestHeaders)) return;
+          if (!await applyDesktopClientToken(shellLogin, runtime, requestHeaders, showOtherMachine)) return;
           setState('authenticated');
           return;
         }
@@ -617,26 +454,21 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       const response = await submitPassword(password, trustDevice);
       if (!isRuntimeIdentityActive(runtime)) return;
       if (response.ok) {
-        const payload = await response.json().catch(() => null) as { clientToken?: unknown } | null;
+        const payload: LoginAnswer | null = await response.json().catch(() => null);
         if (!isRuntimeIdentityActive(runtime)) return;
-        const shouldUseClientToken = shouldIssueDesktopClientToken();
-        let clientToken = '';
-        if (shouldUseClientToken) {
-          clientToken = typeof payload?.clientToken === 'string' && payload.clientToken.trim()
-            ? payload.clientToken.trim()
-            : '';
-          if (!clientToken) {
+        let issued: IssuedClientToken | null = null;
+        if (shouldIssueDesktopClientToken()) {
+          issued = readIssuedClientToken(payload);
+          if (!issued) {
             const shellLogin = await issueDesktopClientTokenViaShell(password, trustDevice, runtime, requestHeaders);
             if (!isRuntimeIdentityActive(runtime)) return;
-            clientToken = shellLogin?.token || await issueDesktopClientToken();
+            issued = shellLogin?.token ? shellLogin : await issueDesktopClientToken();
             if (!isRuntimeIdentityActive(runtime)) return;
           }
         }
         setPassword('');
         setIsTunnelLocked(false);
-        if (clientToken) {
-          if (!await applyDesktopClientToken(clientToken, runtime, requestHeaders)) return;
-        }
+        if (issued && !await applyDesktopClientToken(issued, runtime, requestHeaders, showOtherMachine)) return;
         if (enrollPasskey && supportsPasskeys) {
           try {
             await registerPasskeyForCurrentSession();
@@ -687,7 +519,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       if (shellLogin?.token) {
         setPassword('');
         setIsTunnelLocked(false);
-        if (!await applyDesktopClientToken(shellLogin.token, runtime, requestHeaders)) return;
+        if (!await applyDesktopClientToken(shellLogin, runtime, requestHeaders, showOtherMachine)) return;
         setState('authenticated');
         return;
       }
@@ -711,7 +543,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         setIsSubmitting(false);
       }
     }
-  }, [cancelActivePasskey, isPasskeyBusy, isSubmitting, isTunnelLocked, password, registerPasskeyForCurrentSession, supportsPasskeys, t, trustDevice]);
+  }, [cancelActivePasskey, isPasskeyBusy, isSubmitting, isTunnelLocked, password, registerPasskeyForCurrentSession, showOtherMachine, supportsPasskeys, t, trustDevice]);
 
   const handlePasskeyUnlock = React.useCallback(async () => {
     if (isSubmitting || !supportsPasskeys) {
@@ -730,18 +562,14 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
     const requestHeaders = getRuntimeExtraHeadersSync();
 
     try {
-      const payload = await authenticateWithPasskey(trustDevice, {
+      const payload: LoginAnswer | null = await authenticateWithPasskey(trustDevice, {
         issueClientToken: shouldIssueDesktopClientToken(),
         clientLabel: 'OpenChamber Desktop',
         ...desktopClientAuthMetadata(),
-      }) as { clientToken?: unknown } | null;
-      const clientToken = shouldIssueDesktopClientToken() && typeof payload?.clientToken === 'string' && payload.clientToken.trim()
-        ? payload.clientToken.trim()
-        : '';
+      });
+      const issued = shouldIssueDesktopClientToken() ? readIssuedClientToken(payload) : null;
       if (!isRuntimeIdentityActive(runtime)) return;
-      if (clientToken) {
-        if (!await applyDesktopClientToken(clientToken, runtime, requestHeaders)) return;
-      }
+      if (issued && !await applyDesktopClientToken(issued, runtime, requestHeaders, showOtherMachine)) return;
 
       setPassword('');
       setState('authenticated');
@@ -759,9 +587,14 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         setIsPasskeyBusy(false);
       }
     }
-  }, [cancelActivePasskey, isPasskeyBusy, isSubmitting, supportsPasskeys, t, trustDevice]);
+  }, [cancelActivePasskey, isPasskeyBusy, isSubmitting, showOtherMachine, supportsPasskeys, t, trustDevice]);
 
   const handlePasskeySetupOnly = React.useCallback(async () => {
+    if (activePasskeyAction === 'register') {
+      cancelPasskeyCeremony();
+      return;
+    }
+
     if (isSubmitting || isTunnelLocked || !supportsPasskeys) {
       return;
     }
@@ -771,28 +604,12 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       return;
     }
 
-    if (state !== 'authenticated') {
-      if (!password) {
-        setErrorMessage(t('sessionAuth.error.enterPasswordForPasskey'));
-        return;
-      }
-      await handlePasswordUnlock(true);
+    if (!password) {
+      setErrorMessage(t('sessionAuth.error.enterPasswordForPasskey'));
       return;
     }
-
-    setErrorMessage('');
-    try {
-      await registerPasskeyForCurrentSession();
-      toast.success(t('sessionAuth.toast.passkeyAdded'));
-    } catch (error) {
-      if (isPasskeyCeremonyAbort(error)) {
-        toast.message(t('sessionAuth.toast.passkeySetupCanceled'));
-        return;
-      }
-      const message = error instanceof Error ? error.message : t('sessionAuth.error.passkeySetupFailed');
-      toast.error(message);
-    }
-  }, [cancelActivePasskey, handlePasswordUnlock, isPasskeyBusy, isSubmitting, isTunnelLocked, password, registerPasskeyForCurrentSession, state, supportsPasskeys, t]);
+    await handlePasswordUnlock(true);
+  }, [activePasskeyAction, cancelActivePasskey, handlePasswordUnlock, isPasskeyBusy, isSubmitting, isTunnelLocked, password, supportsPasskeys, t]);
 
   const canOfferPasskeySetup = supportsPasskeys && passkeyStatus.enabled;
   const canUsePasskey = canOfferPasskeySetup && passkeyStatus.hasPasskeys;
@@ -845,7 +662,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                   onClick={() => void handlePasskeyUnlock()}
                   disabled={isSubmitting || (isPasskeyBusy && activePasskeyAction !== 'auth')}
                 >
-                  {isPasskeyBusy ? (
+                  {isPasskeyBusy && activePasskeyAction === 'auth' ? (
                     <Icon name="loader-4" className="h-4 w-4 animate-spin" />
                   ) : (
                     <Icon name="lock-unlock" className="h-4 w-4" />
@@ -898,8 +715,6 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                       onChange={setTrustDevice}
                       disabled={isSubmitting}
                       ariaLabel={t('sessionAuth.actions.trustDeviceAria')}
-                      className="size-4"
-                      iconClassName="size-4"
                     />
                     <span>{t('sessionAuth.actions.trustDevice')}</span>
                   </label>
@@ -907,13 +722,13 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="text-muted-foreground hover:text-foreground"
                     onClick={() => void handlePasskeySetupOnly()}
-                    disabled={isSubmitting}
+                    disabled={isSubmitting && activePasskeyAction !== 'register'}
                   >
-                    {isPasskeyBusy && activePasskeyAction === 'register'
-                      ? t('sessionAuth.actions.cancelPasskeySetup')
-                      : t('sessionAuth.actions.addPasskey')}
+                    <StableLabel
+                      value={t(isPasskeyBusy && activePasskeyAction === 'register' ? 'sessionAuth.actions.cancelPasskeySetup' : 'sessionAuth.actions.addPasskey')}
+                      variants={[t('sessionAuth.actions.cancelPasskeySetup'), t('sessionAuth.actions.addPasskey')]}
+                    />
                   </Button>
                 </div>
               ) : (
@@ -923,19 +738,17 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                     onChange={setTrustDevice}
                     disabled={isSubmitting}
                     ariaLabel={t('sessionAuth.actions.trustDeviceAria')}
-                    className="size-4"
-                    iconClassName="size-4"
                   />
                   <span>{t('sessionAuth.actions.trustDevice')}</span>
                 </label>
               )}
-              {errorMessage && (
-                <p id="oc-ui-auth-error" className="typography-meta text-destructive">
-                  {errorMessage}
-                </p>
-              )}
+              <p id="oc-ui-auth-error" role="alert" className="min-h-[1lh] typography-meta text-[var(--error-text)]">
+                {errorMessage}
+              </p>
             </form>
           )}
+
+          <AccountSignIn reported={accountLoginStatus} tunnel={isTunnelLocked} />
 
           {showHostSwitcher && (
             <div className="w-full">

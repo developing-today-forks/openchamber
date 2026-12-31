@@ -4,10 +4,6 @@ const MOBILE_KEYBOARD_MODE_STORAGE_KEY = 'openchamber.mobileKeyboardMode';
 const VIEWPORT_META_SELECTOR = 'meta[name="viewport"]';
 const VIEWPORT_CONTENT_BASE = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover';
 
-export const supportsMobileKeyboardResizeContent = (): boolean => {
-  return true;
-};
-
 export function normalizeMobileKeyboardMode(value: string | null | undefined): MobileKeyboardMode;
 export function normalizeMobileKeyboardMode(value: string | null | undefined, fallback: MobileKeyboardMode): MobileKeyboardMode;
 export function normalizeMobileKeyboardMode(value: string | null | undefined, fallback: undefined): MobileKeyboardMode | undefined;

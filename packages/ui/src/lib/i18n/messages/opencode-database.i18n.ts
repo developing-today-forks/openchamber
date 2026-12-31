@@ -60,4 +60,12 @@ export const openCodeDatabaseI18n = {
     'opencode.database.banner.title': 'OpenCode לא מצליח לקרוא את מסד הנתונים שלו',
     'opencode.database.banner.description': 'ייתכן ששיחות חסרות או לא נטענות. עצרו כל OpenCode אחר שמשתמש באותם נתונים ואל תמחקו דבר עד שהבעיה תתוקן.',
   },
+  it: {
+    'opencode.database.banner.title': 'OpenCode non riesce a leggere il suo database',
+    'opencode.database.banner.description': 'Le chat potrebbero mancare o non caricarsi. Ferma ogni altro OpenCode che usa gli stessi dati e non eliminare nulla finché il problema non è risolto.',
+  },
+  gl: {
+    'opencode.database.banner.title': 'OpenCode non pode ler a súa base de datos',
+    'opencode.database.banner.description': 'Pode que falten chats ou que non carguen. Detén calquera outro OpenCode que use os mesmos datos e non elimines nada ata que se arranxe.',
+  },
 } as const;

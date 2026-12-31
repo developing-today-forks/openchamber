@@ -26,12 +26,16 @@ const WORK_FOLDER_OWNER_PREFIX = 'work:';
 
 const getWorkFolderOwnerKey = (directory: string): string => `${WORK_FOLDER_OWNER_PREFIX}${directory}`;
 
+const isMachineCheckoutOwner = (owner: DirectoryOwner): boolean => (
+  owner.kind === 'node' && (!owner.checkoutDirectory || owner.scopeDirectory === owner.checkoutDirectory)
+);
+
 export const resolveSessionFolderOwnerKey = (
   session: Session,
   owner: DirectoryOwner | undefined,
   isRunLane: boolean,
 ): string | null => (
-  owner && owner.kind !== 'project' && !isRunLane
+  owner && owner.kind !== 'project' && !isRunLane && !isMachineCheckoutOwner(owner)
     ? getWorkFolderOwnerKey(owner.scopeDirectory)
     : getAuthoritativeSessionFolderOwnerKey(session, owner)
 );

@@ -479,7 +479,7 @@ describe('useMultiRunStore', () => {
         { providerID: 'anthropic', modelID: 'claude' },
       ] }],
     });
-    expect(requestedBranches()).toEqual(['fix-thing/openai-gpt-5-2', 'fix-thing/anthropic-claude-3']);
+    expect(requestedBranches()).toEqual(['fix-thing-2/openai-gpt-5', 'fix-thing-2/anthropic-claude']);
   });
 
   test('isolated runs: lanes stay distinct when the branch list cannot be read', async () => {

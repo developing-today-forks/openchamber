@@ -1,11 +1,14 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { captureDraftGuard } from '@/lib/settings/draft-guard';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Switch } from '@/components/ui/switch';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui';
 import { useDraftFill } from '@/components/sections/skills/useDraftFill';
-import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
+import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { selectCommandsForDirectory, useCommandsStore, type CommandConfig, type CommandScope } from '@/stores/useCommandsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { ModelSelector } from '../agents/ModelSelector';
@@ -32,12 +35,9 @@ import {
 import {
   SettingsSection,
   SettingsFieldRow,
-  SETTINGS_CUSTOM_TRIGGER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
 
 interface CommandFormState {
-  draftName: string;
-  draftScope: CommandScope;
   description: string;
   agent: string;
   model: string;
@@ -45,6 +45,18 @@ interface CommandFormState {
   subagent: boolean;
   template: string;
 }
+
+const writtenForm = (config: CommandConfig): CommandFormState => {
+  const parsedModel = parseModelSelection(config.model);
+  return {
+    description: config.description || '',
+    agent: config.agent || '',
+    model: parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '',
+    variant: parsedModel?.variant || '',
+    subagent: config.subagent === true,
+    template: config.template || '',
+  };
+};
 
 export const CommandsPage: React.FC = () => {
   const { t } = useI18n();
@@ -93,72 +105,40 @@ export const CommandsPage: React.FC = () => {
     formIdentityRef.current = formIdentity;
     const fillDraft = draftNeedsFill(formIdentity, isNewCommand ? commandDraft : null);
     if (fillDraft && commandDraft) {
-      const draftNameValue = commandDraft.name || '';
-      const draftScopeValue = commandDraft.scope || 'user';
-      const descriptionValue = commandDraft.description || '';
-      const agentValue = commandDraft.agent || '';
-      const parsedModel = parseModelSelection(commandDraft.model);
-      const modelValue = parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '';
-      const variantValue = parsedModel?.variant || '';
-      const subagentValue = commandDraft.subagent === true;
-      const templateValue = commandDraft.template || '';
-      setDraftName(draftNameValue);
-      setDraftScope(draftScopeValue);
-      setDescription(descriptionValue);
-      setAgent(agentValue);
-      setModel(modelValue);
-      setVariant(variantValue);
-      setSubagent(subagentValue);
-      setTemplate(templateValue);
+      const form = writtenForm(commandDraft);
+      setDraftName(commandDraft.name || '');
+      setDraftScope(commandDraft.scope || 'user');
+      setDescription(form.description);
+      setAgent(form.agent);
+      setModel(form.model);
+      setVariant(form.variant);
+      setSubagent(form.subagent);
+      setTemplate(form.template);
 
-      savedRef.current = {
-        draftName: draftNameValue,
-        draftScope: draftScopeValue,
-        description: descriptionValue,
-        agent: agentValue,
-        model: modelValue,
-        variant: variantValue,
-        subagent: subagentValue,
-        template: templateValue,
-      };
+      savedRef.current = form;
     } else if (selectedCommand) {
-      const descriptionValue = selectedCommand.description || '';
-      const agentValue = selectedCommand.agent || '';
-      const parsedModel = parseModelSelection(selectedCommand.model);
-      const modelValue = parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '';
-      const variantValue = parsedModel?.variant || '';
-      const subagentValue = selectedCommand.subagent === true;
-      const templateValue = selectedCommand.template || '';
+      const form = writtenForm(selectedCommand);
       const pending = writeEchoRef.current;
       const echoes = [savedRef.current, pending?.identity === formIdentity ? pending.form : null];
       if (
         sameCommand && echoes.some((saved) => saved &&
-          saved.description === descriptionValue &&
-          saved.agent === agentValue &&
-          saved.model === modelValue &&
-          saved.variant === variantValue &&
-          saved.subagent === subagentValue &&
-          saved.template === templateValue)
+          saved.description === form.description &&
+          saved.agent === form.agent &&
+          saved.model === form.model &&
+          saved.variant === form.variant &&
+          saved.subagent === form.subagent &&
+          saved.template === form.template)
       ) {
         return;
       }
-      setDescription(descriptionValue);
-      setAgent(agentValue);
-      setModel(modelValue);
-      setVariant(variantValue);
-      setSubagent(subagentValue);
-      setTemplate(templateValue);
+      setDescription(form.description);
+      setAgent(form.agent);
+      setModel(form.model);
+      setVariant(form.variant);
+      setSubagent(form.subagent);
+      setTemplate(form.template);
 
-      savedRef.current = {
-        draftName: '',
-        draftScope: 'user',
-        description: descriptionValue,
-        agent: agentValue,
-        model: modelValue,
-        variant: variantValue,
-        subagent: subagentValue,
-        template: templateValue,
-      };
+      savedRef.current = form;
     }
   }, [selectedCommand, isNewCommand, selectedCommandName, commands, commandDraft, draftNeedsFill, formIdentity]);
 
@@ -202,19 +182,7 @@ export const CommandsPage: React.FC = () => {
     }
 
     const config = buildConfig(commandName);
-    const parsedModel = parseModelSelection(config.model);
-    const pending = {
-      identity: formIdentity,
-      form: {
-        ...saved,
-        description: config.description || '',
-        agent: config.agent || '',
-        model: parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '',
-        variant: parsedModel?.variant || '',
-        subagent: config.subagent === true,
-        template: config.template || '',
-      },
-    };
+    const pending = { identity: formIdentity, form: writtenForm(config) };
     writeEchoRef.current = pending;
     try {
       const success = await updateCommand(commandName, config, settingsDirectory);
@@ -249,15 +217,23 @@ export const CommandsPage: React.FC = () => {
     }
 
     setIsCreating(true);
+    const { runtimeActive, draftActive } = captureDraftGuard(commandDraft, () => useCommandsStore.getState().commandDraft);
     try {
-      const success = await createCommand(buildConfig(commandName), settingsDirectory);
+      const config = buildConfig(commandName);
+      const success = await createCommand(config, settingsDirectory);
+      if (!draftActive()) return;
       if (success) {
         setCommandDraft(null);
+        if (useCommandsStore.getState().selectedCommandName === selectedCommandName) {
+          savedRef.current = writtenForm(config);
+          setSelectedCommand(commandName);
+        }
         toast.success(t('settings.commands.page.toast.created'));
       } else {
         toast.error(t('settings.commands.page.toast.createFailed'));
       }
     } catch (error) {
+      if (!runtimeActive()) return;
       console.error('Error creating command:', error);
       toast.error(t('settings.commands.page.toast.saveUnexpectedError'));
     } finally {
@@ -306,7 +282,8 @@ export const CommandsPage: React.FC = () => {
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
                 placeholder={t('settings.commands.page.field.commandNamePlaceholder')}
-                className="h-7 w-40 px-2"
+                className="w-40 px-2"
+                inputSize="compact"
               />
             </div>
             <Select value={draftScope} onValueChange={(v) => setDraftScope(v as CommandScope)}>
@@ -322,7 +299,7 @@ export const CommandsPage: React.FC = () => {
                     <span>{t('settings.common.scope.global')}</span>
                   </div>
                 </SelectItem>
-                <SelectItem value="project">
+                <SelectItem value="project" disabled={!hasSettingsCheckout(settingsDirectory)}>
                   <div className="flex items-center gap-2">
                     <Icon name="folder" className="h-3.5 w-3.5" />
                     <span>{t('settings.common.scope.project')}</span>
@@ -336,7 +313,7 @@ export const CommandsPage: React.FC = () => {
         <div className="py-1.5">
           <span className="typography-ui-label text-foreground">{t('settings.common.field.description')}</span>
           <div className="mt-1.5">
-            <Textarea
+            <ProseTextarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={t('settings.commands.page.field.descriptionPlaceholder')}
@@ -356,12 +333,12 @@ export const CommandsPage: React.FC = () => {
           label={t('settings.commands.page.field.overrideAgent')}
         >
           <AgentSelector
+            directory={settingsDirectory}
             agentName={agent}
             onChange={(agentName: string) => {
               setAgent(agentName);
               requestSave();
             }}
-            className={SETTINGS_CUSTOM_TRIGGER_CLASS}
           />
         </SettingsFieldRow>
 
@@ -370,6 +347,7 @@ export const CommandsPage: React.FC = () => {
           label={t('settings.agents.page.field.overrideModel')}
         >
           <ModelSelector
+            directory={settingsDirectory}
             providerId={parseModelIdentifier(model)?.providerId ?? ''}
             modelId={parseModelIdentifier(model)?.modelId ?? ''}
             onChange={(providerId: string, modelId: string) => {
@@ -380,7 +358,6 @@ export const CommandsPage: React.FC = () => {
               }
               requestSave();
             }}
-            className={SETTINGS_CUSTOM_TRIGGER_CLASS}
           />
         </SettingsFieldRow>
 
@@ -394,7 +371,7 @@ export const CommandsPage: React.FC = () => {
             onChange={(event) => setVariant(event.target.value)}
             placeholder={t('settings.agents.page.field.variantPlaceholder')}
             disabled={!model && !variant}
-            className="h-8 w-40 rounded-md px-3"
+            className="w-40"
           />
         </SettingsFieldRow>
 
@@ -403,14 +380,18 @@ export const CommandsPage: React.FC = () => {
           label={t('settings.commands.page.field.subagent')}
           info={t('settings.commands.page.field.subagentTooltip')}
         >
-          <Switch
-            checked={subagent}
-            onCheckedChange={(checked) => {
-              setSubagent(checked);
-              requestSave();
-            }}
-            aria-label={t('settings.commands.page.field.subagent')}
-          />
+          {isNewCommand ? (
+            <Checkbox checked={subagent} onChange={setSubagent} ariaLabel={t('settings.commands.page.field.subagent')} />
+          ) : (
+            <Switch
+              checked={subagent}
+              onCheckedChange={(checked) => {
+                setSubagent(checked);
+                requestSave();
+              }}
+              aria-label={t('settings.commands.page.field.subagent')}
+            />
+          )}
         </SettingsFieldRow>
       </SettingsSection>
 
@@ -435,17 +416,14 @@ export const CommandsPage: React.FC = () => {
             <Button
               onClick={() => void handleCreate()}
               disabled={isCreating || !draftName.trim() || !template.trim()}
-              size="xs"
-              className="!font-normal"
+              aria-busy={isCreating}
             >
-              {isCreating ? t('settings.common.actions.saving') : t('settings.common.actions.create')}
+              <ButtonFeedback state={isCreating ? 'pending' : null}>{t('settings.common.actions.create')}</ButtonFeedback>
             </Button>
             <Button
               variant="ghost"
               onClick={handleCancelCreate}
               disabled={isCreating}
-              size="xs"
-              className="!font-normal"
             >
               {t('settings.common.actions.cancel')}
             </Button>

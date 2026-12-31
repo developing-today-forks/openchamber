@@ -2,12 +2,10 @@
 
 ## Before you start
 
-Every pull request links an issue, and which issue depends on the change.
-
 - **Bug fix.** Open a [bug report](https://github.com/openchamber/openchamber/issues/new?template=bug_report.yml), or find the existing one, and put `Fixes #N` in the PR description. You don't need to wait for anyone.
-- **New feature or a change to how something behaves.** Open a [feature request](https://github.com/openchamber/openchamber/issues/new?template=feature_request.yml) and wait. Building starts after the maintainer marks it `accepted`. Write it in a few sentences of your own: what you were trying to do, what got in your way, what you'd want instead. A long generated write-up with headings, implementation plans and file lists isn't read.
+- **New feature or a change to how something behaves.** Whether it goes in and how it behaves is my call. The surest way is a [feature request](https://github.com/openchamber/openchamber/issues/new?template=feature_request.yml) first: once I mark it `accepted`, a pull request for it is welcome. Write it in a few sentences of your own: what you were trying to do, what got in your way, what you'd want instead. A long generated write-up with headings, implementation plans and file lists isn't read. A pull request without one stays open too, and I judge the feature on its merits, but I may decline it or ask for a different shape.
 
-A pull request without a linked bug report or accepted feature request is closed automatically with the `needs-accepted-issue` label. It reopens on its own once its description links one (`Fixes #N`, or `Part of #N` for one piece of a larger feature), or once the linked feature request gets `accepted`. Pull requests that only change documentation or tests don't need an issue. An issue labeled `in-house` is one I'm building myself, so a pull request from outside the core team that links it is closed too.
+Link the issue a pull request works on with `Fixes #N`, or `Part of #N` for one piece of a larger feature. An issue labeled `in-house` is one I'm building myself, so a pull request from outside the core team that links it is closed automatically, and reopens if I hand the issue to contributors.
 
 **What counts as a feature request?** Anything where two reasonable people
 could disagree about whether it should exist or how it should behave. In
@@ -20,15 +18,15 @@ actually a bug?" is a product question, and it comes first.
 
 A bug is a crash, wrong data, something that doesn't work the way it plainly
 says it does, or a performance fix that keeps behavior identical. A feature
-filed as a bug report gets relabeled, and its pull request closes with it.
+filed as a bug report gets relabeled, and its pull request is reviewed as a
+feature.
 
 Not sure which one it is? Open a feature request and ask. It costs you one
-paragraph and saves you the whole pull request.
+paragraph and can save you the whole pull request.
 
-Repository collaborators and the people listed in
-[`.github/trusted-contributors`](.github/trusted-contributors) skip the
-automatic close. Their pull requests still carry product decisions only after
-the maintainer agreed to them.
+The people listed in
+[`.github/trusted-contributors`](.github/trusted-contributors) agree features
+with the team outside GitHub, so their pull requests need no feature request.
 
 Maintainers review everything by hand. Small, focused PRs get reviewed first;
 a PR that mixes unrelated fixes waits for the largest of them.
@@ -122,8 +120,6 @@ macOS:
 
 ```bash
 bun run electron:build
-bun run release:test:intel
-bun run release:test:arm
 ```
 
 `release:test:arm` and `release:test:intel` run the macOS Electron build from `packages/electron` for one architecture, with the same commands and environment as the `build-desktop-electron-macos` job in `.github/workflows/release.yml`. Run each on a Mac of that architecture: Apple Silicon for `release:test:arm`, Intel for `release:test:intel`. Prerequisites:
@@ -172,7 +168,8 @@ bun run build        # Must succeed
 web/server, and the root scripts. The UI, VS Code, and Electron suites keep
 module-level singletons, so `scripts/run-isolated-tests.mjs` gives each test file
 its own process instead of letting load order decide the result. Run a single
-file directly while iterating (`bun test <file>`).
+file directly while iterating (`bun test <file>`), or name files and folders:
+`bun run --cwd packages/ui test src/lib/git`.
 
 Do not treat a bare `bun test <directory>` over the UI suites as signal. Bun
 keeps one module registry for the whole invocation, so `mock.module`
@@ -216,9 +213,9 @@ without reconstructing the contributor's work.
 
 Before opening a pull request:
 
-1. Link the issue: `Fixes #N` for a bug report or a whole accepted feature
-   request, `Part of #N` for one piece of an accepted feature request (see
-   *Before you start*).
+1. Link the issue it works on, if there is one: `Fixes #N` for a bug report or
+   a whole feature request, `Part of #N` for one piece of a larger feature
+   (see *Before you start*).
 2. Read [`AGENTS.md`](./AGENTS.md), every project skill matching the character
    of the change, and the nearest package README and module `DOCUMENTATION.md`.
 3. Keep the change focused. Separate unrelated cleanup or refactors. A feature
@@ -260,8 +257,7 @@ Every pull request must explain:
   on desktop, `packages/vscode` in VS Code, `packages/mobile` and the mobile UI
   on a phone or the iOS Simulator. A change to the relay (`lib/relay` in the
   UI and the server) is run through the relay from both a desktop client and
-  a phone, because each has its own transport code; the `relay-transport`
-  skill says how to start a test host and pair with it. Shared UI that renders the
+  a phone, because each has its own transport code; the [relay transport](.agents/skills/openchamber-change-discipline/references/relay-transport.md) says how to start a test host and pair with it. Shared UI that renders the
   same everywhere is proven once, on web. State that has to survive a server
   switch, a reload or eviction from cache (drafts, persisted UI state) is run
   through those, in every runtime that keeps it. Touch gestures can be run in
@@ -340,7 +336,7 @@ Choose evidence based on the affected behavior:
 Evidence must represent the current pull request HEAD. After implementation
 changes that can affect the demonstrated behavior, refresh the evidence or
 state why it remains valid. If a UI change genuinely shows nothing on screen,
-say why in the description; the maintainer then lifts the label by hand.
+say why in the description; a maintainer then lifts the label by hand.
 Deleting the evidence section is not an exemption.
 
 ### Review enforcement

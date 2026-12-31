@@ -126,6 +126,7 @@ describe('openchamber session state store', () => {
   const fakeArchive = ({ refused = [] as string[], archived = {} as Record<string, number | null> } = {}) => {
     const calls: Array<[string, boolean]> = [];
     const removed: Array<[string, string | undefined]> = [];
+    const stopped: string[] = [];
     const state = { ...archived };
     const openCode: SessionArchiveOnOpenCode = {
       setArchived: async (sessionID, archive) => {
@@ -141,8 +142,9 @@ describe('openchamber session state store', () => {
         delete state[sessionID];
         return 'removed';
       },
+      stopShells: (sessionID) => { stopped.push(sessionID); },
     };
-    return { openCode, calls, removed, state };
+    return { openCode, calls, removed, state, stopped };
   };
 
   it('deletes a session only while it is still archived before the cutoff, after a restore queued ahead of it', async () => {
@@ -181,10 +183,10 @@ describe('openchamber session state store', () => {
     assert.deepEqual(removed, []);
   });
 
-  it('archives and restores on OpenCode, reports what it refused, and writes no file', async () => {
+  it('archives and restores on OpenCode, reports what it refused, stops the commands of what it archived, and writes no file', async () => {
     const memory = createMemoryFs();
     const store = createSessionStateStore({ dataDir: '/data', fsPromises: memory.fsPromises, now: () => 1000 });
-    const { openCode, calls } = fakeArchive({ refused: ['ses_missing'] });
+    const { openCode, calls, stopped } = fakeArchive({ refused: ['ses_missing'] });
 
     assert.deepEqual(await store.archive(['ses_a', 'ses_missing', 'ses_a'], null, openCode), {
       archived: [{ id: 'ses_a', archivedAt: 1000 }],
@@ -192,6 +194,7 @@ describe('openchamber session state store', () => {
     });
     assert.deepEqual(await store.unarchive(['ses_a'], openCode), { restored: [{ id: 'ses_a', archivedAt: null }], failedIds: [] });
     assert.deepEqual(calls, [['ses_a', true], ['ses_missing', true], ['ses_a', false]]);
+    assert.deepEqual(stopped, ['ses_a']);
     assert.deepEqual(memory.writes, []);
   });
 
@@ -243,7 +246,7 @@ describe('openchamber session state store', () => {
     assert.equal(await store.readArchived(), null);
     assert.equal(readCalls, 0);
     assert.equal(closed, true);
-    assert.equal(memory.files.get(store.archivePath), original);
+    assert.equal(memory.files.get(dataFile('sessions-archive.json')), original);
     assert.equal([...memory.files.keys()].some((filePath) => filePath.includes('.corrupt-')), false);
   });
 
@@ -295,7 +298,7 @@ describe('openchamber session state store', () => {
     );
     assert.equal(readCalls, 0);
     assert.equal(closeCalls, 1);
-    assert.equal(memory.files.get(store.archivePath), original);
+    assert.equal(memory.files.get(dataFile('sessions-archive.json')), original);
     assert.equal([...memory.files.keys()].some((filePath) => filePath.includes('.corrupt-')), false);
   });
 

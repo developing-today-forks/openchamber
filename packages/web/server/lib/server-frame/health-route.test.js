@@ -43,6 +43,7 @@ const snapshot = () => ({
   desktopNotifyEnabled: false,
   apiOnly: false,
   openCodeProxy: { state: 'unsupported-node', nodeVersion: '22.16.0' },
+  openCodeWatchShortage: { missing: 'instances', limit: 128 },
   futureMachineField: '/home/me/private',
 });
 
@@ -80,6 +81,7 @@ describe('health route', () => {
       lastOpenCodeRestartDiagnostics: { at: '2026-01-01T00:01:00.000Z', busySessionCount: 2 },
       openCodeProxy: { state: 'unsupported-node', nodeVersion: '22.16.0' },
       openCodeDatabase: { state: 'failing', since: '2026-01-01T00:02:00.000Z' },
+      openCodeWatchShortage: { missing: 'instances', limit: 128 },
     });
     expect(JSON.stringify(response.body)).not.toMatch(/home\/me|4242|secret|ECONNREFUSED/);
   });

@@ -1,11 +1,9 @@
 import type { I18nContextValue } from '@/lib/i18n/react-context';
-import { DANGLING_CALL_ERROR } from './danglingCall';
 
 export const STRAY_QUOTE_ERROR = 'A quote may end a string early or be missing: put a backslash before a quote inside a string, as in \\"';
 
 export function localizedProblem(problem: string, t: I18nContextValue['t']): string {
   if (problem === STRAY_QUOTE_ERROR) return t('chat.uiBlock.strayQuote');
-  if (problem === DANGLING_CALL_ERROR) return t('chat.uiBlock.danglingCall');
   return /Unknown component "[A-Z]/.test(problem) ? t('chat.uiBlocks.extensionBlock.unavailable') : problem;
 }
 
@@ -50,9 +48,23 @@ function leavesExpression(text: string): boolean {
   return open.length > 0;
 }
 
-export function escapeStrayQuotes(source: string): string | null {
+function quotedWords(source: string, cut: QuotedString, next: QuotedString, between: string): boolean {
+  if (cut.quote !== '"' || cut.close === null || next.close === null) return false;
+  const before = source.slice(cut.open + 1, cut.close);
+  const after = source.slice(next.open + 1, next.close);
+  const hanContinuation = /^\p{Script=Han}/u.test(after);
+  return /^[\p{L}\p{N}][\p{L}\p{N}\p{M} ._-]*$/u.test(between)
+    && !between.endsWith(' ')
+    && (!before || /[ \p{Script=Han}]$/u.test(before))
+    && (!after || /^[ .!?]/.test(after) || hanContinuation)
+    && !before.includes(',') && (hanContinuation || !after.includes(','))
+    && !/[()[\]{}\\\r\n]/.test(before + after);
+}
+
+export function escapeStrayQuotes(source: string): { source: string; paired: boolean } | null {
   const strings = quotedStrings(source);
   const stray = new Set<number>();
+  let paired = true;
   for (const [index, next] of strings.entries()) {
     const cut = strings[index - 1];
     if (!cut || cut.close === null || cut.quote !== next.quote) continue;
@@ -60,9 +72,10 @@ export function escapeStrayQuotes(source: string): string | null {
     const between = source.slice(cut.close + 1, next.open);
     if (between.includes('\n') || !STARTS_AS_TEXT.test(between) || leavesExpression(between)) continue;
     if (next.close !== null && !TOUCHES_A_QUOTE.test(between)) continue;
+    paired &&= quotedWords(source, cut, next, between);
     stray.add(cut.close);
     if (next.close !== null) stray.add(next.open);
   }
   if (!stray.size) return null;
-  return source.split('').map((char, at) => (stray.has(at) ? `\\${char}` : char)).join('');
+  return { source: source.split('').map((char, at) => (stray.has(at) ? `\\${char}` : char)).join(''), paired };
 }

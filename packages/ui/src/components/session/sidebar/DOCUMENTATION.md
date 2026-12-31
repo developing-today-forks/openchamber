@@ -125,7 +125,7 @@ keeps Issues and PRs and Settings as buttons and puts Scheduled tasks,
 Archive and Usage in a "More" menu. Rows that span projects are labelled "project · branch" through
 `resolveSidebarSessionLocations` (live root branch included; the branch map is
 held while the drawer closes). A session of an isolated space has the space's
-name where the branch goes and `inSpace` set on its location, so the timeline
+name where the branch goes and `place: 'space'` set on its location, so the timeline
 and In work rows of the desktop and the phone mark it with the container icon
 the space's group carries, never with the branch icon. The phone's timeline
 (`apps/MobileTimelineList.tsx` rows, built by the sheet) mirrors the desktop:
@@ -848,6 +848,30 @@ it on the project-root header and on sessions in linked worktrees. In work shows
 session with an active action in its own directory. Archived buckets do not show action
 indicators. Indicators stay inside the existing row/header action-padding boundary, so
 hover, keyboard focus, and always-visible action buttons move them left without hiding them.
+
+## Other machines, gone folders and long child lists
+
+This sidebar takes these upstream behaviours; upstream's sections, work rows
+and computer blocks are not part of it.
+
+- With a machine paired, the display menu offers "Show other machines"
+  (`SidebarHeader`, `toggleSidebarMachines`). Off, the collection leaves out
+  other machines' sessions and the reported remote rows.
+- A machine's sessions list under the project they belong to, in a group named
+  by the folder and "on {machine}". A project only another machine has lists
+  after this computer's projects in the picker and offers no action that needs
+  it in this computer's project list (`traitsOf(path).foreignDisk`).
+- A session filed or pinned that only a machine reports renders through
+  `sessions/RemoteSessionRow.tsx`.
+- A row outside its machine's group carries the machine's icon and names it in
+  the hover card (`sessions/rowPlace.ts`); `UnderMachineContext` drops the mark
+  under a machine heading.
+- A root session whose folder is gone lists in Archived
+  (`list/goneFolderArchive.ts`), and its row carries a warning mark
+  (`sessions/RowOriginMarks.tsx`).
+- An expanded session with a long child list opens on one page of children with
+  Show more / Show fewer (`children:<expansion key>`); the open session stays
+  listed past the page, and search lists every match.
 
 ## Decisions
 

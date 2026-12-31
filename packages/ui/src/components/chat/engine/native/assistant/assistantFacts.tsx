@@ -1,8 +1,10 @@
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { agentLabelById } from '@/lib/agentLabel';
 import { AgentModelIcon } from '../../../message/body/AgentModelIcon';
 import { customProviderIconName } from '@/lib/customProviderIcons';
 import { providerLogoUploadSupported } from '@/lib/customProviderLogos';
 import { providerLogoIds, providerLogoSources } from '@/hooks/useProviderLogo';
+import { getCachedProviderLogo, subscribeProviderLogo } from '@/lib/providerLogoCache';
 import { cn } from '@/lib/utils';
 import { shallow } from 'zustand/shallow';
 import { fitFacts, observeFactsResizes } from '../../../message/useFactsFit';
@@ -13,7 +15,7 @@ import type { NativeContext } from '../types';
 import { formatModelRef } from '@/lib/opencode/modelRef';
 import type { MessageModelAttribution } from '@/lib/routing/modelRoutesApi';
 
-const logoClass = 'h-[13px] w-[13px] flex-shrink-0 text-muted-foreground [&:is(img)]:grayscale [&:is(img)]:opacity-60';
+const logoClass = 'size-[0.8125rem] flex-shrink-0 text-muted-foreground [&:is(img)]:grayscale [&:is(img)]:opacity-60';
 
 function attributionTitle(attribution: MessageModelAttribution | undefined, t: NativeContext['i18n']['t']): string | undefined {
     if (!attribution) return undefined;
@@ -30,10 +32,11 @@ function attributionTitle(attribution: MessageModelAttribution | undefined, t: N
 }
 
 export function createAssistantFacts(root: HTMLElement) {
-    const model = el('span', 'flex min-w-0 shrink items-center gap-1.5', { 'data-slot': 'tooltip-trigger' });
+    const model = el('span', 'flex min-w-0 shrink items-center gap-1.5');
     const modelLabel = el('span', 'truncate', { 'data-fact-model': 'true' });
     const modelRef = el('span', 'truncate font-mono text-[0.85em] opacity-70', { 'data-fact-model-ref': 'true' });
     let modelTail: Node[] = [modelLabel];
+    const effort = el('span', '-ms-0.5 shrink-0', { 'data-fact-priority': '0' });
     const agent = el('span', 'message-footer__fact', { 'data-fact-priority': '1' });
     const duration = el('span', 'message-footer__fact tabular-nums', { 'data-slot': 'tooltip-trigger' });
     const separator = () => {
@@ -49,8 +52,15 @@ export function createAssistantFacts(root: HTMLElement) {
     let logoIsland: IslandHandle | undefined;
     let logoKey: unknown[] = [];
     let logoNodes: Node[] = [];
+    let effortNodes: Node[] = [];
     let fittedText: string | null = null;
     let cancelFit: (() => void) | null = null;
+    let cancelCacheSubscription: (() => void) | undefined;
+
+    const clearCacheSubscription = () => {
+        cancelCacheSubscription?.();
+        cancelCacheSubscription = undefined;
+    };
 
     function updateLogo(provider: string | undefined, agentName: string | undefined, context: NativeContext) {
         const env = context.assistant?.controls;
@@ -60,11 +70,12 @@ export function createAssistantFacts(root: HTMLElement) {
         const color = env?.agentColor?.(agentName).color;
         const key = [provider, agentName, color, uploaded, custom, guest];
         if (shallow(logoKey, key)) return;
+        clearCacheSubscription();
         logoKey = key;
         logoIsland?.dispose();
         logoIsland = undefined;
         const fallback = () => {
-            const icon = iconElement('brain-ai-3', 'h-[13px] w-[13px] flex-shrink-0');
+            const icon = iconElement('brain-ai-3', 'size-[0.8125rem] flex-shrink-0');
             if (color) icon.style.color = color;
             return [icon];
         };
@@ -73,20 +84,21 @@ export function createAssistantFacts(root: HTMLElement) {
             logoNodes = nodes;
             syncChildren(model, [...nodes, ...modelTail]);
         };
-        const paintSource = (src: string, next: string | null) => {
-            const probe = el('img', undefined, { alt: '', 'aria-hidden': 'true', hidden: '', crossorigin: 'anonymous' });
+        const makeMask = (src: string) => {
             const mask = el('span', cn('inline-block bg-current', logoClass), { 'aria-hidden': 'true' });
             Object.assign(mask.style, {
                 maskImage: `url("${src}")`, WebkitMaskImage: `url("${src}")`, maskSize: 'contain', WebkitMaskSize: 'contain',
                 maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat', maskPosition: 'center', WebkitMaskPosition: 'center',
             });
-            probe.addEventListener('error', () => {
-                if (logoKey !== key) return;
-                if (next) paintSource(next, null);
-                else setLogo(fallback());
-            }, { once: true });
-            setLogo([probe, mask]);
-            probe.src = src;
+            return mask;
+        };
+        const paintRemote = (url: string) => {
+            const paint = () => {
+                const src = getCachedProviderLogo(url);
+                setLogo(src ? [makeMask(src)] : fallback());
+            };
+            cancelCacheSubscription = subscribeProviderLogo(url, paint);
+            paint();
         };
         if (provider && (uploaded || guest)) {
             const host = islandHost('span');
@@ -97,9 +109,20 @@ export function createAssistantFacts(root: HTMLElement) {
             setLogo([iconElement(customProviderIconName(custom), logoClass)]);
         } else {
             const { localLogoSrc, remoteLogoSrc } = providerLogoSources(provider);
-            if (localLogoSrc) paintSource(localLogoSrc, remoteLogoSrc);
-            else if (remoteLogoSrc) paintSource(remoteLogoSrc, null);
-            else setLogo(fallback());
+            if (localLogoSrc) {
+                const probe = el('img', undefined, { alt: '', 'aria-hidden': 'true', hidden: '', crossorigin: 'anonymous' });
+                probe.addEventListener('error', () => {
+                    if (logoKey !== key) return;
+                    if (remoteLogoSrc) paintRemote(remoteLogoSrc);
+                    else setLogo(fallback());
+                }, { once: true });
+                setLogo([probe, makeMask(localLogoSrc)]);
+                probe.src = localLogoSrc;
+            } else if (remoteLogoSrc) {
+                paintRemote(remoteLogoSrc);
+            } else {
+                setLogo(fallback());
+            }
         }
     }
 
@@ -110,21 +133,26 @@ export function createAssistantFacts(root: HTMLElement) {
         }, context: NativeContext) {
             const t = context.i18n.t;
             if (info.modelName) {
+                if (info.effort) syncText(effort, `/ ${info.effort}`);
+                effortNodes = info.effort ? [effort] : [];
                 updateLogo(info.provider, info.agentName, context);
                 syncText(modelLabel, info.modelName);
                 if (info.modelRef) syncText(modelRef, info.modelRef);
-                modelTail = info.modelRef ? [modelLabel, modelRef] : [modelLabel];
+                // The effort fact stays beside the model name; the provider/model ref follows both.
+                modelTail = info.modelRef ? [modelLabel, ...effortNodes, modelRef] : [modelLabel, ...effortNodes];
                 syncChildren(model, [...logoNodes, ...modelTail]);
                 syncAttribute(model, 'title', attributionTitle(info.attribution, t));
-                syncAttribute(model, 'data-row-tooltip', info.effort ? t('chat.messageBody.footer.reasoningTooltip', { effort: info.effort }) : undefined);
             } else if (logoKey.length) {
+                clearCacheSubscription();
                 logoKey = [];
                 logoNodes = [];
                 logoIsland?.dispose();
                 logoIsland = undefined;
                 syncChildren(model, []);
             }
-            if (info.agentName) syncText(agentText, info.agentName);
+            if (info.agentName) {
+                syncText(agentText, agentLabelById(context.agents, info.agentName, context.i18n.t));
+            }
             if (info.duration) {
                 syncText(durationText, info.duration);
                 syncChildren(duration, info.modelName || info.agentName ? [durationDot, durationText] : [durationText]);
@@ -147,6 +175,7 @@ export function createAssistantFacts(root: HTMLElement) {
         dispose() {
             cancelFit?.();
             cancelFit = null;
+            clearCacheSubscription();
             logoKey = [];
             release?.();
             logoIsland?.dispose();

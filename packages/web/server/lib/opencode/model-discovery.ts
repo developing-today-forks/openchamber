@@ -51,6 +51,7 @@ interface DiscoveryHeaders {
   [name: string]: string;
 }
 export interface DiscoverProviderModelsOptions {
+  storedKeyIsLiteral?: boolean;
   storedApiKey?: unknown;
   storedBaseURL?: unknown;
   env?: NodeJS.ProcessEnv;
@@ -106,6 +107,8 @@ const providerModelSchema = z.union([
   z.object({
     id: trimmedString,
     name: z.unknown().optional(),
+    display_name: z.unknown().optional(),
+    displayName: z.unknown().optional(),
     limit: z.object({ context: z.unknown().optional(), output: z.unknown().optional() }).passthrough().optional().catch(undefined),
     context_window: z.unknown().optional(),
     contextWindow: z.unknown().optional(),
@@ -354,7 +357,7 @@ const normalizeProviderModel = <Value>(value: Value) => {
   const parsed = providerModelSchema.safeParse(value);
   if (!parsed.success) return null;
   const raw: Extract<z.infer<typeof providerModelSchema>, { name?: unknown }> = parsed.data;
-  const model: DiscoveredModel = { id: raw.id, name: optionalString(raw.name) ?? raw.id };
+  const model: DiscoveredModel = { id: raw.id, name: optionalString(raw.name) ?? optionalString(raw.display_name) ?? optionalString(raw.displayName) ?? raw.id };
   withOptional(model, 'limit', buildLimit(
     firstPositive(raw.limit?.context, raw.context_window, raw.contextWindow, raw.context_length, raw.max_input_tokens),
     firstPositive(raw.limit?.output, raw.max_output_tokens, raw.max_completion_tokens, raw.maxOutputTokens),
@@ -471,7 +474,7 @@ export async function discoverProviderModels<Input>(input: Input, options: Disco
   const storedApiKey = isSameEndpoint(options.storedBaseURL, body.baseURL)
     ? optionalString(options.storedApiKey)
     : null;
-  const apiKey = requestedApiKey ?? resolveApiKey(storedApiKey, env);
+  const apiKey = requestedApiKey ?? (options.storedKeyIsLiteral ? storedApiKey : resolveApiKey(storedApiKey, env));
   const certificate = endpoint.protocol === 'https:' ? await resolveClientCertificate(body.tls, env) : null;
   const init: DiscoveryRequestInit = {
     method: 'GET',

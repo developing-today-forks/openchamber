@@ -11,6 +11,7 @@ import { ServiceAlreadyRunning, startControlServer } from './control-server.mjs'
 import { PROTOCOL_VERSION } from './protocol.mjs';
 import { launchKeyFor, readServiceLaunch } from './launch.mjs';
 import { backgroundServerBlockedReason } from './background.mjs';
+import { checkDetachedDesktopUpdate } from './detached-update.mjs';
 import { createNativeNotifier } from './notifier.mjs';
 import { closeInheritedDescriptors } from './inherited-descriptors.mjs';
 import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
@@ -147,8 +148,7 @@ const handlers = {
 
 const keepsRunningWithoutWindow = async () => {
   if (launch.keepRunning) return true;
-  const { readEnterprisePolicy } = await import('@openchamber/web/server/lib/enterprise-mode.js');
-  return backgroundServerBlockedReason({ serviceEnabled: true, policy: readEnterprisePolicy }) === null
+  return backgroundServerBlockedReason({ serviceEnabled: true }) === null
     && readSettings().desktopKeepServerRunning !== false;
 };
 
@@ -187,8 +187,11 @@ try {
 for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => void stop(signal));
 stopWithoutMainLater();
 
-const desktopUpdaterUnavailable = { available: false, installBlocked: 'desktop-host' };
-const askMain = (method) => (control.hasMain() ? control.requestMain(method, null, { timeoutMs: 10 * 60_000 }) : Promise.resolve(desktopUpdaterUnavailable));
+const askMain = (method, withoutMain) => (control.hasMain() ? control.requestMain(method, null, { timeoutMs: 10 * 60_000 }) : withoutMain());
+const checkWithoutMain = () => checkDetachedDesktopUpdate({
+  currentVersion: launch.appVersion,
+  savedChannel: readSettings().desktopUpdateChannel,
+});
 
 try {
   const warning = lanBlockedWarning(config.lanBlockedReason);
@@ -212,10 +215,11 @@ try {
     getIsWindowFocused: () => hostState.focused,
     getDesktopRuntimeConfig: () => hostState.runtimeConfig,
     desktopUpdater: {
-      check: () => askMain('updater.check'),
-      install: () => askMain('updater.install'),
-      restart: () => askMain('updater.restart'),
+      check: () => askMain('updater.check', checkWithoutMain),
+      install: () => askMain('updater.install', checkWithoutMain),
+      restart: () => askMain('updater.restart', async () => {}),
     },
+    desktopSshForward: (hostId) => (control.hasMain() ? control.requestMain('sshForward.open', { hostId }, { timeoutMs: 60_000 }) : Promise.resolve(null)),
   });
   port = handle.getPort();
   state = 'ready';

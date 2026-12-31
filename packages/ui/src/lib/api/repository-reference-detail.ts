@@ -4,6 +4,7 @@ import type {
   ChangeRequestSubmitRequirement,
   ChangeRequestVoteLabel,
   CISummary,
+  MergeBypass,
   PullRequestStack,
 } from '../source-control/types';
 import type { RepositoryReferenceCommit, RepositoryReferenceReviewer, RepositoryReferenceReviewerState } from './repositoryReferenceTypes';
@@ -41,6 +42,7 @@ export type RepositoryReferenceDetail = {
     /** How many review threads the PR has in all; GitHub only, absent for GitLab. */
     threadTotal?: number;
     stack?: PullRequestStack | null;
+    mergeBypass?: MergeBypass;
     voteLabels?: ChangeRequestVoteLabel[];
     submitRequirements?: ChangeRequestSubmitRequirement[];
     revisions?: ChangeRequestRevision[];

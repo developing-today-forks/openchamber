@@ -8,6 +8,7 @@ const skillEntrySchema = z.object({
   location: z.string().optional().catch(undefined),
   description: z.string().optional().catch(undefined),
   content: z.string().optional().catch(undefined),
+  autoinvoke: z.boolean().optional().catch(undefined),
 });
 
 const skillsPayloadSchema = z.object({ data: z.array(skillEntrySchema) });

@@ -177,6 +177,14 @@ describe('toolDiffUtils', () => {
         expect(getRenderablePatchInfo(entries[0]?.patch ?? '')).not.toBeNull();
     });
 
+    test('keeps trailing spaces and blank context lines in the graphical preview', () => {
+        for (const body of ['@@ -1 +1 @@\n-old\n+new  ', '@@ -1,2 +1,2 @@\n-old\n+new\n ']) {
+            const patch = `--- a/file.ts\n+++ b/file.ts\n${body}`;
+            const entries = getDiffPatchEntries(undefined, `${patch}\n`, identity);
+            expect(entries).toMatchObject([{ renderMode: 'diff', patch }]);
+        }
+    });
+
     test('keeps malformed unified patches as text fallbacks', () => {
         const entries = getDiffPatchEntries(undefined, [
             '--- a/src/file.ts',
@@ -280,6 +288,46 @@ describe('toolDiffUtils', () => {
             line: extractFirstChangedLineFromDiff(entries[0]?.patch ?? ''),
             patch: entries[0]?.patch,
         });
+    });
+
+    test('quick open goes to an added line whose code starts with ++', () => {
+        const quickOpenLine = (patch: string) => resolveToolQuickOpenTarget('edit', undefined, { files: [{ file: '/repo/a.ts', patch }] })?.line;
+        const header = '--- a/a.ts\n+++ b/a.ts\n';
+
+        expect(quickOpenLine(`${header}@@ -5,3 +5,5 @@\n one\n+++counter;\n two\n+later\n three`)).toBe(6);
+        expect(quickOpenLine(`${header}@@ -5,3 +5,4 @@\n one\n---counter;\n+++counter;\n two\n+later`)).toBe(6);
+        expect(quickOpenLine(`${header}@@ -5,2 +5,2 @@\n one\n--- note\n+++ note\n@@ -20 +20 @@\n-old\n+new`)).toBe(6);
+    });
+
+    test('a removed line whose code starts with -- stays in its file', () => {
+        const sql = '--- a/q.sql\n+++ b/q.sql\n@@ -5,4 +5,3 @@\n one\n--- note\n two\n-old\n+new';
+        const other = '--- a/b.ts\n+++ b/b.ts\n@@ -1 +1 @@\n-a\n+b';
+        const patches = (patch: string) => getDiffPatchEntries(undefined, patch, (path) => path)
+            .map((entry) => [entry.title, entry.renderMode, entry.patch]);
+
+        expect(patches(sql)).toEqual([['q.sql', 'diff', sql]]);
+        expect(patches(`${sql}\n${other}`)).toEqual([['q.sql', 'diff', sql], ['b.ts', 'diff', other]]);
+    });
+
+    test('a hunk one line short of its ranges does not take in the next file', () => {
+        const first = '--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n-old\n+new';
+        const second = '--- a/b.ts\n+++ b/b.ts\n@@ -10 +10 @@\n-left\n+right';
+        const titles = getDiffPatchEntries(undefined, `${first}\n${second}`, (path) => path).map((entry) => entry.title);
+        expect(titles).toEqual(['a.ts', 'b.ts']);
+
+        const code = '--- a/calc.js\n+++ b/calc.js\n@@ -1 +1 @@\n--- a/b;\n+++ b/c;\n@@ -10 +10 @@\n-old\n+new';
+        expect(getDiffPatchEntries(undefined, code, (path) => path).map((entry) => entry.title)).toEqual(['calc.js']);
+    });
+
+    test('quick open targets the first deletion after context even when a later hunk adds lines', () => {
+        const diff = '--- a/a.ts\n+++ b/a.ts\n@@ -5,3 +5,2 @@\n one\n-gone\n two';
+        expect(extractFirstChangedLineFromDiff(diff)).toBe(6);
+        expect(extractFirstChangedLineFromDiff(`${diff}\n@@ -31 +30,2 @@\n two\n+added`)).toBe(6);
+    });
+
+    test('a file header after a hunk is not a changed line', () => {
+        const diff = '--- a/a.ts\n+++ b/a.ts\n@@ -5,2 +5 @@\n one\n-gone\n--- a/b.ts\n+++ b/b.ts\n@@ -30 +30,2 @@\n two\n+added';
+        expect(extractFirstChangedLineFromDiff(diff)).toBe(31);
     });
 
     test('picks the entry matching the primary path in a multi-file patch', () => {

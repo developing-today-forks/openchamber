@@ -11,7 +11,7 @@ import { isSettingsAnchorAvailable, SETTINGS_ANCHOR_PAGES, type SettingsSearchAv
 const runtimeCtx: SettingsSearchAvailabilityContext = {
   isVSCode: false, isWeb: true, isDesktop: false, isMobile: false,
   isDesktopLocalOrigin: false, isMac: false, isWindows: false, isLinux: false,
-  routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false, messagingSupported: false,
+  routingAvailable: false, enterpriseMode: false, jevBlockedByEnterprise: false, messagingSupported: false, accountsAvailable: false,
 };
 const getNewSettingPages = () => getPages(runtimeCtx);
 const acknowledgeNewSettingPage = (page: Parameters<typeof acknowledgePage>[0]) => acknowledgePage(page, runtimeCtx);

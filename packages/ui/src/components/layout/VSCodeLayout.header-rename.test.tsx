@@ -28,7 +28,7 @@ let sessions: Array<{ id: string; title: string }> = [];
 const errors: string[] = [];
 mock.module('@/stores/useProjectsStore', () => ({ useProjectsStore: create(() => ({ projects: [], activeProjectId: null })) }));
 const sessionDisplayModule = await import('@/stores/useSessionDisplayStore');
-mock.module('@/stores/useSessionDisplayStore', () => ({ ...sessionDisplayModule, useSessionDisplayStore: create(() => ({ showArchivedSessions: false, toggleArchivedSessions: noOp })) }));
+mock.module('@/stores/useSessionDisplayStore', () => ({ ...sessionDisplayModule, useSessionDisplayStore: create(() => ({ showArchivedSessions: false, toggleArchivedSessions: noOp })), isSplitByComputer: () => false }));
 mock.module('@/stores/useUIStore', () => ({ useUIStore: ui }));
 const syncContext = await import('@/sync/sync-context');
 mock.module('@/sync/sync-context', () => ({
@@ -48,7 +48,7 @@ mock.module('@/components/views/ChatView', () => ({ ChatView: empty }));
 mock.module('@/components/session/SessionSidebar', () => ({ SessionSidebar: empty }));
 mock.module('@/components/session/SessionDialogs', () => ({ SessionDialogs: empty }));
 mock.module('@/components/multirun/RunOverview', () => ({ RunOverview: empty }));
-mock.module('@/components/chat/work-status/useWorkStatusVisibility', () => ({ WORK_STATUS_COLUMN_WIDTH: 324 }));
+mock.module('@/components/chat/work-status/useWorkStatusVisibility', () => ({ WORK_STATUS_COLUMN_WIDTH: 324, useWorkStatusWidths: () => ({ column: 324 }) }));
 mock.module('@/lib/multirun/autoFusion', () => ({ RunAutoFusion: empty }));
 mock.module('@/components/session/SessionSwitcherDropdown', () => ({ SessionSwitcherDropdown: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 mock.module('@/components/ui/ContextUsageDisplay', () => ({ ContextUsageDisplay: empty }));

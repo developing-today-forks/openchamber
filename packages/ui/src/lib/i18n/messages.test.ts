@@ -16,6 +16,8 @@ import { dict as zhTwDict } from './messages/zh-TW';
 import { dict as trDict } from './messages/tr';
 import { dict as arDict } from './messages/ar';
 import { dict as heDict } from './messages/he';
+import { dict as itDict } from './messages/it';
+import { dict as glDict } from './messages/gl';
 import { routingI18n } from './messages/routing.i18n';
 import { poolSettingsI18n } from './messages/pool-settings.i18n';
 import { modelDefaultsI18n } from './messages/model-defaults.i18n';
@@ -37,9 +39,26 @@ const localeDictionaries = {
   tr: trDict,
   ar: arDict,
   he: heDict,
+  it: itDict,
+  gl: glDict,
 } as const;
 
 describe('i18n dictionaries', () => {
+  test('composer agent status is translated and keeps its agent placeholder', () => {
+    const keys = [
+      'chat.chatInput.agentStatus.nextMessage',
+      'chat.chatInput.agentStatus.selected',
+    ] as const;
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      for (const key of keys) {
+        expect(dictionary[key]).toBeTruthy();
+        if (locale !== 'en') expect(dictionary[key]).not.toBe(enDict[key]);
+        expect(dictionary[key].match(/\{\w+\}/g)).toEqual(['{agent}']);
+        if (locale === 'ar' || locale === 'he') expect(dictionary[key]).toContain('\u2068{agent}\u2069');
+      }
+    }
+  });
+
   test('Zen labels are translated and preserve their value placeholders in every locale', () => {
     for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
       expect(dictionary['quota.value.requests']).toContain('{count}');
@@ -115,6 +134,18 @@ describe('i18n dictionaries', () => {
         const text = translated[key] ?? '';
         expect(`${locale} ${key}: ${text.includes('{provider}')}`).toBe(`${locale} ${key}: true`);
         expect(`${locale} ${key}: ${/GitHub|GitLab|Linear/.test(text)}`).toBe(`${locale} ${key}: false`);
+      }
+    }
+  });
+
+  test('line breaks from English stay real line breaks, not escaped backslashes, in every locale', () => {
+    const englishByKey = new Map<string, string>(Object.entries(enDict));
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      for (const [key, text] of Object.entries(dictionary)) {
+        const english = englishByKey.get(key) ?? '';
+        if (!/[\r\n]/.test(english)) continue;
+        expect(`${locale} ${key}: ${/\\[rn]/.test(text) && !/\\[rn]/.test(english)}`).toBe(`${locale} ${key}: false`);
+        expect(`${locale} ${key}: ${/\r\n/.test(english) === /\r\n/.test(text)}`).toBe(`${locale} ${key}: true`);
       }
     }
   });
@@ -246,6 +277,18 @@ describe('i18n dictionaries', () => {
       expect(dictionary['common.language.japanese']).toBeTruthy();
       expect(dictionary['common.language.arabic']).toBeTruthy();
       expect(dictionary['common.language.hebrew']).toBeTruthy();
+      expect(dictionary['common.language.italian']).toBeTruthy();
+      expect(dictionary['common.language.galician']).toBeTruthy();
+    }
+  });
+
+  // The work panel wraps the cost split only at this separator; without it the line cannot break.
+  test('the session cost split has one separator between its two amounts in every locale', () => {
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      const amounts = dictionary['chat.workStatus.cost.breakdown']
+        .split(' · ')
+        .map((part) => part.match(/\{\w+\}/g));
+      expect({ locale, amounts }).toEqual({ locale, amounts: [['{session}'], ['{subagents}']] });
     }
   });
 
@@ -267,7 +310,8 @@ describe('i18n dictionaries', () => {
     for (const locale of ['ar', 'he'] as const) {
       const translated = new Map<string, string>(Object.entries(routingI18n[locale]));
       expect([...translated.keys()].sort()).toEqual([...english.keys()].sort());
-      const untranslated = [...english].filter(([key, text]) => translated.get(key) === text).map(([key]) => key);
+      // The classification formats are API names, which every locale keeps as written.
+      const untranslated = [...english].filter(([key, text]) => translated.get(key) === text && !key.startsWith('settings.classification.custom.format.')).map(([key]) => key);
       expect(untranslated).toEqual([]);
       for (const [key, text] of english) {
         expect(placeholders(translated.get(key))).toEqual(placeholders(text));
@@ -292,6 +336,25 @@ describe('i18n dictionaries', () => {
         expect(description.length > 30).toBe(true);
         if (locale !== 'en') expect(description === enDict[`chat.workStatus.telemetry.${metric}Description`]).toBe(false);
       }
+    }
+  });
+
+  test('a draft change and running checks have distinct labels in every locale', () => {
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      const draft = dictionary['sessions.sidebar.group.change.status.draft'].trim();
+      const running = dictionary['sessions.sidebar.group.pr.status.checksRunning'].trim();
+      expect(draft).toBeTruthy();
+      expect(running).toBeTruthy();
+      expect(draft.toLocaleLowerCase(locale)).not.toBe(running.toLocaleLowerCase(locale));
+    }
+  });
+
+  test('chat quote jump action is translated in every locale', () => {
+    const key = 'chat.message.context.jumpToUserMessage';
+    expect(enDict[key]).toBe('Jump to the user message');
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      expect(dictionary[key]).toBeTruthy();
+      if (locale !== 'en') expect(dictionary[key]).not.toBe(enDict[key]);
     }
   });
 

@@ -18,6 +18,8 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { updateDesktopSettings } from '@/lib/persistence';
+import { useHasPairedMachines } from '@/hooks/useMachines';
+import { toggleSidebarMachines } from '../list/useMachineProjects';
 import { SessionSearchInput } from '@/components/session/SessionSearchInput';
 import { Button } from '@/components/ui/button';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
@@ -226,6 +228,8 @@ export function SidebarHeader(props: Props): React.ReactNode {
     useUIStore.getState().setSettingsDialogOpen(true);
   }, []);
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
+  const hasMachines = useHasPairedMachines();
+  const showOtherMachines = useSessionDisplayStore((state) => state.showOtherMachines);
   const projectSortOrder = useSessionDisplayStore((state) => state.projectSortOrder);
   const setProjectSortOrder = useSessionDisplayStore((state) => state.setProjectSortOrder);
   const worktreeSortOrder = useSessionDisplayStore((state) => state.worktreeSortOrder);
@@ -248,7 +252,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
   // One choice per line, rarely touched orders behind submenus that name the
   // current choice, so the menu stays short: selection first, then the view,
   // its orders, the sections, and collapse.
-  const checkMark = <Icon name="check" className="h-4 w-4 text-primary" />;
+  const checkMark = <Icon name="check" className="h-4 w-4 text-foreground" />;
   const choiceSubmenu = <T extends string>(
     labelKey: I18nKey,
     options: readonly (readonly [T, I18nKey])[],
@@ -368,6 +372,7 @@ export function SidebarHeader(props: Props): React.ReactNode {
         setShowWorkSection(!showWorkSection);
         void updateDesktopSettings({ sidebarShowWorkSection: !showWorkSection });
       }) : null}
+      {hasMachines ? toggleItem('sessions.sidebar.header.displayMode.showOtherMachines', showOtherMachines, toggleSidebarMachines) : null}
       {/* List rows always carry two lines; Tree keeps Pinned and In work on one unless asked. */}
       {!timelineView ? toggleItem('sessions.sidebar.header.displayMode.detailedZoneRows', zoneRowLines === 'two', () => {
         const zoneLines = zoneRowLines === 'two' ? 'one' : 'two';

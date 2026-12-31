@@ -3,6 +3,8 @@ import { useSession } from '@/sync/sync-context';
 import { getSessionGoal, type SessionGoalPayload } from '@/lib/sessionGoalMetadata';
 import { fetchGoalObjectiveContent } from '@/lib/goalObjectiveFiles';
 import { useUIStore } from '@/stores/useUIStore';
+import type { SmallModelAvailability } from '@/stores/useSmallModelStore';
+import type { SessionGoalChecker } from '@/stores/ui/types';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { useSmallModelAvailability } from '@/hooks/useSmallModelAvailability';
 import { selectSmallModelAvailability, useSmallModelStore } from '@/stores/useSmallModelStore';
@@ -21,12 +23,20 @@ export function useSessionGoal(sessionId: string, directory?: string): SessionGo
   };
 }
 
+export function selectGoalCheckAvailable(
+  jevAvailable: boolean,
+  checker: SessionGoalChecker,
+  smallModel: SmallModelAvailability,
+): boolean {
+  return (jevAvailable && checker === 'classifier') || smallModel !== 'unavailable';
+}
+
 export function useGoalCheckAvailable(directory: string | undefined, active: boolean): boolean {
   const jevAvailable = useRoutingStore(selectSafetyNetAvailable);
   const checker = useUIStore((state) => state.sessionGoalChecker);
   const jevChecks = jevAvailable && checker === 'classifier';
   const smallModel = useSmallModelAvailability(directory, active && !jevChecks);
-  return jevChecks || smallModel !== 'unavailable';
+  return selectGoalCheckAvailable(jevAvailable, checker, smallModel);
 }
 
 /** `useGoalCheckAvailable` read once, for a decision taken at send time. */
@@ -37,29 +47,30 @@ export function isGoalCheckAvailableNow(directory: string | null | undefined): b
 }
 
 const OBJECTIVE_CONTENT_CACHE_MAX = 64;
-const objectiveContentByFetchKey = new Map<string, Promise<string | null>>();
+type ObjectiveContent = { readonly request: Promise<string | null>; content: string | null };
+const objectiveContentByFetchKey = new Map<string, ObjectiveContent>();
 
 export function useGoalObjectiveContent(sessionId: string, goal: SessionGoalPayload | null): string | null {
-  const [fetched, setFetched] = React.useState<string | null>(null);
+  const [, showFetched] = React.useReducer((count: number) => count + 1, 0);
   const fetchKey = goal?.objectiveFile ? `${sessionId}:${goal.id}:${goal.updatedAt}` : '';
 
   React.useEffect(() => {
-    if (!fetchKey) {
-      setFetched(null);
-      return undefined;
-    }
+    if (!fetchKey) return undefined;
     let alive = true;
-    let request = objectiveContentByFetchKey.get(fetchKey);
-    if (!request) {
-      request = fetchGoalObjectiveContent(sessionId);
-      objectiveContentByFetchKey.set(fetchKey, request);
+    let entry = objectiveContentByFetchKey.get(fetchKey);
+    if (!entry) {
+      const added: ObjectiveContent = { request: fetchGoalObjectiveContent(sessionId), content: null };
+      void added.request.then((content) => { added.content = content; });
+      entry = added;
+      objectiveContentByFetchKey.set(fetchKey, entry);
       if (objectiveContentByFetchKey.size > OBJECTIVE_CONTENT_CACHE_MAX) {
         const oldest = objectiveContentByFetchKey.keys().next().value;
         if (oldest !== undefined) objectiveContentByFetchKey.delete(oldest);
       }
     }
-    void request.then((content) => {
-      if (alive) setFetched(content);
+    if (entry.content !== null) return undefined;
+    void entry.request.then(() => {
+      if (alive) showFetched();
     });
     return () => {
       alive = false;
@@ -67,5 +78,5 @@ export function useGoalObjectiveContent(sessionId: string, goal: SessionGoalPayl
   }, [fetchKey, sessionId]);
 
   if (!goal) return null;
-  return goal.objectiveFile ? fetched : goal.objective;
+  return goal.objectiveFile ? objectiveContentByFetchKey.get(fetchKey)?.content ?? null : goal.objective;
 }

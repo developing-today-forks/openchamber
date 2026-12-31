@@ -341,6 +341,20 @@ describe('routing store', () => {
     expect(await store.readCustomEndpoint()).toBeNull();
   });
 
+  it('round-trips a custom endpoint with format decisions and rejects unknown formats on read', async () => {
+    const dir = await tempDir();
+    const store = createRoutingStore({ dataDir: dir });
+    const endpoint = { url: 'https://gateway.example.com/v1/decisions', model: 'openai/gpt-5-mini', format: 'decisions' };
+    await store.writeCustomEndpoint(endpoint);
+    expect(await store.readCustomEndpoint()).toEqual(endpoint);
+
+    await fs.writeFile(path.join(dir, 'classifier-endpoint.json'), JSON.stringify({
+      version: 1,
+      endpoint: { url: 'https://gateway.example.com/v1/systemone', model: 'jev-latest', format: 'systemone' },
+    }));
+    expect(await store.readCustomEndpoint()).toBeNull();
+  });
+
   it('reads no Auto sessions before any are saved, and round-trips the list in its order', async () => {
     const store = createRoutingStore({ dataDir: await tempDir() });
     expect(store.readAutoSessions()).toEqual([]);
@@ -395,5 +409,19 @@ describe('routing store temp files (#2761)', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe('Gemini model file byte cap', () => {
+  it('uses the default model instead of reading an over-cap file', async () => {
+    const dir = await tempDir();
+    const file = path.join(dir, 'classifier-gemini-model.json');
+    const body = JSON.stringify({ model: 'gemini-decision-2' });
+    await fs.writeFile(file, body);
+    const store = createRoutingStore({ dataDir: dir });
+    expect(await store.readGeminiModel()).toBe('gemini-decision-2');
+    const fallback = await createRoutingStore({ dataDir: await tempDir() }).readGeminiModel();
+    await fs.writeFile(file, `${body}${' '.repeat(64 * 1024)}`);
+    expect(await store.readGeminiModel()).toBe(fallback);
   });
 });

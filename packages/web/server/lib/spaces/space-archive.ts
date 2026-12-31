@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { z } from 'zod';
-import { requestedDirectories } from './dispatcher.js';
+import { requestedDirectories } from '../upstreams/forwarder.js';
 
 import { SpaceError } from './errors.js';
 import { renameSyncWithRetry } from '../shared/atomic-rename.js';

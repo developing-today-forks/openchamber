@@ -93,7 +93,7 @@ describe('model choice settings', () => {
   test('the switch turns recording off and back on', async () => {
     await render(<ModelChoiceSettings />);
     await settle();
-    const row = host.querySelector<HTMLElement>('[role="button"][data-settings-item="chat.model-choice-recording"]');
+    const row = host.querySelector<HTMLElement>('[data-settings-item="chat.model-choice-recording"] [role="switch"]');
     if (!row) throw new Error(`No recording switch in: ${host.innerHTML}`);
     await act(async () => row.click());
     expect(useUIStore.getState().modelChoiceRecordingEnabled).toBe(false);

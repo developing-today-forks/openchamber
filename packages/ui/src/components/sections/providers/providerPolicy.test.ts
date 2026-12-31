@@ -136,7 +136,7 @@ describe('blocked providers in Settings', () => {
   });
 
   test('Disable is offered only after a successful read from a runtime with the route', async () => {
-    const empty = await readDisabledProviderList(async () => []);
+    const empty = await readDisabledProviderList(async () => ({ providers: [] }));
     const failed = await readDisabledProviderList(async () => { throw new Error('Could not read disabled providers (503)'); });
     const unsupported = await readDisabledProviderList(async () => null);
 

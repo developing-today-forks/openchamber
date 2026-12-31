@@ -7,6 +7,7 @@ import { getDeferredSafeStorage, getSafeStorage } from './utils/safeStorage';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { generateUuid } from '@/lib/uuid';
 import {
   applyFolderChange,
   applyFolderChanges,
@@ -18,6 +19,7 @@ import {
   type FolderSnapshot,
 } from '@/lib/sessionFolders/folderChanges';
 import { folderScopeKeepsMovedSession } from '@/lib/sessionFolders/folderScopes';
+import { NO_REMOTE_SESSIONS, remoteSessionsOf, type RemoteSessionsByScope } from '@/lib/sessionFolders/remoteSessions';
 
 
 export interface SessionFolder {
@@ -33,6 +35,7 @@ export type SessionFoldersMap = Record<string, SessionFolder[]>;
 interface SessionFoldersState {
   foldersMap: SessionFoldersMap;
   collapsedFolderIds: Set<string>;
+  remoteSessions: RemoteSessionsByScope;
 }
 
 interface SessionFoldersActions {
@@ -320,13 +323,6 @@ if (typeof window !== 'undefined') {
   }
 }
 
-const createFolderId = (): string => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `folder_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-};
-
 const pruneCollapsed = (foldersMap: SessionFoldersMap, collapsedFolderIds: Set<string>): Set<string> | null => {
   if (collapsedFolderIds.size === 0) return null;
   const known = new Set(Object.values(foldersMap).flatMap((folders) => folders.map((folder) => folder.id)));
@@ -388,6 +384,7 @@ const sendLegacySnapshot = async (foldersMap: SessionFoldersMap, deletedFolderId
 let pendingChanges: FolderChange[] = readPendingChanges(activeFolderRuntimeKey);
 let inflightChanges: readonly FolderChange[] = [];
 let serverRevision = 0;
+let remoteSessionsSource = 'null';
 let serverHydrated = false;
 let hydrationInFlight = false;
 let importRejected = false;
@@ -408,6 +405,11 @@ const isCurrent = (runtimeKey: string, generation: number): boolean => (
 const adoptServerSnapshot = (snapshot: FolderSnapshot): void => {
   if (snapshot.updatedAt < serverRevision) return;
   serverRevision = snapshot.updatedAt;
+  const remoteSource = JSON.stringify(snapshot.machineSessions ?? null);
+  if (remoteSource !== remoteSessionsSource) {
+    remoteSessionsSource = remoteSource;
+    useSessionFoldersStore.setState({ remoteSessions: remoteSessionsOf(snapshot.machineSessions) });
+  }
   const next = applyFolderChanges(snapshot.foldersMap, [...inflightChanges, ...pendingChanges]);
   const state = useSessionFoldersStore.getState();
   if (JSON.stringify(next) === JSON.stringify(state.foldersMap)) return;
@@ -628,6 +630,7 @@ export const useSessionFoldersStore = create<SessionFoldersStore>()(
       return {
         foldersMap: readPersistedFolders(),
         collapsedFolderIds: readPersistedCollapsed(),
+        remoteSessions: NO_REMOTE_SESSIONS,
 
         resetForRuntimeSwitch: (runtimeKey: string): void => {
           try { flushPendingBrowserPersistence(); } catch { /* deferred storage retains failed writes */ }
@@ -645,9 +648,11 @@ export const useSessionFoldersStore = create<SessionFoldersStore>()(
           refreshAgain = false;
           refreshFailed = false;
           retryAttempt = 0;
+          remoteSessionsSource = 'null';
           set({
             foldersMap: readPersistedFolders(runtimeKey),
             collapsedFolderIds: readPersistedCollapsed(runtimeKey),
+            remoteSessions: NO_REMOTE_SESSIONS,
           });
           queueMicrotask(() => void hydrateFromServer());
         },
@@ -659,7 +664,7 @@ export const useSessionFoldersStore = create<SessionFoldersStore>()(
 
         createFolder: (scopeKey: string, name: string, parentId?: string | null, id?: string): SessionFolder => {
           const folder: SessionFolder = {
-            id: id ?? createFolderId(),
+            id: id ?? generateUuid(),
             name: name.trim() || 'New folder',
             sessionIds: [],
             createdAt: Date.now(),

@@ -38,6 +38,9 @@ const LINUX_CLI_BY_APP_ID = {
   'sublime-text': 'subl',
 };
 
+// Each of these is part of another product's name.
+const EXACT_DESKTOP_NAMES = new Set(['antigravity', 'antigravity ide', 'visual studio']);
+
 const uniqueStrings = (values) => {
   const seen = new Set();
   const result = [];
@@ -51,12 +54,9 @@ const uniqueStrings = (values) => {
 };
 
 const desktopBoolean = (value) => String(value || '').trim().toLowerCase() === 'true';
+const DESKTOP_ESCAPES = { s: ' ', n: '\n', t: '\t', r: '\r', '\\': '\\' };
 const unescapeDesktopValue = (value) => String(value || '')
-  .replace(/\\s/g, ' ')
-  .replace(/\\n/g, '\n')
-  .replace(/\\t/g, '\t')
-  .replace(/\\r/g, '\r')
-  .replace(/\\\\/g, '\\');
+  .replace(/\\([sntr\\])/g, (_match, code) => DESKTOP_ESCAPES[code]);
 const normalizeComparable = (value) => String(value || '')
   .toLowerCase()
   .replace(/\.desktop$/i, '')
@@ -66,7 +66,6 @@ const normalizeCompactComparable = (value) => normalizeComparable(value).replace
 
 const stripDesktopExecFieldCodes = (execValue) => String(execValue || '')
   .replace(/%%/g, '\^@')
-  .replace(/%[fFuUdDnNickvm]/g, '')
   .replace(/%./g, '')
   .replace(/\^@/g, '%')
   .replace(/\s+/g, ' ')
@@ -77,13 +76,13 @@ const hasPathFieldCode = (execValue) => {
   return /%[fF]/.test(value);
 };
 
+const xdgDataDirs = ({ env = process.env, homeDir } = {}) => ({
+  dataHome: env.XDG_DATA_HOME?.trim() || path.join(homeDir || os.homedir(), '.local', 'share'),
+  dataDirs: env.XDG_DATA_DIRS?.trim() ? env.XDG_DATA_DIRS.split(':').filter(Boolean) : DEFAULT_XDG_DATA_DIRS,
+});
+
 export const linuxApplicationDirs = ({ env = process.env, homeDir = os.homedir() } = {}) => {
-  const dataHome = typeof env.XDG_DATA_HOME === 'string' && env.XDG_DATA_HOME.trim()
-    ? env.XDG_DATA_HOME.trim()
-    : path.join(homeDir || os.homedir(), '.local', 'share');
-  const dataDirs = typeof env.XDG_DATA_DIRS === 'string' && env.XDG_DATA_DIRS.trim()
-    ? env.XDG_DATA_DIRS.split(':').filter(Boolean)
-    : DEFAULT_XDG_DATA_DIRS;
+  const { dataHome, dataDirs } = xdgDataDirs({ env, homeDir });
   return uniqueStrings([
     path.join(dataHome, 'applications'),
     ...dataDirs.map((dir) => path.join(dir, 'applications')),
@@ -181,11 +180,17 @@ export const readLinuxDesktopEntries = async (options = {}) => {
 };
 
 const desktopEntryMatchesApp = (entry, appName, appId = '') => {
+  const normalizedAppName = normalizeComparable(appName);
+  if (EXACT_DESKTOP_NAMES.has(normalizedAppName)) {
+    const entryId = normalizeComparable(entry.id);
+    if (EXACT_DESKTOP_NAMES.has(entryId)) return entryId === normalizedAppName;
+    return normalizeComparable(entry.name) === normalizedAppName;
+  }
   const needles = uniqueStrings([appName, appId]).flatMap((value) => [normalizeComparable(value), normalizeCompactComparable(value)]).filter(Boolean);
   const haystacks = [entry.name, entry.id, path.basename(entry.filePath || ''), entry.exec]
     .flatMap((value) => [normalizeComparable(value), normalizeCompactComparable(value)])
     .filter(Boolean);
-  return needles.some((needle) => haystacks.some((haystack) => haystack === needle || haystack.includes(needle) || needle.includes(haystack)));
+  return needles.some((needle) => haystacks.some((haystack) => haystack === needle || haystack.includes(needle)));
 };
 
 const parseExecCommand = (exec) => {
@@ -266,7 +271,13 @@ const resolveCommandPath = (program, env = process.env) => {
 
 const commandExists = (program, env = process.env) => resolveCommandPath(program, env) !== null;
 
-const findEntry = (entries, appId, appName) => entries.find((entry) => desktopEntryMatchesApp(entry, appName, appId)) || null;
+const findEntry = (entries, appId, appName) => {
+  const normalizedAppName = normalizeComparable(appName);
+  const canonicalEntry = EXACT_DESKTOP_NAMES.has(normalizedAppName)
+    ? entries.find((entry) => normalizeComparable(entry.id) === normalizedAppName)
+    : null;
+  return canonicalEntry || entries.find((entry) => desktopEntryMatchesApp(entry, appName, appId)) || null;
+};
 
 const isTerminalEmulatorEntry = (entry) => {
   const categories = Array.isArray(entry?.categories) ? entry.categories : [];
@@ -503,12 +514,7 @@ const pathExistsSync = (candidate) => {
 };
 
 const linuxIconThemeDirs = ({ env = process.env, homeDir = os.homedir() } = {}) => {
-  const dataHome = typeof env.XDG_DATA_HOME === 'string' && env.XDG_DATA_HOME.trim()
-    ? env.XDG_DATA_HOME.trim()
-    : path.join(homeDir || os.homedir(), '.local', 'share');
-  const dataDirs = typeof env.XDG_DATA_DIRS === 'string' && env.XDG_DATA_DIRS.trim()
-    ? env.XDG_DATA_DIRS.split(':').filter(Boolean)
-    : DEFAULT_XDG_DATA_DIRS;
+  const { dataHome, dataDirs } = xdgDataDirs({ env, homeDir });
   return uniqueStrings([
     path.join(dataHome, 'icons'),
     path.join(homeDir || os.homedir(), '.icons'),
@@ -568,12 +574,7 @@ export const resolveLinuxIconFile = (iconName, options = {}) => {
     }
   }
 
-  const dataHome = typeof options.env?.XDG_DATA_HOME === 'string' && options.env.XDG_DATA_HOME.trim()
-    ? options.env.XDG_DATA_HOME.trim()
-    : path.join(options.homeDir || os.homedir(), '.local', 'share');
-  const dataDirs = typeof options.env?.XDG_DATA_DIRS === 'string' && options.env.XDG_DATA_DIRS.trim()
-    ? options.env.XDG_DATA_DIRS.split(':').filter(Boolean)
-    : DEFAULT_XDG_DATA_DIRS;
+  const { dataHome, dataDirs } = xdgDataDirs(options);
   for (const pixmapsDir of uniqueStrings([
     path.join(dataHome, 'pixmaps'),
     ...dataDirs.map((dir) => path.join(dir, 'pixmaps')),
@@ -660,7 +661,6 @@ const isLinuxFileManagerName = (name) => {
 };
 
 const knownLinuxAppIdForName = (name) => {
-  const normalized = normalizeComparable(name);
   const knownIdByName = new Map([
     ['visual studio code', 'vscode'],
     ['cursor', 'cursor'],
@@ -669,10 +669,7 @@ const knownLinuxAppIdForName = (name) => {
     ['zed', 'zed'],
     ['sublime text', 'sublime-text'],
   ]);
-  if (knownIdByName.has(normalized)) return knownIdByName.get(normalized);
-  return Object.entries(LINUX_CLI_BY_APP_ID).find(([, cli]) => {
-    return normalized.includes(normalizeComparable(cli)) || normalizeCompactComparable(name).includes(cli);
-  })?.[0] || null;
+  return knownIdByName.get(normalizeComparable(name)) ?? null;
 };
 
 export const buildLinuxInstalledApps = async (apps, options = {}) => {
@@ -712,11 +709,4 @@ export const buildLinuxInstalledApps = async (apps, options = {}) => {
       }
       return { name, iconDataUrl };
     });
-};
-
-export const fetchLinuxAppIcons = async (apps = [], options = {}) => {
-  const infos = await buildLinuxInstalledApps(apps, options);
-  return infos
-    .filter((entry) => typeof entry.iconDataUrl === 'string' && entry.iconDataUrl)
-    .map((entry) => ({ app: entry.name, data_url: entry.iconDataUrl }));
 };

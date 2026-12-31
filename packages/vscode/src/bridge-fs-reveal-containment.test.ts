@@ -57,7 +57,10 @@ const deps = {
   resolveDirectoryListPath: helpers.resolveDirectoryListPath,
   resolveDirectoryCreatePath: helpers.resolveDirectoryCreatePath,
   resolveRevealPath: helpers.resolveRevealPath,
-  parseDroppedFileReference: () => {
+  getOpenCodeConnection: () => {
+    throw new Error('not used by fs:reveal tests');
+  },
+  listGitIgnored: async () => {
     throw new Error('not used by fs:reveal tests');
   },
   readUriAsAttachment: async () => {

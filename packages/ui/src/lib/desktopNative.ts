@@ -3,7 +3,7 @@ import { hasDesktopInvoke, invokeDesktop, isDesktopShell, type DesktopInvokeArgs
 type InvokeArgs = DesktopInvokeArgs;
 type RelayDevTunnelData = ArrayBuffer | Uint8Array;
 type RelayDevTunnelMessage = { type: 'connect' | 'ready' | 'data' | 'close'; data?: RelayDevTunnelData };
-type RelayDevTunnelEvent = { connectionId: string; remotePort: number; spaceId: string | null; message: RelayDevTunnelMessage };
+type RelayDevTunnelEvent = { connectionId: string; remotePort: number; upstream: string; message: RelayDevTunnelMessage };
 type RelayDevTunnelBridge = {
   relayDevTunnelListen?: (handler: (event: RelayDevTunnelEvent) => void) => void;
   relayDevTunnelPost?: (connectionId: string, message: RelayDevTunnelMessage) => void;

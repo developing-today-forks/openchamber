@@ -1,5 +1,7 @@
 
 import React, { useState } from 'react';
+import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
+import { mobileSendTarget } from './ComposerActionButtons';
 import type { SourceControlProvider } from '@/lib/api/types';
 import { Icon } from '@/components/icon/Icon';
 import { StopIcon } from '@/components/icons/StopIcon';
@@ -8,28 +10,33 @@ import { useUIStore } from '@/stores/useUIStore';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { swallowRepeatTap } from '@/lib/swallowRepeatTap';
 import { cn } from '@/lib/utils';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useMessageQueueStore } from '@/stores/messageQueueStore';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isDictationCaptureSupported } from '@/lib/dictation/use-dictation-audio-source';
 import { ComposerAttachmentControls, type ComposerTrackerPicker } from './ComposerAttachmentControls';
+import { useModelLineRests } from '../state/useModelLineRests';
 
 export interface MobilePillComposerProps {
     message: string;
     messageContent?: React.ReactNode;
     sessionId: string | null;
+    directory?: string;
     newSessionDraftOpen: boolean;
     hasContent: boolean;
     isVSCode: boolean;
     canAbort: boolean;
+    canQueueFollowUp: boolean;
     footerIconButtonClass: string;
     iconSizeClass: string;
     sendIconSizeClass: string;
     stopIconSizeClass: string;
     topRow?: React.ReactNode;
     attachments?: React.ReactNode;
-    bottomRow?: React.ReactNode;
+    modelLine?: React.ReactNode;
+    modelLineMayRest?: boolean;
     onExpand: () => void;
     onPrimaryAction: () => void;
     onPickLocalFiles: () => void;
@@ -48,17 +55,20 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
         message,
         messageContent,
         sessionId: currentSessionId,
+        directory,
         newSessionDraftOpen,
         hasContent,
         isVSCode,
         canAbort,
+        canQueueFollowUp,
         footerIconButtonClass,
         iconSizeClass,
         sendIconSizeClass,
         stopIconSizeClass,
         topRow,
         attachments,
-        bottomRow,
+        modelLine,
+        modelLineMayRest = false,
         onExpand,
         onPrimaryAction,
         onPickLocalFiles,
@@ -70,26 +80,30 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
         onAbort,
     } = props;
     const canPrimaryAction = hasContent && Boolean(currentSessionId || newSessionDraftOpen);
+    const offline = useChatActionUnavailable();
+    const stopLabel = t(offline ? 'connection.unavailable.reconnectToStop' : 'chat.chatInput.actions.stopGeneratingAria');
     const queuesFollowUp = useMessageQueueStore((state) => state.followUpBehavior) === 'queue';
-    const sendLabel = t(canAbort && queuesFollowUp ? 'chat.chatInput.actions.queueMessageAria' : 'chat.chatInput.actions.sendMessageAria');
+    const sendLabel = t(offline ? 'connection.unavailable.reconnectToSend' : canAbort && queuesFollowUp ? 'chat.chatInput.actions.queueMessageAria' : 'chat.chatInput.actions.sendMessageAria');
     const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
+    const modelLineRests = useModelLineRests(modelLineMayRest ? currentSessionId : null, directory);
+    const shownModelLine = modelLineRests ? null : modelLine;
+    const radius = shownModelLine ? 'rounded-[calc(1.25rem*var(--oc-corners,1))]' : 'rounded-[calc(1.5rem*var(--oc-corners,1))]';
     const [dictationSupported] = useState(() => !isVSCodeRuntime() && isDictationCaptureSupported());
     const showDictation = dictationEnabled && dictationSupported;
 
     return (
         <div className="flex flex-col">
             <div
-                className={cn(
-                    'flex min-w-0 flex-col',
-                    topRow || bottomRow ? 'rounded-[1.25rem]' : 'rounded-full',
-                )}
+                className={cn('flex min-w-0 flex-col', radius)}
             >
             <div
                 data-mobile-composer-pill="true"
+                data-model-line-rests={modelLineRests ? "" : undefined}
                 data-composer-box="true"
+                data-theme-part="composer"
                 className={cn(
                     'oc-surface-floating oc-composer-surface oc-glass-floating oc-composer-sheen flex min-w-0 flex-col',
-                    topRow || bottomRow ? 'rounded-[1.25rem]' : 'rounded-full',
+                    radius,
                 )}
             >
             {topRow}
@@ -116,7 +130,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                     <span
                         className={cn(
                             'truncate typography-ui-label',
-                            message.trim() ? 'text-foreground' : 'text-muted-foreground/40',
+                            message.trim() ? 'text-foreground' : 'text-muted-foreground',
                         )}
                     >
                         {message.trim()
@@ -127,6 +141,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                     </span>
                 </button>
                 <div className="flex flex-shrink-0 items-center gap-x-1">
+                {offline && (canPrimaryAction || canAbort) ? <span className="max-w-24 typography-micro text-muted-foreground">{canPrimaryAction ? sendLabel : t('connection.unavailable.reconnectToStop')}</span> : null}
                 {showDictation ? (
                     <Tooltip>
                     <TooltipTrigger asChild>
@@ -146,6 +161,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                     <button
                         type="button"
                         className={cn(footerIconButtonClass, !hasContent && 'justify-end')}
+                        disabled={offline}
                         onMouseDown={(event) => event.preventDefault()}
                         onPointerDownCapture={(event) => {
                             if (event.pointerType === 'touch') {
@@ -156,8 +172,8 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                             event.stopPropagation();
                             onAbort();
                         }}
-                        title={t('chat.chatInput.actions.stopGeneratingAria')}
-                        aria-label={t('chat.chatInput.actions.stopGeneratingAria')}
+                        title={stopLabel}
+                        aria-label={stopLabel}
                     >
                         {hasContent ? (
                             <StopIcon className={cn(stopIconSizeClass, 'text-[var(--status-error)]')} />
@@ -171,19 +187,23 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                 {canPrimaryAction ? (
                     <button
                         type="button"
-                        className={cn(footerIconButtonClass, 'justify-end')}
-                        onClick={onPrimaryAction}
+                        className={cn(footerIconButtonClass, mobileSendTarget)}
+                        disabled={offline}
+                        onClick={(event) => {
+                            swallowRepeatTap(event);
+                            onPrimaryAction();
+                        }}
                         title={sendLabel}
                         aria-label={sendLabel}
                     >
-                        <span className="oc-action-disc size-7">
-                            <Icon name="arrow-up" className={cn(sendIconSizeClass)} />
+                        <span className="oc-action-disc size-7" data-idle={offline ? '' : undefined}>
+                            <Icon name={!offline && canQueueFollowUp && queuesFollowUp ? 'time' : 'arrow-up'} className={cn(sendIconSizeClass)} />
                         </span>
                     </button>
                 ) : null}
                 </div>
             </div>
-            {bottomRow}
+            {shownModelLine}
             </div>
             </div>
         </div>

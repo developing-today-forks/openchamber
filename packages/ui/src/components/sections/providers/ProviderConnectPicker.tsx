@@ -16,7 +16,7 @@ import { splitConnectableProviders, type ConnectableProvider } from './connectab
 
 const ROW_GRID_CLASS = 'grid grid-cols-1 gap-0.5 @xl:grid-cols-2 @3xl:grid-cols-3';
 
-const ROW_CLASS = 'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label text-foreground hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]';
+const ROW_CLASS = 'flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label text-foreground hover:bg-interactive-hover oc-control-focus outline-none';
 
 const ProviderRow: React.FC<{ provider: ConnectableProvider; onSelect: (providerId: string) => void }> = ({ provider, onSelect }) => (
   <button type="button" className={ROW_CLASS} onClick={() => onSelect(provider.id)}>
@@ -29,7 +29,7 @@ interface ProviderConnectPickerProps {
   providers: readonly ConnectableProvider[] | null;
   loadFailed: boolean;
   onSelect: (providerId: string) => void;
-  onSelectCustom: () => void;
+  onSelectCustom: (() => void) | null;
 }
 
 export const ProviderConnectPicker: React.FC<ProviderConnectPickerProps> = ({ providers, loadFailed, onSelect, onSelectCustom }) => {
@@ -57,7 +57,7 @@ export const ProviderConnectPicker: React.FC<ProviderConnectPickerProps> = ({ pr
 
   if (query.trim().length > 0) {
     const matches = rankByQuery(providers, query, (provider) => [provider.name, provider.id]);
-    const customMatches = matchesRankQuery([customLabel, 'other', 'custom', 'openai-compatible'], query);
+    const customMatches = onSelectCustom && matchesRankQuery([customLabel, 'other', 'custom', 'openai-compatible'], query);
     return (
       <>
         {search}
@@ -95,7 +95,7 @@ export const ProviderConnectPicker: React.FC<ProviderConnectPickerProps> = ({ pr
               onOpen={() => onSelect(provider.id)}
             />
           ))}
-          <SettingsAddCard label={customLabel} hint={t('settings.providers.connect.customHint')} onClick={onSelectCustom} />
+          {onSelectCustom && <SettingsAddCard label={customLabel} hint={t('settings.providers.connect.customHint')} onClick={onSelectCustom} />}
         </div>
       </SettingsSection>
 
@@ -106,7 +106,7 @@ export const ProviderConnectPicker: React.FC<ProviderConnectPickerProps> = ({ pr
               {others.map((provider) => <ProviderRow key={provider.id} provider={provider} onSelect={onSelect} />)}
             </div>
           ) : (
-            <Button variant="outline" size="sm" className="!font-normal" onClick={() => setShowAll(true)}>
+            <Button variant="outline" size="sm" onClick={() => setShowAll(true)}>
               {t('settings.providers.connect.showAll', { count: others.length })}
             </Button>
           )}

@@ -1,6 +1,8 @@
 
 import { useCallback, useEffect, useId, useRef } from 'react';
 import { useConfigStore } from '@/stores/useConfigStore';
+import { toast } from '@/components/ui';
+import { formatMessage, useI18nStore } from '@/lib/i18n';
 import { useServerTTS } from './useServerTTS';
 import { useSayTTS } from './useSayTTS';
 import { useLocalTTS } from './useLocalTTS';
@@ -24,6 +26,14 @@ type SummarizeRequestBody = {
     system: string;
     preferredProviderID?: string;
     preferredModelID?: string;
+};
+
+export const reportReadingFailed = (description: string) => {
+    toast.error(formatMessage(useI18nStore.getState().dictionary, 'chat.messageBody.tts.readFailed'), { description });
+};
+
+const reportNothingToRead = (options?: PlayMessageTTSOptions) => {
+    if (options?.fromUserGesture) toast.info(formatMessage(useI18nStore.getState().dictionary, 'chat.messageBody.tts.nothingToRead'));
 };
 
 async function summarizeForSpeech(
@@ -52,6 +62,7 @@ async function summarizeForSpeech(
 
 export interface PlayMessageTTSOptions {
     canStart?: () => boolean;
+    fromUserGesture?: boolean;
     summarize?: boolean;
 }
 
@@ -82,6 +93,8 @@ export function usePlayMessageTTS() {
     const localTtsVoiceId = useConfigStore((state) => state.localTtsVoiceId);
     const localTtsModelId = useConfigStore((state) => state.localTtsModelId);
     const ttsFollowTextLanguage = useConfigStore((state) => state.ttsFollowTextLanguage);
+    const opencodeTtsModel = useConfigStore((state) => state.opencodeTtsModel);
+    const opencodeTtsVoice = useConfigStore((state) => state.opencodeTtsVoice);
     const browserVoice = useConfigStore((state) => state.browserVoice);
     const openaiVoice = useConfigStore((state) => state.openaiVoice);
     const openaiCompatibleVoice = useConfigStore((state) => state.openaiCompatibleVoice);
@@ -100,12 +113,12 @@ export function usePlayMessageTTS() {
 
     const { speak: speakServerTTS, stop: stopServerTTS, isAvailable: isServerTTSAvailable } = useServerTTS({
         enabled: shouldCheckOpenAIAvailability,
-        availabilityMode: voiceProvider === 'openai-compatible' ? 'openai-compatible' : 'openai',
+        availabilityMode: voiceProvider === 'openai-compatible' ? voiceProvider : 'openai',
     });
     const { speak: speakSayTTS, stop: stopSayTTS, isAvailable: isSayTTSAvailable } = useSayTTS({
         enabled: shouldCheckSayAvailability,
     });
-    const { speak: speakLocalTTS, stop: stopLocalTTS } = useLocalTTS();
+    const { speak: speakLocalTTS, stop: stopLocalTTS, unlockAudio: unlockLocalAudio } = useLocalTTS();
 
     const stopPlayback = useCallback(() => {
         stopServerTTS();
@@ -122,13 +135,26 @@ export function usePlayMessageTTS() {
     }, []);
 
     return useCallback(async (key: string, text: string, options?: PlayMessageTTSOptions, onStart?: (token: symbol) => void) => {
-        if (!text.trim()) return;
+        if (!text.trim()) {
+            reportNothingToRead(options);
+            return;
+        }
 
         const { token, finish, beforePlayback } = startFocusedReading(key, stopPlayback, options?.canStart);
         ownTokenRef.current = token;
         onStart?.(token);
 
+        let started = false;
+        const markStarted = () => { started = true; };
+        const fail = (error: string) => {
+            if (!isCurrentReading(token)) return;
+            finish();
+            if (!started && options?.canStart?.() === false) return;
+            reportReadingFailed(error);
+        };
+
         try {
+            if (voiceProvider === 'local' && options?.fromUserGesture) unlockLocalAudio();
             let sourceText = text;
             const shouldSummarize = options?.summarize !== false
                 && ttsInputMode === 'summarized'
@@ -145,11 +171,28 @@ export function usePlayMessageTTS() {
                 }
             }
 
-            const shouldUseRaw = ttsInputMode === 'raw' && isServerProvider;
-            const sanitizedText = sanitizeForTTS(sourceText);
+            const shouldUseRaw = ttsInputMode === 'raw' && (isServerProvider || voiceProvider === 'opencode');
+            const sanitizedText = sanitizeForTTS(sourceText, voiceProvider === 'local' ? localTtsModelId : undefined);
             const textToSpeak = shouldUseRaw ? sourceText : sanitizedText;
+            if (!textToSpeak) {
+                finish();
+                reportNothingToRead(options);
+                return;
+            }
 
-            if (isServerProvider && isServerTTSAvailable) {
+            if (voiceProvider === 'opencode') {
+                await speakServerTTS(textToSpeak, {
+                    opencodeModel: opencodeTtsModel,
+                    voice: opencodeTtsVoice,
+                    speed: speechRate,
+                    pitch: speechPitch,
+                    volume: speechVolume,
+                    beforePlayback,
+                    onStart: markStarted,
+                    onEnd: finish,
+                    onError: fail,
+                });
+            } else if (isServerProvider && isServerTTSAvailable) {
                 const voice = voiceProvider === 'openai-compatible' ? openaiCompatibleVoice : openaiVoice;
                 const baseURL = voiceProvider === 'openai-compatible' ? openaiCompatibleUrl : undefined;
                 const model = voiceProvider === 'openai-compatible' ? openaiCompatibleTtsModel : undefined;
@@ -166,18 +209,24 @@ export function usePlayMessageTTS() {
                     beforePlayback,
                     endpointPath,
                     keyProvider,
+                    onStart: markStarted,
                     onEnd: finish,
-                    onError: finish,
+                    onError: fail,
                 });
             } else if (voiceProvider === 'local') {
                 await speakLocalTTS(sanitizedText, {
                     model: localTtsModelId,
                     speakerId: localTtsVoiceId,
                     speed: speechRate,
+                    pitch: speechPitch,
+                    volume: speechVolume,
                     language: ttsFollowTextLanguage ? 'auto' : undefined,
                     beforePlayback,
                     onEnd: finish,
-                    onError: finish,
+                    onError: (error) => {
+                        finish();
+                        if (options?.fromUserGesture) reportReadingFailed(error);
+                    },
                 });
             } else if (voiceProvider === 'say' && isSayTTSAvailable) {
                 const wordsPerMinute = Math.round(100 + (speechRate - 0.5) * 200);
@@ -224,6 +273,8 @@ export function usePlayMessageTTS() {
         sayVoice,
         browserVoice,
         openaiVoice,
+        opencodeTtsModel,
+        opencodeTtsVoice,
         openaiCompatibleVoice,
         openaiCompatibleUrl,
         openaiCompatibleTtsModel,
@@ -235,6 +286,7 @@ export function usePlayMessageTTS() {
         speakServerTTS,
         speakSayTTS,
         speakLocalTTS,
+        unlockLocalAudio,
         localTtsVoiceId,
         localTtsModelId,
         ttsFollowTextLanguage,

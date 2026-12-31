@@ -4,26 +4,37 @@ import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { cn } from '@/lib/utils';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useUIStore } from '@/stores/useUIStore';
+import { selectConfigAgentsForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { Button } from '@/components/ui/button';
 import { Text } from '@/components/ui/text';
 import { Icon } from '@/components/icon/Icon';
 import { MinDurationShineText } from '../MinDurationShineText';
 import { getToolIcon } from '../toolPresentation';
+import { hasNavigationError } from '../toolRenderUtils';
 import { guestToolHeaderReadsOutput, renderGuestToolHeader, useGuestToolPresentation } from '@/lib/guests/tool-presentation';
+import { useGuestToolAccents } from '@/lib/guests/useGuestToolAccents';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
 import { useI18n } from '@/lib/i18n';
 import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession';
 import { dispatchRowExpand } from '@/components/chat/lib/scroll/timelineScrollIntent';
-import { isEditTool, isExecuteTool, isPatchTool, isShellTool, isSubagentTool, subagentAgent, isWriteTool, normalizeToolName, executeNamespace } from '@/lib/opencode/tools';
+import { shellTitleFromCallInput } from '@/lib/opencode/background-shell';
+import { isEditTool, isPatchTool, isShellTool, isSubagentTool, subagentAgent, isWriteTool, normalizeToolName } from '@/lib/opencode/tools';
+import { scriptPresentation } from './scriptPresentation';
+import { Reveal } from './ScriptBody';
+import { isExecuteTool } from '@/lib/opencode/tools';
 import { ApplyPatchFileButtons } from '../ApplyPatchFileButtons';
 import { useToolContentCompletion } from '@/hooks/useToolContentCompletion';
 import { DiffCount } from '@/components/ui/diff-count';
 import type { ToolStateWithMetadata, ToolPartProps, ToolRowHeader } from './types';
-import { TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_NORMAL_ICON_STYLE, TOOL_ERROR_TITLE_STYLE, TOOL_NORMAL_TITLE_STYLE } from './toolRowStyles';
+import { TOOL_COMMAND_CLASS, TOOL_ICON_ACTION_CLASS, TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE, TOOL_NORMAL_ICON_STYLE, TOOL_ERROR_TITLE_STYLE, TOOL_NORMAL_TITLE_STYLE } from './toolRowStyles';
 import { LiveDuration } from './LiveDuration';
 import { useDeferredExpandedContent } from '@/hooks/useDeferredExpandedContent';
 import { parseDiffStats, parseWriteLineCount } from './toolChangeSummary';
-import { getToolDescriptionPath, toolDisplayName, getToolDescription, describeOpenChamberRow, describeOpencodeRow } from './toolDescriptions';
+import { toolChangeMetadata } from '../../../lib/toolChanges';
+import { getToolDescriptionPath, toolRowName, getToolDescription, describeOpenChamberRow, describeOpencodeRow, toolStatusDetail } from './toolDescriptions';
+import { SHELL_TOKEN_CLASS, tokenizeShellCommand } from './shellCommandPreview';
+import { ShellCallLabel } from './ShellCallLabel';
+import { SHELL_DESCRIBED_NAME_CLASS } from './shellCallLabelClasses';
 import { OpenSubtaskButton } from './OpenSubtaskButton';
 import { renderAnimatedPathWithIcon } from './toolPathRendering';
 import { ToolRowBody } from './ToolRowBody';
@@ -32,10 +43,20 @@ import { useToolRowOpenActions } from './useToolRowOpenActions';
 import { EntryTimes } from '@/components/chat/message/EntryTimes';
 
 const optionalDescription = z.string().optional();
+const TOOL_SHELL_TITLE_STYLE: React.CSSProperties = { color: 'var(--tools-title)' };
+
+const renderShellCommandTokens = (command: string): React.ReactNode => (
+    tokenizeShellCommand(command).map((token, index) => (
+        token.kind === 'plain'
+            ? token.text
+            : <span key={index} className={SHELL_TOKEN_CLASS[token.kind]}>{token.text}</span>
+    ))
+);
 
 export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader; subagentSessionId?: string }> = ({
     part,
     isExpanded,
+    scriptSource,
     onToggle: toggleRow,
     isMobile,
     onShowPopup,
@@ -56,6 +77,8 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const input = stateWithData.input;
     const showToolFileIcons = useUIStore((s) => s.showToolFileIcons);
     const currentDirectory = useEffectiveDirectory() ?? '';
+    const storeDirectory = useChatTranscriptDirectory();
+    const agents = useConfigStore((store) => selectConfigAgentsForDirectory(store, storeDirectory));
 
     const normalizedPartTool = normalizeToolName(part.tool);
     const isTaskTool = isSubagentTool(normalizedPartTool);
@@ -71,21 +94,21 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
 
     const shouldTreatAsFinalized = isFinalized;
 
+    const changes = toolChangeMetadata(part);
     const diffStats = React.useMemo(() => {
-        return (isEditTool(normalizedPartTool) || isPatchTool(normalizedPartTool))
-            ? parseDiffStats(metadata)
+        return (isExecuteTool(normalizedPartTool) || isEditTool(normalizedPartTool) || isPatchTool(normalizedPartTool))
+            ? parseDiffStats(changes)
             : null;
-    }, [metadata, normalizedPartTool]);
+    }, [changes, normalizedPartTool]);
     const writeLineCount = React.useMemo(() => {
         return isWriteTool(normalizedPartTool) ? parseWriteLineCount(input) : null;
     }, [input, normalizedPartTool]);
     const isMultiFileApplyPatch = isPatchTool(normalizedPartTool) && Array.isArray(metadata?.files) && metadata.files.length > 1;
-    const normalizedPart = normalizedPartTool !== part.tool ? { ...part, tool: normalizedPartTool } : part;
-    const descriptionPath = getToolDescriptionPath(normalizedPart, state, currentDirectory);
+    const script = scriptPresentation(part, currentDirectory, t, agents);
+    const descriptionPath = script ? null : getToolDescriptionPath(part, state, currentDirectory);
     const stateOutput = stateWithData.output;
-    const scriptNamespace = isExecuteTool(part.tool) ? executeNamespace(metadata) : undefined;
-    const plainDescription = getToolDescription(normalizedPart, state, currentDirectory, t, scriptNamespace);
-    const builtInDescription = describeOpenChamberRow(normalizedPart, input, stateOutput, t)
+    const plainDescription = script?.detail ?? getToolDescription(part, state, currentDirectory, t, agents);
+    const builtInDescription = describeOpenChamberRow(part, input, stateOutput, t)
         ?? describeOpencodeRow(part, plainDescription, t)
         ?? plainDescription;
     const guestHeader = React.useMemo(
@@ -93,10 +116,9 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         [input, metadata, presentation, stateOutput],
     );
     const description = guestHeader?.subtitle ?? builtInDescription;
-    const rowTool = scriptNamespace ?? (normalizedPartTool || part.tool);
-    const displayName = guestHeader?.title ?? toolDisplayName(rowTool, t);
+    const displayName = guestHeader?.title ?? script?.title ?? toolRowName(part.tool, t);
 
-    const failureDetail = isError && !isExpanded ? failureReason : undefined;
+    const statusDetail = toolStatusDetail(part, t, script?.issue || (isError && !isExpanded ? failureReason : undefined));
 
     const guestSubtitle = guestHeader?.subtitle ?? null;
     const justificationText = React.useMemo(() => {
@@ -121,27 +143,29 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         }
         return null;
     }, [descriptionPath, guestSubtitle, normalizedPartTool, input]);
+    const shellTitle = isShellTool(normalizedPartTool) && !guestSubtitle ? shellTitleFromCallInput(input) : undefined;
     const runtime = React.useContext(RuntimeAPIContext);
     const { openApplyPatchFile, handleMainRowClick, handleMainKeyDown, quickOpenTarget, handleQuickOpen } = useToolRowOpenActions({
         part,
         normalizedPartTool,
         input,
-        metadata,
+        metadata: changes,
         currentDirectory,
         isTaskTool,
         onToggle,
     });
 
     const iconStyle = isError ? TOOL_ERROR_ICON_STYLE : TOOL_NORMAL_ICON_STYLE;
-    const titleStyle = isError ? TOOL_ERROR_TITLE_STYLE : TOOL_NORMAL_TITLE_STYLE;
+    const accent = useGuestToolAccents(storeDirectory ?? undefined)?.(part);
+    const titleStyle = isError ? TOOL_ERROR_TITLE_STYLE : accent ? { color: accent } : TOOL_NORMAL_TITLE_STYLE;
     const shouldRenderExpandedContent = useDeferredExpandedContent(isExpanded);
-    const storeDirectory = useChatTranscriptDirectory();
     const contentCompletion = useToolContentCompletion(
         part,
-        shouldRenderExpandedContent || (presentation !== null && guestToolHeaderReadsOutput(presentation)),
+        (shouldRenderExpandedContent && !hasNavigationError(part.tool, part.state.status))
+            || (presentation !== null && guestToolHeaderReadsOutput(presentation)),
         storeDirectory ?? undefined,
     );
-    const showsDuration = isShellTool(normalizedPartTool) || isTaskTool || part.tool === 'openchamber_image';
+    const showsDuration = script || isShellTool(normalizedPartTool) || isTaskTool || part.tool === 'openchamber_image' || part.tool === 'generate_video';
 
     if (!shouldTreatAsFinalized && !isActive && !isTaskTool) {
         return null;
@@ -163,6 +187,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                     onToggle(part.id);
                 } : handleMainKeyDown}
                 role="button"
+                aria-expanded={script ? isExpanded : undefined}
                 tabIndex={0}
             >
                 <div className={cn('flex gap-1.5', isMultiFileApplyPatch ? 'w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5' : 'items-center flex-shrink-0')}>
@@ -174,7 +199,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                         'absolute inset-0 flex items-center justify-center transition-opacity',
                                         isExpanded ? 'opacity-0' : 'group-hover/tool:opacity-0',
                                     )} style={iconStyle}>
-                                        {getToolIcon(rowTool, presentation)}
+                                        {getToolIcon(script?.tool ?? part.tool, presentation, Boolean(script))}
                                     </span>
                                     <Icon
                                         name={isExpanded ? 'arrow-down-s' : 'arrow-right-s'}
@@ -217,7 +242,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                     )}
                                     style={iconStyle}
                                 >
-                                    {getToolIcon(rowTool, presentation)}
+                                    {getToolIcon(script?.tool ?? part.tool, presentation, Boolean(script))}
                                 </div>
                                 <div
                                     className={cn(
@@ -233,7 +258,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                 <MinDurationShineText
                                     active={Boolean(isActive && !isError)}
                                     minDurationMs={300}
-                                    className={cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0')}
+                                    className={cn(TOOL_ROW_TITLE_CLASS, 'flex-shrink-0', shellTitle && SHELL_DESCRIBED_NAME_CLASS)}
                                     style={titleStyle}
                                     title={displayName}
                                 >
@@ -244,11 +269,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                         <button
                                             type="button"
                                             onClick={handleQuickOpen}
-                                            className={cn(
-                                                'oc-row-icon-button flex-shrink-0 inline-flex h-4 w-4 items-center justify-center rounded transition-opacity',
-                                                'opacity-60 hover:opacity-100 focus-visible:opacity-100',
-                                            )}
-                                            style={{ color: 'var(--tools-icon)' }}
+                                            className={TOOL_ICON_ACTION_CLASS}
                                             aria-label={t('chat.toolPart.openFile')}
                                         >
                                             <Icon name="external-link" className="h-3 w-3" />
@@ -294,27 +315,45 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                             {!justificationText && description && (
                                 descriptionPath && description === descriptionPath ? (
                                     renderAnimatedPathWithIcon(descriptionPath, animateTailText, false, showToolFileIcons)
+                                ) : shellTitle ? (
+                                    <ShellCallLabel
+                                        title={shellTitle}
+                                        command={description}
+                                        tooltip
+                                        open={isExpanded}
+                                        animate={animateTailText}
+                                        className={TOOL_ROW_DESCRIPTION_CLASS}
+                                        titleStyle={TOOL_SHELL_TITLE_STYLE}
+                                        commandClassName={TOOL_COMMAND_CLASS}
+                                    >
+                                        {renderShellCommandTokens(description)}
+                                    </ShellCallLabel>
                                 ) : (
                                     <Text
                                         variant={animateTailText ? 'generate-effect' : 'static'}
-                                        className={cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS)}
+                                        className={isShellTool(normalizedPartTool) && !guestSubtitle
+                                            ? cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS, TOOL_COMMAND_CLASS, '!leading-5 sm:!leading-6')
+                                            : cn('min-w-0 truncate', TOOL_ROW_DESCRIPTION_CLASS)}
                                         style={{ color: 'var(--tools-title)' }}
                                         title={description}
                                     >
-                                        {description}
+                                        {isShellTool(normalizedPartTool) && !guestSubtitle
+                                            ? renderShellCommandTokens(description)
+                                            : description}
                                     </Text>
                                 )
                             )}
-                            {failureDetail ? (
+                            {script?.running && !script.single ? <span className="oc-late-appear shrink-0 text-[var(--status-info)]">{t('gitView.operation.state.running')} ×{script.running}</span> : null}
+                            {statusDetail ? (
                                 <>
                                     {justificationText || description ? (
-                                        <span aria-hidden="true" className="flex-shrink-0 text-muted-foreground/60">·</span>
+                                        <span aria-hidden="true" className="flex-shrink-0 text-muted-foreground">·</span>
                                     ) : null}
                                     <span
                                         className={cn('max-w-[50%] flex-shrink-0 truncate text-[var(--status-error)]', TOOL_ROW_DESCRIPTION_CLASS)}
-                                        title={failureDetail}
+                                        title={statusDetail}
                                     >
-                                        {failureDetail}
+                                        {statusDetail}
                                     </span>
                                 </>
                             ) : null}
@@ -329,10 +368,10 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                             <HoverTooltip label={header.stop.ariaLabel}>
                                 <Button
                                     type="button"
-                                    variant="ghost"
+                                    variant="destructive"
                                     size="xs"
                                     onClick={(event) => { event.stopPropagation(); header.stop?.onStop(); }}
-                                    className="-my-0.5 flex-shrink-0 text-[var(--status-error)] hover:text-[var(--status-error)]"
+                                    className="-my-0.5 flex-shrink-0"
                                     aria-label={header.stop.ariaLabel}
                                 >
                                     <Icon name="stop" className="size-3" />
@@ -348,7 +387,12 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                 )}
             </div>
 
-            <div
+            {script ? <Reveal open={isExpanded}>
+                <ToolRowBody part={part} state={state} currentDirectory={currentDirectory}
+                    isExpanded={isExpanded} onShowPopup={onShowPopup} presentation={presentation}
+                    headerActionsSlot={headerActionsSlot} completion={contentCompletion}
+                    onToggle={() => onToggle(part.id)} />
+            </Reveal> : <div
                 aria-hidden={!isExpanded}
                 style={{
                     height: isExpanded ? 'auto' : '0px',
@@ -358,6 +402,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
             >
                 {shouldRenderExpandedContent ? (
                     <ToolRowBody
+                        scriptSource={scriptSource}
                         part={part}
                         state={state}
                         currentDirectory={currentDirectory}
@@ -369,7 +414,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                         onToggle={() => onToggle(part.id)}
                     />
                 ) : null}
-            </div>
+            </div>}
         </div>
     );
 };

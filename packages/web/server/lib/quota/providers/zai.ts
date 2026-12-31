@@ -5,7 +5,7 @@ import type { LegacyAuthFile } from '../../opencode/auth.js';
 import type { UsageWindow } from '../utils/contracts.js';
 import { asNonEmptyString } from '../../shared/guards.js';
 import { isString } from '../../shared/object-guards.js';
-import { creditAmounts, envelopeError, formatCreditValueLabel, hasDataFields, hasPayloadFields, isCreditLimit, isLimitArray, isNumber, isTimeLimit } from './zhipuai-coding-plan.js';
+import { creditAmounts, envelopeError, formatCreditValueLabel, hasDataFields, hasPayloadFields, isCreditLimit, isLimitArray, isNumber, isTimeLimit } from './zhipuai-windows.js';
 import {
   getAuthEntry,
   normalizeAuthEntry,
@@ -150,7 +150,7 @@ export const useZaiGiftReset = async ({ recordId, resetType, grantType, readAuth
     throw new Error('Invalid gift reset request');
   }
 
-  const response = await fetch(ZAI_GIFT_RESET_USE_URL, {
+  const response = await fetchWithOutboundProxy(ZAI_GIFT_RESET_USE_URL, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,

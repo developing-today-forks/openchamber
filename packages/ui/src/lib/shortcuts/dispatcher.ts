@@ -18,8 +18,9 @@ const namesCtrl = (chord: string): boolean => parseShortcut(chord)?.chords[0]?.m
 export interface ShortcutDispatcherOptions {
   registry: ShortcutRegistry;
   getBinding: (actionId: ShortcutActionId) => ShortcutCombo;
+  actionIds?: readonly ShortcutActionId[];
+  canStartSequence?: (event: KeyboardEvent) => boolean;
   now?: () => number;
-  timeoutMs?: number;
 }
 
 interface BindingMatch {
@@ -40,7 +41,6 @@ const parseBinding = (combo: ShortcutCombo) => {
 
 export class ShortcutDispatcher {
   private readonly now: () => number;
-  private readonly timeoutMs: number;
   private prefix: string | undefined;
   private prefixHandlers = new Set<ShortcutHandler>();
   private prefixTarget: EventTarget | null = null;
@@ -50,7 +50,6 @@ export class ShortcutDispatcher {
 
   constructor(private readonly options: ShortcutDispatcherOptions) {
     this.now = options.now ?? Date.now;
-    this.timeoutMs = options.timeoutMs ?? SEQUENCE_TIMEOUT_MS;
   }
 
   dispatch(event: KeyboardEvent): boolean {
@@ -88,13 +87,13 @@ export class ShortcutDispatcher {
     const leader = matches.find((match) => (
       match.chords.length === 2 && eventMatchesShortcut(event, match.chords[0])
     ));
-    if (leader) {
+    if (leader && this.options.canStartSequence?.(event) !== false) {
       this.prefix = leader.chords[0];
       this.prefixHandlers = new Set(matches
         .filter((match) => match.chords.length === 2 && match.chords[0] === this.prefix)
         .map((match) => match.handler));
       this.prefixTarget = event.target;
-      this.expiresAt = this.now() + this.timeoutMs;
+      this.expiresAt = this.now() + SEQUENCE_TIMEOUT_MS;
       this.prefixSuspensionVersion = this.options.registry.getSuspensionVersion();
       return true;
     }
@@ -111,10 +110,6 @@ export class ShortcutDispatcher {
 
   getActivePrefixTarget(): EventTarget | null {
     return this.hasActivePrefix() ? this.prefixTarget : null;
-  }
-
-  handleBlur(): void {
-    this.clear();
   }
 
   handleEscape(): boolean {
@@ -177,7 +172,7 @@ export class ShortcutDispatcher {
 
   private getMatches(): BindingMatch[] {
     const matches: BindingMatch[] = [];
-    for (const actionId of this.options.registry.actionIds()) {
+    for (const actionId of this.options.actionIds ?? this.options.registry.actionIds()) {
       const handlers = this.options.registry.getAll(actionId);
       if (handlers.length === 0) continue;
 

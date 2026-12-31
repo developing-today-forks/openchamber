@@ -6,7 +6,9 @@ import type { RequestOriginChecker, createRequestSecurityRuntime } from '../secu
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
 import type { BridgeOptions, EventRouting, StreamSocket, UpstreamConnection } from './contracts.js';
 import type { GlobalMessageStreamHub } from './global-hub.js';
-import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed } from '../security/request-security.js';
+import { isSameMachineRequest } from '../security/client-address.js';
+import { isOpaqueOriginRequest, isPasswordlessSocketOriginAllowed, needsSocketAuth } from '../security/request-security.js';
+import { trackRequestClientConnection } from '../client-auth/client-connections.js';
 
 import { parseRequestPathname } from '../terminal/terminal-ws-protocol.js';
 import {
@@ -21,6 +23,9 @@ import {
   sendSerializedMessageStreamWsFrame,
 } from './protocol.js';
 import { createGlobalMessageStreamHub, parseGlobalBlock } from './global-hub.js';
+import { createLineSocket, LINES_QUERY_PARAM } from './line-socket.js';
+import { DELTA_HOLD_QUERY_PARAM, DELTA_HOLD_VISIBLE, REASONING_QUERY_PARAM } from './delta-hold.js';
+import { isOwnOriginClient } from '../upstreams/own-origin.js';
 import { createGlobalMessageStreamWsBridge } from './global-ws-bridge.js';
 import { acceptDirectoryMessageStreamWsConnection } from './directory-ws-bridge.js';
 import {
@@ -54,6 +59,8 @@ export interface MessageStreamWsRuntimeOptions extends UpstreamConnection, Omit<
   globalEventHub?: GlobalMessageStreamHub | null;
 }
 
+const MIN_DEFLATED_FRAME_BYTES = 128;
+
 const isRequestUrl = (value: unknown): value is string => typeof value === 'string';
 
 export function createGlobalUiEventBroadcaster<SseClient>({
@@ -71,6 +78,7 @@ export function createGlobalUiEventBroadcaster<SseClient>({
     if (hasSseClients) {
       const serializedPayload = JSON.stringify(payload);
       for (const res of sseClients) {
+        if (options.remote && isOwnOriginClient(res)) continue;
         try {
           writeSseEvent(res, payload, serializedPayload);
         } catch {
@@ -113,6 +121,11 @@ export function createMessageStreamWsRuntime({
   const wsServer = new WebSocketServer({
     noServer: true,
     maxPayload: MESSAGE_STREAM_WS_MAX_PAYLOAD_BYTES,
+  });
+  const deflatingWsServer = new WebSocketServer({
+    noServer: true,
+    maxPayload: MESSAGE_STREAM_WS_MAX_PAYLOAD_BYTES,
+    perMessageDeflate: { threshold: MIN_DEFLATED_FRAME_BYTES },
   });
 
   const directorySockets = new Set<WebSocket>();
@@ -177,9 +190,13 @@ export function createMessageStreamWsRuntime({
     }
 
     if (isGlobalStream) {
-      globalBridge.accept(socket, {
+      globalBridge.accept(requestUrl.searchParams.get(LINES_QUERY_PARAM) === '1' ? createLineSocket(socket) : socket, {
+        scopedGaps: requestUrl.searchParams.get('scopedGaps') === '1',
         requestedLastEventId,
         heartbeat,
+        heldDeltas: requestUrl.searchParams.get(DELTA_HOLD_QUERY_PARAM) === DELTA_HOLD_VISIBLE
+          ? { reasoningLive: requestUrl.searchParams.get(REASONING_QUERY_PARAM) !== 'held' }
+          : null,
       });
       return;
     }
@@ -218,11 +235,11 @@ export function createMessageStreamWsRuntime({
           rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
           return;
         }
-        if (!uiAuthController?.enabled && !await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)) {
+        if (!needsSocketAuth(uiAuthController?.enabled, req) && !await isPasswordlessSocketOriginAllowed(req, isRequestOriginAllowed)) {
           rejectWebSocketUpgrade(socket, 403, 'Invalid origin');
           return;
         }
-        if (uiAuthController?.enabled) {
+        if (needsSocketAuth(uiAuthController?.enabled, req)) {
           const sessionToken = await uiAuthController?.ensureSessionToken?.(req, null);
           if (!sessionToken) {
             rejectWebSocketUpgrade(socket, 401, 'UI authentication required');
@@ -236,7 +253,9 @@ export function createMessageStreamWsRuntime({
           }
         }
 
-        wsServer.handleUpgrade(req, socket, head, (ws) => {
+        const acceptingServer = isSameMachineRequest(req) ? wsServer : deflatingWsServer;
+        acceptingServer.handleUpgrade(req, socket, head, (ws) => {
+          ws.once('close', trackRequestClientConnection(req, () => ws.terminate()));
           wsServer.emit('connection', ws, req);
         });
       } catch {
@@ -297,19 +316,21 @@ export function createMessageStreamWsRuntime({
       globalBridge.close();
 
       try {
-        const clients = wsServer.clients;
-        if (!clients) throw new TypeError('WebSocket client tracking is unavailable');
-        for (const client of clients) {
-          try {
-            client.terminate();
-          } catch {
-            void 0;
+        for (const acceptingServer of [wsServer, deflatingWsServer]) {
+          const clients = acceptingServer.clients;
+          if (!clients) throw new TypeError('WebSocket client tracking is unavailable');
+          for (const client of clients) {
+            try {
+              client.terminate();
+            } catch {
+              void 0;
+            }
           }
-        }
 
-        await new Promise<void>((resolve) => {
-          wsServer.close(() => resolve());
-        });
+          await new Promise<void>((resolve) => {
+            acceptingServer.close(() => resolve());
+          });
+        }
       } catch {
         void 0;
       } finally {

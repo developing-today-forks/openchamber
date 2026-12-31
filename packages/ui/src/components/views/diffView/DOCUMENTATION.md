@@ -24,6 +24,49 @@ remain in their existing neighbouring modules.
   line counts. Refresh keeps the previous diff visible until replacement, but
   switching between staged and unstaged clears that side's old content even
   while the entry is hidden or collapsed.
+- A refresh that reads back the patch already shown leaves the viewer alone:
+  the entry keeps its diff object (`keepSameDiff`), and hunk positions keep
+  coming from the last patch read for the same file and side while the new
+  read is in flight. Hunk actions still wait for the patch of the current
+  revision. A pathless refresh hint gives every file a new revision, so without
+  this every edit an agent made anywhere rebuilt every open diff.
+- Comparisons and Last turn hold the same promise. A comparison entry whose
+  re-read brings equal content keeps its object (`COMPARISON_ENTRY_RULES` in
+  `useRangeKeyedCache`), and an unchanged turn entry keeps its parsed diff
+  (`keepSameTurnDiffs`). A pull request re-read keeps its entries too, so Find
+  reads a pull request's patch from the snapshot and not from the shown entry.
+- A background read that fails keeps the shown list and diffs and runs again
+  (`lib/keepShown`); the error replaces them only after the last attempt. One
+  failed read used to unmount the open diff together with an unfinished comment.
+  With nothing on screen, or after the reader pressed Refresh, the error shows
+  at once.
+- A file with an unfinished comment stays listed with its last diff after a
+  commit, revert or stage takes it out of its list (`keptDiffs.ts`), so an
+  agent's commit cannot take away the text being typed. `keptDiff` on the entry
+  marks it: it is not a change, so `stillChanged` leaves it out of counts, bulk
+  actions and reviewed marks, and it has no actions of its own. The record
+  belongs to one runtime, repository, branch and session, and goes with the
+  comment. An open edit of an attached comment keeps the file only in the
+  session it was opened in (`editing.sessionId`). A new comment's field shows in
+  every session, so each session and branch that showed it keeps a record of its
+  own. The text is keyed without branch and session, so it is still there
+  on a file that is listed again. Turn files never leave their list and are
+  not kept.
+- While a comment is open an empty patch does not replace the shown diff: the
+  file's content is read before the status that drops it from the list. A patch
+  without the commented line is not shown either. The entry reads the whole
+  file instead, and the viewer unfolds that line.
+- A conflicted file (status `U`, `AA` or `DD`) shows its working copy, conflict
+  markers included, against `HEAD` on both its staged and working rows; the
+  server owns that read (`packages/web/server/lib/git`, `getDiff`). It offers no
+  hunk actions, since that patch is not relative to the index.
+- In a stacked list the first file the reader sees keeps its distance from the
+  top while files above it change height or move (`hooks/useReadingAnchor`).
+  A list at its very top stays at the top, as the browser's anchoring does, so
+  a file that sorts in first shows up. A scroll someone else made since the
+  anchor was taken (Find, navigation, a clamp) wins over the anchor. The windowed
+  list keeps the browser's own anchoring instead. A diff that re-renders pulls
+  the list back to its own position only while it is in view.
 - Tree mode expands its selected file for fetching as well as rendering.
   Otherwise its default first file can wait forever for an unrequested patch.
 - A navigation scroll owns the position until the reader moves it. Entries above
@@ -47,16 +90,31 @@ remain in their existing neighbouring modules.
 - Find source identity stays stable across unrelated scope data and file
   selection changes. Layout rematches existing content; side, whitespace,
   context and data revisions invalidate only the reads they affect.
+- A patch that starts past line 1 can begin inside a docstring or a comment, so
+  its colors are wrong until the lines above are known (`useWholeFileColors`).
+  The entry shows the patch, then reads the whole file in idle time, one file at
+  a time, and gives only the viewer the result: comments, Find and hunk actions
+  keep reading the patch. The two reads must name the same blobs. A read is kept
+  by those blobs, so reopening the panel or scrolling back does not repeat it.
+  Neither the read nor its result runs while a panel moves.
+  Files over 5,000 lines or 500,000 characters, plain text and pull requests,
+  whose files come from the provider's API, keep the patch.
 - File-action widths come from ResizeObserver's completed layout. Synchronous
   width reads during entry mounting would force one layout per file.
 - File wrappers use `overflow: clip` so they do not create a scroll box that
   captures the sticky horizontal scrollbar. Action masks clear the measured
   control area without reserving width; touch actions stay in normal flow.
-  A file header with a review toggle reserves a slot for it at the inline end,
-  in every scope and layout, so the check is always the header's last control.
-  Hover actions stop before that slot so the check stays in place.
+  A file header's review check is its last control before the stage button, in
+  every scope and layout, and always at the same place. A reviewed file, or any
+  file on a touch-only device, keeps a slot for the check at rest; an
+  unreviewed file reserves nothing and shows the check at the end of the hover
+  actions, where that slot would be.
+- Only a header shown alone (`singleFile`, the wide layout) has a per-file
+  layout toggle. A stacked list takes the layout from the toolbar's setting,
+  which also clears per-file choices, so no row keeps a layout the list cannot
+  change.
 - Stacked expansion limits bound simultaneous Pierre instances and their DOM.
-  At 1,000 files and above, `StackedDiffWindow` keeps a light row per file and
+  At 40 files and above, `StackedDiffWindow` keeps a light row per file and
   a full entry only for rows near the viewport, focused, pinned by navigation
   or Find, or holding an open editor, an unsaved comment, a pending context
   expansion or a hunk action. An applied context expansion does not hold the
@@ -64,7 +122,8 @@ remain in their existing neighbouring modules.
   comparison reads patches only for expanded rows holding a full entry
   (`useStackedLiveRows`). A row remains addressable even when its full entry is
   outside the viewport. `DiffView` and the narrow Git panel list
-  (`git/UnifiedReviewScopeView.tsx`) share this window.
+  (`git/UnifiedReviewScopeView.tsx`) share this window; the panel also leaves
+  far collapsed rows out (`WindowedRows`, see `git/DOCUMENTATION.md`).
 - A comparison patch read with default context and over the large-diff limit
   (500 changed lines, or `LARGE_PATCH_CHARS` for very long lines) stays
   unparsed until Render anyway. Branch rows carry no line counts, so the entry
@@ -100,6 +159,15 @@ button reserves at its end. The slot keeps the status letter in place and
 carries the row button's hidden "Reviewed" text; the toggle draws the check, so
 a reviewed row never shows two. Its tooltip goes through the list's
 `DelegatedTooltip`, since the tree keeps every row mounted.
+
+### Why stacked lists anchor by whole files and not by the browser
+
+`overflow-anchor` is off in the stacked diff scrollers because the browser's
+anchor jumped while Pierre highlighted and virtualized lines asynchronously.
+Anchoring the first visible file's top instead ignores changes inside the files
+the reader is past and below, and still holds the reader's place when a file
+above grows or shrinks. A finer anchor would need lines inside Pierre's shadow
+DOM, which re-render on every highlight pass.
 
 ### Why content and file rendering stay in the view
 

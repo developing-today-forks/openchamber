@@ -1,4 +1,5 @@
 import { ensureChatsRootDirectory, resetChatsRootCacheForTests } from '@/lib/chatDirectories';
+import { applyNodeMarks, parseNodeMarks } from '@/lib/locations/nodes-store';
 import { opencodeClient } from '@/lib/opencode/client';
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
@@ -9,6 +10,7 @@ import {
   partitionSidebarSessions,
   projectSidebarActiveSessions,
   projectSidebarCollection,
+  withArchivedChildren,
 } from './sessionCollection';
 
 const session = (id: string, directory: string | null): Session => {
@@ -153,6 +155,22 @@ describe('projectSidebarCollection', () => {
     expect(partitionSidebarSessions([managed, project], false).chatSessions.map((entry) => entry.id)).toEqual(['managed']);
   });
 
+  test('puts a machine chat in Chats and keeps that machine project session a project session', () => {
+    applyNodeMarks(parseNodeMarks([{
+      id: 'abcdef012345', name: 'studio', state: 'complete', reach: 'online', projects: [],
+      chatsRoots: ['/nodes/abcdef012345/home/studio/.config/openchamber/chats'],
+    }]));
+    try {
+      const machineChat = session('machine-chat', '/nodes/abcdef012345/home/studio/.config/openchamber/chats/2026-08-24/session-machine');
+      const machineProject = session('machine-project', '/nodes/abcdef012345/work/app');
+      const partition = partitionSidebarSessions([machineChat, machineProject], false);
+      expect(partition.chatSessions.map((entry) => entry.id)).toEqual(['machine-chat']);
+      expect(partition.projectSessions.map((entry) => entry.id)).toEqual(['machine-project']);
+    } finally {
+      applyNodeMarks([]);
+    }
+  });
+
   test('keeps managed Chats out of the VS Code sidebar', () => {
     const managed = session('managed', '/home/.config/openchamber/chats/2026-08-24/session-managed');
 
@@ -258,6 +276,24 @@ describe('getDescendantIds', () => {
 
     expect(getDescendantIds(childrenMap, 'root')).toEqual(['a', 'b', 'c']);
     expect(new Set(getDescendantIds(childrenMap, 'root')).size).toBe(3);
+  });
+});
+
+describe('withArchivedChildren', () => {
+  const child = (id: string, parentID: string): Session => ({ ...session(id, '/workspace'), parentID });
+
+  test('lists each archived child once however often the archived list changes', () => {
+    const live = child('live', 'root');
+    const activeChildren = new Map([['root', [live]], ['other', [child('other-live', 'other')]]]);
+    const archived = [child('archived-a', 'root'), child('archived-b', 'root'), child('orphan', 'gone')];
+
+    withArchivedChildren(activeChildren, archived);
+    const children = withArchivedChildren(activeChildren, [...archived]);
+
+    expect(children.get('root')?.map((entry) => entry.id)).toEqual(['live', 'archived-a', 'archived-b']);
+    expect(children.get('gone')?.map((entry) => entry.id)).toEqual(['orphan']);
+    expect(activeChildren.get('root')).toEqual([live]);
+    expect(children.get('other')).toBe(activeChildren.get('other'));
   });
 });
 

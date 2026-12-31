@@ -18,8 +18,6 @@ const AUTH_RESET_ENDPOINT = '/api/auth/reset';
 export type PasskeyStatus = {
   enabled: boolean;
   hasPasskeys: boolean;
-  passkeyCount: number;
-  rpID: string | null;
 };
 
 export type StoredPasskey = {
@@ -28,8 +26,6 @@ export type StoredPasskey = {
   customLabel: string | null;
   createdAt: number;
   lastUsedAt: number | null;
-  deviceType: string;
-  backedUp: boolean;
 };
 
 type PasskeyAuthenticationOptions = {
@@ -58,8 +54,6 @@ type PasskeyPostBody = PasskeyRegisterOptionsRequest | PasskeyVerifyRequest;
 export const defaultPasskeyStatus: PasskeyStatus = {
   enabled: false,
   hasPasskeys: false,
-  passkeyCount: 0,
-  rpID: null,
 };
 
 const postJson = async (url: string, body?: PasskeyPostBody): Promise<Response> => runtimeFetch(url, {
@@ -181,8 +175,6 @@ export const fetchPasskeyStatus = async (): Promise<PasskeyStatus> => {
   return {
     enabled: payload?.enabled === true,
     hasPasskeys: payload?.hasPasskeys === true,
-    passkeyCount: typeof payload?.passkeyCount === 'number' ? payload.passkeyCount : 0,
-    rpID: typeof payload?.rpID === 'string' && payload.rpID ? payload.rpID : null,
   };
 };
 

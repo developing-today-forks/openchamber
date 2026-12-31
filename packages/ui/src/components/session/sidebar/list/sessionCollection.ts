@@ -9,16 +9,22 @@ import {
 } from '@/sync/session-ordering';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
+import { useClearHiddenMachineSelections } from '@/hooks/useMachines';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { getChatOnlyChildIds, subscribeChatOnlyChildren } from '@/sync/session-children-demand';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useFolderPresenceStore } from '@/lib/locations/folderPresence';
+import { useGoneFolderArchivedIds, useGoneFolderProbe } from './goneFolderArchive';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { normalizePath } from '../utils';
-import { isChatDirectoryPath } from '@/lib/chatDirectories';
+import { getChatsRootsVersion, isChatDirectoryPath, subscribeChatsRoot } from '@/lib/chatDirectories';
 import { isVSCodeWithoutWorkspace } from '@/lib/vscodeBootstrap';
 import { isBtwSession } from '@/lib/sessionBtwMetadata';
 import { isSessionlessWorkflowAgent } from '@/lib/sessionWorkflowMetadata';
 import type { GlobalSessionStructure } from '@/stores/globalSessionStructure';
 import { countSyncPerformance } from '@/sync/performance-diagnostics';
 import type { SessionNode } from '../types';
+import type { WorktreeMetadata } from '@/types/worktree';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { isSessionPinned } from '@/lib/sessionPins';
 import { sortSessionScopesByTimestamp, useSessionActivityTimestampsStore } from '@/sync/session-activity-timestamps';
@@ -146,6 +152,7 @@ export const getDescendantIds = (
 export const buildActiveSessionNode = (
   childrenMap: ReadonlyMap<string, readonly Session[]>,
   session: Session,
+  getWorktree?: (session: Session) => WorktreeMetadata | null,
 ): SessionNode => {
   const visited = new Set<string>([session.id]);
   const build = (current: Session): SessionNode => ({
@@ -155,7 +162,7 @@ export const buildActiveSessionNode = (
       visited.add(child.id);
       return [build(child)];
     }),
-    worktree: null,
+    worktree: getWorktree ? getWorktree(current) : null,
   });
   return build(session);
 };
@@ -212,6 +219,26 @@ const buildSidebarSessionStructure = ({
   };
 };
 
+// Copies a parent's list before appending, so the active lists are never
+// changed in place and an archived child is listed once.
+export const withArchivedChildren = (
+  activeChildren: ReadonlyMap<string, Session[]>,
+  archivedSessions: readonly Session[],
+): Map<string, Session[]> => {
+  const children = new Map(activeChildren);
+  const extended = new Set<string>();
+  for (const session of archivedSessions) {
+    const parentID = parentIdOf(session);
+    if (!parentID) continue;
+    if (!extended.has(parentID)) {
+      extended.add(parentID);
+      children.set(parentID, [...(activeChildren.get(parentID) ?? [])]);
+    }
+    children.get(parentID)?.push(session);
+  }
+  return children;
+};
+
 const orderSidebarSessionStructure = (
   structure: ReturnType<typeof buildSidebarSessionStructure>,
   pinnedSessionIds: Set<string>,
@@ -260,9 +287,24 @@ export const buildSidebarSessionProjection = ({
   };
 };
 
+// Children loaded only for an open chat are left out, so loading them does not
+// move the sidebar.
+const useWithoutChatOnlyChildren = (sessions: Session[], chatOnly: ReadonlySet<string>): Session[] => React.useMemo(() => {
+  const shown = chatOnly.size === 0 ? sessions : sessions.filter((session) => !chatOnly.has(session.id));
+  return shown.length === sessions.length ? sessions : shown;
+}, [chatOnly, sessions]);
+
+const useVisibleSessions = (sessions: Session[], showOtherMachines: boolean) => {
+  const available = useWithoutPendingRemovals(sessions);
+  return React.useMemo(() => showOtherMachines ? available : available.filter(
+    (session) => nodeIdOfLocation(resolveGlobalSessionDirectory(session)) === null,
+  ), [available, showOtherMachines]);
+};
+
 type UseSessionProjectCollectionArgs = {
   knownDirectories: Set<string>;
   isVSCode: boolean;
+  showOtherMachines: boolean;
   isVisible: boolean;
   /** The open session's rank while the sidebar holds it in place (`zones/openSessionHold.ts`). */
   heldRank?: { sessionId: string; rank: number } | null;
@@ -274,6 +316,7 @@ type UseSessionProjectCollectionArgs = {
 export const useSessionProjectCollection = ({
   knownDirectories,
   isVSCode,
+  showOtherMachines,
   isVisible,
   heldRank = null,
 }: UseSessionProjectCollectionArgs) => {
@@ -282,10 +325,16 @@ export const useSessionProjectCollection = ({
   const nestedSessionOwners = useSessionUIStore((state) => state.nestedSessionOwners);
   // Archive and delete hide their rows at the click and bring them back when
   // the server refuses; the stored lists keep them until the server answers.
+  const chatsRootsVersion = React.useSyncExternalStore(subscribeChatsRoot, getChatsRootsVersion, getChatsRootsVersion);
+  const chatOnlyChildIds = React.useSyncExternalStore(subscribeChatOnlyChildren, getChatOnlyChildIds, getChatOnlyChildIds);
   const storedActiveSessions = useGlobalSessionsStore((state) => state.activeSessions);
-  const globalActiveSessions = useWithoutPendingRemovals(storedActiveSessions);
+  const globalActiveSessions = useVisibleSessions(useWithoutChatOnlyChildren(storedActiveSessions, chatOnlyChildIds), showOtherMachines);
   const globalStructure = useGlobalSessionsStore((state) => state.structure);
-  const archivedSessions = useWithoutPendingRemovals(useGlobalSessionsStore((state) => state.archivedSessions));
+  const storedArchivedSessions = useGlobalSessionsStore((state) => state.archivedSessions);
+  const archivedSessions = useVisibleSessions(useWithoutChatOnlyChildren(storedArchivedSessions, chatOnlyChildIds), showOtherMachines);
+  // Sessions whose folder is gone are listed as archived unless someone placed them.
+  const goneArchivedIds = useGoneFolderArchivedIds(globalActiveSessions, useGoneFolderProbe(globalActiveSessions));
+  const goneDirectories = useFolderPresenceStore((state) => state.missing);
   const hasAuthoritativeGlobalSessions = useGlobalSessionsStore((state) => state.status === 'ready');
   const pinnedSessionIds = useSessionPinnedStore((state) => state.ids);
   const liveSessionOrderRanks = useSessionOrderingStore(React.useCallback(
@@ -308,14 +357,14 @@ export const useSessionProjectCollection = ({
   // Only the live sessions the global cache does not hold yet: the merge drops
   // a covered session's live copy, so its live bumps (`time.updated` on every
   // streamed step) neither re-render the sidebar nor rebuild the structure.
-  const liveGapSessions = useWithoutPendingRemovals(useLiveSessionsExcluding(globalSessionIds));
+  const liveGapSessions = useVisibleSessions(useLiveSessionsExcluding(globalSessionIds), showOtherMachines);
   const structure = React.useMemo(() => buildSidebarSessionStructure({
     globalActiveSessions,
     globalStructure,
     liveSessions: liveGapSessions,
     knownDirectories,
     isVSCode,
-  }), [globalActiveSessions, globalStructure, isVSCode, knownDirectories, liveGapSessions]);
+  }), [chatsRootsVersion, globalActiveSessions, globalStructure, isVSCode, knownDirectories, liveGapSessions]);
   const timestampSort = useSessionDisplayStore((state) => state.sessionTimestampSort);
   const timestampRecords = useSessionActivityTimestampsStore(React.useCallback(
     (state) => isVisible && timestampSort.field !== 'lifecycle' && timestampSort.field !== 'created' ? state.sortById : null,
@@ -343,19 +392,11 @@ export const useSessionProjectCollection = ({
   const sessionById = React.useMemo(() => new Map(
     [...structure.sessions, ...archivedSessions].map((session) => [session.id, session]),
   ), [archivedSessions, structure.sessions]);
-  const childrenMap = React.useMemo(() => {
-    const children = new Map(ordering.childrenMap);
-    for (const session of archivedSessions) {
-      // SAFETY: OpenCode's session records carry parentID for sub-session
-      // hierarchy; the SDK's base Session type does not currently expose it.
-      const parentID = (session as Session & { parentID?: string | null }).parentID;
-      if (!parentID) continue;
-      const siblings = children.get(parentID) ?? [];
-      siblings.push(session);
-      children.set(parentID, siblings);
-    }
-    return children;
-  }, [archivedSessions, ordering.childrenMap]);
+  useClearHiddenMachineSelections(!isVSCode && !showOtherMachines, sessionById);
+  const childrenMap = React.useMemo(
+    () => withArchivedChildren(ordering.childrenMap, archivedSessions),
+    [archivedSessions, ordering.childrenMap],
+  );
   const getDescendantIdsForAction = React.useCallback(
     (sessionId: string, options: { includeArchived: boolean }) => getDescendantIds(childrenMap, sessionId)
       .filter((id) => options.includeArchived || !sessionById.get(id)?.time?.archived),
@@ -375,5 +416,7 @@ export const useSessionProjectCollection = ({
     sessionById,
     rootSessions: structure.rootSessions,
     nestedSessionOwners,
+    goneArchivedIds,
+    goneDirectories,
   };
 };

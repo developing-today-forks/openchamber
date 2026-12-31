@@ -13,6 +13,8 @@ import { GuestAttachDialog } from '@/components/layout/GuestAttachDialog';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestAttachItems } from '@/hooks/useGuestSurfaces';
 import { guestWorktreeBranch } from '@/lib/guests/start-session';
+import { LinkedItemOpenControl } from './LinkedItemOpenControl';
+import { NewWorktreeFooter } from './NewWorktreeFooter';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui';
@@ -46,6 +48,7 @@ import { usePendingComposerReferences } from '@/components/chat/composer/pending
 import { useInputStore } from '@/sync/input-store';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { Icon } from "@/components/icon/Icon";
+import { Spinner } from '@/components/ui/spinner';
 import type { SourceControlReadContext } from '@/lib/api/types';
 import { resolvePrWorktreeConfig, type PrWorktreeSource } from './prWorktreeConfig';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -58,7 +61,7 @@ import { ProviderIcon } from '@/components/sourceControl/ProviderIcon';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getWorktreeCreateCommand } from '@/lib/openchamberConfig';
 import { resolveBranchOnTopSource, resolveDefaultSourceBranch } from '@/lib/worktrees/worktreeSourceBranchPreference';
-import { remoteDefaultBranches, splitBranchList } from '@/lib/worktrees/branchSearch';
+import { normalizeBranchName, remoteDefaultBranches, splitBranchList } from '@/lib/worktrees/branchSearch';
 import { trackerPresentation } from '@/lib/trackers/presentation';
 import { readTrackerDescriptor } from '@/lib/trackers/registry';
 import { useTrackerSources } from '@/lib/trackers/sources';
@@ -68,7 +71,6 @@ import { joinProjectPath } from '@/lib/source-control/projectPath';
 type Mode = 'new-branch' | 'existing-branch' | 'from-item';
 
 interface ValidationState {
-  isValidating: boolean;
   branchError: string | null;
   worktreeError: string | null;
   touched: boolean;
@@ -80,13 +82,11 @@ interface BranchDraft {
   isSyncingWorktreeName: boolean;
 }
 
-
 type LinkedItem =
   | {
     kind: 'pr';
     pr: PrWorktreeSource & { title: string; url: string };
     context: SourceControlReadContext;
-    includeDiff: boolean;
     selection: ReferencePickerSelection;
     /** A fork's PR can only be checked out. */
     fromFork: boolean;
@@ -103,15 +103,6 @@ interface ExistingBranchState {
 }
 
 const EMPTY_DRAFT: BranchDraft = { branchName: '', worktreeName: '', isSyncingWorktreeName: true };
-
-const normalizeBranchName = (value: string): string => {
-  return value
-    .trim()
-    .replace(/^refs\/heads\//, '')
-    .replace(/^heads\//, '')
-    .replace(/\s+/g, '-')
-    .replace(/^\/+|\/+$/g, '');
-};
 
 const slugifyWorktreeName = (value: string): string => {
   return value
@@ -132,6 +123,7 @@ interface NewWorktreeDialogProps {
   onOpenChange: (open: boolean) => void;
   project?: { id: string; path: string };
   onWorktreeCreated?: (worktreePath: string) => void;
+  guardDraftOpen?: (openDraft: () => void) => void;
   initialSelection?: ReferencePickerSelection;
   initialSourceBranch?: string;
 }
@@ -141,6 +133,7 @@ export function NewWorktreeDialog({
   onOpenChange,
   project,
   onWorktreeCreated,
+  guardDraftOpen,
   initialSelection,
   initialSourceBranch,
 }: NewWorktreeDialogProps) {
@@ -224,7 +217,6 @@ export function NewWorktreeDialog({
   }, [open, projectDirectory, git, fetchedBranchList, fetchBranches]);
 
   const [validation, setValidation] = React.useState<ValidationState>({
-    isValidating: false,
     branchError: null,
     worktreeError: null,
     touched: false,
@@ -324,7 +316,8 @@ export function NewWorktreeDialog({
     setExistingBranch({ selectedBranch: '', worktreeName: '' });
     setSourceBranch('');
     setPrBranchOff(false);
-    setValidation({ isValidating: false, branchError: null, worktreeError: null, touched: false });
+    validationAbortController.current?.abort();
+    setValidation({ branchError: null, worktreeError: null, touched: false });
   }, [open, generateUniqueSlug, initialSelection, branchTemplate, localBranches]);
 
   // Branches can finish loading after the dialog opened: the suggestion steps
@@ -355,7 +348,6 @@ export function NewWorktreeDialog({
     validationAbortController.current?.abort();
     const abortController = new AbortController();
     validationAbortController.current = abortController;
-    setValidation(prev => ({ ...prev, isValidating: true }));
 
     try {
       const normalizedBranch = normalizeBranchName(branchName);
@@ -392,12 +384,10 @@ export function NewWorktreeDialog({
       }
 
       if (!abortController.signal.aborted) {
-        setValidation(prev => ({ ...prev, isValidating: false, branchError, worktreeError }));
+        setValidation(prev => ({ ...prev, branchError, worktreeError }));
       }
     } catch {
-      if (!abortController.signal.aborted) {
-        setValidation(prev => ({ ...prev, isValidating: false }));
-      }
+      return;
     }
   }, [
     projectRef,
@@ -432,8 +422,8 @@ export function NewWorktreeDialog({
     void resolveComposerReferences([item.selection], {
       sourceControl,
       context: item.kind === 'pr' ? item.context : (repositoryContext && repositoryContext !== 'missing' ? repositoryContext : null),
-      readTrackerDetail: (provider, itemId) => (trackers
-        ? readTrackerItemDetail(trackers, provider, itemId)
+      readTrackerDetail: (provider, itemId, instance) => (trackers
+        ? readTrackerItemDetail(trackers, provider, itemId, instance)
         : Promise.reject(new Error('Trackers are not available here'))),
       trackerName: (provider) => readTrackerDescriptor(provider).name,
     }).then(({ references, failures }) => {
@@ -467,7 +457,7 @@ export function NewWorktreeDialog({
 
     validationAbortController.current?.abort();
     validationAbortController.current = null;
-    setValidation((prev) => ({ ...prev, isValidating: false, branchError: null, worktreeError: null }));
+    setValidation((prev) => ({ ...prev, branchError: null, worktreeError: null }));
     setIsCreating(true);
 
     try {
@@ -493,7 +483,7 @@ export function NewWorktreeDialog({
             };
           }
           return {
-            preferredName: normalizedBranch || normalizedWorktree,
+            preferredName: normalizedBranch,
             mode: 'existing',
             branchName: normalizedBranch,
             worktreeName: normalizedWorktree,
@@ -508,7 +498,7 @@ export function NewWorktreeDialog({
 
         sourceLabel = startsNewBranch ? sourceBranch : '';
         const baseArgs: CreateWorktreeArgs = {
-          preferredName: normalizedBranch || normalizedWorktree,
+          preferredName: normalizedBranch,
           mode: mode === 'existing-branch' ? 'existing' : 'new',
           branchName: mode === 'existing-branch' ? undefined : normalizedBranch,
           worktreeName: normalizedWorktree,
@@ -539,15 +529,18 @@ export function NewWorktreeDialog({
 
       onOpenChange(false);
       setIsCreating(false);
-      onWorktreeCreated?.(metadata.path);
+      const openDraft = () => {
+        onWorktreeCreated?.(metadata.path);
+        if (item) attachLinkedItem(item);
+      };
+      if (guardDraftOpen) guardDraftOpen(openDraft);
+      else openDraft();
 
       toast.success(t('session.newWorktree.toast.worktreeCreated'), {
         description: t('session.newWorktree.toast.worktreeCreatedDescription', {
           target: `${metadata.branch || metadata.name}${sourceLabel ? ` ${t('session.newWorktree.fromSource', { source: sourceLabel })}` : ''}`,
         }),
       });
-
-      if (item) attachLinkedItem(item);
     } catch (error) {
       const message = error instanceof Error ? error.message : t('session.newWorktree.error.createWorktreeFailed');
       toast.error(t('session.newWorktree.error.createWorktreeFailed'), { description: message });
@@ -558,11 +551,13 @@ export function NewWorktreeDialog({
 
   const handleModeChange = (newMode: Mode) => {
     setMode(newMode);
+    validationAbortController.current?.abort();
     setValidation(prev => ({ ...prev, touched: false, branchError: null, worktreeError: null }));
   };
 
   const linkItem = (item: LinkedItem, branch: string) => {
     setLinked(item);
+    validationAbortController.current?.abort();
     setItemBranch({ branchName: branch, worktreeName: folderNameForBranch(branch), isSyncingWorktreeName: true });
     setValidation(prev => ({ ...prev, touched: false, branchError: null, worktreeError: null }));
   };
@@ -575,7 +570,7 @@ export function NewWorktreeDialog({
       const { item, provider } = choice;
       linkItem(
         { kind: 'tracker', provider, identifier: item.identifier, title: item.title, url: item.url, selection: choice },
-        `${trackerPresentation(provider).branchName(item)}-${generateBranchSlug()}`,
+        `issue-${item.identifier}-${generateBranchSlug()}`,
       );
       return null;
     }
@@ -651,7 +646,7 @@ export function NewWorktreeDialog({
     };
     setPrBranchOff(branchOff);
     linkItem(
-      { kind: 'pr', pr, context: repositoryContext, includeDiff: choice.includeDiff, selection: choice, fromFork, headInUse },
+      { kind: 'pr', pr, context: repositoryContext, selection: choice, fromFork, headInUse },
       branchOff ? prBranchName(pr) : branch,
     );
     return null;
@@ -709,7 +704,7 @@ export function NewWorktreeDialog({
 
   const fieldBlock = (title: string, control: React.ReactNode) => (
     <section className="flex flex-col gap-2">
-      <h3 className="typography-meta font-semibold text-foreground">{title}</h3>
+      <h3 className="typography-meta font-medium text-foreground">{title}</h3>
       {control}
     </section>
   );
@@ -756,26 +751,18 @@ export function NewWorktreeDialog({
     : null;
 
   const itemPicker = linkedView ? (
-    <div className={cn('flex h-8 min-w-0 items-center gap-2 rounded-lg border border-edge px-2.5', itemPickerDisabled && 'opacity-50')}>
+    <div className={cn('flex h-8 min-w-0 items-center gap-2 rounded-md bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] px-2.5', itemPickerDisabled && 'opacity-50')}>
       {linkedView.icon}
       <span className="shrink-0 typography-micro text-muted-foreground">{linkedView.id}</span>
       <span className="min-w-0 flex-1 truncate typography-ui-label text-foreground">{linkedView.title}</span>
-      <a
-        href={linkedView.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="shrink-0 text-muted-foreground hover:text-foreground"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <Icon name="external-link" className="h-3.5 w-3.5" />
-      </a>
+      <LinkedItemOpenControl url={linkedView.url} />
       <button
         type="button"
         onClick={handleClearLinkedItem}
         disabled={itemPickerDisabled}
         aria-label={t('session.newWorktree.actions.unlink')}
         title={t('session.newWorktree.actions.unlink')}
-        className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
+        className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-foreground"
       >
         <Icon name="close" className="h-3.5 w-3.5" />
       </button>
@@ -851,7 +838,7 @@ export function NewWorktreeDialog({
         title={t('session.newWorktree.fetchBranches')}
         aria-label={t('session.newWorktree.fetchBranches')}
       >
-        {isLoadingBranches ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name="refresh" className="size-4" />}
+        {isLoadingBranches ? <Spinner className="size-4" /> : <Icon name="refresh" className="size-4" />}
       </Button>
     </div>
   ) : (
@@ -863,7 +850,8 @@ export function NewWorktreeDialog({
       // A checked-out PR brings its branch; with nothing chosen yet there is no name to give.
       disabled={mode === 'from-item' && (!linked || checksOutPr)}
       placeholder={t('session.newWorktree.branchNamePlaceholder')}
-      className={cn('h-8', validation.touched && validation.branchError && 'border-destructive')}
+      aria-invalid={Boolean(validation.touched && validation.branchError) || undefined}
+      className="h-8"
     />
   );
 
@@ -898,7 +886,8 @@ export function NewWorktreeDialog({
         onKeyDown={handleCreateKeyDown}
         disabled={mode === 'from-item' && !linked}
         placeholder={t('session.newWorktree.worktreeDirectoryPlaceholder')}
-        className={cn('h-8 min-w-0 flex-1', validation.touched && validation.worktreeError && 'border-destructive')}
+        aria-invalid={Boolean(validation.touched && validation.worktreeError) || undefined}
+        className="h-8 min-w-0 flex-1"
       />
       <Button
         variant="ghost"
@@ -960,28 +949,15 @@ export function NewWorktreeDialog({
   const validationText = validation.touched ? (validation.branchError || validation.worktreeError) : null;
   const creatingText = !validationText && isCreating && usesCreateCommand ? t('session.newWorktree.creatingWithCommand') : null;
   const footer = (
-    <div className={cn('flex w-full gap-2', isMobile ? 'flex-col' : 'flex-row items-center')}>
-      <p
-        className={cn(
-          'flex min-h-4 min-w-0 items-center gap-1.5 typography-micro',
-          creatingText ? 'text-muted-foreground' : 'text-destructive',
-          isMobile ? 'order-first w-full' : 'flex-1',
-        )}
-        title={validationText ?? creatingText ?? undefined}
-      >
-        {validationText ? <Icon name="error-warning" className="h-3.5 w-3.5 shrink-0" /> : null}
-        <span className="truncate">{validationText ?? creatingText}</span>
-      </p>
-      <div className={cn('flex shrink-0 gap-2', isMobile && 'w-full')}>
-        <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={isCreating} className={cn(isMobile && 'flex-1')}>
-          {t('session.newWorktree.actions.cancel')}
-        </Button>
-        <Button size="sm" onClick={handleCreate} disabled={!canCreate || isCreating} className={cn('gap-1.5', isMobile && 'flex-1')}>
-          {isCreating && <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" />}
-          {isCreating ? t('session.newWorktree.actions.creating') : t('session.newWorktree.actions.createWorktree')}
-        </Button>
-      </div>
-    </div>
+    <NewWorktreeFooter
+      error={validationText}
+      progress={creatingText}
+      isMobile={isMobile}
+      isCreating={isCreating}
+      canCreate={canCreate}
+      onCancel={() => onOpenChange(false)}
+      onCreate={handleCreate}
+    />
   );
 
   return (

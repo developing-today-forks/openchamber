@@ -17,6 +17,12 @@ export type ClientRouteScope =
   | 'message-injection'
   | 'plan-todo-binding-read';
 
+export interface RemoteClientDependencies extends StoreDependencies {
+  accountAccessHolds?: ((accountId: string, proofDeviceId: string | null) => boolean) | undefined;
+  accountAccessPending?: ((accountId: string) => boolean) | undefined;
+  accountHubsAllowed?: (() => boolean) | undefined;
+}
+
 export interface ClientInput {
   label?: unknown;
   fallbackLabel?: unknown;
@@ -32,6 +38,11 @@ export interface ClientInput {
   usesRelay?: unknown;
   localOnly?: unknown;
   scopes?: ClientRouteScope[] | null;
+  accountId?: unknown;
+  accountDeviceId?: unknown;
+  accountDeviceKind?: unknown;
+  proofDeviceId?: unknown;
+  issuedBy?: unknown;
 }
 
 export interface RemoteClient {
@@ -53,11 +64,22 @@ export interface RemoteClient {
   lastTransport: 'relay' | 'direct' | null;
   // Null preserves the original unscoped paired-client behavior.
   scopes: ClientRouteScope[] | null;
+  accountId: string | null;
+  accountDeviceId: string | null;
+  accountDeviceKind?: string | null;
+  proofDeviceId: string | null;
+  issuedBy?: string | null;
+  usable?: boolean;
+  agentsOff?: boolean;
 }
 
 export interface StoredClient extends Omit<RemoteClient, 'lastTransport'> {
   tokenHash: string;
   dedupeKey: string | null;
+  issuedBy: string | null;
+  denyAccountAccess?: boolean;
+  denyAccountAccessScope?: 'hub' | 'window' | undefined;
+  denyHubAccess?: boolean;
   lastTransport?: RemoteClient['lastTransport'];
 }
 
@@ -79,6 +101,7 @@ export interface BearerRequest {
 
 export interface PairingInput {
   label?: unknown;
+  clientName?: unknown;
   allowedClientKinds?: unknown;
   createdByClientId?: unknown;
   usesRelay?: unknown;
@@ -96,9 +119,10 @@ export interface RedemptionInput {
   deviceModel?: unknown;
   appVersion?: unknown;
   dedupeKey?: unknown;
+  hubServerId?: unknown;
 }
 
-export type PairingClientKind = 'mobile' | 'desktop' | 'programmatic';
+export type PairingClientKind = 'mobile' | 'desktop' | 'programmatic' | 'hub';
 
 export interface PairingSession {
   id: string;
@@ -119,6 +143,7 @@ export interface PairingSession {
 
 export interface StoredPairingSession extends Omit<PairingSession, 'label'> {
   label: string | null;
+  clientName: string | null;
   secretHash: string;
 }
 
@@ -132,10 +157,15 @@ export interface PairingDependencies extends Partial<StoreDependencies> {
     createClient: (input: ClientInput) => Promise<CreatedClient>;
   };
   ttlMs?: number;
+  refusesClientKind?: (kind: string) => boolean;
 }
 
 export type StoredInput = Omit<ClientInput, 'scopes'> & Omit<PairingInput, 'scopes'> & {
   scopes?: unknown;
+  denyAccountAccess?: unknown;
+  denyAccountAccessScope?: unknown;
+  denyHubAccess?: unknown;
+  agentsOff?: unknown;
   id?: unknown;
   tokenHash?: unknown;
   secretHash?: unknown;

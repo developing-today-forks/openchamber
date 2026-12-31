@@ -1,4 +1,5 @@
 
+import { z } from "zod"
 import type {
   ConfigEntry,
   JsonValue,
@@ -97,7 +98,7 @@ export function projectProject(info: ProjectWire): Project {
     name: info.name,
     icon: info.icon,
     commands: info.commands,
-    time: info.time,
+    time: { created: info.time.created, updated: info.time.updated },
     sandboxes: [...info.sandboxes],
   })
 }
@@ -137,6 +138,12 @@ export function toolAttachments(
 
 export function structuredErrorText(error: SessionStructuredError): string {
   return error.message || error.type
+}
+
+const nativeExit = z.object({ exit: z.number().int() })
+
+export function projectToolNative(native: AssistantToolItem["native"]): ToolPart["native"] {
+  return native == null ? undefined : nativeExit.safeParse(native).data
 }
 
 export function projectToolPart(
@@ -191,6 +198,7 @@ export function projectToolPart(
     state,
     executed: tool.executed,
     displayTime: compact({ start: tool.time.created, end: tool.time.completed }),
+    native: projectToolNative(tool.native),
   })
 }
 
@@ -588,7 +596,7 @@ export function readIntegrationPolicies(entries: readonly ConfigEntry[]): Integr
     }))
 }
 
-function matchesWildcard(input: string, pattern: string, ignoreCase: boolean): boolean {
+export function matchesWildcard(input: string, pattern: string, ignoreCase = false): boolean {
   let escaped = pattern
     .replaceAll("\\", "/")
     .replace(/[.+^${}()|[\]\\]/g, "\\$&")

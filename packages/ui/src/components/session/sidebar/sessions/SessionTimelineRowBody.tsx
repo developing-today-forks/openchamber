@@ -8,8 +8,10 @@ import { cn } from '@/lib/utils';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
 import { DEFAULT_SESSION_ROW_ELEMENTS, type SessionRowElements } from '@/stores/useSessionDisplayStore';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
+import { MachineIcon } from '@/components/icon/MachineIcon';
+import type { RowPlaceMark } from './rowPlace';
 
-type TimelineRowProject = {
+export type TimelineRowProject = {
   id: string;
   icon?: string | null;
   color?: string | null;
@@ -36,10 +38,9 @@ type Props = {
   title: React.ReactNode;
   titleClassName: string;
   branchLabel: string | null;
-  /** Set when the branch label is an isolated space's name: the second line
-      then carries the space's container mark, with this as its accessible
-      name, where a branch shows the branch icon. */
-  spaceMark?: string | null;
+  /** Set when the session lives in an isolated space or on another machine.
+      A space's mark stands where a branch shows the branch icon. */
+  placeMark?: RowPlaceMark | null;
   /** Replaces the branch on the second line (a run row puts its mark and
       lane count there). */
   metaLineLead?: React.ReactNode;
@@ -124,7 +125,7 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
   title,
   titleClassName,
   branchLabel,
-  spaceMark = null,
+  placeMark = null,
   metaLineLead = null,
   statusDot,
   pinnedMarker,
@@ -158,11 +159,20 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
   const titleLine = (
     <div dir="auto" className={cn('oc-ui-start-align min-w-0 flex-1 truncate typography-ui-label font-normal', actionsMaskClass, titleClassName)}>{title}</div>
   );
+  // The mark is the row's only word for the place, so it speaks.
+  const machineMark = placeMark?.place === 'machine' ? (
+    <RowMarkTooltip label={placeMark.label}>
+      <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">
+        <MachineIcon nodeId={placeMark.nodeId} className="h-3 w-3 text-muted-foreground/75" aria-hidden={false} role="img" aria-label={placeMark.label} />
+      </span>
+    </RowMarkTooltip>
+  ) : null;
   const originMark = !elements.showProjectIcon ? null : project
     ? <TimelineProjectIcon project={project} label={projectLabel} />
     : chat ? <Icon name="chat-4" className="h-3 w-3 flex-shrink-0 text-muted-foreground/75" /> : null;
   if (compact) {
     return <div className="flex w-full min-w-0 flex-col gap-1"><div className={cn('@container relative flex w-full min-w-0 items-center gap-1', actionsReserveClass)}>
+      {machineMark}
       {originMark}
       {titleLine}
       {meta}
@@ -194,12 +204,13 @@ export const SessionTimelineRowBody: React.FC<Props> = ({
         per-kind size estimate stays exact. Hidden elements leave the line, so
         rows keep their height whatever the row display shows. */}
     <div className="flex h-4 w-full min-w-0 items-center gap-1">
+      {machineMark}
       {projectLine ? null : originMark}
       {metaLineLead ?? (elements.showBranch && branchLabel ? (
         <>
-          {spaceMark
+          {placeMark?.place === 'space'
             // `Icon` hides itself from assistive tech; the space's mark is the row's only word for "space", so it speaks.
-            ? <Icon name="box-3" className="h-3 w-3 flex-shrink-0 text-muted-foreground/40" aria-hidden={false} role="img" aria-label={spaceMark} />
+            ? <Icon name="box-3" className="h-3 w-3 flex-shrink-0 text-muted-foreground/40" aria-hidden={false} role="img" aria-label={placeMark.label} />
             : <Icon name="git-branch" className="h-3 w-3 flex-shrink-0 text-muted-foreground/40" />}
           <span className="min-w-0 truncate typography-micro text-muted-foreground/50">{branchLabel}</span>
         </>

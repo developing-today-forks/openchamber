@@ -218,7 +218,6 @@ export async function startTailscaleTunnel({
   return {
     mode,
     httpsPort,
-    process: child,
     stop,
     getPublicUrl: () => publicUrl,
   };

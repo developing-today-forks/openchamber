@@ -47,7 +47,10 @@ const deps = {
   resolveRevealPath: async () => {
     throw new Error('not used by fs:list tests');
   },
-  parseDroppedFileReference: () => {
+  getOpenCodeConnection: () => {
+    throw new Error('not used by fs:list tests');
+  },
+  listGitIgnored: async () => {
     throw new Error('not used by fs:list tests');
   },
   readUriAsAttachment: async () => {

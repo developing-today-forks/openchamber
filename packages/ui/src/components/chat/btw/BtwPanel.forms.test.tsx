@@ -46,8 +46,6 @@ const themeContext: ThemeContextValue = {
   importTheme: unexpectedThemeChange,
   deleteImportedTheme: unexpectedThemeChange,
   customThemeIds: [],
-  isSystemPreference: false,
-  setSystemPreference: unexpectedThemeChange,
   themeMode: 'light',
   setThemeMode: unexpectedThemeChange,
   lightThemeId: theme.metadata.id,
@@ -126,6 +124,7 @@ beforeEach(() => {
     getComputedStyle: happyWindow.getComputedStyle.bind(happyWindow),
     ResizeObserver: happyWindow.ResizeObserver,
     MutationObserver: happyWindow.MutationObserver,
+    CSS: happyWindow.CSS,
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   previous = Object.keys(globals).map(

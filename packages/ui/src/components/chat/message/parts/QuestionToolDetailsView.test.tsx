@@ -121,7 +121,7 @@ describe('QuestionToolDetailsView', () => {
     const checkedState = (label: string) => {
       const at = html.indexOf(`>${label}<`);
       if (at < 0) throw new Error(`No option "${label}" in: ${textOf(html)}`);
-      return [...html.slice(0, at).matchAll(/aria-checked="(true|false)"/g)].at(-1)?.[1];
+      return [...html.slice(0, at).matchAll(/aria-(?:checked|pressed)="(true|false)"/g)].at(-1)?.[1];
     };
 
     expect(checkedState('Fast')).toBe('false');

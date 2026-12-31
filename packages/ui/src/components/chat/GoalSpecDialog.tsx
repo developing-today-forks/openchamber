@@ -297,7 +297,6 @@ function GoalSpecDialogBody({
             value={spec}
             onChange={(event) => setSpec(event.target.value)}
             rows={mobile ? 10 : 14}
-            fillContainer={!mobile}
             outerClassName={mobile ? undefined : 'min-h-0 flex-1'}
             aria-label={t('chat.goal.writer.dialog.specAria')}
           />

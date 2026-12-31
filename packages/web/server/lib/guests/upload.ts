@@ -6,7 +6,7 @@ type UploadRequest = AsyncIterable<Buffer | Uint8Array | string> & {
   headers?: IncomingHttpHeaders;
   resume?: () => void;
 };
-export type UploadResult = { ok: true; buffer: Buffer } | { ok: false; status: number; error: string };
+export type UploadResult = { ok: true; buffer: Buffer<ArrayBuffer> } | { ok: false; status: number; error: string };
 const DEFAULT_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
 
 // A whole number from the environment, else null. The strict plain-decimal

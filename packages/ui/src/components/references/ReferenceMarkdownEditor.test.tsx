@@ -3,9 +3,13 @@ import { Window } from 'happy-dom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
+import { defaultEditorAutoCorrect } from '@/components/chat/composer/editor/autocorrect';
+import { I18nProvider } from '@/lib/i18n';
+import { useUIStore } from '@/stores/useUIStore';
 import { ReferenceMarkdownEditor } from './ReferenceMarkdownEditor';
 
 const wordModifier = /Mac/.test(navigator.platform) ? { altKey: true } : { ctrlKey: true };
+const platformAutoCorrect = defaultEditorAutoCorrect();
 
 describe('a host item text edited in the composer editor', () => {
     let browser: Window;
@@ -44,15 +48,17 @@ describe('a host item text edited in the composer editor', () => {
     });
 
     const show = async (value = 'First line\n\nA `code` block stays Markdown.', onChange = (_value: string) => {}, autoFocus = false) => act(async () => root.render(
-        <ReferenceMarkdownEditor
-            value={value}
-            onChange={onChange}
-            autoFocus={autoFocus}
-            onSubmit={() => { saves += 1; }}
-            onCancel={() => { cancels += 1; }}
-            placeholder="Description"
-            aria-label="Description"
-        />,
+        <I18nProvider>
+            <ReferenceMarkdownEditor
+                value={value}
+                onChange={onChange}
+                autoFocus={autoFocus}
+                onSubmit={() => { saves += 1; }}
+                onCancel={() => { cancels += 1; }}
+                placeholder="Description"
+                aria-label="Description"
+            />
+        </I18nProvider>,
     ));
 
     const press = async (key: string, init: { ctrlKey?: boolean; metaKey?: boolean } = {}) => {
@@ -128,5 +134,21 @@ describe('a host item text edited in the composer editor', () => {
             key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true, ...wordModifier,
         }));
         expect(value).toBe('');
+    });
+
+    test('the keyboard corrects the text on a phone only', async () => {
+        const wasMobile = useUIStore.getState().isMobile;
+        const setMobile = (isMobile: boolean) => act(async () => useUIStore.setState({ isMobile }));
+        const keyboard = () => ['autocorrect', 'autocapitalize', 'spellcheck']
+            .map((name) => host.querySelector('.cm-content')?.getAttribute(name));
+        try {
+            await setMobile(false);
+            await show();
+            expect(keyboard()).toEqual([platformAutoCorrect, 'none', 'true']);
+            await setMobile(true);
+            expect(keyboard()).toEqual(['on', 'sentences', 'true']);
+        } finally {
+            await setMobile(wasMobile);
+        }
     });
 });

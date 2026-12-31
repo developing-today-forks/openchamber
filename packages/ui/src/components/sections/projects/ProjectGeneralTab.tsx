@@ -1,22 +1,18 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   SettingsCheckboxRow,
   SettingsFieldRow,
   SettingsSection,
-  SETTINGS_CUSTOM_TRIGGER_CLASS,
   SETTINGS_HELPER_CLASS,
-  SETTINGS_SELECT_ROW_TRIGGER_CLASS,
 } from '@/components/sections/shared/SettingsSection';
-import { selectIsModelMissingFromCatalog, selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
+import { selectIsModelMissingFromCatalog, useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { parseModelIdentifier } from '@/lib/modelIdentifier';
-import { modelVariantNames } from '@/lib/modelVariants';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { updateProjectSetup, updateSharedProjectSetup, type ProjectRef } from '@/lib/openchamberConfig';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -28,19 +24,15 @@ import type { ProjectEntry } from '@/lib/api/types';
 import type { useProjectIdentityForm } from './useProjectIdentityForm';
 import type { ProjectSetupState } from './useProjectSetup';
 import { ProjectSetupUnavailable } from './ProjectSettingsBits';
+import { ProjectRepositorySection } from './ProjectRepositorySection';
 
 type ProjectIdentityFormState = ReturnType<typeof useProjectIdentityForm>;
 
-const NO_VARIANT_VALUE = '__default__';
-
-const formatVariantLabel = (variant: string): string => variant.charAt(0).toUpperCase() + variant.slice(1);
-
 const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ form }) => {
   const { t } = useI18n();
-  const providers = useConfigStore((state) => selectProvidersForDirectory(state, form.project?.path));
   const { parsedDefaultModel, defaultVariant } = form;
   const modelUnavailableNote = useConfigStore((state) => {
-    const directory = form.project?.path;
+    const directory = form.project.path;
     if (!selectIsModelMissingFromCatalog(state, directory, parsedDefaultModel.providerId, parsedDefaultModel.modelId)) return null;
     const global = parseModelIdentifier(state.settingsDefaultModel);
     const globalRuns = global !== null
@@ -49,17 +41,6 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
       ? 'settings.projects.page.field.projectModelUnavailableUsesGlobal' as const
       : 'settings.projects.page.field.projectModelUnavailable' as const;
   });
-
-  const availableVariants = React.useMemo(() => {
-    const { providerId, modelId } = parsedDefaultModel;
-    if (!providerId || !modelId) return [];
-    const model = providers
-      .find((provider) => provider.id === providerId)
-      ?.models.find((entry) => entry.id === modelId);
-    return modelVariantNames(model);
-  }, [parsedDefaultModel, providers]);
-
-  if (!form.project) return null;
 
   return (
     <SettingsSection
@@ -73,7 +54,6 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
           agentName={form.defaultAgent || ''}
           onChange={(agentName) => form.setDefaultAgent(agentName || undefined)}
           filter={(agent) => isPrimaryMode(agent.mode)}
-          className={SETTINGS_CUSTOM_TRIGGER_CLASS}
         />
       </SettingsFieldRow>
 
@@ -89,30 +69,10 @@ const ChatDefaultsSection: React.FC<{ form: ProjectIdentityFormState }> = ({ for
           providerId={parsedDefaultModel.providerId}
           modelId={parsedDefaultModel.modelId}
           onChange={form.handleDefaultModelChange}
-          className={SETTINGS_CUSTOM_TRIGGER_CLASS}
+          variant={defaultVariant}
+          onVariantChange={form.handleDefaultVariantChange}
         />
       </SettingsFieldRow>
-
-      {availableVariants.length > 0 ? (
-        <SettingsFieldRow settingsItem="projects.default-thinking" label={t('settings.projects.page.field.projectThinking')}>
-          <Select
-            value={defaultVariant ?? NO_VARIANT_VALUE}
-            onValueChange={(value) => form.handleDefaultVariantChange(value === NO_VARIANT_VALUE ? undefined : value)}
-          >
-            <SelectTrigger className={SETTINGS_SELECT_ROW_TRIGGER_CLASS} aria-label={t('settings.projects.page.field.projectThinking')}>
-              <SelectValue>
-                {defaultVariant ? formatVariantLabel(defaultVariant) : t('settings.projects.page.option.thinkingDefault')}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_VARIANT_VALUE}>{t('settings.projects.page.option.thinkingDefault')}</SelectItem>
-              {availableVariants.map((variant) => (
-                <SelectItem key={variant} value={variant}>{formatVariantLabel(variant)}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </SettingsFieldRow>
-      ) : null}
     </SettingsSection>
   );
 };
@@ -216,7 +176,7 @@ const TeamFileSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSet
                 'flex max-w-[40rem] items-center gap-3 rounded-lg p-3',
                 setup.trust.trusted
                   ? 'oc-tile'
-                  : 'bg-[var(--status-warning)]/10',
+                  : 'bg-[color-mix(in_srgb,var(--status-warning)_8%,transparent)]',
               )}
             >
               <Icon
@@ -227,13 +187,13 @@ const TeamFileSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSet
                 {setup.trust.trusted ? t('settings.projects.team.trust.allowed') : t('settings.projects.team.trust.waiting')}
               </p>
               {setup.trust.trusted ? (
-                <Button type="button" size="xs" variant="ghost" className="shrink-0 !font-normal" disabled={busy} onClick={() => void forgetTrust()}>
+                <BusyButton type="button" size="sm" variant="ghost" className="shrink-0" busy={busy} onClick={() => void forgetTrust()}>
                   {t('settings.projects.team.trust.revoke')}
-                </Button>
+                </BusyButton>
               ) : (
-                <Button type="button" size="xs" variant="outline" className="shrink-0" disabled={busy} onClick={() => void reviewTrust()}>
+                <BusyButton type="button" size="sm" variant="outline" className="shrink-0" busy={busy} onClick={() => void reviewTrust()}>
                   {t('settings.projects.team.trust.review')}
-                </Button>
+                </BusyButton>
               )}
             </div>
           ) : null}
@@ -253,7 +213,7 @@ const TeamFileSection: React.FC<{ projectRef: ProjectRef; setupState: ProjectSet
               placeholder={t('settings.projects.shared.plansDirPlaceholder')}
               aria-label={t('settings.projects.shared.plansDirAria')}
               disabled={busy || setup.shared.status === 'invalid'}
-              className="h-8 rounded-md px-3 font-mono text-xs"
+              className="font-mono text-xs"
             />
           </SettingsFieldRow>
         </>
@@ -303,6 +263,7 @@ export const ProjectGeneralTab: React.FC<{
   <>
     <ChatDefaultsSection form={form} />
     {isVSCodeRuntime() ? null : <SidebarVisibilitySection project={project} />}
+    {isVSCodeRuntime() ? null : <ProjectRepositorySection projectRef={projectRef} />}
     {isVSCodeRuntime() ? null : <NotesTodosSection projectRef={projectRef} setupState={setupState} />}
     <TeamFileSection projectRef={projectRef} setupState={setupState} />
   </>

@@ -27,11 +27,9 @@ import {
   AGENT_SCOPE,
   COMMAND_SCOPE,
   discoverSkills,
-  mergeDiscoveredSkills,
   getSkillSources,
   createSkill,
   updateSkill,
-  deleteSkill,
   renameSkill,
   readSkillSupportingFile,
   isUnsafeSkillRelativePath,
@@ -39,7 +37,6 @@ import {
   writeSkillSupportingFile,
   deleteSkillSupportingFile,
   type SkillScope,
-  type DiscoveredSkill,
   SKILL_SCOPE,
   listMcpConfigs,
   listPluginDirFiles,
@@ -62,14 +59,14 @@ import {
   expandSnippets,
   previewSnippet,
   setWebSearchSelection,
-  setWarmingEnabled,
-  setCompactionSettings,
   setSkillEnabled,
   getWebSearchSource,
   type SnippetScope,
 } from './opencodeConfig';
 import type { JsonObject } from './opencodeConfig';
-import { compactionUpdateSchema, parseWebSearchSelection, skillSwitchRequestSchema } from './opencode-config-v2';
+import { mergeDiscoveredSkills, type DiscoveredSkill } from './discovered-skills';
+import { parseWebSearchSelection, skillSwitchRequestSchema } from './opencode-config-v2';
+import { saveBehaviorSetting } from './bridge-behavior-settings';
 import {
   getSkillsCatalogSourceItems,
   getSkillsCatalogSources,
@@ -82,10 +79,11 @@ import { magicPromptRequestSchema, type MagicPromptHttpResponse, type MagicPromp
 import type { BridgeContext, BridgeResponse } from './bridge';
 import type { readSettingsForBridge } from './bridge-settings-runtime';
 import { normalizeWindowsDriveLetter } from './pathUtils';
-import { appendInstalledSources, removeInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
+import { appendInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
+import { deleteBridgeSkill } from './bridge-skill-deletion';
 import { buildSkillsListResponse } from './skills-list-response';
 
-type BridgeMessageInput = {
+export type BridgeMessageInput = {
   id: string;
   type: string;
   payload?: unknown;
@@ -103,15 +101,15 @@ type ConfigRuntimeDeps = {
 const AGENTS_MD_PATH = path.join(OPENCODE_CONFIG_DIR, 'AGENTS.md');
 const MAX_BEHAVIOR_PROMPT_SIZE = 1024 * 1024;
 
-const resolveWorkingDirectory = (ctx: BridgeContext | undefined, directory?: string): string | undefined => (
+export const resolveWorkingDirectory = (ctx: BridgeContext | undefined, directory?: string): string | undefined => (
   (typeof directory === 'string' && directory.trim())
     ? directory.trim()
     : (ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath)
 );
 
-const pluginMutationPayload = (label: string) => buildAppliedResponse(
-  `${label}.`,
-);
+const normalizeMethod = (method?: string): string => (typeof method === 'string' && method.trim().toUpperCase()) || 'GET';
+
+const pluginMutationPayload = (label: string) => buildAppliedResponse(`${label}.`);
 
 const codedBridgeError = (message: string, code: string): Error & { code: string } => (
   Object.assign(new Error(message), { code })
@@ -130,7 +128,7 @@ const parseSkillsCatalogSources = (settings: import('./bridge-settings-runtime')
       const id = typeof candidate.id === 'string' ? candidate.id.trim() : '';
       const label = typeof candidate.label === 'string' ? candidate.label.trim() : '';
       const source = typeof candidate.source === 'string' ? candidate.source.trim() : '';
-      const subpath = typeof candidate.subpath === 'string' ? candidate.subpath.trim() : '';
+      const subpath = typeof candidate.subpath === 'string' ? candidate.subpath : '';
       if (!id || !label || !source) return null;
       const normalized: SkillsCatalogSourceConfig = {
         id,
@@ -273,8 +271,8 @@ export async function handleConfigBridgeMessage(
     }
 
     case 'api:config/reload': {
-      await ctx?.manager?.restart();
-      return { id, type, success: true, data: { restarted: true } };
+      const restarted = await ctx?.manager?.restart() ?? false;
+      return { id, type, success: true, data: { restarted } };
     }
 
     case 'api:config/disabled-agents': {
@@ -296,7 +294,7 @@ export async function handleConfigBridgeMessage(
       }
 
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
 
       if (normalizedMethod === 'GET') {
         if (resource === 'config') {
@@ -368,7 +366,7 @@ export async function handleConfigBridgeMessage(
       }
 
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
 
       if (normalizedMethod === 'GET') {
         if (resource === 'config') {
@@ -436,23 +434,10 @@ export async function handleConfigBridgeMessage(
       return { id, type, success: true, data: { success: true, changed: result.changed } };
     }
 
-    case 'api:config/warming': {
-      const enabled = (payload as { enabled?: unknown } | undefined)?.enabled;
-      if (typeof enabled !== 'boolean') {
-        return { id, type, success: false, error: 'enabled must be a boolean' };
-      }
-      const result = setWarmingEnabled(enabled);
-      return { id, type, success: true, data: { success: true, changed: result.changed } };
-    }
-
-    case 'api:config/compaction': {
-      const parsed = compactionUpdateSchema.safeParse(payload ?? {});
-      if (!parsed.success) {
-        return { id, type, success: false, error: 'buffer must be a token count, a share such as "20%" or null, keepTokens a token count or null, auto and background booleans' };
-      }
-      const result = setCompactionSettings(parsed.data);
-      return { id, type, success: true, data: { success: true, changed: result.changed } };
-    }
+    case 'api:config/warming':
+    case 'api:config/video-model':
+    case 'api:config/compaction':
+      return saveBehaviorSetting(type, message);
 
     case 'api:config/skill-switch': {
       const parsed = skillSwitchRequestSchema.extend({ directory: z.string().optional() }).safeParse(payload);
@@ -473,7 +458,7 @@ export async function handleConfigBridgeMessage(
         body?: JsonObject;
         directory?: string;
       };
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
       const mcpName = typeof name === 'string' ? name.trim() : '';
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
 
@@ -539,11 +524,11 @@ export async function handleConfigBridgeMessage(
         specs?: string[];
         refresh?: boolean;
       };
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
       const manager = ctx?.manager;
       const switchDirectory = ctx?.context ? normalizeWindowsDriveLetter(ctx.context.globalStorageUri.fsPath) : null;
-      const switchAvailable = manager ? manager.getDebugInfo().mode !== 'external' : false;
+      const switchAvailable = manager?.getDebugInfo().mode === 'managed';
 
       if ((target === 'list' || !target) && normalizedMethod === 'GET') {
         const listSwitchDirectory = switchAvailable && switchDirectory ? switchDirectory : undefined;
@@ -699,7 +684,7 @@ export async function handleConfigBridgeMessage(
         body?: JsonObject;
         directory?: string;
       };
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
       const snippetName = typeof name === 'string' ? name.trim() : '';
       const workingDirectory = resolveWorkingDirectory(ctx, directory);
 
@@ -745,8 +730,8 @@ export async function handleConfigBridgeMessage(
 
     case 'api:config/skills': {
       const { method, name, body } = (payload || {}) as { method?: string; name?: string; body?: JsonObject };
-      const workingDirectory = ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const workingDirectory = resolveWorkingDirectory(ctx);
+      const normalizedMethod = normalizeMethod(method);
 
       if (!name && normalizedMethod === 'GET') {
         const openCodeSkills = await deps.fetchOpenCodeSkillsFromApi(ctx, workingDirectory);
@@ -814,18 +799,7 @@ export async function handleConfigBridgeMessage(
       }
 
       if (normalizedMethod === 'DELETE') {
-        deleteSkill(skillName, workingDirectory);
-        try {
-          removeInstalledSources(skillName);
-        } catch (error) {
-          console.error('Failed to forget skill install provenance:', error);
-        }
-        return {
-          id,
-          type,
-          success: true,
-          data: buildAppliedResponse(`Skill ${skillName} deleted successfully.`),
-        };
+        return { id, type, ...deleteBridgeSkill(payload, workingDirectory) };
       }
 
       return { id, type, success: false, error: `Unsupported method: ${normalizedMethod}` };
@@ -838,7 +812,7 @@ export async function handleConfigBridgeMessage(
 
     case 'api:config/skills:catalog/source': {
       const { sourceId, refresh } = (payload || {}) as { sourceId?: string; refresh?: boolean };
-      const workingDirectory = ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      const workingDirectory = resolveWorkingDirectory(ctx);
       const data = await getSkillsCatalogSourceItems({
         sourceId: String(sourceId || ''),
         refresh: refresh === true,
@@ -869,7 +843,7 @@ export async function handleConfigBridgeMessage(
         conflictDecisions?: Record<string, 'skip' | 'overwrite'>;
       };
 
-      const workingDirectory = ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      const workingDirectory = resolveWorkingDirectory(ctx);
 
       const data = await installSkillsFromGit({
         source: String(body.source || ''),
@@ -889,7 +863,10 @@ export async function handleConfigBridgeMessage(
         const sourceId = z.string().trim().min(1).safeParse(body.sourceId).data;
         if (installedAny && sourceId) {
           try {
-            appendInstalledSources(installed.map((entry) => ({ ...entry, sourceId, sourceRef: String(body.source || '') })));
+            appendInstalledSources(installed.map((entry) => ({
+              ...entry, sourceId, sourceRef: String(body.source || ''),
+              directory: entry.scope === 'project' ? workingDirectory : undefined,
+            })));
           } catch (error) {
             console.error('Failed to record skill install provenance:', error);
           }
@@ -923,7 +900,7 @@ export async function handleConfigBridgeMessage(
         filePath?: string;
         content?: string;
       };
-      const workingDirectory = ctx?.manager?.getWorkingDirectory() || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      const workingDirectory = resolveWorkingDirectory(ctx);
 
       const skillName = typeof name === 'string' ? name.trim() : '';
       if (!skillName) {
@@ -950,7 +927,7 @@ export async function handleConfigBridgeMessage(
       }
 
       const skillDir = sources.md.dir;
-      const normalizedMethod = typeof method === 'string' && method.trim() ? method.trim().toUpperCase() : 'GET';
+      const normalizedMethod = normalizeMethod(method);
 
       if (normalizedMethod === 'GET') {
         let fileContent: string | null;

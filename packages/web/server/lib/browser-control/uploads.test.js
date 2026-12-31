@@ -57,3 +57,20 @@ describe('bounded upload reads', () => {
     }
   });
 });
+
+describe('upload files', () => {
+  test('takes a file whose name starts with two dots and refuses one above the session folder', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-uploads-'));
+    try {
+      const directory = path.join(root, 'project');
+      fs.mkdirSync(directory);
+      fs.writeFileSync(path.join(directory, '..draft.txt'), 'in');
+      fs.writeFileSync(path.join(root, 'secret.txt'), 'out');
+      const read = (file) => resolveUploadFiles({ paths: [file], directory, tempDirectory: path.join(root, 'none') });
+      expect((await read('..draft.txt')).map(({ name }) => name)).toEqual(['..draft.txt']);
+      await expect(read('../secret.txt')).rejects.toThrow();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

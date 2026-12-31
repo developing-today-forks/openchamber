@@ -2,45 +2,33 @@ import React from 'react';
 import { isDesktopShell, restartDesktopApp } from '@/lib/desktop';
 import { DesktopConnectionRecovery, type RecoveryVariant, type ServerUpdateState } from './DesktopConnectionRecovery';
 import { RemoteConnectionForm } from './RemoteConnectionForm';
-import { resolveRecoveryNextStep } from './desktopRecoveryRouting';
 import { desktopHostsGet, desktopHostsSet, desktopHostUpdateServer, normalizeHostUrl, waitForDesktopHostUpdated } from '@/lib/desktopHosts';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 type RecoveryScreenProps = {
   variant: RecoveryVariant;
   hostUrl?: string;
-  hostLabel?: string;
   hostId?: string;
-  onRetry?: () => void;
   onChooseRemote?: () => void;
   showRemoteForm?: boolean;
   onCloseRemoteForm?: () => void;
-  onSwitchToLocalFromRemote?: () => void;
-  onEnterLocalSetup?: () => void;
-  isRetrying?: boolean;
   localAvailable?: boolean;
 };
 
 export function RecoveryScreen({
   variant,
   hostUrl,
-  hostLabel,
   hostId,
-  onRetry,
   onChooseRemote,
   showRemoteForm = false,
   onCloseRemoteForm,
-  onSwitchToLocalFromRemote,
-  onEnterLocalSetup,
-  isRetrying = false,
   localAvailable = true,
 }: RecoveryScreenProps) {
-  const persistFirstChoice = React.useCallback(async (choice: 'local' | 'remote') => {
+  const persistFirstChoice = React.useCallback(async () => {
     if (!isDesktopShell()) return;
 
     const config = await desktopHostsGet();
-    const nextConfig = { ...config, initialHostChoiceCompleted: true };
-    if (choice === 'local') nextConfig.defaultHostId = 'local';
+    const nextConfig = { ...config, defaultHostId: 'local', initialHostChoiceCompleted: true };
     await desktopHostsSet(nextConfig);
   }, []);
 
@@ -51,16 +39,10 @@ export function RecoveryScreen({
     }
 
     await runtimeFetch('/api/config/reload', { method: 'POST' });
-    onRetry?.();
-  }, [onRetry]);
+  }, []);
 
   const handleRecoveryUseLocal = React.useCallback(async () => {
-    const step = resolveRecoveryNextStep(variant, 'use-local');
-    if (step.kind === 'local-setup') {
-      onEnterLocalSetup?.();
-      return;
-    }
-    await persistFirstChoice('local');
+    await persistFirstChoice();
 
     if (isDesktopShell()) {
       await restartDesktopApp();
@@ -68,7 +50,7 @@ export function RecoveryScreen({
     }
 
     window.location.reload();
-  }, [variant, persistFirstChoice, onEnterLocalSetup]);
+  }, [persistFirstChoice]);
 
   const [serverUpdate, setServerUpdate] = React.useState<ServerUpdateState>({ kind: 'idle' });
 
@@ -109,32 +91,14 @@ export function RecoveryScreen({
     }
   }, []);
 
-  const handleRecoveryUseRemote = React.useCallback(() => {
-    const step = resolveRecoveryNextStep(variant, 'use-remote');
-    if (step.kind === 'remote-form') {
-      onChooseRemote?.();
-    }
-  }, [variant, onChooseRemote]);
-
   if (showRemoteForm) {
     const prefillUrl = variant === 'remote-wrong-service' ? '' : (hostUrl || '');
-    const prefillLabel = variant === 'remote-wrong-service' ? '' : (hostLabel || '');
     return (
       <RemoteConnectionForm
         onBack={onCloseRemoteForm || (() => onChooseRemote?.())}
         initialUrl={prefillUrl}
-        initialLabel={prefillLabel}
         isRecoveryMode={true}
         showInstancePicker={!localAvailable}
-        onSwitchToLocal={localAvailable ? (onSwitchToLocalFromRemote || (() => {
-          persistFirstChoice('local').then(() => {
-            if (isDesktopShell()) {
-              restartDesktopApp();
-            } else {
-              onEnterLocalSetup?.();
-            }
-          });
-        })) : undefined}
       />
     );
   }
@@ -142,12 +106,10 @@ export function RecoveryScreen({
   return (
     <DesktopConnectionRecovery
       variant={variant}
-      hostLabel={hostLabel}
       hostUrl={hostUrl}
       onRetry={handleRecoveryRetry}
       onUseLocal={localAvailable ? handleRecoveryUseLocal : undefined}
-      onUseRemote={handleRecoveryUseRemote}
-      isRetrying={isRetrying}
+      onUseRemote={onChooseRemote}
       onUpdateServer={updatableHostId ? () => void handleUpdateServer(updatableHostId) : undefined}
       serverUpdate={serverUpdate}
     />

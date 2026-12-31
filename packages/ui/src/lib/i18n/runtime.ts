@@ -1,6 +1,6 @@
-export type Locale = 'en' | 'de' | 'fr' | 'nl' | 'zh-CN' | 'zh-TW' | 'uk' | 'es' | 'pt-BR' | 'ko' | 'pl' | 'ja' | 'tr' | 'ar' | 'he';
+export type Locale = 'en' | 'de' | 'fr' | 'nl' | 'zh-CN' | 'zh-TW' | 'uk' | 'es' | 'pt-BR' | 'ko' | 'pl' | 'ja' | 'tr' | 'ar' | 'he' | 'it' | 'gl';
 
-export const LOCALES = ['en', 'de', 'fr', 'nl', 'zh-CN', 'zh-TW', 'uk', 'es', 'pt-BR', 'ko', 'pl', 'ja', 'tr', 'ar', 'he'] as const satisfies readonly Locale[];
+export const LOCALES = ['en', 'de', 'fr', 'nl', 'zh-CN', 'zh-TW', 'uk', 'es', 'pt-BR', 'ko', 'pl', 'ja', 'tr', 'ar', 'he', 'it', 'gl'] as const satisfies readonly Locale[];
 
 export const DEFAULT_LOCALE: Locale = 'en';
 
@@ -21,7 +21,7 @@ export function isRightToLeft(element: Element): boolean {
   return element.closest('[dir="rtl"], [dir="ltr"]')?.getAttribute('dir') === 'rtl';
 }
 
-type LocaleLabelKey = 'common.language.english' | 'common.language.french' | 'common.language.dutch' | 'common.language.simplifiedChinese' | 'common.language.traditionalChinese' | 'common.language.ukrainian' | 'common.language.spanish' | 'common.language.brazilianPortuguese' | 'common.language.korean' | 'common.language.polish' | 'common.language.german' | 'common.language.japanese' | 'common.language.turkish' | 'common.language.arabic' | 'common.language.hebrew';
+type LocaleLabelKey = 'common.language.english' | 'common.language.french' | 'common.language.dutch' | 'common.language.simplifiedChinese' | 'common.language.traditionalChinese' | 'common.language.ukrainian' | 'common.language.spanish' | 'common.language.brazilianPortuguese' | 'common.language.korean' | 'common.language.polish' | 'common.language.german' | 'common.language.japanese' | 'common.language.turkish' | 'common.language.arabic' | 'common.language.hebrew' | 'common.language.italian' | 'common.language.galician';
 
 export const LOCALE_LABEL_KEYS = {
   en: 'common.language.english',
@@ -39,6 +39,8 @@ export const LOCALE_LABEL_KEYS = {
   tr: 'common.language.turkish',
   ar: 'common.language.arabic',
   he: 'common.language.hebrew',
+  it: 'common.language.italian',
+  gl: 'common.language.galician',
 } as const satisfies Record<Locale, LocaleLabelKey>;
 
 export const LOCALE_STORAGE_KEY = 'openchamber.i18n.v1';
@@ -101,6 +103,12 @@ function supportedLocale(value: string | undefined | null): Locale | undefined {
   if (normalized === 'he' || normalized.startsWith('he-') || normalized === 'iw' || normalized.startsWith('iw-')) {
     return 'he';
   }
+  if (normalized === 'it' || normalized.startsWith('it-')) {
+    return 'it';
+  }
+  if (normalized === 'gl' || normalized.startsWith('gl-')) {
+    return 'gl';
+  }
   return undefined;
 }
 
@@ -108,7 +116,7 @@ export function normalizeLocale(value: string | undefined | null): Locale {
   return supportedLocale(value) ?? DEFAULT_LOCALE;
 }
 
-function readStoredLocale(): Locale | undefined {
+export function readStoredLocale(): Locale | undefined {
   if (typeof window === 'undefined') {
     return undefined;
   }

@@ -2,11 +2,11 @@ import * as React from 'react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseInput, ProseTextarea } from '@/components/ui/prose-field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Checkbox } from '@/components/ui/checkbox';
 import { NumberInput } from '@/components/ui/number-input';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { toast } from '@/components/ui';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
@@ -17,20 +17,27 @@ import { FileMentionAutocomplete, type FileMentionHandle } from '@/components/ch
 import { SnippetAutocomplete, type SnippetAutocompleteHandle } from '@/components/chat/SnippetAutocomplete';
 import type { Snippet } from '@/types/snippet';
 import { Icon } from "@/components/icon/Icon";
+import { CheckboxLabel } from './CheckboxLabel';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useConfigStore } from '@/stores/useConfigStore';
+import { selectCatalogLoadedForDirectory, selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useChatsRootLookup } from '@/hooks/useChatsRoot';
+import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
+import { findCatalogModel } from '@/lib/opencode/model';
 import type { ScheduledTask } from '@/lib/scheduledTasksApi';
 import { BranchSelector, useBranchOptions } from '@/components/multirun/BranchSelector';
 import {
   buildScheduledTaskPayload,
+  enterDirectory,
+  needsDirectoryDefaults,
   toDraft,
   validateDraft,
   type ScheduledTaskDraft,
 } from './scheduledTaskEditorDraft';
 import { ScheduledTaskTargetPicker } from './ScheduledTaskTargetPicker';
-import { FieldLabel, ScheduledTaskCheckField } from './ScheduledTaskEditorFields';
+import { FieldLabel, ScheduledTaskCatalogNotice, ScheduledTaskCheckField } from './ScheduledTaskEditorFields';
+import { useScheduledTaskCatalog } from './useScheduledTaskCatalog';
 import { useScheduledTaskTargets } from './useScheduledTaskTargets';
 import { useI18n } from '@/lib/i18n';
 import { isValidCronExpression, getNextRuns, CRON_EXAMPLES } from '@/lib/cron';
@@ -41,7 +48,15 @@ import { DatePicker, TimePill } from '@/components/ui/date-time';
 import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
-const EDITOR_TOGGLE_BUTTON_CLASS = 'flex h-6 w-6 cursor-pointer items-center justify-center text-foreground transition-none outline-none focus:outline-none flex-shrink-0';
+const EDITOR_TOGGLE_BUTTON_CLASS = 'flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground flex-shrink-0';
+
+const PROMPT_AUTOCOMPLETE_STYLE: React.CSSProperties = {
+  left: 0,
+  top: 'auto',
+  bottom: 'calc(100% + 6px)',
+  marginBottom: 0,
+  maxWidth: '100%',
+};
 
 const TIMEZONE_OPTIONS = (() => {
   if (typeof Intl !== 'undefined' && typeof Intl.supportedValuesOf === 'function') {
@@ -58,6 +73,33 @@ const TIMEZONE_OPTIONS = (() => {
   ];
 })();
 
+const TimezoneField: React.FC<{
+  draft: ScheduledTaskDraft;
+  setDraft: React.Dispatch<React.SetStateAction<ScheduledTaskDraft>>;
+  t: ReturnType<typeof useI18n>['t'];
+  className?: string;
+}> = ({ draft, setDraft, t, className }) => (
+  <div className={cn(className, 'flex flex-col gap-1')}>
+    <FieldLabel>{t('sessions.scheduledTasks.editor.timezone.label')}</FieldLabel>
+    <Select
+      value={draft.schedule.timezone}
+      onValueChange={(timezone) => {
+        setDraft((prev) => ({
+          ...prev,
+          schedule: { ...prev.schedule, timezone },
+        }));
+      }}
+    >
+      <SelectTrigger className="w-fit max-w-full"><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {TIMEZONE_OPTIONS.map((timezone) => (
+          <SelectItem key={timezone} value={timezone}>{timezone}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  </div>
+);
+
 const CronScheduleSection: React.FC<{
   draft: ScheduledTaskDraft;
   setDraft: React.Dispatch<React.SetStateAction<ScheduledTaskDraft>>;
@@ -70,7 +112,7 @@ const CronScheduleSection: React.FC<{
     [cronExpression],
   );
   const nextRuns = React.useMemo(() => {
-    if (!cronValidation?.valid || !cronExpression.trim()) {
+    if (!cronValidation?.valid) {
       return [];
     }
     return getNextRuns(cronExpression, draft.schedule.timezone);
@@ -100,9 +142,10 @@ const CronScheduleSection: React.FC<{
           }))}
           placeholder={t('sessions.scheduledTasks.editor.cronExpression.placeholder')}
           className="w-full max-w-xs font-mono"
+          aria-invalid={cronValidation?.valid === false || undefined}
         />
-        {cronValidation && !cronValidation.valid && cronExpression.trim() ? (
-          <span className="typography-micro text-destructive">
+        {cronValidation && !cronValidation.valid ? (
+          <span className="typography-micro text-status-error">
             {t('sessions.scheduledTasks.editor.validation.cronInvalid')}
           </span>
         ) : null}
@@ -111,7 +154,7 @@ const CronScheduleSection: React.FC<{
       {nextRuns.length > 0 ? (
         <div className="flex flex-col gap-1">
           <span className="typography-meta text-muted-foreground">{t('sessions.scheduledTasks.editor.cronExpression.nextRuns')}</span>
-          <span className="typography-micro text-foreground">
+          <span className="typography-micro tabular-nums text-foreground">
             {nextRuns.map(formatNextRun).join(', ')}
           </span>
         </div>
@@ -124,38 +167,20 @@ const CronScheduleSection: React.FC<{
             <button
               key={example.expression}
               type="button"
-              className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 typography-micro text-foreground hover:bg-interactive-hover"
+              className="oc-tile-inset inline-flex items-center gap-1.5 rounded-md px-2 py-1 typography-micro text-foreground"
               onClick={() => setDraft((prev) => ({
                 ...prev,
                 schedule: { ...prev.schedule, cronExpression: example.expression },
               }))}
             >
               <span className="font-mono">{example.expression}</span>
-              <span className="text-muted-foreground">{t(example.labelKey as Parameters<typeof t>[0])}</span>
+              <span className="text-muted-foreground">{t(example.labelKey)}</span>
             </button>
           ))}
         </div>
       </div>
 
-      <div className="flex flex-col gap-1">
-        <FieldLabel>{t('sessions.scheduledTasks.editor.timezone.label')}</FieldLabel>
-        <Select
-          value={draft.schedule.timezone}
-          onValueChange={(timezone) => {
-            setDraft((prev) => ({
-              ...prev,
-              schedule: { ...prev.schedule, timezone },
-            }));
-          }}
-        >
-          <SelectTrigger className="w-fit max-w-full"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {TIMEZONE_OPTIONS.map((timezone) => (
-              <SelectItem key={timezone} value={timezone}>{timezone}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      <TimezoneField draft={draft} setDraft={setDraft} t={t} />
     </div>
   );
 };
@@ -173,29 +198,19 @@ export function ScheduledTaskEditorDialog(props: {
   const { open, task, scopes, onOpenChange, onSave } = props;
   const { t, locale } = useI18n();
   const [projectId, setProjectId] = React.useState(props.projectId);
-  React.useEffect(() => {
-    if (open) setProjectId(props.projectId);
-  }, [open, props.projectId]);
   const { known: knownTargets, eligible: sessions, load: targetLoad, retry: retryTargets } = useScheduledTaskTargets({ open, projectId });
-  const loadProviders = useConfigStore((state) => state.loadProviders);
-  const loadAgents = useConfigStore((state) => state.loadAgents);
-  const providers = useConfigStore((state) => state.providers);
-  const currentProviderID = useConfigStore((state) => state.currentProviderId);
-  const currentModelID = useConfigStore((state) => state.currentModelId);
-  const currentVariant = useConfigStore((state) => state.currentVariant || '');
-  const currentAgentName = useConfigStore((state) => state.currentAgentName || '');
   const isMobile = useUIStore((state) => state.isMobile);
   const projectPath = useProjectsStore((state) => state.projects.find((entry) => entry.id === projectId)?.path ?? null);
   const branchOptions = useBranchOptions(projectPath);
-
-  const [draft, setDraft] = React.useState<ScheduledTaskDraft>(() =>
-    toDraft(task, {
-      providerID: currentProviderID,
-      modelID: currentModelID,
-      variant: currentVariant,
-      agent: currentAgentName,
-    })
-  );
+  const projectRemoved = projectId !== CHAT_DRAFT_PROJECT_ID && !projectPath;
+  const chats = useChatsRootLookup(open && projectId === CHAT_DRAFT_PROJECT_ID);
+  const [draft, setDraft] = React.useState<ScheduledTaskDraft>(() => toDraft(task));
+  const targetId = draft.sessionMode === 'existing' ? draft.targetSessionId : '';
+  const scopeDirectory = projectId === CHAT_DRAFT_PROJECT_ID ? chats.root : projectPath;
+  const catalogDirectory = (projectRemoved ? null : draft.sessionMode === 'new'
+    ? scopeDirectory : sessions.find((session) => session.id === targetId)?.directory) || undefined;
+  const providers = useConfigStore((state) => selectProvidersForDirectory(state, catalogDirectory));
+  const catalogLoaded = useConfigStore((state) => Boolean(catalogDirectory) && selectCatalogLoadedForDirectory(state, 'models', catalogDirectory));
   const [saving, setSaving] = React.useState(false);
   const [showFileMention, setShowFileMention] = React.useState(false);
   const [mentionQuery, setMentionQuery] = React.useState('');
@@ -209,60 +224,39 @@ export function ScheduledTaskEditorDialog(props: {
   const snippetRef = React.useRef<SnippetAutocompleteHandle>(null);
   const { use24Hour, weekdays: orderedWeekdays } = useCalendarPreferences();
 
-  React.useEffect(() => {
-    if (!open) {
-      return;
+  const retargeted = projectId !== props.projectId || targetId !== (task?.targetSessionId ?? '');
+  const [openedTask, setOpenedTask] = React.useState<ScheduledTask | null | undefined>(open ? task : undefined);
+  if ((open ? task : undefined) !== openedTask) {
+    setOpenedTask(open ? task : undefined);
+    if (open) {
+      setProjectId(props.projectId);
+      setDraft(toDraft(task));
+      setShowCommandAutocomplete(false);
+      setShowFileMention(false);
+      setCommandQuery('');
+      setMentionQuery('');
     }
-    void loadProviders({ source: 'scheduledTaskEditor' });
-    void loadAgents({ source: 'scheduledTaskEditor' });
-  }, [open, loadProviders, loadAgents]);
+  } else if (open && catalogDirectory && draft.choicesFrom !== catalogDirectory) {
+    setDraft((prev) => enterDirectory(prev, catalogDirectory, retargeted));
+  }
+  const { defaultsPending, modelsFailed, agentsFailed } = useScheduledTaskCatalog({ directory: open ? catalogDirectory : undefined, draft, setDraft });
+  const catalogMissing = !catalogDirectory && (draft.sessionMode === 'new' || !draft.execution.useDefaults);
+  const choicesUnsettled = catalogMissing && (draft.sessionMode === 'new' || (targetId !== '' && (retargeted || needsDirectoryDefaults(draft))));
 
-  React.useEffect(() => {
-    if (!open) {
-      return;
-    }
-    setDraft(
-      toDraft(task, {
-        providerID: currentProviderID,
-        modelID: currentModelID,
-        variant: currentVariant,
-        agent: currentAgentName,
-      })
-    );
-    setShowCommandAutocomplete(false);
-    setShowFileMention(false);
-    setCommandQuery('');
-    setMentionQuery('');
-  }, [open, task, currentProviderID, currentModelID, currentVariant, currentAgentName]);
-
-  const variantOptions = React.useMemo(() => {
+  const selectedModel = React.useMemo(() => {
     const provider = providers.find((item) => item.id === draft.execution.providerID);
-    const model = provider?.models?.find((item) => item.id === draft.execution.modelID) as { variants?: ModelVariantSource } | undefined;
-    return listModelVariantIds(model?.variants);
+    return findCatalogModel(provider?.models, draft.execution.modelID) as { variants?: ModelVariantSource } | undefined;
   }, [providers, draft.execution.providerID, draft.execution.modelID]);
+  const variantOptions = React.useMemo(() => listModelVariantIds(selectedModel?.variants), [selectedModel]);
   const hasVariantOptions = variantOptions.length > 0;
-  const selectedVariantValue = React.useMemo(() => {
-    if (!hasVariantOptions) {
-      return '__default';
-    }
-    if (!draft.execution.variant) {
-      return '__default';
-    }
-    return variantOptions.includes(draft.execution.variant) ? draft.execution.variant : '__default';
-  }, [draft.execution.variant, hasVariantOptions, variantOptions]);
+  const selectedVariantValue = draft.execution.variant && variantOptions.includes(draft.execution.variant)
+    ? draft.execution.variant
+    : '__default';
 
   React.useEffect(() => {
-    if (hasVariantOptions || !draft.execution.variant) {
-      return;
-    }
-    setDraft((prev) => ({
-      ...prev,
-      execution: {
-        ...prev.execution,
-        variant: '',
-      },
-    }));
-  }, [hasVariantOptions, draft.execution.variant]);
+    if (draft.execution.useDefaults || !catalogLoaded || !selectedModel || hasVariantOptions || !draft.execution.variant) return;
+    setDraft((prev) => ({ ...prev, execution: { ...prev.execution, variant: '' } }));
+  }, [draft.execution.useDefaults, catalogLoaded, selectedModel, hasVariantOptions, draft.execution.variant]);
 
   const toggleWeekday = React.useCallback((weekday: number, nextChecked: boolean) => {
     setDraft((prev) => {
@@ -351,7 +345,7 @@ export function ScheduledTaskEditorDialog(props: {
 
     const textBeforeCursor = value.substring(0, cursorPosition);
     const lastHashSymbol = textBeforeCursor.lastIndexOf('#');
-    if (lastHashSymbol !== -1) {
+    if (lastHashSymbol !== -1 && useUIStore.getState().snippetPickerEnabled) {
       const charBefore = lastHashSymbol > 0 ? textBeforeCursor[lastHashSymbol - 1] : null;
       const textAfterHash = textBeforeCursor.substring(lastHashSymbol + 1);
       const isWordBoundary = !charBefore || /\s/.test(charBefore);
@@ -392,59 +386,41 @@ export function ScheduledTaskEditorDialog(props: {
     }));
   }, []);
 
-  const handleFileSelect = React.useCallback((file: { name: string; path: string; relativePath?: string }) => {
+  const replaceTypedToken = React.useCallback((sigil: '@' | '#', text: string) => {
     const promptValue = draft.execution.prompt;
-    const textarea = promptTextareaRef.current;
-    const cursorPosition = textarea?.selectionStart ?? promptValue.length;
-    const textBeforeCursor = promptValue.substring(0, cursorPosition);
-    const lastAtSymbol = textBeforeCursor.lastIndexOf('@');
+    const cursorPosition = promptTextareaRef.current?.selectionStart ?? promptValue.length;
+    const lastSigil = promptValue.substring(0, cursorPosition).lastIndexOf(sigil);
+    const startIndex = lastSigil !== -1 ? lastSigil : cursorPosition;
+    const nextPrompt = `${promptValue.substring(0, startIndex)}${sigil}${text} ${promptValue.substring(cursorPosition)}`;
+    const nextCursor = startIndex + text.length + 2;
+
+    setPromptValue(nextPrompt);
+
+    requestAnimationFrame(() => {
+      const currentTextarea = promptTextareaRef.current;
+      if (currentTextarea) {
+        currentTextarea.selectionStart = nextCursor;
+        currentTextarea.selectionEnd = nextCursor;
+        currentTextarea.focus();
+      }
+      updateAutocompleteState(nextPrompt, nextCursor);
+    });
+  }, [draft.execution.prompt, setPromptValue, updateAutocompleteState]);
+
+  const handleFileSelect = React.useCallback((file: { name: string; path: string; relativePath?: string }) => {
     const mentionPath = (file.relativePath && file.relativePath.trim().length > 0)
       ? file.relativePath.trim()
       : (file.path || file.name);
-
-    const startIndex = lastAtSymbol !== -1 ? lastAtSymbol : cursorPosition;
-    const nextPrompt = `${promptValue.substring(0, startIndex)}@${mentionPath} ${promptValue.substring(cursorPosition)}`;
-    const nextCursor = startIndex + mentionPath.length + 2;
-
-    setPromptValue(nextPrompt);
     setShowFileMention(false);
     setMentionQuery('');
-
-    requestAnimationFrame(() => {
-      const currentTextarea = promptTextareaRef.current;
-      if (currentTextarea) {
-        currentTextarea.selectionStart = nextCursor;
-        currentTextarea.selectionEnd = nextCursor;
-        currentTextarea.focus();
-      }
-      updateAutocompleteState(nextPrompt, nextCursor);
-    });
-  }, [draft.execution.prompt, setPromptValue, updateAutocompleteState]);
+    replaceTypedToken('@', mentionPath);
+  }, [replaceTypedToken]);
 
   const handleAgentSelect = React.useCallback((agentName: string) => {
-    const promptValue = draft.execution.prompt;
-    const textarea = promptTextareaRef.current;
-    const cursorPosition = textarea?.selectionStart ?? promptValue.length;
-    const textBeforeCursor = promptValue.substring(0, cursorPosition);
-    const lastAtSymbol = textBeforeCursor.lastIndexOf('@');
-    const startIndex = lastAtSymbol !== -1 ? lastAtSymbol : cursorPosition;
-    const nextPrompt = `${promptValue.substring(0, startIndex)}@${agentName} ${promptValue.substring(cursorPosition)}`;
-    const nextCursor = startIndex + agentName.length + 2;
-
-    setPromptValue(nextPrompt);
     setShowFileMention(false);
     setMentionQuery('');
-
-    requestAnimationFrame(() => {
-      const currentTextarea = promptTextareaRef.current;
-      if (currentTextarea) {
-        currentTextarea.selectionStart = nextCursor;
-        currentTextarea.selectionEnd = nextCursor;
-        currentTextarea.focus();
-      }
-      updateAutocompleteState(nextPrompt, nextCursor);
-    });
-  }, [draft.execution.prompt, setPromptValue, updateAutocompleteState]);
+    replaceTypedToken('@', agentName);
+  }, [replaceTypedToken]);
 
   const handleCommandSelect = React.useCallback((command: CommandInfo) => {
     const nextPrompt = `/${command.name} `;
@@ -465,29 +441,10 @@ export function ScheduledTaskEditorDialog(props: {
   }, [setPromptValue, updateAutocompleteState]);
 
   const handleSnippetSelect = React.useCallback((_snippet: Snippet, trigger: string) => {
-    const promptValue = draft.execution.prompt;
-    const textarea = promptTextareaRef.current;
-    const cursorPosition = textarea?.selectionStart ?? promptValue.length;
-    const textBeforeCursor = promptValue.substring(0, cursorPosition);
-    const lastHashSymbol = textBeforeCursor.lastIndexOf('#');
-    const startIndex = lastHashSymbol !== -1 ? lastHashSymbol : cursorPosition;
-    const nextPrompt = `${promptValue.substring(0, startIndex)}#${trigger} ${promptValue.substring(cursorPosition)}`;
-    const nextCursor = startIndex + trigger.length + 2;
-
-    setPromptValue(nextPrompt);
     setShowSnippetAutocomplete(false);
     setSnippetQuery('');
-
-    requestAnimationFrame(() => {
-      const currentTextarea = promptTextareaRef.current;
-      if (currentTextarea) {
-        currentTextarea.selectionStart = nextCursor;
-        currentTextarea.selectionEnd = nextCursor;
-        currentTextarea.focus();
-      }
-      updateAutocompleteState(nextPrompt, nextCursor);
-    });
-  }, [draft.execution.prompt, setPromptValue, updateAutocompleteState]);
+    replaceTypedToken('#', trigger);
+  }, [replaceTypedToken]);
 
   const handlePromptKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (showCommandAutocomplete && commandRef.current) {
@@ -507,8 +464,7 @@ export function ScheduledTaskEditorDialog(props: {
 
     if (showSnippetAutocomplete && snippetRef.current) {
       if (event.key === 'Enter' || event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'Escape' || event.key === 'Tab') {
-        event.preventDefault();
-        snippetRef.current.handleKeyDown(event.key);
+        if (snippetRef.current.handleKeyDown(event.key) !== false) event.preventDefault();
       }
     }
   }, [showCommandAutocomplete, showFileMention, showSnippetAutocomplete]);
@@ -545,7 +501,6 @@ export function ScheduledTaskEditorDialog(props: {
 
   const descriptionId = React.useId();
   const hasOpenFloatingMenu = React.useCallback(() => {
-    if (typeof document === 'undefined') return false;
     return Boolean(
       document.querySelector(
         '[data-slot="dropdown-menu-content"][data-open], [data-slot="select-content"][data-open]'
@@ -558,7 +513,7 @@ export function ScheduledTaskEditorDialog(props: {
 
   const formBody = (
     <div className="flex flex-col gap-5">
-      {scopes.length > 1 ? (
+      {scopes.length > 1 || (projectRemoved && scopes.length > 0) ? (
         <SettingsStackedField label={t('sessions.scheduledTasks.dialog.project.label')}>
           <Select value={projectId} onValueChange={changeProject}>
             <SelectTrigger>
@@ -606,7 +561,7 @@ export function ScheduledTaskEditorDialog(props: {
                 <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
                   <div className="flex flex-col gap-1">
                     <FieldLabel htmlFor="sched-name" required>{t('sessions.scheduledTasks.editor.taskName.label')}</FieldLabel>
-                    <Input
+                    <ProseInput
                       id="sched-name"
                       value={draft.name}
                       onChange={(event) => setDraft((prev) => ({ ...prev, name: event.target.value }))}
@@ -682,25 +637,7 @@ export function ScheduledTaskEditorDialog(props: {
                   }))}
                 />
 
-                <div className="mt-2 flex flex-col gap-1">
-                  <FieldLabel>{t('sessions.scheduledTasks.editor.timezone.label')}</FieldLabel>
-                  <Select
-                    value={draft.schedule.timezone}
-                    onValueChange={(timezone) => {
-                      setDraft((prev) => ({
-                        ...prev,
-                        schedule: { ...prev.schedule, timezone },
-                      }));
-                    }}
-                  >
-                    <SelectTrigger className="w-fit max-w-full"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {TIMEZONE_OPTIONS.map((timezone) => (
-                        <SelectItem key={timezone} value={timezone}>{timezone}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                <TimezoneField draft={draft} setDraft={setDraft} t={t} className="mt-2" />
               </div>
             </div>
           ) : (
@@ -712,22 +649,14 @@ export function ScheduledTaskEditorDialog(props: {
                     {orderedWeekdays.map((weekday) => {
                       const checked = draft.schedule.weekdays.includes(weekday.value);
                       return (
-                        <div
+                        <CheckboxLabel
                           key={weekday.value}
-                          className={[
-                            'group inline-flex items-center gap-1.5 px-0.5 py-0.5 typography-meta',
-                            checked ? 'text-foreground' : 'text-muted-foreground',
-                          ].join(' ')}
+                          checked={checked}
+                          onChange={(next) => toggleWeekday(weekday.value, next)}
+                          className={cn('gap-1.5 px-0.5 py-0.5 typography-meta', checked && 'text-foreground')}
                         >
-                          <Checkbox checked={checked} onChange={(next) => toggleWeekday(weekday.value, next)} ariaLabel={weekday.label} />
-                          <button
-                            type="button"
-                            onClick={() => toggleWeekday(weekday.value, !checked)}
-                            className="group-hover:text-foreground"
-                          >
-                            {weekday.label}
-                          </button>
-                        </div>
+                          {weekday.label}
+                        </CheckboxLabel>
                       );
                     })}
                   </div>
@@ -770,25 +699,7 @@ export function ScheduledTaskEditorDialog(props: {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-1">
-                <FieldLabel>{t('sessions.scheduledTasks.editor.timezone.label')}</FieldLabel>
-                <Select
-                  value={draft.schedule.timezone}
-                  onValueChange={(timezone) => {
-                    setDraft((prev) => ({
-                      ...prev,
-                      schedule: { ...prev.schedule, timezone },
-                    }));
-                  }}
-                >
-                  <SelectTrigger className="w-fit max-w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {TIMEZONE_OPTIONS.map((timezone) => (
-                      <SelectItem key={timezone} value={timezone}>{timezone}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <TimezoneField draft={draft} setDraft={setDraft} t={t} />
             </div>
           )}
 
@@ -847,7 +758,13 @@ export function ScheduledTaskEditorDialog(props: {
             <span className="typography-meta">{t('sessions.scheduledTasks.editor.useDefaults.label')}</span>
           </label>
 
-          {draft.execution.useDefaults ? (
+          {projectRemoved || catalogMissing ? (
+            <ScheduledTaskCatalogNotice
+              projectRemoved={projectRemoved}
+              target={draft.sessionMode === 'existing' ? { picked: targetId !== '', load: targetLoad } : null}
+              chats={chats}
+            />
+          ) : draft.execution.useDefaults ? (
             <p className="typography-meta text-muted-foreground">{draft.sessionMode === 'existing' ? t('sessions.scheduledTasks.editor.targetHint') : t('sessions.scheduledTasks.editor.useDefaults.hint')}</p>
           ) : (
           <>
@@ -855,6 +772,8 @@ export function ScheduledTaskEditorDialog(props: {
             <div className="flex min-w-0 flex-col gap-1">
               <FieldLabel required>{t('sessions.scheduledTasks.editor.model.label')}</FieldLabel>
               <ModelSelector
+                directory={catalogDirectory}
+                loadFailed={modelsFailed}
                 providerId={draft.execution.providerID}
                 modelId={draft.execution.modelID}
                 onChange={(providerID, modelID) => {
@@ -866,6 +785,7 @@ export function ScheduledTaskEditorDialog(props: {
                       modelID,
                       variant: '',
                     },
+                    choices: { ...prev.choices, model: 'picked', variant: 'default' },
                   }));
                 }}
               />
@@ -883,6 +803,7 @@ export function ScheduledTaskEditorDialog(props: {
                       ...prev.execution,
                       variant: value === '__default' ? '' : value,
                     },
+                    choices: { ...prev.choices, variant: 'picked' },
                   }));
                 }}
               >
@@ -906,26 +827,22 @@ export function ScheduledTaskEditorDialog(props: {
           <div className="flex min-w-0 flex-col gap-1">
             <FieldLabel>{t('sessions.scheduledTasks.editor.agent.label')}</FieldLabel>
             <AgentSelector
+              directory={catalogDirectory}
+              loadFailed={agentsFailed}
               agentName={draft.execution.agent}
               filter={(agent) => isPrimaryMode(agent.mode)}
-              onChange={(agent) => setDraft((prev) => ({
-                ...prev,
-                execution: {
-                  ...prev.execution,
-                  agent,
-                },
-              }))}
+              onChange={(agent) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, agent }, choices: { ...prev.choices, agent: 'picked' } }))}
             />
           </div>
           </>
           )}
 
-          <ScheduledTaskCheckField value={draft.execution.check} onChange={(check) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, check } }))} />
+          <ScheduledTaskCheckField execution={draft.execution} onChange={(patch) => setDraft((prev) => ({ ...prev, execution: { ...prev.execution, ...patch } }))} />
 
           <div className="flex flex-col gap-1">
             <FieldLabel htmlFor="sched-prompt" required>{t('sessions.scheduledTasks.editor.prompt.label')}</FieldLabel>
             <div className="relative">
-              <Textarea
+              <ProseTextarea
                 id="sched-prompt"
                 ref={promptTextareaRef}
                 value={draft.execution.prompt}
@@ -947,13 +864,7 @@ export function ScheduledTaskEditorDialog(props: {
                   searchQuery={commandQuery}
                   onCommandSelect={handleCommandSelect}
                   onClose={() => setShowCommandAutocomplete(false)}
-                  style={{
-                    left: 0,
-                    top: 'auto',
-                    bottom: 'calc(100% + 6px)',
-                    marginBottom: 0,
-                    maxWidth: '100%',
-                  }}
+                  style={PROMPT_AUTOCOMPLETE_STYLE}
                 />
               ) : null}
 
@@ -964,13 +875,7 @@ export function ScheduledTaskEditorDialog(props: {
                   onFileSelect={handleFileSelect}
                   onAgentSelect={handleAgentSelect}
                   onClose={() => setShowFileMention(false)}
-                  style={{
-                    left: 0,
-                    top: 'auto',
-                    bottom: 'calc(100% + 6px)',
-                    marginBottom: 0,
-                    maxWidth: '100%',
-                  }}
+                  style={PROMPT_AUTOCOMPLETE_STYLE}
                 />
               ) : null}
 
@@ -980,13 +885,7 @@ export function ScheduledTaskEditorDialog(props: {
                   searchQuery={snippetQuery}
                   onSnippetSelect={handleSnippetSelect}
                   onClose={() => setShowSnippetAutocomplete(false)}
-                  style={{
-                    left: 0,
-                    top: 'auto',
-                    bottom: 'calc(100% + 6px)',
-                    marginBottom: 0,
-                    maxWidth: '100%',
-                  }}
+                  style={PROMPT_AUTOCOMPLETE_STYLE}
                 />
               ) : null}
             </div>
@@ -1085,8 +984,8 @@ export function ScheduledTaskEditorDialog(props: {
         <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={saving}>
           {t('sessions.scheduledTasks.editor.actions.cancel')}
         </Button>
-        <Button type="button" size="sm" onClick={handleSubmit} disabled={saving}>
-          {saving ? t('sessions.scheduledTasks.editor.actions.saving') : t('sessions.scheduledTasks.editor.actions.save')}
+        <Button type="button" size="sm" onClick={handleSubmit} disabled={saving || defaultsPending || projectRemoved || choicesUnsettled} aria-busy={saving}>
+          <ButtonFeedback state={saving ? 'pending' : null}>{t('sessions.scheduledTasks.editor.actions.save')}</ButtonFeedback>
         </Button>
       </div>
     </div>
@@ -1135,7 +1034,7 @@ export function ScheduledTaskEditorDialog(props: {
 
         <header className="shrink-0 px-4 sm:px-6 pt-5 pb-3">
           <div className="mx-auto w-full max-w-2xl">
-            <DialogTitle className="typography-ui-label font-medium text-foreground">
+            <DialogTitle>
               {title}
             </DialogTitle>
             <p className="typography-meta mt-0.5 text-muted-foreground">{description}</p>

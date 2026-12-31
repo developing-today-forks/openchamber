@@ -1,3 +1,4 @@
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import type { UIStoreSlice } from './types';
 
 export const createAgentActions: UIStoreSlice<
@@ -32,6 +33,8 @@ export const createAgentActions: UIStoreSlice<
   | 'setProjectContextTab'
   | 'openProjectKnowledgePlan'
   | 'clearProjectKnowledgePlanRequest'
+  | 'requestProjectKnowledgeNote'
+  | 'clearProjectKnowledgeNoteRequest'
 > = (set, get) => ({
   setAgentControlToolEnabled: (value) => {
     set({ agentControlToolEnabled: value });
@@ -122,7 +125,7 @@ export const createAgentActions: UIStoreSlice<
     if (value) return;
     for (const [directory, panel] of Object.entries(get().contextPanelByDirectory)) {
       const workflowTabIds = panel.tabs.filter((tab) => tab.mode === 'workflows').map((tab) => tab.id);
-      if (workflowTabIds.length > 0) get().closeContextPanelTabs(directory, workflowTabIds);
+      if (workflowTabIds.length > 0) get().closeContextPanelTabs(directory, workflowTabIds, { onlyHere: true });
     }
   },
 
@@ -165,5 +168,13 @@ export const createAgentActions: UIStoreSlice<
 
   clearProjectKnowledgePlanRequest: () => {
     set({ projectKnowledgePlanRequest: null });
+  },
+
+  requestProjectKnowledgeNote: (projectContextId, noteId) => {
+    set({ projectContextTab: 'notes', projectKnowledgeNoteRequest: { projectContextId, noteId, runtimeKey: getRuntimeKey() } });
+  },
+
+  clearProjectKnowledgeNoteRequest: () => {
+    if (get().projectKnowledgeNoteRequest) set({ projectKnowledgeNoteRequest: null });
   },
 });

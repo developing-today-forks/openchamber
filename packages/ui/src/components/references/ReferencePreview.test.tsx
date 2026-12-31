@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Window } from 'happy-dom';
 
@@ -11,9 +11,13 @@ import { useSourceControlProviderRegistry } from '@/lib/source-control/providers
 import { linearLikeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import { useTrackerRegistry } from '@/lib/trackers/registry';
 import { createWebAPIs } from '../../../../web/src/api';
-import { ReferencePreview } from './ReferencePreview';
 import type { CachedValue } from './referenceCache';
 import type { ReferencePickerItem } from './referencePickerItems';
+
+// The comment renderer reads the sync runtime, which these static renders have none of.
+const realMarkdown = { ...(await import('@/components/chat/MarkdownRenderer')) };
+mock.module('@/components/chat/MarkdownRenderer', () => ({ ...realMarkdown, SimpleMarkdownRenderer: ({ content }: { content: string }) => <p>{content}</p> }));
+const { ReferencePreview } = await import('./ReferencePreview');
 
 const pull: RepositoryChangeRequestReference = {
     kind: 'pull', provider: 'github', number: 12, title: 'Preview layout', url: 'https://github.com/acme/app/pull/12',

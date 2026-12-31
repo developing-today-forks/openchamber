@@ -57,6 +57,7 @@ const makeStartedUpdate = (): StartedUpdate => {
   const started = new Promise<void>((resolve) => { resolveStarted = resolve; });
   return { started, resolveStarted };
 };
+let lastUpdatePath: string | null = null;
 
 mock.module('@/lib/agentMemoryApi', () => ({
   AgentMemoryDisabledError,
@@ -72,6 +73,7 @@ mock.module('@/lib/agentMemoryApi', () => ({
     patch: AgentMemoryPatch,
   ) => {
     updatePaths.push(projectPath);
+    lastUpdatePath = projectPath;
     lastPatch = patch;
     return updateImpl(memoryId, patch);
   },
@@ -92,6 +94,7 @@ beforeEach(() => {
   lastPatch = null;
   lastDeletePath = null;
   updatePaths = [];
+  lastUpdatePath = null;
 });
 
 afterEach(() => {
@@ -563,6 +566,23 @@ describe('user corrections', () => {
     expect(updatePaths).toEqual(['/tmp/project-a', '/tmp/project-a']);
     expect(state.projectPath).toBe('/tmp/project-b');
     expect(state.project.map((item) => item.id)).toEqual(['b1']);
+  });
+
+  test('a correction made in one project goes there when the panel moves on before it is sent', async () => {
+    await useAgentMemoryStore.getState().load('/tmp/project-a');
+    readImpl = async () => ({
+      global: [],
+      project: [entry({ id: 'b1', title: 'About project B' })],
+      globalFailed: false,
+      projectFailed: false,
+    });
+
+    const saving = useAgentMemoryStore.getState().saveEntry('project', 'p1', { body: 'Reworded.' }, '/tmp/project-a');
+    await useAgentMemoryStore.getState().load('/tmp/project-b');
+
+    expect(await saving).toBe(true);
+    expect(lastUpdatePath).toBe('/tmp/project-a');
+    expect(useAgentMemoryStore.getState().project.map((item) => item.id)).toEqual(['b1']);
   });
 });
 

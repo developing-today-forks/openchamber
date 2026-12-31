@@ -1,7 +1,7 @@
 
 import fsDefault from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import pathDefault from 'node:path';
+import path from 'node:path';
 import { z } from 'zod';
 import { hasCode, hasMessage, isTimestamp } from './contracts.js';
 import type { FileStoreOptions } from './contracts.js';
@@ -42,7 +42,6 @@ const storedTimestamp = (raw: string) => {
 export const createUnreadBaseline = ({
   dataDir,
   fsPromises = fsDefault.promises,
-  path = pathDefault,
   now = Date.now,
 }: FileStoreOptions) => {
   const filePath = path.join(dataDir, FILE_NAME);

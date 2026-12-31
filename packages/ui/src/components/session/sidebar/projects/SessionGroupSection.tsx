@@ -1,4 +1,5 @@
 import { DirectoryActionIndicator } from '../sessions/DirectoryActionIndicator';
+import { FolderFailureText } from '../list/FolderFailureText';
 import { useTrackedIssueStates, useTrackedWorkItemStates } from '@/stores/useTrackedItemsStore';
 import { repositoryThread, workItem } from '@/lib/trackedItems/fromLinks';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
@@ -797,8 +798,6 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
                 sessionCount,
               });
             }}
-            groupDirectory={scopeDirectory ?? group.directory}
-            projectId={projectId}
             mobileVariant={mobileVariant}
             alwaysShowActions={alwaysShowActions}
             isRenaming={isRenamingFolder}
@@ -825,7 +824,6 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
                  target: group.draftTarget,
                });
             }}
-            hideActions={false}
             archivedBucket={group.isArchivedBucket === true}
           >
             {nodes.map((node) => <SessionTreeItem
@@ -842,8 +840,6 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
               openSidebarMenuKey={openSidebarMenuKey}
               mobileVariant={mobileVariant}
               alwaysShowActions={alwaysShowActions}
-              groupDirectory={scopeDirectory ?? group.directory}
-              projectId={projectId}
               folderOwnerKey={folderOwnerKey}
               selectionScopeKey={folderOwnerKey}
               archivedBucket={group.isArchivedBucket === true}
@@ -979,9 +975,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
     <span className="inline-flex flex-wrap items-center gap-1.5">
       {bootstrapFailure === 'os-permission'
         ? t('sessions.sidebar.group.empty.permissionDenied')
-        : sessionListFailed
-          ? t('sessions.sidebar.group.empty.loadFailed')
-          : t('sessions.sidebar.group.empty.initializationFailed')}
+        : <FolderFailureText directory={failedBootstrapDirectory} fallbackKey={sessionListFailed ? 'sessions.sidebar.group.empty.loadFailed' : 'sessions.sidebar.group.empty.initializationFailed'} />}
       {canGrantBootstrapAccess ? (
         <Button
           variant="link"
@@ -1064,7 +1058,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
         // ps-[26px] lines the text up with the worktree sub-header label
         // (gutter + icon + gap).
         !group.isArchivedBucket && !bootstrapLoading && !bootstrapFailureNotice && group.directory && !group.emptyMessage ? (
-          <Button variant="link" size="xs" className="w-full justify-start ps-[26px] text-start font-normal normal-case text-muted-foreground/70 underline-offset-auto hover:text-foreground hover:underline" onClick={() => {
+          <Button variant="link" size="xs" className="w-full justify-start ps-[26px] text-start font-normal normal-case text-muted-foreground/70 hover:text-foreground hover:no-underline" onClick={() => {
               if (projectId && projectId !== activeProjectId) setActiveProjectIdOnly(projectId);
               if (mobileVariant) setSessionSwitcherOpen(false);
               openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: group.directory, target: group.draftTarget });
@@ -1093,7 +1087,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
         <button
           type="button"
           onClick={() => showMoreGroupSessions(groupKey, visibleSessions.length, sessionBatchSize ?? 7)}
-          className="mt-0.5 flex items-center justify-start rounded-md ps-[26px] pe-1.5 py-0.5 text-start text-xs text-muted-foreground/70 leading-tight hover:text-foreground hover:underline"
+          className="mt-0.5 flex items-center justify-start rounded-md ps-[26px] pe-1.5 py-0.5 text-start text-xs text-muted-foreground/70 leading-tight oc-control-focus outline-none hover:text-foreground"
         >
           {t('sessions.sidebar.group.showMore')}
         </button>
@@ -1102,7 +1096,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
         <button
           type="button"
           onClick={() => resetGroupSessionLimit(groupKey)}
-          className="mt-0.5 flex items-center justify-start rounded-md ps-[26px] pe-1.5 py-0.5 text-start text-xs text-muted-foreground/70 leading-tight hover:text-foreground hover:underline"
+          className="mt-0.5 flex items-center justify-start rounded-md ps-[26px] pe-1.5 py-0.5 text-start text-xs text-muted-foreground/70 leading-tight oc-control-focus outline-none hover:text-foreground"
         >
           {t('sessions.sidebar.group.showFewer')}
         </button>
@@ -1205,7 +1199,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
                     // drag handle, so it keeps its pointer and keys to itself.
                     <button
                       type="button"
-                      className={cn('ms-auto flex-shrink-0 rounded text-[0.72rem] font-medium leading-none hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:no-underline', groupPrColor && 'oc-ref-tint', headerCoveredFadeClass)}
+                      className={cn('ms-auto flex-shrink-0 rounded text-[0.72rem] font-medium leading-none enabled:hover:text-foreground oc-control-focus outline-none disabled:cursor-default', groupPrColor && 'oc-ref-tint', headerCoveredFadeClass)}
                       style={groupPrColor ? refTintStyle(groupPrColor) : undefined}
                       disabled={!groupPrSummary.url}
                       aria-label={groupPrLabel}
@@ -1224,7 +1218,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
                     <button
                       type="button"
                       className={cn(
-                        'ms-auto inline-flex flex-shrink-0 items-center gap-1 rounded text-[0.72rem] font-medium leading-none hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        'ms-auto inline-flex flex-shrink-0 items-center gap-1 rounded text-[0.72rem] font-medium leading-none hover:text-foreground oc-control-focus outline-none',
                         primaryGroupIssue.color ? 'oc-ref-tint' : 'text-muted-foreground',
                         headerCoveredFadeClass,
                       )}
@@ -1297,7 +1291,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
                       mode: 'session',
                     });
                   }}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-destructive hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-destructive oc-control-focus outline-none"
                   aria-label={t('sessions.sidebar.group.actions.deleteArchivedInGroupAria', { label: group.label })}
                 >
                   <Icon name="delete-bin" className="h-3.5 w-3.5" />
@@ -1322,7 +1316,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
                     event.stopPropagation();
                     if (group.space) useSpacesStore.getState().openAccessDialog(group.space.id);
                   }}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none"
                   aria-label={t('spaces.group.access.giveAria', { label: group.label })}
                 >
                   <Icon name="key" className="h-3.5 w-3.5" />
@@ -1334,7 +1328,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
         ) : null}
         {group.space ? (
           <div className={cn('absolute inset-e-[3.25rem] top-1/2 -translate-y-1/2 z-10 transition-opacity', alwaysShowActions ? 'opacity-100' : 'opacity-0 group-hover/gh:opacity-100 group-has-[:focus-visible]/gh:opacity-100 has-[[data-popup-open]]:opacity-100')}>
-            <SpaceActionsMenu spaceId={group.space.id} label={group.label} className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+            <SpaceActionsMenu spaceId={group.space.id} label={group.label} className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none" />
           </div>
         ) : null}
         {group.directory ? (
@@ -1351,7 +1345,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
                     // probe would call it missing and move the draft to the project.
                     openNewSessionDraft({ selectedProjectId: projectId, directoryOverride: group.directory, preserveDirectoryOverride: Boolean(group.space) });
                   }}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none"
                   aria-label={t('sessions.sidebar.group.actions.newDraftInGroupAria', { label: group.label })}
                  >
                    <Icon name="add" className="h-4 w-4" />

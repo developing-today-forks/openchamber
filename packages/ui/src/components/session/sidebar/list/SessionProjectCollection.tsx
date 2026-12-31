@@ -25,7 +25,7 @@ import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { getLinkedSidebarChanges, getLinkedSidebarIssues } from '@/lib/linkedIssues';
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { useTrackedItems } from '@/lib/trackedItems/interest';
-import { repositoryThread, workItem } from '@/lib/trackedItems/fromLinks';
+import { linkedWorkItem, repositoryThread } from '@/lib/trackedItems/fromLinks';
 import { trackedItemKey, type TrackedItem } from '@/lib/trackedItems/model';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { SessionTreeItemProps } from '../sessions/SessionTreeItem';
@@ -45,6 +45,7 @@ import { SessionProjectScroller } from '../projects/SessionProjectScroller';
 import { useSessionGrouping } from '../projects/useSessionGrouping';
 import { SessionBulkActions } from '../folders/SessionBulkActions';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
+import { useOpenSidebarTargets } from './useOpenSidebarTargets';
 import type { useSessionProjectViewState } from '../projects/useSessionProjectViewState';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import type { SidebarViewMode } from '@/stores/useSessionDisplayStore';
@@ -54,8 +55,9 @@ import { useExpandedParents } from '../sessions/useExpandedParents';
 import { getChatsRootFromDirectory, isChatDirectoryPath } from '@/lib/chatDirectories';
 import { useChatsRoot } from '@/hooks/useChatsRoot';
 import { isCapacitorApp } from '@/lib/platform';
-import { deriveTimelineActivityItems, matchZoneSessionsForSidebarQuery, pruneSessionTreeForSidebarQuery } from '../recent/activitySections';
+import { collectActiveZoneLocationSessions, deriveTimelineActivityItems, matchZoneSessionsForSidebarQuery, pruneSessionTreeForSidebarQuery } from '../recent/activitySections';
 import { resolveSidebarSessionLocations } from '../recent/sessionLocation';
+import { buildWorktreeByPathIndex } from '../worktreeIndex';
 import { buildSessionSidebarRowModel, collectSidebarSessionDemand, timelineProjectContainerKey } from '../sessionSidebarRowModel';
 import { requestSidebarChildren } from '@/sync/session-children-window';
 import { setSidebarRetainedSessionIds } from '@/lib/sidebarRetainedSessions';
@@ -64,7 +66,8 @@ import { useSidebarGroupStatus } from './useSidebarGroupStatus';
 import { getSessionFolderOwnerKey, getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
 import { SessionRowOrderProvider } from '../sessions/sessionRowOrder';
 import { canRequestNativeDirectoryAccess } from '@/lib/desktop';
-import { useSidebarSpaces, type SpaceMark } from '@/lib/spaces/spaces-store';
+import { isVSCodeWithoutWorkspace, sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
+import { useSidebarRemoteWorks } from './useSidebarRemoteWorks';
 import { useUIStore } from '@/stores/useUIStore';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { isSessionPinned } from '@/lib/sessionPins';
@@ -161,8 +164,8 @@ type SessionProjectCollectionProps = {
     notifyOnSubtasks: boolean;
     setActiveProjectIdOnly: (id: string) => void;
     setSessionSwitcherOpen: (open: boolean) => void;
-    openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean }) => void;
-    openNewWorktreeDialog: () => void;
+    openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean; preferLastUsedMachine?: boolean }) => void;
+    openNewWorktreeDialog: (project: { id: string; path: string }) => void;
     openWorktreesPage: (id: string) => void;
     openProjectEditDialog: (id: string) => void;
     removeProject: (id: string) => void;
@@ -195,25 +198,20 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const heldRank = React.useMemo(() => (
     openSessionOverride?.rank !== undefined ? { sessionId: openSessionOverride.sessionId, rank: openSessionOverride.rank } : null
   ), [openSessionOverride]);
-  const collection = useSessionProjectCollection({ knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, isVisible: true, heldRank });
+  const showOtherMachines = useSessionDisplayStore((state) => !topology.isVSCode && state.showOtherMachines);
+  const collection = useSessionProjectCollection({ knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, showOtherMachines, isVisible: true, heldRank });
+  const remoteSessions = useSessionFoldersStore((state) => showOtherMachines ? state.remoteSessions : undefined);
+  const nestedSessionIds = React.useMemo(
+    () => new Set([...collection.childrenMap.values()].flatMap((children) => children.map((child) => child.id))),
+    [collection.childrenMap],
+  );
+  const { openNestedSessionId } = useOpenSidebarTargets(nestedSessionIds);
   const authoritativeProjects = useGlobalSyncStore((state) => state.projects);
-  const spaceList = useSidebarSpaces();
   // In work and Timeline rows label a space session with the space's name where a worktree session shows its branch.
-  const spaceLabelById = React.useMemo(() => new Map(spaceList.map((space) => [space.id, space.name])), [spaceList]);
-  const spacesByProject = React.useMemo(() => {
-    const byProject = new Map<string, SpaceMark[]>();
-    for (const space of spaceList) {
-      const projectRoot = normalizePath(space.projectDirectory);
-      if (!projectRoot) continue;
-      const list = byProject.get(projectRoot);
-      if (list) list.push(space);
-      else byProject.set(projectRoot, [space]);
-    }
-    return byProject;
-  }, [spaceList]);
+  const { spaceList, spaceLabelById, spacesByProject, machineWorks, machineNames, machineEvidence } = useSidebarRemoteWorks(topology.projects, topology.isVSCode);
   const ownership = React.useMemo(
-    () => createSessionOwnershipIndex(collection.sessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, collection.archivedSessions, authoritativeProjects, spaceList, collection.nestedSessionOwners),
-    [authoritativeProjects, collection.archivedSessions, collection.nestedSessionOwners, collection.sessions, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects],
+    () => createSessionOwnershipIndex(collection.sessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, collection.archivedSessions, authoritativeProjects, spaceList, collection.nestedSessionOwners, machineWorks.ownership, machineEvidence, collection.goneDirectories),
+    [authoritativeProjects, collection.archivedSessions, collection.goneDirectories, collection.nestedSessionOwners, collection.sessions, machineEvidence, machineWorks.ownership, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects],
   );
   const [visibleSessionCountByGroup, setVisibleSessionCountByGroup] = React.useState<Map<string, number>>(new Map());
   // A project hidden from a view takes its own sessions out of that view only.
@@ -313,6 +311,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     setCurrentSession(sessionId, sessionDirectory);
   }, [setCurrentSession]);
   const prefetchSession = usePrefetchSessionMessages();
+  const allWorktreeByPath = React.useMemo(() => buildWorktreeByPathIndex(topology.availableWorktreesByProject, topology.projects), [topology.availableWorktreesByProject, topology.projects]);
   const worktreeSortOrder = useSessionDisplayStore((state) => state.worktreeSortOrder);
   const { buildGroupedSessions, filterSessionNodesForSearch, buildGroupSearchText } = useSessionGrouping({
     homeDirectory: view.homeDirectory,
@@ -324,6 +323,11 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     worktreeSortOrder,
     sessionOwners: ownership.bySessionId,
     spacesByProject,
+    machineWorksByProject: machineWorks.worksByProject,
+    machineWorktrees: machineWorks.worktrees,
+    machineNames,
+    allWorktreeByPath,
+    goneArchivedIds: collection.goneArchivedIds,
     runKeyBySessionId,
   });
   const { getSessionsForProject, getArchivedSessionsForProject } = useProjectSessionLists({ ownership });
@@ -332,14 +336,15 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   // for every group the sidebar renders — the chats group included. A group the
   // hook never sees renders an empty list while a search is active.
   const chatGroup = React.useMemo<SessionGroup | null>(() => {
-    if (topology.isVSCode) return null;
+    if (topology.isVSCode && !isVSCodeWithoutWorkspace()) return null;
     const chatsRoot = knownChatsRoot
       ?? collection.chatSessions.map((session) => getChatsRootFromDirectory(session.directory)).find(Boolean)
       ?? null;
     if (!chatsRoot) return null;
     const folderScopes = Array.from(new Set([
       chatsRoot,
-      ...collection.chatSessions.map((session) => normalizePath(session.directory ?? null)).filter(Boolean),
+      // A chat from another machine files its folders under that machine's chats root.
+      ...collection.chatSessions.flatMap((session) => [getChatsRootFromDirectory(session.directory), normalizePath(session.directory ?? null)]),
     ])).filter((directory): directory is string => Boolean(directory))
       .map((directory) => ({ scopeKey: directory, directory }));
     return {
@@ -461,13 +466,14 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
         if (isRootSession(session)) rootIds.add(session.id);
       }
     }
-    const sessions = collection.orderedSessions.filter((session) => rootIds.has(session.id) && !session.time?.archived);
+    const sessions = collection.orderedSessions.filter((session) => rootIds.has(session.id) && !session.time?.archived && !collection.goneArchivedIds.has(session.id));
     const badgeScopesBySessionId = new Map<string, ReturnType<typeof selectBlockingBadgeSessionScopes>>();
     const locations = resolveSidebarSessionLocations({
       sessions,
       projects: topology.projects,
       ownerBySessionId: ownership.bySessionId,
       spaceLabelById,
+      machineNameById: machineNames,
       availableWorktreesByProject: topology.availableWorktreesByProject,
       gitBranches: topology.gitBranches,
       homeDirectory: view.homeDirectory,
@@ -488,7 +494,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       query: view.hasSessionSearchQuery ? view.normalizedSessionSearchQuery : '',
     });
     return items.filter((item) => !item.projectId || !hiddenFromAllProjectIds.has(item.projectId)).map((item) => ({ ...item, blockingBadgeSessionScopes: badgeScopesBySessionId.get(item.node.session.id) }));
-  }, [chatsJoinCombinedTimeline, collection.chatSessions, collection.childrenMap, collection.orderedSessions, collection.rootSessions, hiddenFromAllProjectIds, ownership.bySessionId, spaceLabelById, timelineMode, topology.availableWorktreesByProject, topology.gitBranches, topology.projectRootBranches, topology.projects, view.hasSessionSearchQuery, view.homeDirectory, view.normalizedSessionSearchQuery]);
+  }, [chatsJoinCombinedTimeline, collection.chatSessions, collection.childrenMap, collection.goneArchivedIds, collection.orderedSessions, collection.rootSessions, hiddenFromAllProjectIds, machineNames, ownership.bySessionId, spaceLabelById, timelineMode, topology.availableWorktreesByProject, topology.gitBranches, topology.projectRootBranches, topology.projects, view.hasSessionSearchQuery, view.homeDirectory, view.normalizedSessionSearchQuery]);
 
   // The zones: Pinned and In work list top-level, unarchived project
   // sessions (Chats are plain conversations and keep their pins in Chats);
@@ -508,8 +514,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const zoneRowsExpand = !timelineMode && zoneRowLines !== 'two';
   const showWorkZone = sessionWorkEnabled && showWorkSection;
   const zoneRoots = React.useMemo(
-    () => collection.orderedSessions.filter((session) => !session.parentID && !session.time?.archived),
-    [collection.orderedSessions],
+    () => collection.orderedSessions.filter((session) => !session.parentID && !session.time?.archived && !collection.goneArchivedIds.has(session.id)),
+    [collection.goneArchivedIds, collection.orderedSessions],
   );
   const isFollowedSession = React.useCallback((session: Session) => !isChatDirectoryPath(session.directory) && (
     (showPinnedSection && isSessionPinned(collection.pinnedSessionIds, session.directory, session.id))
@@ -562,10 +568,12 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   const buildZoneItems = React.useCallback((zone: readonly Session[]) => {
     if (zone.length === 0) return EMPTY_TIMELINE_ITEMS;
     const locations = resolveSidebarSessionLocations({
-      sessions: [...zone],
+      // Subsessions resolve too: an expanded child shows its own branch.
+      sessions: Array.from(new Set([...zone, ...collectActiveZoneLocationSessions(zone, collection.childrenMap)])),
       projects: topology.projects,
       ownerBySessionId: ownership.bySessionId,
       spaceLabelById,
+      machineNameById: machineNames,
       availableWorktreesByProject: topology.availableWorktreesByProject,
       gitBranches: topology.gitBranches,
       homeDirectory: view.homeDirectory,
@@ -579,9 +587,10 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     // only at the sessions it lists (matchZoneSessionsForSidebarQuery).
     const query = view.hasSessionSearchQuery ? view.normalizedSessionSearchQuery : '';
     const badgeScopesBySessionId = new Map<string, ReturnType<typeof selectBlockingBadgeSessionScopes>>();
-    const trees = new Map(zone.map((session) => [session.id, buildActiveSessionNode(collection.childrenMap, session)]));
+    const worktreeOf = (entry: Session): WorktreeMetadata | null => locations.get(entry.id)?.worktree ?? null;
+    const trees = new Map(zone.map((session) => [session.id, buildActiveSessionNode(collection.childrenMap, session, worktreeOf)]));
     const nodes = new Map(zone.map((session) => {
-      const tree = trees.get(session.id) ?? buildActiveSessionNode(collection.childrenMap, session);
+      const tree = trees.get(session.id) ?? buildActiveSessionNode(collection.childrenMap, session, worktreeOf);
       const worktree = locations.get(session.id)?.worktree ?? null;
       if (zoneRowsExpand) {
         const shown = query ? pruneSessionTreeForSidebarQuery(tree, query) ?? tree : tree;
@@ -593,14 +602,14 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     }));
     const matched = matchZoneSessionsForSidebarQuery(
       zone,
-      (session) => trees.get(session.id) ?? buildActiveSessionNode(collection.childrenMap, session),
+      (session) => trees.get(session.id) ?? buildActiveSessionNode(collection.childrenMap, session, worktreeOf),
       query,
       timelineMode ? 'session' : 'tree',
     );
     const items = deriveTimelineActivityItems({
       sessions: matched.sessions,
       getSessionLocation: (sessionId) => locations.get(sessionId) ?? null,
-      getSessionNode: (session) => nodes.get(session.id) ?? buildActiveSessionNode(collection.childrenMap, session),
+      getSessionNode: (session) => nodes.get(session.id) ?? buildActiveSessionNode(collection.childrenMap, session, worktreeOf),
       query: '',
     });
     // A flat row drops its children, so the search count comes from the
@@ -611,7 +620,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       blockingBadgeSessionScopes: badgeScopesBySessionId.get(item.node.session.id),
       searchMatchCount: matched.matchCountById.get(item.node.session.id),
     }));
-  }, [timelineMode, zoneRowsExpand, collection.childrenMap, ownership.bySessionId, spaceLabelById, topology.availableWorktreesByProject, topology.gitBranches, topology.projectRootBranches, topology.projects, view.hasSessionSearchQuery, view.homeDirectory, view.normalizedSessionSearchQuery]);
+  }, [timelineMode, zoneRowsExpand, collection.childrenMap, machineNames, ownership.bySessionId, spaceLabelById, topology.availableWorktreesByProject, topology.gitBranches, topology.projectRootBranches, topology.projects, view.hasSessionSearchQuery, view.homeDirectory, view.normalizedSessionSearchQuery]);
   const pinnedItems = React.useMemo(() => buildZoneItems(zonePartition.sessionsByZone.get('pinned') ?? EMPTY_SESSIONS), [buildZoneItems, zonePartition]);
   const workItems = React.useMemo(() => buildZoneItems(workSessions), [buildZoneItems, workSessions]);
   const attentionItems = React.useMemo(() => {
@@ -648,7 +657,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
         }
         for (const issue of getLinkedSidebarIssues(node.session, urlMatcher)) {
           const item = issue.source === 'repository' ? repositoryThread(issue.ref.thread, issue.ref)
-            : issue.source === 'tracker' ? workItem(issue.provider, issue.identifier) : null;
+            : issue.source === 'tracker' ? linkedWorkItem(issue) : null;
           if (item) linkedItems.set(trackedItemKey(item), item);
         }
       }
@@ -1013,6 +1022,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     chatsRowLines,
     projectRowLines,
     foldersMap,
+    remoteSessions,
+    openNestedSessionId,
     groupSearchDataByGroup,
     normalizedQuery: view.normalizedSessionSearchQuery,
     collapsedProjects: projectView.collapsedProjects,
@@ -1033,7 +1044,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     sessionBatchSize: singleProjectMode && !view.useGroupedSections ? 20 : undefined,
     runIndex,
     headerless: view.headerlessSidebar,
-  }), [runIndex, chatGroup, showChatsSection, hiddenFromAllProjectIds, projectView.collapsedActivities, timelineItems, timelineMode, listSessionGrouping, pinnedItems, workItems, attentionItems, zoneSessionIds, sidebarLayout.sectionOrder, timelineLayout, zoneRowLines, chatsRowLines, projectRowLines, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, projectView.collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.headerlessSidebar, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, view.useGroupedSections, visibleCountByContainer]);
+  }), [runIndex, chatGroup, showChatsSection, hiddenFromAllProjectIds, projectView.collapsedActivities, timelineItems, timelineMode, listSessionGrouping, pinnedItems, workItems, attentionItems, zoneSessionIds, sidebarLayout.sectionOrder, timelineLayout, zoneRowLines, chatsRowLines, projectRowLines, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, remoteSessions, openNestedSessionId, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, projectView.collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.headerlessSidebar, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, view.useGroupedSections, visibleCountByContainer]);
   React.useEffect(() => {
     onSearchMatchCountChange(sidebarRowModel.searchMatchCount);
   }, [onSearchMatchCountChange, sidebarRowModel.searchMatchCount]);
@@ -1154,7 +1165,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   ]);
   return <>
     <SidebarTerminalActivity />
-    <ProjectSessionSelectionEffect
+    {!sidebarOpensVSCodeSessionTabs() && <ProjectSessionSelectionEffect
       projectSections={projectSections}
       activeProjectId={view.activeProjectId}
       initialActiveSessionByProject={actions.initialActiveSessionByProject}
@@ -1164,7 +1175,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       setSessionSwitcherOpen={actions.setSessionSwitcherOpen}
       sessionOwnerBySessionId={ownership.bySessionId}
       handleSessionSelect={selectSessionForProject}
-    />
+    />}
     <SessionPrefetchProvider
       sortedSessions={collection.orderedSessions}
       workSessions={workSessions}

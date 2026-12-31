@@ -24,7 +24,7 @@ import {
   scriptHeaders,
   verifyDelivery,
 } from './providers.js';
-import type { InboundDelivery } from './providers.js';
+import type { InboundDelivery, JsonRecord } from './providers.js';
 import { HookRelayError } from './relay-client.js';
 import type { HookRelayClient } from './relay-client.js';
 import type { RelayPublicJwk } from '../../relay/key-store.js';
@@ -66,6 +66,8 @@ interface WebhooksOptions {
   fireWebhook: (key: string, payload: TriggerDetails, fingerprint: string) => Promise<WebhookFire>;
   isEnabled: () => Promise<boolean>;
   isBlocked: () => boolean;
+  forcesReadOnly?: () => boolean;
+  isOwnReply?: (provider: WebhookTrigger['webhook'], json: JsonRecord | null) => boolean;
   relay: HookRelayClient;
   relayBase: () => Promise<string | null>;
   identity: () => Promise<{ hostEncPubJwk: RelayPublicJwk; hostEncPrivateKey: CryptoKey }>;
@@ -103,6 +105,8 @@ export const createWorkflowWebhooks = ({
   fireWebhook,
   isEnabled,
   isBlocked,
+  forcesReadOnly = () => false,
+  isOwnReply = () => false,
   relay,
   relayBase,
   identity,
@@ -175,9 +179,11 @@ export const createWorkflowWebhooks = ({
     if (facts.ping) return answer(hook.key, { ...described, outcome: 'ping' });
     const seenKeys = [facts.deliveryId, relayEventId ? `relay:${relayEventId}` : null].filter((key): key is string => key !== null);
     if (seenKeys.some((key) => hook.seen[key] !== undefined)) return answer(hook.key, { ...described, outcome: 'duplicate' }, { duplicate: true });
-    if (!matchesEvents(trigger.events, facts)) {
+    const skipped = !matchesEvents(trigger.events, facts) ? 'Not one of the events meta.triggers lists'
+      : isOwnReply(trigger.webhook, json) ? 'A comment a workflow reply on this machine posted' : null;
+    if (skipped) {
       await markSeen(hook.key, seenKeys);
-      return answer(hook.key, { ...described, outcome: 'filtered', reason: 'Not one of the events meta.triggers lists' });
+      return answer(hook.key, { ...described, outcome: 'filtered', reason: skipped });
     }
 
     const ref = crypto.randomBytes(12).toString('base64url');
@@ -236,10 +242,7 @@ export const createWorkflowWebhooks = ({
   const pollOnce = async () => {
     const base = await relayBase();
     const hooks = await store.list();
-    if (!base || isBlocked() || hooks.length === 0) {
-      relayError = null;
-      return;
-    }
+    if (!base || isBlocked() || hooks.length === 0) return;
     const { hostEncPubJwk, hostEncPrivateKey } = await identity();
     const states = await Promise.all(hooks.map(async (hook) => ({ id: hook.id, accepting: await isAccepting(hook) })));
     let synced: Awaited<ReturnType<HookRelayClient['sync']>>;
@@ -438,7 +441,7 @@ export const createWorkflowWebhooks = ({
         directPath: `/api/hooks/${hook.id}`,
         secret: hook.secret,
         secretFromService: provider !== null && needsSecret(provider) && !generatesSecret(provider),
-        readOnly: found?.trigger.readOnly === true,
+        readOnly: found?.trigger.readOnly === true || forcesReadOnly(),
         github: hook.github ? `${hook.github.owner}/${hook.github.repo}` : null,
         blocked: isBlocked(),
         relayError,

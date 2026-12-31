@@ -102,11 +102,8 @@ const readInstallError = async (
     if (!parsed.success) {
       return { code: 'failed' };
     }
-    if (parsed.data.error === 'host-too-old' && parsed.data.required && parsed.data.id) {
-      return { code: 'host-too-old', required: parsed.data.required, id: parsed.data.id };
-    }
     if (parsed.data.error === 'host-too-old' && parsed.data.required) {
-      return { code: 'host-too-old', required: parsed.data.required };
+      return { code: 'host-too-old', required: parsed.data.required, id: parsed.data.id };
     }
     if (parsed.data.id) {
       return { code: parsed.data.error, id: parsed.data.id };
@@ -222,6 +219,19 @@ export const setGuestEnabled = async (id: string, enabled: boolean): Promise<boo
   }
 };
 
+export const setGuestNotifyEnabled = async (id: string, enabled: boolean): Promise<boolean> => {
+  try {
+    const response = await runtimeFetch(`/api/guests/${encodeURIComponent(id)}/notify-enabled`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+};
+
 export const setGuestFolders = async (id: string, folders: readonly string[]): Promise<boolean> => {
   try {
     const response = await runtimeFetch(`/api/guests/${id}/folders`, {
@@ -235,15 +245,20 @@ export const setGuestFolders = async (id: string, folders: readonly string[]): P
   }
 };
 
-export const approveGuestCapabilities = async (id: string, granted: readonly GuestCapability[]): Promise<boolean> => {
+export const approveGuestCapabilities = async (guest: Pick<InstalledGuest, 'id' | 'urlSchemes'>, granted: readonly GuestCapability[]): Promise<'ok' | 'stale' | 'failed'> => {
   try {
-    const response = await runtimeFetch(`/api/guests/${id}/capabilities`, {
+    const response = await runtimeFetch(`/api/guests/${guest.id}/capabilities`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ granted }),
+      body: JSON.stringify({ granted, ...(granted.includes('urlSchemes') ? { urlSchemes: guest.urlSchemes ?? [] } : {}) }),
     });
-    return response.ok;
+    if (response.ok) return 'ok';
+    if (response.status === 409) {
+      const body: unknown = await response.json().catch(() => null);
+      if (typeof body === 'object' && body !== null && 'error' in body && body.error === 'stale-approval') return 'stale';
+    }
+    return 'failed';
   } catch {
-    return false;
+    return 'failed';
   }
 };

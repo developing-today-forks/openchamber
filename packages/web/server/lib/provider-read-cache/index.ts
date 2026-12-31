@@ -12,11 +12,11 @@ export interface RefreshedTrackerItem {
   identifier: string;
 }
 
-type TrackerIds = readonly string[] | (() => readonly string[]);
+type TrackerSource = { list: () => readonly string[]; uncached?: (provider: string) => boolean };
 
 export interface ProviderReadCacheOptions {
   sourceControlProviderIds?: string[];
-  trackerIds?: TrackerIds;
+  trackers?: TrackerSource;
   now?: () => number;
   onChange?: (provider: string) => void;
   onItemRefresh?: (provider: string, item: RefreshedSourceControlItem | RefreshedTrackerItem) => void;
@@ -61,8 +61,6 @@ type CacheMatcher = (subpath: string, params: URLSearchParams, body: ProviderRea
 const hasResponseFields = (value: ProviderReadBody): value is { [key: string]: ProviderReadBody } => (
   value !== null && typeof value === 'object'
 );
-
-const isTrackerIdReader = (value: TrackerIds): value is () => readonly string[] => typeof value === 'function';
 
 const SECOND = 1000;
 const MAX_ENTRIES = 300;
@@ -162,7 +160,7 @@ const isConnectedAnswer = (body: ProviderReadBody) => !(Object.prototype.toStrin
 
 export function createProviderReadCache({
   sourceControlProviderIds = sourceControlProviderDescriptors.list().map((descriptor) => descriptor.id),
-  trackerIds = [],
+  trackers = { list: () => [] },
   now = Date.now,
   onChange = () => {},
   onItemRefresh = () => {},
@@ -171,7 +169,8 @@ export function createProviderReadCache({
   maxTotalBytes = MAX_TOTAL_BYTES,
 }: ProviderReadCacheOptions & { maxEntries?: number; maxCachedBytes?: number; maxTotalBytes?: number } = {}) {
   const sourceControlRoutes = sourceControlProviderIds.map((provider) => ({ prefix: `/api/source-control/${provider}`, provider, tracker: false }));
-  const hasTracker = (provider: string) => (isTrackerIdReader(trackerIds) ? trackerIds() : trackerIds).includes(provider);
+  const hasTracker = (provider: string) => trackers.list().includes(provider);
+  const uncachedTracker = (provider: string) => trackers.uncached?.(provider) === true;
   const routeOf = (path: string) => routeOfPath(path, sourceControlRoutes, hasTracker);
   const entries = new Map<string, CachedAnswer & { size: number }>();
   const inFlight = new Map<string, InFlightRead>();
@@ -194,7 +193,11 @@ export function createProviderReadCache({
       return !matches || matches(parsed.subpath, parsed.params, body);
     };
     for (const [key, entry] of [...entries]) if (picked(key, entry.body)) drop(key);
-    for (const [key, flight] of inFlight) if (picked(key, undefined)) flight.stale = true;
+    for (const [key, flight] of inFlight) {
+      if (!picked(key, undefined)) continue;
+      flight.stale = true;
+      inFlight.delete(key);
+    }
   };
 
   const remember = (key: string, body: ProviderReadBody, ttlMs: number) => {
@@ -251,20 +254,13 @@ export function createProviderReadCache({
       return next();
     }
     const ttlMs = CACHED_READS.get(subpath);
-    if (!ttlMs) return next();
+    if (!ttlMs || (route.tracker && uncachedTracker(route.provider))) return next();
     const key = requestKey(req, route);
     const cached = entries.get(key);
     if (cached && cached.expiresAt > now()) return res.json(cached.body);
     if (cached) drop(key);
 
     const pending = inFlight.get(key);
-    // A stale in-flight read predates an invalidation (refresh or a
-    // successful mutation): a caller arriving after the invalidation must
-    // not join it and receive pre-refresh data. Fall through and start a
-    // fresh flight, replacing the map entry; the stale flight's own
-    // waiters still receive its original answer, and its settle handler
-    // only removes the map entry if it is still its own, and never caches
-    // (guarded by `flight.stale` in the json wrapper below).
     if (pending && !pending.stale) {
       pending.promise.then((answer) => {
         if (answer) return res.status(answer.status).json(answer.body);

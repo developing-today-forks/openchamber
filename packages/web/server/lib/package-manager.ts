@@ -9,10 +9,21 @@ import { getWebPackagePaths } from './web-package-paths.js';
 import { compareVersions as compareVersionOrder } from './version-order.js';
 import { readBoundedResponseText } from './shared/response-body.js';
 import { isUsageReportingAllowed } from './usage-reporting.js';
-import { getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
+import { detectPackageManagerInWorker, getCommandOutput, getSpawnSyncBaseOptions, spawnPackageManagerProbe } from './package-manager-probe.js';
+import {
+  getComparablePaths,
+  getNpmGlobalNodeModulesRoot,
+  getNpmPrefixArgs,
+  normalizePathForComparison,
+  quotePosixShellArg,
+  resolveCustomNpmGlobalPrefix,
+  sharesAnyPath,
+} from './npm-install-prefix.js';
 import { resolveNpmRegistryRequest } from './npm/npm-registry-config.js';
 import type { JsonObject, JsonValue } from './shared/json-values.js';
 import { isFunction, isString } from './shared/object-guards.js';
+
+export { getNpmUpdatePermissionError } from './npm-update-permissions.js';
 
 type VersionValue = JsonValue | undefined;
 type PackageManager = 'npm' | 'pnpm' | 'yarn' | 'bun';
@@ -79,7 +90,7 @@ const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/developing-today-f
 // npm publishes upstream's @openchamber/web, so this build never installs updates through
 // the package manager. The server and CLI report the fork release and the user installs it.
 const FORK_RELEASES_LATEST_URL = `${GITHUB_RELEASES_URL}/latest`;
-let cachedDetection: { packageManager: PackageManager; reason: DetectionReason; spawnSync: ProbeSpawn } | null = null;
+let cachedDetection: PackageManagerDetection | null = null;
 
 const UPDATE_CHECK_URL = process.env.OPENCHAMBER_UPDATE_API_URL || 'https://api.openchamber.dev/v1/update/check';
 // Update answers are small JSON documents; anything past this cap is not one.
@@ -132,7 +143,7 @@ function sanitizeInstallScope(scope: string) {
   return 'web';
 }
 
-function getOrCreateInstallId(scope = 'web') {
+export function getOrCreateInstallId(scope = 'web') {
   const configDir = getOpenChamberConfigDir();
   const normalizedScope = sanitizeInstallScope(scope);
   const idPath = path.join(configDir, `install-id-${normalizedScope}`);
@@ -333,47 +344,11 @@ async function checkForUpdatesFromApi(currentVersion: VersionValue, options: Upd
   }
 }
 
-function normalizePathForComparison(filePath: string) {
-  if (!filePath) return null;
-  const normalized = path.normalize(path.resolve(filePath));
-  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
-}
-
-function getComparablePaths(filePath: string) {
-  const paths = new Set<string>();
-  const normalized = normalizePathForComparison(filePath);
-  if (normalized) {
-    paths.add(normalized);
-  }
-
-  try {
-    const realPath = fs.realpathSync.native ? fs.realpathSync.native(filePath) : fs.realpathSync(filePath);
-    const normalizedRealPath = normalizePathForComparison(realPath);
-    if (normalizedRealPath) {
-      paths.add(normalizedRealPath);
-    }
-  } catch {
-    void 0;
-  }
-
-  return paths;
-}
-
-function pathSetContains(a: Set<string>, b: Set<string>) {
-  for (const value of a) {
-    if (b.has(value)) {
-      return true;
-    }
-  }
-  return false;
-}
-
 function getCurrentPackagePath(): string {
   return getWebPackagePaths().root;
 }
 
 function getPackagePathForGlobalRoot(rootPath: string) {
-  if (!rootPath) return null;
   return path.join(rootPath, ...PACKAGE_PATH_SEGMENTS);
 }
 
@@ -387,26 +362,6 @@ function getUniquePaths(paths: string[]) {
     result.push(path.resolve(value));
   }
   return result;
-}
-
-function getCommandOutput(command: string, args: string[], spawnSyncImpl: ProbeSpawn = spawnPackageManagerProbe) {
-  try {
-    const result = spawnSyncImpl(command, args, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 10000,
-      ...getSpawnSyncBaseOptions(),
-    });
-
-    if (result.status !== 0) {
-      return null;
-    }
-
-    const stdout = result.stdout.trim();
-    return stdout || null;
-  } catch {
-    return null;
-  }
 }
 
 function getGlobalBinDirs(pm: string, spawnSyncImpl: ProbeSpawn = spawnPackageManagerProbe) {
@@ -508,20 +463,23 @@ function getOwnedPackagePathsFromGlobalBins(pm: string, spawnSyncImpl: ProbeSpaw
   return getUniquePaths(packagePaths);
 }
 
-function detectPackageManagerFromCurrentInstallPath() {
-  return detectPackageManagerFromInstallPath(getCurrentPackagePath());
-}
-
 function packageManagerOwnsCurrentInstall(pm: string, spawnSyncImpl: ProbeSpawn = spawnPackageManagerProbe) {
-  const currentPackagePaths = getComparablePaths(getCurrentPackagePath());
+  const currentPackagePath = getCurrentPackagePath();
+  const currentPackagePaths = getComparablePaths(currentPackagePath);
   const candidatePackagePaths = [
     ...getGlobalNodeModulesRoots(pm, spawnSyncImpl).map(getPackagePathForGlobalRoot),
     ...getOwnedPackagePathsFromGlobalBins(pm, spawnSyncImpl),
   ];
 
   for (const candidatePath of candidatePackagePaths) {
-    if (!candidatePath) continue;
-    if (pathSetContains(currentPackagePaths, getComparablePaths(candidatePath))) {
+    if (sharesAnyPath(currentPackagePaths, getComparablePaths(candidatePath))) {
+      return true;
+    }
+  }
+
+  if (pm === 'npm') {
+    const pmCommand = resolvePackageManagerCommand('npm', spawnSyncImpl);
+    if (isCommandAvailable(pmCommand, spawnSyncImpl) && resolveCustomNpmGlobalPrefix(pmCommand, currentPackagePath, spawnSyncImpl) !== null) {
       return true;
     }
   }
@@ -529,22 +487,31 @@ function packageManagerOwnsCurrentInstall(pm: string, spawnSyncImpl: ProbeSpawn 
   return false;
 }
 
-function describeDetection(packageManager: PackageManager, reason: DetectionReason, spawnSyncImpl: ProbeSpawn = spawnPackageManagerProbe): PackageManagerDetection {
+function describeDetection(packageManager: PackageManager, reason: DetectionReason, spawnSyncImpl: ProbeSpawn): PackageManagerDetection {
+  const packagePath = getCurrentPackagePath();
+  const packageManagerCommand = resolvePackageManagerCommand(packageManager, spawnSyncImpl);
+  const customNpmPrefix = packageManager === 'npm' && isCommandAvailable(packageManagerCommand, spawnSyncImpl)
+    ? resolveCustomNpmGlobalPrefix(packageManagerCommand, packagePath, spawnSyncImpl)
+    : null;
   return {
     packageManager,
     reason,
-    packagePath: getCurrentPackagePath(),
-    packageManagerCommand: resolvePackageManagerCommand(packageManager, spawnSyncImpl),
-    globalNodeModulesRoot: getGlobalNodeModulesRoots(packageManager, spawnSyncImpl)[0] || null,
+    packagePath,
+    packageManagerCommand,
+    globalNodeModulesRoot: customNpmPrefix
+      ? getNpmGlobalNodeModulesRoot(customNpmPrefix)
+      : (getGlobalNodeModulesRoots(packageManager, spawnSyncImpl)[0] || null),
   };
 }
 
 function rememberDetection(packageManager: PackageManager, reason: DetectionReason, spawnSyncImpl: ProbeSpawn) {
-  cachedDetection = { packageManager, reason, spawnSync: spawnSyncImpl };
-  return describeDetection(packageManager, reason, spawnSyncImpl);
+  cachedDetection = describeDetection(packageManager, reason, spawnSyncImpl);
+  return { ...cachedDetection };
 }
 
-export function detectPackageManagerDetails({ spawnSync: spawnSyncImpl = spawnPackageManagerProbe }: { spawnSync?: ProbeSpawn } = {}): PackageManagerDetection {
+/** `source` is either the answer a detection worker already found, or the probe tests inject. */
+export function detectPackageManagerDetails(source: PackageManagerDetection | { spawnSync?: ProbeSpawn } = {}): PackageManagerDetection {
+  const spawnSyncImpl = ('spawnSync' in source ? source.spawnSync : undefined) ?? spawnPackageManagerProbe;
   if (process.env.OPENCHAMBER_RUNTIME === 'desktop') {
     return {
       packageManager: 'electron',
@@ -555,9 +522,8 @@ export function detectPackageManagerDetails({ spawnSync: spawnSyncImpl = spawnPa
     };
   }
 
-  if (cachedDetection) {
-    return describeDetection(cachedDetection.packageManager, cachedDetection.reason, cachedDetection.spawnSync);
-  }
+  if ('packageManager' in source) cachedDetection ??= source;
+  if (cachedDetection) return { ...cachedDetection };
 
   const forcedPm = process.env.OPENCHAMBER_PACKAGE_MANAGER?.trim();
   if (forcedPm && isPackageManager(forcedPm)) {
@@ -566,7 +532,7 @@ export function detectPackageManagerDetails({ spawnSync: spawnSyncImpl = spawnPa
     }
   }
 
-  const installPathPm = detectPackageManagerFromCurrentInstallPath();
+  const installPathPm = detectPackageManagerFromInstallPath(getCurrentPackagePath());
   if (installPathPm && packageManagerOwnsCurrentInstall(installPathPm, spawnSyncImpl)) {
     return rememberDetection(installPathPm, 'install-path-owner', spawnSyncImpl);
   }
@@ -634,11 +600,10 @@ export function isUnmanagedInstall() {
 }
 
 export function detectPackageManager() {
-  return detectPackageManagerDetails().packageManager;
+  return (cachedDetection ?? detectPackageManagerDetails()).packageManager;
 }
 
 function detectPackageManagerFromInstallPath(pkgPath: string) {
-  if (!pkgPath) return null;
   const normalized = pkgPath.replace(/\\/g, '/').toLowerCase();
   if (normalized.includes('/.pnpm/') || normalized.includes('/pnpm/') || normalized.includes('/pnpm-store/')) return 'pnpm';
   if (normalized.includes('/.yarn/')) return 'yarn';
@@ -719,7 +684,7 @@ function isCommandAvailable(command: string, spawnSyncImpl: ProbeSpawn = spawnPa
   }
 }
 
-function getGlobalListArgs(pm: string) {
+function getGlobalListArgs(pm: string, pmCommand: string, spawnSyncImpl: ProbeSpawn) {
   switch (pm) {
     case 'pnpm':
       return ['list', '-g', '--depth=0', PACKAGE_NAME];
@@ -728,14 +693,14 @@ function getGlobalListArgs(pm: string) {
     case 'bun':
       return ['pm', 'ls', '-g'];
     default:
-      return ['list', '-g', '--depth=0', PACKAGE_NAME];
+      return ['list', '-g', ...getNpmPrefixArgs(pmCommand, getCurrentPackagePath(), spawnSyncImpl), '--depth=0', PACKAGE_NAME];
   }
 }
 
 function isPackageInstalledWith(pm: string, spawnSyncImpl: ProbeSpawn = spawnPackageManagerProbe) {
   try {
     const pmCommand = resolvePackageManagerCommand(pm, spawnSyncImpl);
-    const args = getGlobalListArgs(pm);
+    const args = getGlobalListArgs(pm, pmCommand, spawnSyncImpl);
 
     const result = spawnSyncImpl(pmCommand, args, {
       encoding: 'utf8',
@@ -781,8 +746,10 @@ export function getUpdateCommand(pm: string = detectPackageManager(), options: U
       return `${pmCommand} global add ${PACKAGE_NAME}${versionSpec}`;
     case 'bun':
       return `${pmCommand} add -g ${PACKAGE_NAME}${versionSpec}`;
-    default:
-      return `${pmCommand} install -g ${PACKAGE_NAME}${versionSpec}`;
+    default: {
+      const prefixArgs = getNpmPrefixArgs(resolvedCommand, getCurrentPackagePath(), spawnSyncImpl).map(quotePosixShellArg);
+      return [pmCommand, 'install', '-g', ...prefixArgs, `${PACKAGE_NAME}${versionSpec}`].join(' ');
+    }
   }
 }
 
@@ -816,7 +783,7 @@ export async function fetchRequiredOpenCodeVersion(version: VersionValue) {
 
 export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise<UpdateCheckResult> {
   const currentVersion = options.currentVersion || getCurrentVersion();
-  const pm = detectPackageManager();
+  const pm = (cachedDetection ?? await detectPackageManagerInWorker(detectPackageManagerDetails)).packageManager;
 
   if (currentVersion === 'unknown') {
     return { available: false, currentVersion, error: 'Unable to determine versions' };
@@ -826,7 +793,7 @@ export async function checkForUpdates(options: UpdateCheckOptions = {}): Promise
   // feed means no update is reported rather than upstream's version.
   const remote = await checkForUpdatesFromApi(currentVersion, options);
   if (!remote) {
-    return { available: false, currentVersion, error: 'Unable to reach the release feed' };
+    return { available: false, currentVersion, error: 'Unable to reach the release feed', packageManager: pm };
   }
 
   return {

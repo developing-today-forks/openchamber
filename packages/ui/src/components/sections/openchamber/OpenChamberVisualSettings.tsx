@@ -2,6 +2,8 @@ import React from 'react';
 import { clipPwaInstallName } from '@/lib/pwa-clamps';
 import { ThemeAppearancePicker } from './ThemeAppearancePicker';
 import { SessionRowDisplaySettings } from './SessionRowDisplaySettings';
+import { WindowAppearanceSettings, WindowControls } from './WindowAppearanceSettings';
+import { canSetWindowTransparency } from '@/lib/windowTransparency';
 
 import { DEFAULT_EDITOR_FONT_SIZE, useUIStore } from '@/stores/useUIStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
@@ -21,18 +23,17 @@ import {
     isVSCodeRuntime,
     isWebRuntime,
     usesFramelessElectronChrome,
-    type DesktopWindowControlsPosition,
-    type DesktopWindowControlsStyle,
 } from '@/lib/desktop';
 import { useDeviceInfo } from '@/lib/device';
 import { usePwaDetection } from '@/hooks/usePwaDetection';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { saveAppearanceLocale } from '@/lib/settings/appearanceLocale';
-import { CODE_FONT_OPTIONS, CUSTOM_FONT_ID, DEFAULT_MONO_FONT, DEFAULT_UI_FONT, UI_FONT_OPTIONS, UI_FONT_WEIGHT_OPTIONS, type MonoFontOption, type UiFontOption, type UiFontWeight } from '@/lib/fontOptions';
-import { useI18n } from '@/lib/i18n';
+import { CODE_FONT_OPTIONS, CUSTOM_FONT_ID, DEFAULT_MONO_FONT, DEFAULT_UI_FONT, fontOptionLabel, UI_FONT_OPTIONS, UI_FONT_WEIGHT_OPTIONS, type MonoFontOption, type UiFontOption, type UiFontWeight } from '@/lib/fontOptions';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { useFontPreferences } from '@/hooks/useFontPreferences';
-import { normalizeMobileKeyboardMode, supportsMobileKeyboardResizeContent, type MobileKeyboardMode } from '@/lib/mobileKeyboardMode';
+import { SpacingAndLineHeightFields } from './ChatLineHeightSetting';
+import { normalizeMobileKeyboardMode, type MobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import {
     SettingsSection,
     SettingsTwoColumn,
@@ -53,8 +54,7 @@ import {
 
 interface Option<T extends string> {
     id: T;
-    labelKey: string;
-    descriptionKey?: string;
+    labelKey: I18nKey;
 }
 
 const DEFAULT_PWA_INSTALL_NAME = 'OpenChamber - AI Coding Assistant';
@@ -63,17 +63,14 @@ const PWA_ORIENTATION_OPTIONS: Option<'system' | 'portrait' | 'landscape'>[] = [
     {
         id: 'system',
         labelKey: 'settings.openchamber.visual.option.pwaOrientation.system.label',
-        descriptionKey: 'settings.openchamber.visual.option.pwaOrientation.system.description',
     },
     {
         id: 'portrait',
         labelKey: 'settings.openchamber.visual.option.pwaOrientation.portrait.label',
-        descriptionKey: 'settings.openchamber.visual.option.pwaOrientation.portrait.description',
     },
     {
         id: 'landscape',
         labelKey: 'settings.openchamber.visual.option.pwaOrientation.landscape.label',
-        descriptionKey: 'settings.openchamber.visual.option.pwaOrientation.landscape.description',
     },
 ];
 
@@ -81,12 +78,10 @@ const MOBILE_KEYBOARD_MODE_OPTIONS: Option<MobileKeyboardMode>[] = [
     {
         id: 'native',
         labelKey: 'settings.openchamber.visual.option.mobileKeyboardMode.native.label',
-        descriptionKey: 'settings.openchamber.visual.option.mobileKeyboardMode.native.description',
     },
     {
         id: 'resize-content',
         labelKey: 'settings.openchamber.visual.option.mobileKeyboardMode.resizeContent.label',
-        descriptionKey: 'settings.openchamber.visual.option.mobileKeyboardMode.resizeContent.description',
     },
 ];
 
@@ -104,17 +99,14 @@ const TIME_FORMAT_OPTIONS: Option<'auto' | '12h' | '24h'>[] = [
     {
         id: 'auto',
         labelKey: 'settings.openchamber.visual.option.timeFormat.auto.label',
-        descriptionKey: 'settings.openchamber.visual.option.timeFormat.auto.description',
     },
     {
         id: '24h',
         labelKey: 'settings.openchamber.visual.option.timeFormat.24h.label',
-        descriptionKey: 'settings.openchamber.visual.option.timeFormat.24h.description',
     },
     {
         id: '12h',
         labelKey: 'settings.openchamber.visual.option.timeFormat.12h.label',
-        descriptionKey: 'settings.openchamber.visual.option.timeFormat.12h.description',
     },
 ];
 
@@ -122,7 +114,6 @@ const WEEK_START_OPTIONS: Option<'auto' | 'monday' | 'sunday'>[] = [
     {
         id: 'auto',
         labelKey: 'settings.openchamber.visual.option.weekStart.auto.label',
-        descriptionKey: 'settings.openchamber.visual.option.weekStart.auto.description',
     },
     {
         id: 'monday',
@@ -145,23 +136,12 @@ const UI_FONT_WEIGHT_LABEL_KEYS = {
     strong: 'settings.openchamber.visual.option.uiFontWeight.strong',
 } as const satisfies Record<UiFontWeight, string>;
 
-const WINDOW_CONTROLS_POSITION_OPTIONS: Array<{ id: DesktopWindowControlsPosition; labelKey: string }> = [
-    { id: 'left', labelKey: 'settings.openchamber.desktopNetwork.option.windowControlsLeft' },
-    { id: 'right', labelKey: 'settings.openchamber.desktopNetwork.option.windowControlsRight' },
-];
-
-const WINDOW_CONTROLS_STYLE_OPTIONS: Array<{ id: DesktopWindowControlsStyle; labelKey: string }> = [
-    { id: 'classic', labelKey: 'settings.openchamber.desktopNetwork.option.windowControlsClassic' },
-    { id: 'traffic-lights', labelKey: 'settings.openchamber.desktopNetwork.option.windowControlsTrafficLights' },
-];
-
 interface OpenChamberVisualSettingsProps {
-    visibleSettings?: VisibleSetting[];
+    visibleSettings: VisibleSetting[];
 }
 
 export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps> = ({ visibleSettings }) => {
     const { locale, locales, label, t } = useI18n();
-    const tUnsafe = React.useCallback((key: string) => t(key as Parameters<typeof t>[0]), [t]);
     const { isMobile } = useDeviceInfo();
     const { browserTab } = usePwaDetection();
     const animatedActivityIndicators = useSessionDisplayStore((s) => s.animatedActivityIndicators);
@@ -185,8 +165,6 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     const uiFontWeight = useUIStore(state => state.uiFontWeight);
     const setUiFontWeight = useUIStore(state => state.setUiFontWeight);
     const webFontsBlocked = useEnterpriseMode();
-    const padding = useUIStore(state => state.padding);
-    const setPadding = useUIStore(state => state.setPadding);
     const inputBarOffset = useUIStore(state => state.inputBarOffset);
     const setInputBarOffset = useUIStore(state => state.setInputBarOffset);
     const mobileKeyboardMode = useUIStore(state => state.mobileKeyboardMode);
@@ -198,26 +176,12 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     const alwaysShowScrollbars = useUIStore(state => state.alwaysShowScrollbars === true);
     const setAlwaysShowScrollbars = useUIStore(state => state.setAlwaysShowScrollbars);
     const showWindowControlsPosition = usesFramelessElectronChrome();
-    const desktopWindowControlsPosition = useUIStore((state) => state.desktopWindowControlsPosition);
-    const setDesktopWindowControlsPosition = useUIStore((state) => state.setDesktopWindowControlsPosition);
-    const desktopWindowControlsStyle = useUIStore((state) => state.desktopWindowControlsStyle);
-    const setDesktopWindowControlsStyle = useUIStore((state) => state.setDesktopWindowControlsStyle);
 
     const handleLocaleChange = React.useCallback((value: string) => {
         const next = locales.find((candidate) => candidate === value);
         if (!next) return;
         void saveAppearanceLocale(next);
     }, [locales]);
-
-    const handleWindowControlsPositionChange = React.useCallback((value: DesktopWindowControlsPosition) => {
-        setDesktopWindowControlsPosition(value);
-        void updateDesktopSettings({ desktopWindowControlsPosition: value });
-    }, [setDesktopWindowControlsPosition]);
-
-    const handleWindowControlsStyleChange = React.useCallback((value: DesktopWindowControlsStyle) => {
-        setDesktopWindowControlsStyle(value);
-        void updateDesktopSettings({ desktopWindowControlsStyle: value });
-    }, [setDesktopWindowControlsStyle]);
 
 
     const handleTimeFormatPreferenceChange = React.useCallback((value: 'auto' | '12h' | '24h') => {
@@ -231,7 +195,6 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     }, [setWeekStartPreference]);
 
     const shouldShow = (setting: VisibleSetting): boolean => {
-        if (!visibleSettings) return true;
         return visibleSettings.includes(setting);
     };
 
@@ -242,31 +205,27 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     const hasLayoutSettings = shouldShow('fontSize') || shouldShow('terminalFontSize') || shouldShow('editorFontSize') || shouldShow('spacing') || (shouldShow('scrollbars') && !hasThemeSettings) || (shouldShow('inputBarOffset') && isMobile);
     const showPwaInstallNameSetting = shouldShow('pwaInstallName') && isWebRuntime() && browserTab && !isDesktopShell() && !isVSCode;
     const showPwaOrientationSetting = shouldShow('pwaOrientation') && isWebRuntime() && !isDesktopShell() && !isVSCode;
-    const showMobileKeyboardModeSetting = shouldShow('mobileKeyboardMode') && isWebRuntime() && !isDesktopShell() && !isVSCode && supportsMobileKeyboardResizeContent();
+    const showMobileKeyboardModeSetting = shouldShow('mobileKeyboardMode') && isWebRuntime() && !isDesktopShell() && !isVSCode;
     const [pwaInstallName, setPwaInstallName] = React.useState('');
     const [pwaOrientation, setPwaOrientation] = React.useState<'system' | 'portrait' | 'landscape'>('system');
     const selectedTimeFormatLabel = React.useMemo(() => {
         const option = TIME_FORMAT_OPTIONS.find((item) => item.id === timeFormatPreference);
-        return tUnsafe(option?.labelKey ?? 'settings.openchamber.visual.option.timeFormat.auto.label');
-    }, [timeFormatPreference, tUnsafe]);
+        return t(option?.labelKey ?? 'settings.openchamber.visual.option.timeFormat.auto.label');
+    }, [timeFormatPreference, t]);
     const selectedWeekStartLabel = React.useMemo(() => {
         const option = WEEK_START_OPTIONS.find((item) => item.id === weekStartPreference);
-        return tUnsafe(option?.labelKey ?? 'settings.openchamber.visual.option.weekStart.auto.label');
-    }, [weekStartPreference, tUnsafe]);
+        return t(option?.labelKey ?? 'settings.openchamber.visual.option.weekStart.auto.label');
+    }, [weekStartPreference, t]);
     const selectedPwaOrientationLabel = React.useMemo(() => {
         const option = PWA_ORIENTATION_OPTIONS.find((item) => item.id === pwaOrientation);
-        return option ? tUnsafe(option.labelKey) : undefined;
-    }, [pwaOrientation, tUnsafe]);
+        return option ? t(option.labelKey) : undefined;
+    }, [pwaOrientation, t]);
     const selectedMobileKeyboardModeLabel = React.useMemo(() => {
         const option = MOBILE_KEYBOARD_MODE_OPTIONS.find((item) => item.id === mobileKeyboardMode);
-        return option ? tUnsafe(option.labelKey) : undefined;
-    }, [mobileKeyboardMode, tUnsafe]);
+        return option ? t(option.labelKey) : undefined;
+    }, [mobileKeyboardMode, t]);
 
     const applyPwaInstallName = React.useCallback(async (value: string) => {
-        if (typeof window === 'undefined') {
-            return;
-        }
-
         const win = window as PwaInstallNameWindow;
         const normalized = clipPwaInstallName(value.trim().replace(/\s+/g, ' '));
         const persistedValue = normalized;
@@ -284,10 +243,6 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     }, []);
 
     const applyPwaOrientation = React.useCallback(async (value: 'system' | 'portrait' | 'landscape') => {
-        if (typeof window === 'undefined') {
-            return;
-        }
-
         const win = window as PwaInstallNameWindow;
         const normalized = normalizePwaOrientation(value);
 
@@ -304,7 +259,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     }, []);
 
     React.useEffect(() => {
-        if (typeof window === 'undefined' || (!showPwaInstallNameSetting && !showPwaOrientationSetting && !showMobileKeyboardModeSetting)) {
+        if (!showPwaInstallNameSetting && !showPwaOrientationSetting && !showMobileKeyboardModeSetting) {
             return;
         }
 
@@ -369,11 +324,12 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
         />
     ) : null;
 
+    const showTransparency = hasThemeSettings && canSetWindowTransparency();
+    const windowControls = showWindowControlsPositionSetting && <WindowControls inlineHint={showTransparency} />;
     return (
         <>
-                {hasThemeSettings && (
-                    <ThemeAppearancePicker />
-                )}
+                {hasThemeSettings && <ThemeAppearancePicker />}
+                {showTransparency && <WindowAppearanceSettings>{windowControls}</WindowAppearanceSettings>}
 
                 {hasLayoutSettings && (
                     <SettingsSection title={t('settings.openchamber.visual.section.densityAndType')} contentClassName={SETTINGS_FIELDS_STACK_CLASS}>
@@ -389,12 +345,12 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                     >
                                         <Select value={uiFont} onValueChange={(value) => setUiFont(value as UiFontOption)}>
                                             <SelectTrigger aria-label={t('settings.openchamber.visual.field.selectInterfaceFontAria')} className={SETTINGS_SELECT_TRIGGER_CLASS}>
-                                                <SelectValue>{uiFont === CUSTOM_FONT_ID ? t('settings.openchamber.visual.field.customFont') : UI_FONT_OPTIONS.find((option) => option.id === uiFont)?.label}</SelectValue>
+                                                <SelectValue>{uiFont === CUSTOM_FONT_ID ? t('settings.openchamber.visual.field.customFont') : fontOptionLabel(UI_FONT_OPTIONS.find((option) => option.id === uiFont), t)}</SelectValue>
                                             </SelectTrigger>
                                             <SelectContent>
                                                 {UI_FONT_OPTIONS.map((option) => (
                                                     <SelectItem key={option.id} value={option.id} disabled={webFontsBlocked && Boolean(option.source)}>
-                                                        <span style={{ fontFamily: option.stack }}>{option.label}</span>
+                                                        <span style={{ fontFamily: option.stack }}>{fontOptionLabel(option, t)}</span>
                                                     </SelectItem>
                                                 ))}
                                                 <SelectItem value={CUSTOM_FONT_ID}>{t('settings.openchamber.visual.field.customFont')}</SelectItem>
@@ -419,7 +375,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                                 aria-label={t('settings.openchamber.visual.field.customFontAria')}
                                                 spellCheck={false}
                                                 autoComplete="off"
-                                                className="h-8 basis-full rounded-md px-3"
+                                                className="basis-full"
                                             />
                                         ) : null}
                                     </SettingsStackedField>
@@ -433,12 +389,12 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                     >
                                         <Select value={monoFont} onValueChange={(value) => setMonoFont(value as MonoFontOption)}>
                                             <SelectTrigger aria-label={t('settings.openchamber.visual.field.selectCodeFontAria')} className={SETTINGS_SELECT_TRIGGER_CLASS}>
-                                                <SelectValue>{monoFont === CUSTOM_FONT_ID ? t('settings.openchamber.visual.field.customFont') : CODE_FONT_OPTIONS.find((option) => option.id === monoFont)?.label}</SelectValue>
+                                                <SelectValue>{monoFont === CUSTOM_FONT_ID ? t('settings.openchamber.visual.field.customFont') : fontOptionLabel(CODE_FONT_OPTIONS.find((option) => option.id === monoFont), t)}</SelectValue>
                                             </SelectTrigger>
                                             <SelectContent>
                                                 {CODE_FONT_OPTIONS.map((option) => (
                                                     <SelectItem key={option.id} value={option.id} disabled={webFontsBlocked && Boolean(option.source)}>
-                                                        <span style={{ fontFamily: option.stack }}>{option.label}</span>
+                                                        <span style={{ fontFamily: option.stack }}>{fontOptionLabel(option, t)}</span>
                                                     </SelectItem>
                                                 ))}
                                                 <SelectItem value={CUSTOM_FONT_ID}>{t('settings.openchamber.visual.field.customFont')}</SelectItem>
@@ -463,7 +419,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                                 aria-label={t('settings.openchamber.visual.field.customFontAria')}
                                                 spellCheck={false}
                                                 autoComplete="off"
-                                                className="h-8 basis-full rounded-md px-3"
+                                                className="basis-full"
                                             />
                                         ) : null}
                                     </SettingsStackedField>
@@ -566,7 +522,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                                 value={terminalFontSize}
                                                 onValueChange={setTerminalFontSize}
                                                 min={9}
-                                                max={52}
+                                                max={32}
                                                 step={1}
                                                 className={SETTINGS_NUMBER_INPUT_CLASS}
                                             />
@@ -620,36 +576,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
 
                         {shouldShow('spacing') || (shouldShow('inputBarOffset') && isMobile) ? (
                             <SettingsTwoColumn>
-                                {shouldShow('spacing') && (
-                                    <SettingsStackedField
-                                        label={t('settings.openchamber.visual.field.spacingDensity')}
-                                        settingsItem="appearance.spacing-density"
-                                        controlClassName="w-full"
-                                    >
-                                        <div className={SETTINGS_NUMBER_STEPPER_ROW_CLASS}>
-                                            <NumberInput
-                                                value={padding}
-                                                onValueChange={setPadding}
-                                                min={50}
-                                                max={200}
-                                                step={5}
-                                                className={SETTINGS_NUMBER_INPUT_CLASS}
-                                            />
-                                            <span className={SETTINGS_NUMBER_UNIT_CLASS}>%</span>
-                                            <Button size="sm"
-                                                type="button"
-                                                variant="ghost"
-                                                onClick={() => setPadding(100)}
-                                                disabled={padding === 100}
-                                                className={SETTINGS_ICON_BUTTON_CLASS}
-                                                aria-label={t('settings.openchamber.visual.actions.resetSpacingAria')}
-                                                title={t('settings.common.actions.reset')}
-                                            >
-                                                <Icon name="restart" className="h-3.5 w-3.5" />
-                                            </Button>
-                                        </div>
-                                    </SettingsStackedField>
-                                )}
+                                {shouldShow('spacing') && <SpacingAndLineHeightFields />}
                                 {shouldShow('inputBarOffset') && isMobile && (
                                     <SettingsStackedField
                                         label={t('settings.openchamber.visual.field.inputBarOffset')}
@@ -722,7 +649,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                                 </SelectTrigger>
                                                 <SelectContent>
                                                     {TIME_FORMAT_OPTIONS.map((option) => (
-                                                        <SelectItem key={option.id} value={option.id}>{tUnsafe(option.labelKey)}</SelectItem>
+                                                        <SelectItem key={option.id} value={option.id}>{t(option.labelKey)}</SelectItem>
                                                     ))}
                                                 </SelectContent>
                                             </Select>
@@ -740,7 +667,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                                 </SelectTrigger>
                                                 <SelectContent>
                                                     {WEEK_START_OPTIONS.map((option) => (
-                                                        <SelectItem key={option.id} value={option.id}>{tUnsafe(option.labelKey)}</SelectItem>
+                                                        <SelectItem key={option.id} value={option.id}>{t(option.labelKey)}</SelectItem>
                                                     ))}
                                                 </SelectContent>
                                             </Select>
@@ -773,41 +700,12 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                     <SessionRowDisplaySettings />
                 )}
 
-                {showWindowControlsPositionSetting && (
+                {!showTransparency && windowControls && (
                     <SettingsSection
                         title={t('settings.openchamber.desktopNetwork.field.windowControls')}
                         info={t('settings.openchamber.desktopNetwork.field.windowControlsPositionDescription')}
                     >
-                        <SettingsTwoColumn>
-                            <SettingsStackedField
-                                label={t('settings.openchamber.desktopNetwork.field.windowControlsPosition')}
-                                settingsItem="sessions.desktop-window-controls-position"
-                            >
-                                <SettingsChipGroup
-                                    value={desktopWindowControlsPosition}
-                                    options={WINDOW_CONTROLS_POSITION_OPTIONS.map((option) => ({
-                                        value: option.id,
-                                        label: tUnsafe(option.labelKey),
-                                    }))}
-                                    onChange={handleWindowControlsPositionChange}
-                                    aria-label={t('settings.openchamber.desktopNetwork.field.windowControlsPositionAria')}
-                                />
-                            </SettingsStackedField>
-                            <SettingsStackedField
-                                label={t('settings.openchamber.desktopNetwork.field.windowControlsStyle')}
-                                settingsItem="sessions.desktop-window-controls-style"
-                            >
-                                <SettingsChipGroup
-                                    value={desktopWindowControlsStyle}
-                                    options={WINDOW_CONTROLS_STYLE_OPTIONS.map((option) => ({
-                                        value: option.id,
-                                        label: tUnsafe(option.labelKey),
-                                    }))}
-                                    onChange={handleWindowControlsStyleChange}
-                                    aria-label={t('settings.openchamber.desktopNetwork.field.windowControlsStyleAria')}
-                                />
-                            </SettingsStackedField>
-                        </SettingsTwoColumn>
+                        {windowControls}
                     </SettingsSection>
                 )}
 
@@ -880,7 +778,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                 <SelectContent>
                                     {PWA_ORIENTATION_OPTIONS.map((option) => (
                                         <SelectItem key={option.id} value={option.id}>
-                                            {tUnsafe(option.labelKey)}
+                                            {t(option.labelKey)}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -926,7 +824,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
                                 <SelectContent>
                                     {MOBILE_KEYBOARD_MODE_OPTIONS.map((option) => (
                                         <SelectItem key={option.id} value={option.id}>
-                                            {tUnsafe(option.labelKey)}
+                                            {t(option.labelKey)}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>

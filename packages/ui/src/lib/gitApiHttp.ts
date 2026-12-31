@@ -1,6 +1,7 @@
-import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
+import { machinePathOf, nodeIdOfLocation, upstreamKeyOf } from '@/lib/locations/location';
+import { keyOnUpstreamOf, networkRequestOnServer, projectOverviewBody, routeOfOperation, worktreeResultOnUpstreamOf } from './gitUpstreamPaths';
 import type { JsonValue } from './opencode/model';
-import { readGitStatus } from './git-status/batch';
+import { parseGitStatus, readGitStatus } from './git-status/batch';
 import { z } from 'zod';
 import type {
   GitStatus,
@@ -19,7 +20,6 @@ import type {
   GitUnpushedBranchCounts,
   GitDeleteBranchPayload,
   GitRemoveRemotePayload,
-  GeneratedCommitMessage,
   GitWorktreeInfo,
   CreateGitWorktreePayload,
   GitWorktreeCreateResult,
@@ -37,8 +37,6 @@ import type {
   CreateGitCommitOptions,
   GitCommitResult,
   GitPushResult,
-  GitPullResult,
-  GitPullOptions,
   GitNetworkOperation,
   GitNetworkOperationPlan,
   GitNetworkOperationRequest,
@@ -62,19 +60,23 @@ import type {
   ResetToCommitResponse,
 } from './api/types';
 import { GitNetworkOperationRequestError, GitWorktreeRequestError } from './api/types';
+import { completeGitStashRequest } from './api/gitStashAppliedError';
+import type { GitStashHashActions } from './api/gitStash';
 import {
   gitIdentityMutationResultSchema,
   gitIdentityProfileSchema,
   gitIdentityProfilesSchema,
   gitIdentitySummarySchema,
 } from './api/git-identity';
-import { runtimeFetch } from './runtime-fetch';
+import { runtimeFetch, type RuntimeFetchOptions } from './runtime-fetch';
 import { getRuntimeUrlResolver } from './runtime-url';
-import { getRuntimeKey } from './runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from './runtime-switch';
 import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations } from './gitStatusInvalidation';
+import { completeStatusMutation, fetchStatusMutation, invalidateGitMutationResponse } from './git-status/mutation';
 import { notifyGitPush } from './gitPushEvents';
 import { GitPathUnavailableError, gitPathUnavailableBodySchema, gitSubmoduleStateSchema } from './api/git-path-diff';
 import { GIT_REPOSITORY_UNREADABLE, GitRepositoryUnreadableError } from './gitRepositoryUnreadable';
+import { isSafeDisplayEndpoint } from './gitNetworkEndpoint';
 
 const API_BASE = '/api/git';
 const gitFileVersionsSchema = z.object({ original: z.string(), modified: z.string() });
@@ -215,25 +217,6 @@ type NetworkOperationTracking = {
 };
 
 const networkOperationTracking = new Map<string, NetworkOperationTracking>();
-
-const isSafeDisplayEndpoint = (value: string): boolean => {
-  if (!value.includes('://')) {
-    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
-    return Boolean(match && !/[?#]/.test(value) && !match[1].startsWith('-')
-      && match[1].split('/').every((part) => part && part !== '.' && part !== '..'));
-  }
-  try {
-    const url = new URL(value);
-    const pathname = decodeURIComponent(url.pathname);
-    return (url.protocol === 'https:' || url.protocol === 'ssh:')
-      && !url.username && !url.password && !url.search && !url.hash
-      && Boolean(url.hostname && url.pathname && url.pathname !== '/')
-      && /^[\x20-\x5b\x5d-\x7e\u0080-\uffff]*$/.test(pathname)
-      && pathname.split('/').slice(1).every((part) => part && part !== '.' && part !== '..');
-  } catch {
-    return false;
-  }
-};
 
 const redactedEndpointSchema = z.object({
   displayUrl: endpointSchema.refine(isSafeDisplayEndpoint),
@@ -792,24 +775,10 @@ const transportMatches = (
         || sameValue(expected.actor, actual.actor))));
 };
 
-subscribeGitStatusInvalidations((directory) => {
-  clearGitStatusCache(getRuntimeKey(), directory);
-  gitRepoCache.delete(getDirectoryCacheKey(getRuntimeKey(), directory));
+subscribeGitStatusInvalidations((directory, runtimeKey = getRuntimeKey()) => {
+  clearGitStatusCache(runtimeKey, directory);
+  gitRepoCache.delete(getDirectoryCacheKey(runtimeKey, directory));
 });
-
-const invalidateGitStatusCache = (directory: string): void => {
-  notifyGitStatusInvalidated(directory);
-};
-
-const completeStatusMutation = async <T>(directory: string, response: Response): Promise<T> => {
-  // SAFETY: every caller rejects non-ok responses before reaching here, and on
-  // success each git route returns the body declared by that route's return
-  // type in `./api/types`. The assertion names that per-route contract; there is
-  // no narrower type available at this shared success path.
-  const result = await response.json() as T;
-  invalidateGitStatusCache(directory);
-  return result;
-};
 
 function buildUrl(
   path: string,
@@ -852,11 +821,8 @@ const PROJECT_OVERVIEW_BATCH_MAX_DIRECTORIES = 200;
 const projectOverviewEndpoint = (field: ProjectOverviewField): string =>
   field === 'worktrees' ? `${API_BASE}/project-worktrees` : `${API_BASE}/projects`;
 
-const projectOverviewBody = (field: ProjectOverviewField, directories: string[]): string =>
-  JSON.stringify(field === 'root' ? { directories, fields: [field] } : { directories });
-
 const projectOverviewBatchKey = (field: ProjectOverviewField, directory: string): string =>
-  `${field}\0${spaceIdOfDirectory(directory) ?? ''}`;
+  `${field}\0${upstreamKeyOf(directory)}`;
 
 const pendingProjectOverviews = new Map<string, ProjectOverviewBatch>();
 
@@ -1021,15 +987,16 @@ export async function getGitStatus(directory: string, options?: { mode?: 'light'
 
   const task = (async () => {
     const cacheVersion = getStatusCacheVersion(runtimeKey, directory);
-    const result = await readGitStatus(directory, mode, async (signal) => {
-      const response = await runtimeFetch(buildUrl(`${API_BASE}/status`, directory, mode ? { mode } : undefined), { signal });
+    const result = await readGitStatus(directory, mode, async (signal, afterIndexWrites) => {
+      const response = afterIndexWrites
+        ? await runtimeFetch(`${API_BASE}/status`, { query: { directory, mode, afterIndexWrites: '1' }, signal, isCurrentVisit: captureRuntimeInstance() })
+        : await runtimeFetch(buildUrl(`${API_BASE}/status`, directory, { mode }), { signal });
       if (!response.ok) {
         const unreadable = gitRepositoryUnreadableBodySchema.safeParse(await response.json().catch(() => null));
         if (unreadable.success) throw new GitRepositoryUnreadableError(unreadable.data.error);
         throw new Error(`Failed to get git status: ${response.statusText}`);
       }
-      // SAFETY: `/api/git/status` is this app's own route; its body is a GitStatus.
-      return await response.json() as GitStatus;
+      return parseGitStatus(await response.json());
     });
     const payload = result.status;
     if (getStatusCacheVersion(runtimeKey, directory) === cacheVersion) {
@@ -1079,7 +1046,7 @@ export async function resolveGitTopLevel(directory: string): Promise<{ root: str
     throw new Error(`Failed to resolve git toplevel: ${response.statusText}`);
   }
   const payload = await response.json().catch(() => ({})) as { root?: string };
-  return { root: typeof payload.root === 'string' && payload.root ? payload.root : directory };
+  return { root: typeof payload.root === 'string' && payload.root ? keyOnUpstreamOf(directory, payload.root) : directory };
 }
 
 export async function getGitCommitSummaries(
@@ -1262,11 +1229,11 @@ export async function revertGitFile(
     throw new Error('path is required to revert git changes');
   }
 
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/revert`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/revert`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: filePath, scope: options?.scope }),
-  });
+  }, true);
 
   if (!response.ok) {
     const message = await response
@@ -1275,7 +1242,7 @@ export async function revertGitFile(
     throw new Error(message.error || 'Failed to revert git changes');
   }
 
-  invalidateGitStatusCache(directory);
+  invalidateGitMutationResponse(directory, response);
 }
 
 export async function stageGitFile(directory: string, filePath: string): Promise<void> {
@@ -1283,13 +1250,13 @@ export async function stageGitFile(directory: string, filePath: string): Promise
 }
 
 export async function stageGitFiles(directory: string, filePaths: string[]): Promise<void> {
-  const paths = filePaths.map((path) => path.trim()).filter(Boolean);
+  const paths = filePaths.filter(Boolean);
 
   if (paths.length === 0) {
     throw new Error('path is required to stage git changes');
   }
 
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/stage`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/stage`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paths }),
@@ -1300,7 +1267,7 @@ export async function stageGitFiles(directory: string, filePaths: string[]): Pro
     throw new Error(message.error || 'Failed to stage git changes');
   }
 
-  invalidateGitStatusCache(directory);
+  invalidateGitMutationResponse(directory, response);
 }
 
 export async function unstageGitFile(directory: string, filePath: string): Promise<void> {
@@ -1308,13 +1275,13 @@ export async function unstageGitFile(directory: string, filePath: string): Promi
 }
 
 export async function unstageGitFiles(directory: string, filePaths: string[]): Promise<void> {
-  const paths = filePaths.map((path) => path.trim()).filter(Boolean);
+  const paths = filePaths.filter(Boolean);
 
   if (paths.length === 0) {
     throw new Error('path is required to unstage git changes');
   }
 
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/unstage`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/unstage`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paths }),
@@ -1325,7 +1292,7 @@ export async function unstageGitFiles(directory: string, filePaths: string[]): P
     throw new Error(message.error || 'Failed to unstage git changes');
   }
 
-  invalidateGitStatusCache(directory);
+  invalidateGitMutationResponse(directory, response);
 }
 
 export async function stageGitHunk(directory: string, filePath: string, patch: string): Promise<void> {
@@ -1353,7 +1320,7 @@ async function applyGitHunk(
     throw new Error('patch is required to apply a git hunk');
   }
 
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/apply-hunk`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/apply-hunk`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ path: filePath, patch, action }),
@@ -1364,7 +1331,7 @@ async function applyGitHunk(
     throw new Error(message.error || 'Failed to apply git hunk');
   }
 
-  invalidateGitStatusCache(directory);
+  invalidateGitMutationResponse(directory, response);
 }
 
 export async function isLinkedWorktree(directory: string): Promise<boolean> {
@@ -1402,7 +1369,7 @@ export async function deleteGitBranch(directory: string, payload: GitDeleteBranc
     throw new Error('branch is required to delete a branch');
   }
 
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/branches`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/branches`, directory, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -1423,7 +1390,7 @@ export async function removeRemote(directory: string, payload: GitRemoveRemotePa
     throw new Error('remote is required to remove a remote');
   }
 
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/remotes`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/remotes`, directory, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ remote }),
@@ -1435,129 +1402,6 @@ export async function removeRemote(directory: string, payload: GitRemoveRemotePa
   }
 
   return completeStatusMutation(directory, response);
-}
-
-type CommitMessageRequestBody = {
-  files: string[];
-  zenModel?: string;
-  providerId?: string;
-  modelId?: string;
-};
-
-export async function generateCommitMessage(
-  directory: string,
-  files: string[],
-  options?: { zenModel?: string; providerId?: string; modelId?: string }
-): Promise<{ message: GeneratedCommitMessage }> {
-  if (!Array.isArray(files) || files.length === 0) {
-    throw new Error('No files provided to generate commit message');
-  }
-
-  const body: CommitMessageRequestBody = { files };
-  if (options?.zenModel) {
-    body.zenModel = options.zenModel;
-  }
-  if (options?.providerId) {
-    body.providerId = options.providerId;
-  }
-  if (options?.modelId) {
-    body.modelId = options.modelId;
-  }
-
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/commit-message`, directory), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    console.error('[git-generation][browser] http error', {
-      status: response.status,
-      statusText: response.statusText,
-      error,
-    });
-    const traceSuffix = typeof error?.traceId === 'string' && error.traceId
-      ? ` (traceId: ${error.traceId})`
-      : '';
-    throw new Error(`${error.error || 'Failed to generate commit message'}${traceSuffix}`);
-  }
-
-  const data = await response.json();
-
-  if (!data?.message || typeof data.message !== 'object') {
-    throw new Error('Malformed commit generation response');
-  }
-
-  const subject =
-    typeof data.message.subject === 'string' && data.message.subject.trim().length > 0
-      ? data.message.subject.trim()
-      : '';
-
-  const highlights: string[] = Array.isArray(data.message.highlights)
-    ? (data.message.highlights as unknown[])
-        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        .map((item) => (item as string).trim())
-    : [];
-
-  return {
-    message: {
-      subject,
-      highlights,
-    },
-  };
-}
-
-type PullRequestDescriptionPayload = {
-  base: string;
-  head: string;
-  context?: string;
-  zenModel?: string;
-  providerId?: string;
-  modelId?: string;
-};
-
-export async function generatePullRequestDescription(
-  directory: string,
-  payload: PullRequestDescriptionPayload
-): Promise<{ title: string; body: string }> {
-  const { base, head, context, zenModel, providerId, modelId } = payload;
-  if (!base || !head) {
-    throw new Error('base and head are required');
-  }
-
-  const requestBody: PullRequestDescriptionPayload = { base, head };
-  if (context?.trim()) {
-    requestBody.context = context.trim();
-  }
-  if (zenModel) {
-    requestBody.zenModel = zenModel;
-  }
-  if (providerId) {
-    requestBody.providerId = providerId;
-  }
-  if (modelId) {
-    requestBody.modelId = modelId;
-  }
-
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/pr-description`, directory), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || 'Failed to generate PR description');
-  }
-
-  const data = await response.json().catch(() => null);
-  const title = typeof data?.title === 'string' ? data.title : '';
-  const body = typeof data?.body === 'string' ? data.body : '';
-  if (!title && !body) {
-    throw new Error('Malformed PR description response');
-  }
-  return { title, body };
 }
 
 export async function listGitWorktrees(directory: string): Promise<GitWorktreeInfo[]> {
@@ -1589,21 +1433,6 @@ export async function getGitWorktreeBootstrapStatus(directory: string): Promise<
   return worktreeBootstrapStatusSchema.parse(await response.json());
 }
 
-export async function previewGitWorktree(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/worktrees/preview`, directory), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload ?? {}),
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || 'Failed to preview worktree');
-  }
-
-  return response.json();
-}
-
 export async function createGitWorktree(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> {
   const response = await runtimeFetch(buildUrl(`${API_BASE}/worktrees`, directory), {
     method: 'POST',
@@ -1622,11 +1451,12 @@ export async function createGitWorktree(directory: string, payload: CreateGitWor
     );
   }
 
-  return response.json();
+  return worktreeResultOnUpstreamOf(directory, await response.json());
 }
 
 export async function deleteGitWorktree(directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/worktrees`, directory), {
+  const route = nodeIdOfLocation(directory) ? `${API_BASE}/worktrees/checked` : `${API_BASE}/worktrees`;
+  const response = await runtimeFetch(buildUrl(route, directory), {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload ?? {}),
@@ -1757,7 +1587,7 @@ export async function createGitCommit(
   message: string,
   options: CreateGitCommitOptions = {}
 ): Promise<GitCommitResult> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/commit`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/commit`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -1766,7 +1596,7 @@ export async function createGitCommit(
       files: options.files,
       stageFiles: options.stageFiles,
     }),
-  });
+  }, true);
   if (!response.ok) {
     const error = await response.json().catch(() => ({ error: response.statusText }));
     throw new Error(error.error || 'Failed to create commit');
@@ -1779,7 +1609,7 @@ export async function gitPush(
   options: { remote?: string; branch?: string; options?: string[] | Record<string, JsonValue> } = {}
 ): Promise<GitPushResult> {
   const runtimeKey = getRuntimeKey();
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/push`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/push`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options),
@@ -1793,27 +1623,11 @@ export async function gitPush(
   return result;
 }
 
-export async function gitPull(
-  directory: string,
-  options: GitPullOptions = {}
-): Promise<GitPullResult> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/pull`, directory), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(options),
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || 'Failed to pull');
-  }
-  return completeStatusMutation(directory, response);
-}
-
 export async function gitFetch(
   directory: string,
   options: { remote?: string; branch?: string } = {}
 ): Promise<{ success: boolean }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/fetch`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/fetch`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options),
@@ -1827,7 +1641,7 @@ export async function gitFetch(
 
 const requestNetworkOperation = async (
   path: string,
-  init?: RequestInit,
+  init?: RuntimeFetchOptions,
   trackedRequest?: { runtimeKey: string; operationId: string },
 ): Promise<GitNetworkOperation> => {
   const response = await runtimeFetch(path, init);
@@ -1864,22 +1678,14 @@ const handleNetworkOperationSnapshot = (
       || !transportMatches(expectedTransport, operation.transport, terminal)) {
       throw new Error('Malformed Git network operation response');
     }
-    if (tracked.value.terminalState) {
-      if (operation.state === 'planned' || operation.state === 'running'
-        || operation.state !== tracked.value.terminalState) {
-        throw new Error('Malformed Git network operation response');
-      }
+    if (tracked.value.terminalState && operation.state !== tracked.value.terminalState) {
+      throw new Error('Malformed Git network operation response');
     }
-    if (sameValue(expectedTransport, operation.transport) === false) {
-      tracked.value.transport = operation.transport;
-    }
+    tracked.value.transport = operation.transport;
     if (operation.state !== 'planned' && operation.state !== 'running') {
       if (!tracked.value.terminalState) {
         if (shouldInvalidateForTerminalOperation(operation)) {
-          clearGitStatusCache(tracked.value.runtimeKey, tracked.value.directory);
-          if (tracked.value.runtimeKey === getRuntimeKey()) {
-            notifyGitStatusInvalidated(tracked.value.directory);
-          }
+          notifyGitStatusInvalidated(tracked.value.directory, tracked.value.runtimeKey);
         }
         tracked.value.terminalState = operation.state;
         tracked.value.observedAt = Date.now();
@@ -1899,7 +1705,9 @@ export async function planNetworkOperation(request: GitNetworkOperationRequest):
   const operation = await requestNetworkOperation(`${API_BASE}/network-operations`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+    body: JSON.stringify(networkRequestOnServer(request)),
+    directory: request.operation === 'clone' ? request.destinationPath : request.directory,
+    isCurrentVisit: captureRuntimeInstance(),
   });
   if (operation.state !== 'planned') {
     throw new Error('Malformed Git network operation plan response');
@@ -1932,8 +1740,9 @@ export async function issueContributorDestination(
 ): Promise<GitContributorDestinationSelection> {
   const response = await runtimeFetch(`${API_BASE}/contributor-destinations`, {
     method: 'POST',
+    isCurrentVisit: captureRuntimeInstance(),
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(request),
+    body: JSON.stringify({ ...request, directory: machinePathOf(request.directory) }), directory: request.directory,
   });
   if (!response.ok) {
     const envelope = routeErrorSchema.parse(await response.json());
@@ -1974,12 +1783,16 @@ export async function decideCheckoutTrust(
 
 const requestTrackedNetworkOperation = async (
   operationId: string,
-  action?: 'execute' | 'cancel',
+  action?: 'execute' | 'cancel', directory?: string | null,
 ): Promise<GitNetworkOperation> => {
   const runtimeKey = getRuntimeKey();
   touchNetworkOperationTracking(runtimeKey, operationId);
   const actionPath = action ? `/${action}` : '';
-  const init = action ? { method: 'POST' } : undefined;
+  const init = {
+    method: action ? 'POST' : 'GET',
+    directory: findNetworkOperationTracking(runtimeKey, operationId)?.value.directory ?? routeOfOperation(operationId, directory),
+    isCurrentVisit: action === 'execute' ? captureRuntimeInstance() : undefined,
+  };
   const operation = await requestNetworkOperation(
     `${API_BASE}/network-operations/${encodeURIComponent(operationId)}${actionPath}`,
     init,
@@ -1992,15 +1805,15 @@ export async function executeNetworkOperation(operationId: string): Promise<GitN
   return requestTrackedNetworkOperation(operationId, 'execute');
 }
 
-export async function getNetworkOperation(operationId: string): Promise<GitNetworkOperation> {
-  return requestTrackedNetworkOperation(operationId);
+export async function getNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation> {
+  return requestTrackedNetworkOperation(operationId, undefined, directory);
 }
 
-export async function cancelNetworkOperation(operationId: string): Promise<GitNetworkOperation> {
-  return requestTrackedNetworkOperation(operationId, 'cancel');
+export async function cancelNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation> {
+  return requestTrackedNetworkOperation(operationId, 'cancel', directory);
 }
 
-export async function listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[] }> {
+export async function listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[]; hashActions?: GitStashHashActions }> {
   const response = await runtimeFetch(buildUrl(`${API_BASE}/stashes`, directory));
   if (!response.ok) {
     const error = await response.json().catch(() => ({ error: response.statusText }));
@@ -2023,7 +1836,7 @@ export async function countGitStashFiles(directory: string, refs: string[]): Pro
 }
 
 export async function stashGitChanges(directory: string, options: { message?: string } = {}): Promise<{ success: boolean; created: boolean; message: string; output: string }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/stash`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/stash`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options),
@@ -2036,16 +1849,13 @@ export async function stashGitChanges(directory: string, options: { message?: st
 }
 
 const postStashRef = async (directory: string, path: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> => {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/${path}`, directory), {
+  const runtimeKey = getRuntimeKey();
+  const request = fetchStatusMutation(`${API_BASE}/${path}`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options),
   });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || `Failed to ${path}`);
-  }
-  return completeStatusMutation(directory, response);
+  return completeGitStashRequest<{ success: boolean; ref: string }>(request, directory, path, completeStatusMutation, runtimeKey);
 };
 
 export const applyGitStash = (directory: string, options: { ref: string }) => postStashRef(directory, 'stash/apply', options);
@@ -2053,7 +1863,7 @@ export const popGitStash = (directory: string, options: { ref: string }) => post
 export const dropGitStash = (directory: string, options: { ref: string }) => postStashRef(directory, 'stash/drop', options);
 
 export async function checkoutBranch(directory: string, branch: string): Promise<{ success: boolean; branch: string }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/checkout`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/checkout`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ branch }),
@@ -2070,7 +1880,7 @@ export async function createBranch(
   name: string,
   startPoint?: string
 ): Promise<{ success: boolean; branch: string }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/branches`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/branches`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, startPoint }),
@@ -2087,7 +1897,7 @@ export async function renameBranch(
   oldName: string,
   newName: string
 ): Promise<{ success: boolean; branch: string }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/branches/rename`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/branches/rename`, directory, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ oldName, newName }),
@@ -2122,7 +1932,7 @@ export async function getGitLog(
 const changeIdAmendSchema = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/), changeId: z.string().regex(/^I[0-9a-f]{40}$/) });
 
 export async function addChangeIdToHead(directory: string, expectedHead: string): Promise<{ sha: string; changeId: string }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/change-id`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/change-id`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ expectedHead }),
@@ -2131,7 +1941,7 @@ export async function addChangeIdToHead(directory: string, expectedHead: string)
     const message = await response.json().catch(() => ({ error: response.statusText }));
     throw new Error(message.error || 'Failed to add a Change-Id');
   }
-  invalidateGitStatusCache(directory);
+  invalidateGitMutationResponse(directory, response);
   return changeIdAmendSchema.parse(await response.json());
 }
 
@@ -2300,7 +2110,7 @@ export async function rebase(
   directory: string,
   options: { onto: string }
 ): Promise<{ success: boolean; conflict?: boolean; conflictFiles?: string[] }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/rebase`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/rebase`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options),
@@ -2313,7 +2123,7 @@ export async function rebase(
 }
 
 export async function abortRebase(directory: string): Promise<{ success: boolean }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/rebase/abort`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/rebase/abort`, directory, {
     method: 'POST',
   });
   if (!response.ok) {
@@ -2327,7 +2137,7 @@ export async function merge(
   directory: string,
   options: { branch: string }
 ): Promise<{ success: boolean; conflict?: boolean; conflictFiles?: string[] }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/merge`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/merge`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(options),
@@ -2343,7 +2153,7 @@ export async function checkoutCommit(
   directory: string,
   hash: string
 ): Promise<CheckoutCommitResponse> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/checkout-commit`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/checkout-commit`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ hash }),
@@ -2359,7 +2169,7 @@ export async function cherryPick(
   directory: string,
   hash: string
 ): Promise<CherryPickResponse> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/cherry-pick`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/cherry-pick`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ hash }),
@@ -2375,7 +2185,7 @@ export async function revertCommit(
   directory: string,
   hash: string
 ): Promise<RevertCommitResponse> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/revert-commit`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/revert-commit`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ hash }),
@@ -2393,7 +2203,7 @@ export async function resetToCommit(
   mode: 'soft' | 'mixed' | 'hard',
   force?: boolean
 ): Promise<ResetToCommitResponse> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/reset-to-commit`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/reset-to-commit`, directory, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ hash, mode, force }),
@@ -2406,7 +2216,7 @@ export async function resetToCommit(
 }
 
 export async function abortMerge(directory: string): Promise<{ success: boolean }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/merge/abort`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/merge/abort`, directory, {
     method: 'POST',
   });
   if (!response.ok) {
@@ -2417,7 +2227,7 @@ export async function abortMerge(directory: string): Promise<{ success: boolean 
 }
 
 export async function continueRebase(directory: string): Promise<{ success: boolean; conflict: boolean; conflictFiles?: string[] }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/rebase/continue`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/rebase/continue`, directory, {
     method: 'POST',
   });
   if (!response.ok) {
@@ -2428,7 +2238,7 @@ export async function continueRebase(directory: string): Promise<{ success: bool
 }
 
 export async function continueMerge(directory: string): Promise<{ success: boolean; conflict: boolean; conflictFiles?: string[] }> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/merge/continue`, directory), {
+  const response = await fetchStatusMutation(`${API_BASE}/merge/continue`, directory, {
     method: 'POST',
   });
   if (!response.ok) {
@@ -2436,19 +2246,6 @@ export async function continueMerge(directory: string): Promise<{ success: boole
     throw new Error(error.error || 'Failed to continue merge');
   }
   return completeStatusMutation(directory, response);
-}
-
-export async function stash(
-  directory: string,
-  options?: { message?: string; includeUntracked?: boolean }
-): Promise<{ success: boolean }> {
-  await stashGitChanges(directory, { message: options?.message });
-  return { success: true };
-}
-
-export async function stashPop(directory: string): Promise<{ success: boolean }> {
-  await popGitStash(directory, { ref: 'stash@{0}' });
-  return { success: true };
 }
 
 export async function getConflictDetails(directory: string): Promise<MergeConflictDetails> {
@@ -2469,35 +2266,12 @@ export async function validateWorktreeDirectory(
   resolvedCwd: string | null;
 }> {
   const response = await runtimeFetch(`${API_BASE}/validate-directory`, {
-    method: 'POST',
+    method: 'POST', directory: worktreeRoot,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ directory, worktreeRoot }),
   });
   if (!response.ok) {
     throw new Error(`Failed to validate worktree directory: ${response.statusText}`);
-  }
-  return response.json();
-}
-
-export async function canonicalizeWorktreeState(
-  directory: string
-): Promise<{
-  worktreeRoot: string | null;
-  cwd: string | null;
-  branch: string | null;
-  headState: 'branch' | 'detached' | 'unborn';
-  worktreeStatus: 'pending' | 'ready' | 'missing' | 'invalid' | 'not-a-repo';
-  legacy: boolean;
-  degraded: boolean;
-  attentionReason?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect' | null;
-}> {
-  const response = await runtimeFetch(`${API_BASE}/canonicalize-worktree-state`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ directory }),
-  });
-  if (!response.ok) {
-    throw new Error(`Failed to canonicalize worktree state: ${response.statusText}`);
   }
   return response.json();
 }

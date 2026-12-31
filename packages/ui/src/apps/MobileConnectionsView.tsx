@@ -1,35 +1,43 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { BusyDots } from '@/components/ui/busy-dots';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSection } from '@/components/ui/MobileSheetList';
 import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { useI18n } from '@/lib/i18n';
+import type { PairingConnectionPayload } from '@/lib/connectionPayload';
+import { mobileConnectLinkRefusalKey } from '@/lib/connectLinkHeadersConfirm';
 import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { cn } from '@/lib/utils';
 
 import { MobileConnectionDebugPanel } from './MobileConnectionDebugPanel';
+import { MobileMachines } from './MobileMachineList';
 import { MobileConnectionHeaders } from './MobileConnectionHeaders';
 import { MobileConnectionHeartbeat } from './MobileConnectionHeartbeat';
+import type { PhoneConnectTarget } from './mobileHubMachine';
 import { useDebugPanelLongPress } from './mobileConnectionDebug';
 import { mobileConnectionInputClass, mobileInputKeyboardProps } from './mobileConnectionUi';
 import {
   connectionDisplayUrl,
   isActiveRuntimeConnection,
   loadMobileConnectionHeaders,
+  pushServerIdOf,
   useMobileConnection,
   type MobileSavedConnection,
 } from './mobileConnections';
 import { forgetPushTokenForConnection } from './mobilePushTokens';
+import { forgetServerResponses } from './mobileServerResponses';
 import { isQrScanSupported, parseConnectionPayload, scanConnectionQr } from './mobileQrScan';
 import { MobileQrConnectionLoading, MobileQrScannerOverlay } from './MobileQrScannerOverlay';
 import { buildMobileHeaderValues, createMobileHeaderDrafts, type MobileHeaderDraft } from './mobileRequestHeaders';
 
 export type MobileConnectionNotice = {
-  kind: 'unreachable' | 'relay-limit' | 'auth-expired';
+  kind: 'connecting' | 'unreachable' | 'relay-limit' | 'auth-expired';
   label: string;
 };
 
@@ -51,8 +59,14 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
   const conn = useMobileConnection(onConnected);
   const {
     connections, isBusy, isPasswordBusy, error, pendingConnection,
-    connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError,
+    connect, submitPassword, cancelPassword, saveConnection, removeConnection, setError, connectAccountMachine,
   } = conn;
+  const redeemPairing = async (pairing: PairingConnectionPayload): Promise<void> => {
+    const refusal = mobileConnectLinkRefusalKey(pairing);
+    if (refusal) setError(t(refusal));
+    else await conn.redeemPairingConnection(pairing);
+  };
+  const savedIds = React.useMemo(() => new Set(connections.flatMap((connection) => [connection.instanceId, pushServerIdOf(connection)].filter((id): id is string => Boolean(id)))), [connections]);
 
   const [formTarget, setFormTarget] = React.useState<FormTarget | null>(null);
   const [url, setUrl] = React.useState('');
@@ -98,6 +112,16 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     setFormTarget({ kind: 'add' });
   };
 
+  const openHubMachine = (target: PhoneConnectTarget) => {
+    if (target.kind === 'pairing') {
+      setError(t('mobile.instances.hub.pairing'));
+      return;
+    }
+    openAddForm();
+    setUrl(target.url);
+    setLabel(target.label);
+  };
+
   const openEditForm = (connection: MobileSavedConnection) => {
     const request = ++editRequestRef.current;
     setActionsId(null);
@@ -119,7 +143,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       const payload = parseConnectionPayload(value);
       if (payload) {
         if ('pairing' in payload) {
-          void conn.redeemPairingConnection(payload.pairing);
+          void redeemPairing(payload.pairing);
           return;
         }
         setUrl(payload.url);
@@ -181,7 +205,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
           break;
         case 'pairing':
           setIsCompletingScan(true);
-          await conn.redeemPairingConnection(result.pairing);
+          await redeemPairing(result.pairing);
           break;
         case 'permission-denied':
           setError(t('mobile.connect.scan.permissionDenied'));
@@ -230,13 +254,15 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     if (formTarget?.kind === 'edit' && formTarget.id === id) closeForm();
     const wasLast = connections.length === 1;
     const target = connections.find((connection) => connection.id === id);
-    void (target ? forgetPushTokenForConnection(target) : Promise.resolve()).then(() => removeConnection(id)).then((removed) => {
+    void (target ? forgetPushTokenForConnection(target) : Promise.resolve()).then(() => removeConnection(id)).then(async (removed) => {
+      if (removed) await forgetServerResponses(removed, connections);
       if (!removed || mode !== 'instances') return;
       if (wasLast || isActiveRuntimeConnection(removed)) props.onActiveConnectionDeleted();
     });
   };
 
   const liveConnection = mode === 'instances' ? connections.find(isActiveRuntimeConnection) ?? null : null;
+  const machines = <MobileMachines savedIds={savedIds} connector={connectAccountMachine} disabled={isBusy} welcome={mode === 'welcome'} hub={liveConnection ? openHubMachine : null} />;
   const leadConnection = liveConnection ?? connections[0] ?? null;
   const otherConnections = connections.filter((connection) => connection !== leadConnection);
   const addressOf = (connection: MobileSavedConnection): string =>
@@ -245,25 +271,33 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     <button
       type="button"
       aria-label={t('mobile.instances.actionsAria', { label: connection.label })}
-      className={cn('flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground touch-manipulation focus:outline-none active:bg-interactive-hover', className)}
+      className={cn('flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground touch-manipulation transition-colors hover:text-foreground active:text-foreground focus:outline-none', className)}
       onClick={() => setActionsId(connection.id)}
     >
       <Icon name="more" className="size-4" />
     </button>
   );
 
-  const noticeBanner = mode === 'welcome' && props.notice ? (
-    <div role="status" className="flex items-center gap-2.5 rounded-lg bg-[var(--status-warning-background)] px-3 py-2.5">
-      <Icon name={props.notice.kind === 'auth-expired' ? 'lock' : 'cloud-off'} className="size-4 shrink-0 text-[var(--status-warning)]" />
-      <p className="min-w-0 flex-1 typography-meta text-foreground">
+  const noticeBanner = mode === 'welcome' && props.notice?.kind === 'connecting' ? (
+    <p role="status" className="px-1 text-center typography-meta text-muted-foreground">
+      {t('mobile.connect.splash.connectingTo')} {props.notice.label}
+      <BusyDots />
+    </p>
+  ) : mode === 'welcome' && props.notice ? (
+    <div role="status">
+      <Banner tone="warning" icon={props.notice.kind === 'auth-expired' ? 'lock' : 'cloud-off'}>
         {props.notice.kind === 'auth-expired'
           ? t('mobile.connect.notice.authExpired', { label: props.notice.label })
           : props.notice.kind === 'relay-limit'
             ? t('mobile.connect.notice.relayLimit', { label: props.notice.label })
             : t('mobile.connect.notice.unreachable', { label: props.notice.label })}
-      </p>
+      </Banner>
     </div>
   ) : null;
+
+  const connectingStatus = (
+    <span role="status" className="sr-only">{isBusy || isPasswordBusy ? t('mobile.connect.connecting') : ''}</span>
+  );
 
   const errorLine = error && !formTarget
     ? <p className="px-1 text-center typography-meta text-[var(--status-error-text)]">{error}</p>
@@ -295,8 +329,8 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
             >
               <Icon name="scan-2" className={cn('size-5 text-muted-foreground', scanBlink)} />
               <span className="flex flex-col">
-                <span className="typography-ui-label font-medium text-foreground">{isBusy ? t('mobile.connect.connecting') : t('mobile.connect.scanQr')}</span>
-                <span className="typography-micro text-muted-foreground">{t('mobile.connect.firstRun.scanHint')}</span>
+                <span className="typography-ui-label font-medium text-foreground">{t('mobile.connect.scanQr')}</span>
+                <span className="typography-micro text-muted-foreground">{t('settings.machines.devices.connectPhone')}</span>
               </span>
             </button>
           ) : null}
@@ -320,7 +354,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     <section
       {...(mode === 'instances' ? debugLongPress : null)}
       aria-label={leadConnection.label}
-      className="oc-tile relative flex flex-col rounded-xl p-4"
+      className="oc-tile relative flex shrink-0 flex-col rounded-xl p-4"
     >
       {actionsButton(leadConnection, 'absolute top-1.5 inset-e-1.5')}
       {liveConnection ? null : (
@@ -341,9 +375,8 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
         />
       ) : (
         <div className="flex h-9 items-center pt-3">
-          <Button type="button" disabled={isBusy} onClick={() => connectTo(leadConnection)}>
-            {connectingId === leadConnection.id ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}
-            {connectingId === leadConnection.id ? t('mobile.connect.connecting') : t('mobile.connect.connectButton')}
+          <Button type="button" disabled={isBusy} aria-busy={connectingId === leadConnection.id} onClick={() => connectTo(leadConnection)}>
+            <ButtonFeedback state={connectingId === leadConnection.id ? 'pending' : null}>{t('mobile.connect.connectButton')}</ButtonFeedback>
           </Button>
         </div>
       )}
@@ -358,7 +391,8 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
           <MobileSheetRow
             key={connection.id}
             disabled={isBusy}
-            meta={connecting ? <Icon name="loader-4" className="size-4 animate-spin" /> : undefined}
+            aria-busy={connecting}
+            meta={<span className="flex size-4">{connecting ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}</span>}
             action={actionsButton(connection)}
             onClick={() => connectTo(connection)}
           >
@@ -385,7 +419,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
           </Button>
           <button
             type="button"
-            className="min-h-9 px-2 typography-meta text-muted-foreground touch-manipulation focus:outline-none active:text-foreground"
+            className="min-h-9 px-2 typography-meta text-muted-foreground touch-manipulation transition-colors hover:text-foreground active:text-foreground focus:outline-none"
             onClick={openAddForm}
           >
             {t(mode === 'welcome' ? 'mobile.connect.manual.toggle' : 'mobile.instances.addManual')}
@@ -423,8 +457,8 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
         <Button type="button" variant="ghost" onClick={() => { setPassword(''); cancelPassword(); }}>
           {t('mobile.connect.cancelPassword')}
         </Button>
-        <Button type="submit" disabled={isPasswordBusy || !password.trim()}>
-          {isPasswordBusy ? t('mobile.connect.connecting') : t('mobile.connect.unlockButton')}
+        <Button type="submit" disabled={isPasswordBusy || !password.trim()} aria-busy={isPasswordBusy}>
+          <ButtonFeedback state={isPasswordBusy ? 'pending' : null}>{t('mobile.connect.unlockButton')}</ButtonFeedback>
         </Button>
       </div>
     </form>
@@ -434,12 +468,21 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {noticeBanner}
       {leadCard}
-      <div className="mt-auto">{otherList}</div>
+      <div className="mt-auto">
+        {machines}
+        {otherList}
+      </div>
     </div>
-  ) : firstRun);
+  ) : (
+    <>
+      {firstRun}
+      <div className="pt-3">{machines}</div>
+    </>
+  ));
 
   const forms = (
     <>
+      {formTarget && !pendingConnection ? null : connectingStatus}
       {isScanning ? <MobileQrScannerOverlay onCancel={() => scanAbortRef.current?.abort()} /> : null}
       {isCompletingScan ? <MobileQrConnectionLoading /> : null}
       {debugOpen ? <MobileConnectionDebugPanel onClose={() => setDebugOpen(false)} /> : null}
@@ -452,7 +495,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
             </MobileSheetRow>
             <MobileSheetRow
               icon="delete-bin"
-              destructive
+              destructive={confirmingDelete ? 'confirm' : true}
               disabled={isSaving}
               onClick={() => {
                 if (confirmingDelete) deleteConnection(actionsConnection.id);
@@ -460,7 +503,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
               }}
             >
               {confirmingDelete
-                ? t('mobile.instances.confirmDeleteAria', { label: actionsConnection.label })
+                ? t('settings.mcp.page.deleteDialog.title', { name: actionsConnection.label })
                 : t('mobile.instances.delete')}
             </MobileSheetRow>
           </>
@@ -471,7 +514,7 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
         open={formTarget !== null && !pendingConnection}
         title={formTarget?.kind === 'edit'
           ? t('mobile.instances.editTitle')
-          : t(mode === 'welcome' ? 'mobile.connect.manual.toggle' : 'mobile.instances.addTitle')}
+          : t(mode === 'welcome' ? 'mobile.connect.manual.toggle' : 'settings.machines.add.title')}
         onClose={closeForm}
       >
         <form className="flex flex-col gap-3 px-1 pb-1" onSubmit={submitForm}>
@@ -521,14 +564,17 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
           {error ? <p className="px-1 typography-meta text-[var(--status-error-text)]">{error}</p> : null}
           <div className="flex justify-end">
             {mode === 'welcome' && formTarget?.kind === 'add' ? (
-              <Button type="submit" disabled={isBusy || isScanning || !url.trim()}>
-                {isBusy ? t('mobile.connect.connecting') : t('mobile.connect.connectButton')}
+              <Button type="submit" disabled={isBusy || isScanning || !url.trim()} aria-busy={isBusy}>
+                <ButtonFeedback state={isBusy ? 'pending' : null}>{t('mobile.connect.connectButton')}</ButtonFeedback>
               </Button>
             ) : (
-              <Button type="submit" disabled={isSaving}>
-                {editingConnection ? t('mobile.instances.saveEdit') : t('mobile.instances.saveNew')}
+              <Button type="submit" disabled={isSaving} aria-busy={isSaving}>
+                <ButtonFeedback state={isSaving ? 'pending' : null}>
+                  {editingConnection ? t('mobile.instances.saveEdit') : t('mobile.instances.saveNew')}
+                </ButtonFeedback>
               </Button>
             )}
+            {connectingStatus}
           </div>
         </form>
       </MobileOverlayPanel>
@@ -560,7 +606,10 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
       >
         <div className="mx-auto flex w-full max-w-[380px] flex-1 flex-col">
           {leadConnection || pendingConnection ? (
-            <header className="flex items-center gap-2 px-1 pb-4 pt-2">
+            <header
+              className="flex items-center gap-2 px-1 pb-4 pt-2"
+              style={{ paddingLeft: 'max(0.25rem, calc(var(--oc-window-controls-left, 0px) - max(1rem, (100vw - 380px) / 2)))' }}
+            >
               {logo(24)}
               <span className="typography-ui-label font-semibold">OpenChamber</span>
             </header>

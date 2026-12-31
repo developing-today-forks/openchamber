@@ -30,6 +30,10 @@ const createResponse = () => {
       body = payload;
       return this;
     },
+    end(payload) {
+      body = JSON.parse(payload);
+      return this;
+    },
     setHeader(name, value) {
       headers.set(name.toLowerCase(), value);
       return this;
@@ -214,6 +218,64 @@ describe('ui auth client credential seam', () => {
     await auth.requireAuth(deniedReq, deniedRes, () => {});
     expect(deniedRes.statusCode).toBe(401);
     expect(deniedRes.body).toEqual({ error: 'Client authentication required', locked: true, clientAuthRequired: true });
+  });
+
+  describe('relay requests without a UI password', () => {
+    const relayRequest = (headers = {}) => {
+      const req = { method: 'GET', url: '/api/config', headers: { ...headers, ...relayProofHeaders() } };
+      consumeRelayProof(req);
+      return req;
+    };
+    const createRelayAuth = async () => {
+      const createUiAuth = await loadCreateUiAuth();
+      return createUiAuth({
+        clientAuthController: {
+          authenticateBearerToken: async (token) => token === 'client-token' ? { ok: true, clientId: 'device-1' } : null,
+        },
+      });
+    };
+
+    it('rejects a relay request with no, an invalid, or a cookie-only credential', async () => {
+      const auth = await createRelayAuth();
+      for (const headers of [{}, { authorization: 'Bearer invalid-token' }, { cookie: 'oc_ui_session=forged' }]) {
+        const req = relayRequest(headers);
+        const res = createResponse();
+        let called = false;
+        await auth.requireAuth(req, res, () => { called = true; });
+        expect(called).toBe(false);
+        expect(res.statusCode).toBe(401);
+        expect(await auth.resolveAuthContext(relayRequest(headers), createResponse())).toBeNull();
+        expect(await auth.ensureSessionToken(relayRequest(headers), createResponse())).toBeNull();
+        const statusRes = createResponse();
+        await auth.handleSessionStatus(relayRequest(headers), statusRes);
+        expect(statusRes.statusCode).toBe(401);
+        const tokenRes = createResponse();
+        await auth.handleUrlAuthToken(Object.assign(relayRequest(headers), { body: {} }), tokenRes);
+        expect(tokenRes.statusCode).toBe(401);
+      }
+      const sessionRes = createResponse();
+      let sessionCalled = false;
+      await auth.requireSessionAuth(relayRequest({ authorization: 'Bearer client-token' }), sessionRes, () => { sessionCalled = true; });
+      expect(sessionCalled).toBe(false);
+      expect(sessionRes.statusCode).toBe(401);
+    });
+
+    it('accepts a relay request with a valid device token', async () => {
+      const auth = await createRelayAuth();
+      let called = false;
+      await auth.requireAuth(relayRequest({ authorization: 'Bearer client-token' }), createResponse(), () => { called = true; });
+      expect(called).toBe(true);
+      const context = await auth.resolveAuthContext(relayRequest({ authorization: 'Bearer client-token' }), createResponse());
+      expect(context?.type).toBe('client');
+    });
+
+    it('keeps local passwordless requests open', async () => {
+      const auth = await createRelayAuth();
+      let called = false;
+      await auth.requireAuth({ method: 'GET', headers: {} }, createResponse(), () => { called = true; });
+      expect(called).toBe(true);
+      expect((await auth.resolveAuthContext({ method: 'GET', headers: {} }, createResponse()))?.type).toBe('session');
+    });
   });
 
   it('reports authenticated client session status with bearer credentials', async () => {
@@ -462,6 +524,7 @@ describe('ui auth client credential seam', () => {
     const auth = createUiAuth({
       password: 'secret',
       sessionTtlMs: 123_000,
+      getServerId: async () => 'server-1',
       clientAuthController: {
         createClient: async (input) => {
           createClientInput = input;
@@ -495,6 +558,7 @@ describe('ui auth client credential seam', () => {
     await auth.handleSessionCreate(req, res);
 
     expect(res.body.clientToken).toBe('client-token');
+    expect(res.body.serverId).toBe('server-1');
     expect(createClientInput.fallbackLabel).toBe('OpenChamber Desktop');
     const expiresAt = Date.parse(createClientInput.expiresAt);
     expect(expiresAt).toBeGreaterThanOrEqual(before + 122_000);
@@ -630,7 +694,7 @@ describe('ui auth login rate limit', () => {
         ip: forwardedFor,
         socket: { remoteAddress: '::ffff:192.168.1.50' },
         headers: { host: '127.0.0.1:3000', 'x-forwarded-for': forwardedFor },
-        body: { password: 'wrong' },
+        body: { password: '' },
       };
       const res = createResponse();
       await auth.handleSessionCreate(req, res);
@@ -655,7 +719,7 @@ describe('ui auth login rate limit', () => {
         ip: forwardedFor,
         socket: { remoteAddress: '127.0.0.1' },
         headers: { host: '127.0.0.1:3000', 'x-forwarded-for': forwardedFor },
-        body: { password: 'wrong' },
+        body: { password: '' },
       };
       const res = createResponse();
       await auth.handleSessionCreate(req, res);
@@ -679,7 +743,7 @@ describe('ui auth login rate limit', () => {
         ip: forwardedFor,
         socket: { remoteAddress: 'fe80::1' },
         headers: { host: '127.0.0.1:3000', 'x-forwarded-for': forwardedFor },
-        body: { password: 'wrong' },
+        body: { password: '' },
       };
       const res = createResponse();
       await auth.handleSessionCreate(req, res);
@@ -705,7 +769,7 @@ describe('ui auth login rate limit', () => {
         ip: forwardedFor ?? '127.0.0.1',
         socket: { remoteAddress: '127.0.0.1' },
         headers: { host: '127.0.0.1:3000', ...headers },
-        body: { password: 'wrong' },
+        body: { password: '' },
       };
       consumeRelayProof(req);
       const res = createResponse();
@@ -742,7 +806,7 @@ describe('ui auth login rate limit', () => {
           ip: forwardedFor,
           socket: { remoteAddress: peer },
           headers: { host: '127.0.0.1:3000', 'x-forwarded-for': forwardedFor },
-          body: { password: 'wrong' },
+          body: { password: '' },
         };
         const res = createResponse();
         await auth.handleSessionCreate(req, res);
@@ -777,7 +841,7 @@ describe('ui auth login rate limit', () => {
           headers: { host: '127.0.0.1:3000' },
           body: index % 2 === 0
             ? { response: { id: 'invalid-passkey-credential' } }
-            : { password: 'wrong' },
+            : { password: '' },
         };
         const res = createResponse();
         if (index % 2 === 0) {

@@ -1,12 +1,13 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { BridgeOutboundMessage } from './bridge';
+import { hostMessage, location } from './hostMessage.fixture';
 
 describe('VS Code webview bridge requests', () => {
   const originalWindow = globalThis.window;
   const originalAcquire = (globalThis as typeof globalThis & { acquireVsCodeApi?: unknown }).acquireVsCodeApi;
   const messages: BridgeOutboundMessage[] = [];
-  const fakeWindow = new EventTarget();
+  const fakeWindow = Object.assign(new EventTarget(), { location });
   let bridgeModule: typeof import('./bridge');
 
   before(async () => {
@@ -51,18 +52,44 @@ describe('VS Code webview bridge requests', () => {
     assert.deepEqual(messages[0], { type: 'webview:ready' });
     const request = messages[1] as { id: string; payload?: { streamId?: string } };
     assert.equal(request.payload?.streamId, 'sse_webview_1_1');
-    fakeWindow.dispatchEvent(new MessageEvent('message', {
-      data: {
+    fakeWindow.dispatchEvent(hostMessage({
         id: request.id,
         type: 'api:sse:start',
         success: true,
         data: { status: 200, headers: {}, streamId: 'sse_webview_1_1' },
-      },
-    }));
+    }, [fakeWindow]));
     assert.equal((await startPromise).streamId, 'sse_webview_1_1');
     assert.equal(messages.length, 2);
     postBridgeNotification('test:notification', { value: 1 });
     assert.deepEqual(messages.slice(2), [{ type: 'test:notification', payload: { value: 1 } }]);
+  });
+
+  test('only the webview and its same-origin host can deliver bridge traffic', async () => {
+    const received: unknown[] = [];
+    const offCommand = bridgeModule.onCommand('test', value => received.push(value));
+    const offTheme = bridgeModule.onThemeChange(value => received.push(value));
+    const pending = bridgeModule.sendBridgeMessage('test:read');
+    const request = messages.at(-1);
+    assert.ok(request && typeof request === 'object' && 'id' in request && typeof request.id === 'string');
+    const response = { id: request.id, success: true, data: 'child', _msgId: 'child' };
+    const command = { type: 'command', command: 'test', payload: 'command' };
+    const theme = { type: 'themeChange', theme: 'dark' };
+    const count = messages.length;
+    for (const data of [command, theme, response]) {
+      fakeWindow.dispatchEvent(hostMessage(data, []));
+      fakeWindow.dispatchEvent(hostMessage(data, null));
+      fakeWindow.dispatchEvent(hostMessage(data, [fakeWindow], 'null'));
+      fakeWindow.dispatchEvent(hostMessage(data, fakeWindow, 'https://other.example'));
+    }
+    assert.deepEqual(received, []);
+    assert.equal(messages.length, count);
+    fakeWindow.dispatchEvent(hostMessage(command, [fakeWindow]));
+    fakeWindow.dispatchEvent(hostMessage(theme));
+    fakeWindow.dispatchEvent(hostMessage({ id: request.id, success: true, data: 'host' }));
+    assert.equal(await pending, 'host');
+    assert.deepEqual(received, ['command', 'dark']);
+    offCommand();
+    offTheme();
   });
 
   test('preserves HTTP 403 trust refusal metadata on BridgeRequestError and builds a real 403 JSON Response', async () => {
@@ -70,16 +97,15 @@ describe('VS Code webview bridge requests', () => {
 
     const trustPromise = sendBridgeMessage('api:small-model:get', { directory: '/untrusted/repo' });
     const trustRequest = messages.at(-1) as { id: string };
-    fakeWindow.dispatchEvent(new MessageEvent('message', {
-      data: {
+    fakeWindow.dispatchEvent(hostMessage({
         id: trustRequest.id,
         type: 'api:small-model:get',
         success: false,
         status: 403,
         code: 'opencode_trust_required',
         directory: '/untrusted/repo',
+        activation: true,
         error: 'OpenCode is paused for this folder until you trust the plugins and commands in its configuration',
-      },
     }));
 
     let trustError: unknown;
@@ -101,6 +127,7 @@ describe('VS Code webview bridge requests', () => {
       error: 'OpenCode is paused for this folder until you trust the plugins and commands in its configuration',
       code: 'opencode_trust_required',
       directory: '/untrusted/repo',
+      activation: true,
     });
 
     const genericError = new BridgeRequestError('OpenCode API unavailable', undefined);

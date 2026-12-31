@@ -1,33 +1,38 @@
 import { installOpenCodeV2, supportsOpenCodeV2Install } from '../../web/server/lib/opencode/v2-install.js';
-import { isRetiredBundledCliSetting } from '../../web/server/lib/opencode/bundled-opencode-server.js';
-import { describeOpenCodeCompatibility, readOpenCodeCliVersion, readExternalOpenCodeVersion, readOpenCodeInfo, isSupportedOpenCodeVersion, type OpenCodeCompatibility } from '../../web/server/lib/opencode/compatibility.js';
+import { describeOpenCodeCompatibility, readOpenCodeCliVersion, isSupportedOpenCodeVersion, type OpenCodeCompatibility } from '../../web/server/lib/opencode/compatibility.js';
 import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
-import { spawnSync } from 'child_process';
+import { execFile, spawnSync } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import { normalizeWindowsDriveLetter } from './pathUtils';
 import { resolveWorkingDirectoryChange } from './workingDirectoryChange';
 import { createManagedProcessRegistry, type ManagedProcessRegistry } from './opencodeProcessRegistry';
+import { checkOpenCodeFileWatching } from '../../web/server/lib/opencode/launch-notices.js';
 import { prepareManagedOpenCodeEnv, withManagedOpenCodeProxy } from '../../web/server/lib/opencode/managed-opencode-env.js';
 import { assignInjectedEnv } from './injected-env';
 import { checkOpenCodeVersionOutput } from './opencodeVersion';
 import { isSameOpenCodeServer } from './opencodeServiceUrl';
 import { runOpenCodeCliUpgrade } from '../../web/server/lib/opencode/cli-upgrade.js';
 import { allocateManagedOpenCodePort, spawnManagedOpenCodeProcess } from './managed-opencode-process';
-import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
-import { isExecutable, isKnownOpenCodeDesktopAppPath, isMacOpenCodeAppBundlePath, resolveDetectedOpencodeCliPath } from './opencodeCliDiscovery';
-import { readCappedFileSync } from './opencodeConfig';
-import type { JsonValue } from './openchamberSessionState';
+import { isExecutable, isMacOpenCodeAppBundlePath } from './opencodeCliDiscovery';
 import { readMachineSetting } from './machine-settings';
 import { applyPluginSwitchPolicies } from './plugin-switches';
-import { parseJsonFileText } from '../../web/server/lib/shared/json-values.js';
+import { probeExternalOpenCode, waitForManagedOpenCodeReadiness } from './opencode-ready';
+import { promisify } from 'node:util';
+import { createOpenCodeEnvRuntime } from '../../web/server/lib/opencode/env-runtime.js';
+import { resolveServiceCliBinary } from '../../web/server/lib/opencode/shared-service.js';
+import { connectSharedOpenCodeService, type SharedOpenCodeConnection } from './sharedOpenCodeService';
+import { readOpenChamberSettings, readPinnedOpencodeBinary, resolveOpencodeCliPath, stripWrappingQuotes, validateConfiguredOpencodeBinaryForManagedStart } from './opencodeCliSettings';
+
+export { MAX_OPENCHAMBER_SETTINGS_BYTES } from './opencodeCliSettings';
 
 const t = vscode.l10n.t;
 
 const READY_CHECK_TIMEOUT_MS = 30000;
 const WINDOWS_OPENCODE_STDIN_SHUTDOWN_GRACE_MS = 3000;
+const execute = promisify(execFile);
 
 let managerOutputChannel: vscode.OutputChannel | null = null;
 
@@ -40,14 +45,11 @@ function getManagerOutputChannel(): vscode.OutputChannel {
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 type OpenCodeDebugInfo = {
-  mode: 'managed' | 'external';
+  mode: 'managed' | 'external' | 'shared';
   status: ConnectionStatus;
   lastError?: string;
   workingDirectory: string;
-  cliAvailable: boolean;
   cliPath: string | null;
-  configuredApiUrl: string | null;
-  configuredPort: number | null;
   detectedPort: number | null;
   apiPrefix: string;
   apiPrefixDetected: boolean;
@@ -62,19 +64,18 @@ type OpenCodeDebugInfo = {
   lastStartAttempts: number | null;
   version: string | null;
   secureConnection: boolean;
-  authSource: 'user-env' | 'generated' | 'rotated' | null;
+  authSource: 'user-env' | 'rotated' | 'shared-service' | null;
 };
 
 type SetWorkingDirectoryResult =
   | { success: true; path: string }
   | { success: false; error: string };
 
-type OpenCodeAuthHeaders = { Authorization: string } | Record<string, never>;
-
 export interface OpenCodeManager {
-  start(workdir?: string): Promise<void>;
+  start(): Promise<void>;
   stop(): Promise<void>;
-  restart(): Promise<void>;
+  restart(): Promise<boolean>;
+  probeHealth(): Promise<boolean>;
   refreshPluginSwitches(): Promise<{ updated: boolean; requiresManualRestart: boolean }>;
   upgradeCli(): Promise<void>;
   installV2(): Promise<void>;
@@ -82,7 +83,7 @@ export interface OpenCodeManager {
   setWorkingDirectory(path: string): Promise<SetWorkingDirectoryResult>;
   getStatus(): ConnectionStatus;
   getApiUrl(): string | null;
-  getOpenCodeAuthHeaders(): Record<string, string>;
+  getOpenCodeAuthHeaders(apiUrl?: string): Record<string, string>;
   getManagedLaunchEnvironment(): NodeJS.ProcessEnv | null;
   getWorkingDirectory(): string;
   isCliAvailable(): boolean;
@@ -108,36 +109,6 @@ function readEnvOpenCodePassword(): string {
 
 function isValidOpenCodePassword(password: string): boolean {
   return typeof password === 'string' && password.trim().length > 0;
-}
-
-// The shared settings file only needs to yield `opencodeBinary` here; cap
-// the read so a grown or non-regular settings.json cannot buffer whole (or
-// wedge the extension host on a FIFO) on every CLI resolution. Over-cap and
-// non-regular failures throw into the bare catch below and degrade to {}
-// exactly as a read failure does today. The cap is 8 MiB: settings.json is
-// one shared file with one cap, matching the web readers of the same file
-// (SETTINGS_FILE_MAX_BYTES in packages/web/server/lib/github/auth.js and
-// packages/web/server/lib/linear/auth.js). The 4 MiB this carried from
-// #1650 matched this package's own config reader instead, so a 4-8 MiB
-// settings.json read normally on web but silently degraded to {} here
-// (#1746).
-export const MAX_OPENCHAMBER_SETTINGS_BYTES = 8 * 1024 * 1024;
-
-function readOpenChamberSettings(): Record<string, JsonValue> {
-  const settingsPath = path.join(os.homedir(), '.config', 'openchamber', 'settings.json');
-  try {
-    const raw = readCappedFileSync(settingsPath, MAX_OPENCHAMBER_SETTINGS_BYTES, {
-      tooLarge: (target) => new Error(`OpenChamber settings at ${target} exceeds the ${MAX_OPENCHAMBER_SETTINGS_BYTES}-byte limit`),
-      notRegular: (target) => new Error(`OpenChamber settings at ${target} is not a regular file`),
-    });
-    const parsed: unknown = parseJsonFileText(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, JsonValue>;
-    }
-    return {};
-  } catch {
-    return {};
-  }
 }
 
 function resolvePortFromUrl(url: string): number | null {
@@ -168,16 +139,6 @@ function resolveWindowsLaunchSpec(binary: string, args: string[]): WindowsLaunch
   };
 }
 
-function stripWrappingQuotes(value: string): string {
-  const trimmed = (value || '').trim();
-  if (trimmed.length >= 2
-    && ((trimmed.startsWith('"') && trimmed.endsWith('"'))
-      || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
-    return trimmed.slice(1, -1).trim();
-  }
-  return trimmed;
-}
-
 function appendToPath(dir: string) {
   const trimmed = (dir || '').trim();
   if (!trimmed) return;
@@ -185,235 +146,6 @@ function appendToPath(dir: string) {
   const parts = current.split(path.delimiter).filter(Boolean);
   if (parts.includes(trimmed)) return;
   process.env.PATH = [trimmed, ...parts].join(path.delimiter);
-}
-
-function normalizeConfiguredOpencodeBinary(raw: string): string | null {
-  const trimmed = stripWrappingQuotes(raw);
-  if (!trimmed) {
-    return null;
-  }
-  try {
-    const stat = fs.statSync(trimmed);
-    if (stat.isDirectory()) {
-      return path.join(trimmed, process.platform === 'win32' ? 'opencode.exe' : 'opencode');
-    }
-  } catch {
-    // Keep the explicit path so strict startup validation can report it.
-  }
-  return trimmed;
-}
-
-function createConfiguredOpencodeBinaryError(raw: string, normalized: string): Error {
-  const messageSuffix = 'OpenChamber needs the standalone opencode CLI. Install it and set openchamber.opencodeBinary to the CLI path, for example ~/.opencode/bin/opencode, or leave the setting empty to use PATH lookup.';
-  if (isKnownOpenCodeDesktopAppPath(raw) || isKnownOpenCodeDesktopAppPath(normalized)) {
-    const platformName = process.platform === 'win32' ? 'Windows desktop app install' : 'macOS desktop app bundle';
-    return new Error(`Configured OpenCode binary points at the ${platformName}, not the CLI: ${normalized}. ${messageSuffix}`);
-  }
-
-  try {
-    const rawStat = fs.statSync(raw);
-    if (rawStat.isDirectory()) {
-      return new Error(`Configured OpenCode binary directory does not contain an executable ${process.platform === 'win32' ? 'opencode.exe' : 'opencode'}: ${raw}. ${messageSuffix}`);
-    }
-  } catch {
-    // The normalized path check below produces the missing-path error.
-  }
-
-  try {
-    const stat = fs.statSync(normalized);
-    if (!stat.isFile()) {
-      return new Error(`Configured OpenCode binary is not a file: ${normalized}. ${messageSuffix}`);
-    }
-    return new Error(`Configured OpenCode binary is not executable: ${normalized}. ${messageSuffix}`);
-  } catch {
-    return new Error(`Configured OpenCode binary not found: ${normalized}. ${messageSuffix}`);
-  }
-}
-
-function readPinnedOpencodeBinary(): { raw: string; binary: string | null } | null {
-  const raw = readEnterprisePolicy().opencodeBinary;
-  if (!raw) {
-    return null;
-  }
-  const normalized = normalizeConfiguredOpencodeBinary(raw);
-  const usable = normalized !== null && isExecutable(normalized) && !isKnownOpenCodeDesktopAppPath(normalized);
-  return { raw: normalized || raw, binary: usable ? normalized : null };
-}
-
-function validateConfiguredOpencodeBinaryForManagedStart(): string | null {
-  const pinned = readPinnedOpencodeBinary();
-  if (pinned) {
-    if (pinned.binary) {
-      return pinned.binary;
-    }
-    throw new Error(
-      `The OpenCode CLI pinned by your administrator (opencodeBinary in the OpenChamber policy file) is missing or not executable: ${pinned.raw}. `
-      + 'Ask your administrator to install the standalone opencode CLI at that path or update the policy.'
-    );
-  }
-
-  const candidates: string[] = [];
-  try {
-    const raw = readMachineSetting('opencodeBinary');
-    if (raw.trim()) {
-      candidates.push(raw.trim());
-    }
-  } catch {
-    // ignore
-  }
-
-  try {
-    const settings = readOpenChamberSettings();
-    const raw = typeof settings.opencodeBinary === 'string' ? settings.opencodeBinary.trim() : '';
-    if (raw && !isRetiredBundledCliSetting(raw)) candidates.push(raw);
-  } catch {
-    // ignore
-  }
-
-  const raw = candidates[0];
-  if (!raw) {
-    return null;
-  }
-
-  const normalized = normalizeConfiguredOpencodeBinary(raw);
-  if (!normalized) {
-    return null;
-  }
-
-  if (isExecutable(normalized) && !isKnownOpenCodeDesktopAppPath(normalized)) {
-    return normalized;
-  }
-
-  throw createConfiguredOpencodeBinaryError(raw, normalized);
-}
-
-function resolveOpencodeCliPath(): string | null {
-  const pinned = readPinnedOpencodeBinary();
-  if (pinned) {
-    return pinned.binary;
-  }
-
-  const configured = (() => {
-    try {
-      return normalizeConfiguredOpencodeBinary(readMachineSetting('opencodeBinary'));
-    } catch {
-      return null;
-    }
-  })();
-
-  if (configured && isExecutable(configured) && !isKnownOpenCodeDesktopAppPath(configured)) {
-    return configured;
-  }
-
-  const sharedFromOpenChamber = (() => {
-    try {
-      const settings = readOpenChamberSettings();
-      const candidate = settings.opencodeBinary;
-      if (typeof candidate !== 'string') {
-        return null;
-      }
-      return normalizeConfiguredOpencodeBinary(candidate);
-    } catch {
-      return null;
-    }
-  })();
-
-  if (sharedFromOpenChamber && isExecutable(sharedFromOpenChamber) && !isKnownOpenCodeDesktopAppPath(sharedFromOpenChamber)) {
-    return sharedFromOpenChamber;
-  }
-
-  const explicit = [
-    process.env.OPENCODE_BINARY,
-    process.env.OPENCODE_PATH,
-    process.env.OPENCHAMBER_OPENCODE_PATH,
-    process.env.OPENCHAMBER_OPENCODE_BIN,
-  ]
-    .map((v) => (typeof v === 'string' ? stripWrappingQuotes(v) : ''))
-    .filter(Boolean);
-
-  for (const candidate of explicit) {
-    if (isExecutable(candidate) && !isKnownOpenCodeDesktopAppPath(candidate)) {
-      return candidate;
-    }
-  }
-
-  return resolveDetectedOpencodeCliPath();
-}
-
-type ReadyResult =
-  | { ok: true; baseUrl: string; elapsedMs: number; attempts: number; version: string | null }
-  | { ok: false; elapsedMs: number; attempts: number; version: null };
-
-function normalizeBaseUrl(value: string): string {
-  return value.replace(/\/+$/, '');
-}
-
-function getCandidateBaseUrls(serverUrl: string): string[] {
-  const normalized = normalizeBaseUrl(serverUrl);
-  try {
-    const parsed = new URL(normalized);
-    const origin = parsed.origin;
-
-    const candidates: string[] = [];
-    const add = (url: string) => {
-      const v = normalizeBaseUrl(url);
-      if (!candidates.includes(v)) candidates.push(v);
-    };
-
-    const normalizedPath = parsed.pathname.replace(/\/+$/, '');
-    add(origin);
-    if (normalizedPath === '' || normalizedPath === '/') {
-      add(normalized);
-    }
-
-    return candidates;
-  } catch {
-    return [normalized];
-  }
-}
-
-async function waitForReady(
-  serverUrl: string,
-  timeoutMs = 15000,
-  authHeaders: Record<string, string> = {},
-  signal?: AbortSignal,
-): Promise<ReadyResult> {
-  const start = Date.now();
-  const candidates = getCandidateBaseUrls(serverUrl);
-  let attempts = 0;
-
-  while (Date.now() - start < timeoutMs) {
-    for (const baseUrl of candidates) {
-      signal?.throwIfAborted();
-      attempts += 1;
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 3000);
-      const abort = () => controller.abort();
-      signal?.addEventListener('abort', abort, { once: true });
-      try {
-        const url = new URL(`${baseUrl}/api/info`);
-        const res = await fetch(url.toString(), {
-          method: 'GET',
-          headers: { Accept: 'application/json', ...authHeaders },
-          signal: controller.signal,
-        });
-
-        const body = await readOpenCodeInfo(res);
-        if (body && isSupportedOpenCodeVersion(body.version)) {
-          return { ok: true, baseUrl, elapsedMs: Date.now() - start, attempts, version: body.version };
-        }
-      } catch {
-        // ignore
-      } finally {
-        clearTimeout(timeout);
-        signal?.removeEventListener('abort', abort);
-      }
-    }
-
-    await new Promise(r => setTimeout(r, 100));
-  }
-
-  return { ok: false, elapsedMs: Date.now() - start, attempts, version: null };
 }
 
 function assertSupportedOpenCodeBinary(binary: string): void {
@@ -435,24 +167,22 @@ function assertSupportedOpenCodeBinary(binary: string): void {
   getManagerOutputChannel().appendLine(`OpenCode CLI version check passed: ${check.version} (${binary})`);
 }
 
-function runOpenCodeServiceCommand(binary: string, args: string[]): string | null {
+async function runOpenCodeServiceCommand(binary: string, args: string[], signal: AbortSignal): Promise<string | null> {
   const launch = resolveWindowsLaunchSpec(binary, ['service', ...args]);
-  const result = spawnSync(launch.binary, launch.args, {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-    timeout: 10000,
-    windowsHide: true,
-  });
-  if (result.error || result.status !== 0) return null;
-  return (result.stdout || '').trim() || null;
+  try {
+    const { stdout } = await execute(launch.binary, launch.args, { signal, timeout: 10000, encoding: 'utf8', windowsHide: true });
+    return stdout.trim() || null;
+  } catch {
+    return null;
+  }
 }
 
-function readOpenCodeServicePassword(apiUrl: string): string | null {
+async function readOpenCodeServicePassword(apiUrl: string, signal: AbortSignal): Promise<string | null> {
   const binary = resolveOpencodeCliPath();
   if (!binary) return null;
-  const serviceUrl = runOpenCodeServiceCommand(binary, ['status']);
+  const serviceUrl = await runOpenCodeServiceCommand(binary, ['status'], signal);
   if (!serviceUrl || !isSameOpenCodeServer(serviceUrl, apiUrl)) return null;
-  const password = runOpenCodeServiceCommand(binary, ['get', 'password']);
+  const password = await runOpenCodeServiceCommand(binary, ['get', 'password'], signal);
   return password && isValidOpenCodePassword(password) ? password : null;
 }
 
@@ -480,17 +210,20 @@ function spawnManagedOpenCodeServer(
   });
 }
 
-export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCodeManager {
-  let server: ReturnType<typeof spawnManagedOpenCodeServer> | null = null;
+export function createOpenCodeManager(
+  context: Pick<vscode.ExtensionContext, 'globalStorageUri' | 'extensionMode' | 'extensionPath'>,
+): OpenCodeManager {
+  let server: Awaited<ReturnType<typeof spawnManagedOpenCodeServer>> | null = null;
   let serverEnv: NodeJS.ProcessEnv | null = null;
   let startupAbort: AbortController | null = null;
   let lifecycleRevision = 0;
   let reapedOrphansOnce = false;
   let managedApiUrlOverride: string | null = null;
   let managedPassword: string | null = null;
-  let managedPasswordSource: 'user-env' | 'generated' | 'rotated' | null = null;
+  let managedPasswordSource: 'user-env' | 'rotated' | null = null;
   let userOwnsOpenCodeConfig = false;
   let servicePassword: string | null = null;
+  let sharedConnection: SharedOpenCodeConnection | null = null;
   const userProvidedEnvPassword = (() => {
     const normalized = readEnvOpenCodePassword();
     return isValidOpenCodePassword(normalized) ? normalized : null;
@@ -523,22 +256,12 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
   let cliMissing = false;
   let cliPath: string | null = null;
 
-  let pendingOperation: Promise<void> | null = null;
+  let pendingOperation: Promise<unknown> | null = null;
+  let externalProbe: { controller: AbortController; result: Promise<boolean> } | null = null;
 
   const configuredApiUrl = readMachineSetting('apiUrl');
   const useConfiguredUrl = configuredApiUrl && configuredApiUrl.trim().length > 0;
-
-  let configuredPort: number | null = null;
-  if (useConfiguredUrl) {
-    try {
-      const parsed = new URL(configuredApiUrl);
-      if (parsed.port) {
-        configuredPort = parseInt(parsed.port, 10);
-      }
-    } catch {
-      // Invalid URL
-    }
-  }
+  const mode = useConfiguredUrl ? 'external' : readMachineSetting('useSharedOpenCodeService') === true ? 'shared' : 'managed';
 
   const setStatus = (newStatus: ConnectionStatus, error?: string) => {
     if (status !== newStatus || lastError !== error) {
@@ -555,19 +278,21 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     if (useConfiguredUrl && configuredApiUrl) {
       return configuredApiUrl.replace(/\/+$/, '');
     }
+    if (mode === 'shared') return sharedConnection?.url ?? null;
+    if (server?.exited) return null;
     if (managedApiUrlOverride) {
       return managedApiUrlOverride.replace(/\/+$/, '');
     }
     if (server?.url) {
       return server.url.replace(/\/+$/, '');
     }
-    if (detectedPort) {
-      return `http://127.0.0.1:${detectedPort}`;
-    }
     return null;
   };
 
-  const getOpenCodeAuthHeaders = (): OpenCodeAuthHeaders => {
+  const getOpenCodeAuthHeaders = (apiUrl?: string): Record<string, string> => {
+    if (mode === 'shared') {
+      return sharedConnection && (apiUrl === undefined || apiUrl === sharedConnection.url) ? sharedConnection.authHeaders : {};
+    }
     const password = (managedPassword || userProvidedEnvPassword || readEnvOpenCodePassword() || servicePassword || '').trim();
     if (!password) {
       return {};
@@ -575,9 +300,94 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     return { Authorization: buildOpenCodeAuthHeader(password) };
   };
 
+  const connectSharedService = async (signal: AbortSignal, startIfMissing = false): Promise<boolean> => {
+    const previous = sharedConnection;
+    try {
+      const next = await connectSharedOpenCodeService(signal, startIfMissing ? () => {
+        const binary = resolveServiceCliBinary(validateConfiguredOpencodeBinaryForManagedStart() || resolveOpencodeCliPath(), {});
+        if (!binary) return null;
+        const launch = createOpenCodeEnvRuntime({
+          state: {},
+          normalizeDirectoryPath: normalizeWindowsDriveLetter,
+          readSettingsFromDiskMigrated: async () => readOpenChamberSettings(),
+        }).resolveManagedOpenCodeLaunchSpec(binary, { allowBundled: false });
+        if (launch.wrapperType === 'cmd-wrapper') {
+          const sibling = path.join(path.dirname(binary), 'opencode.exe');
+          if (/\.(cmd|bat)$/i.test(binary) && isExecutable(sibling)
+            && /^\s*@?echo off[^\S\r\n]*\r?\n\s*@?"%~dp0opencode\.exe"[^\S\r\n]+%\*\s*$/i.test(fs.readFileSync(binary, 'utf8'))) {
+            return { binary: sibling, args: [] };
+          }
+          throw new Error('Set openchamber.opencodeBinary to a standalone OpenCode executable to start the shared service.');
+        }
+        cliPath = binary;
+        return launch;
+      } : undefined);
+      signal.throwIfAborted();
+      if (!next) {
+        sharedConnection = null;
+        detectedPort = null;
+        version = null;
+        setStatus('error', lastError ?? t('OpenChamber: OpenCode is not ready'));
+        return false;
+      }
+      version = next.version;
+      if (!isSupportedOpenCodeVersion(version)) {
+        sharedConnection = null;
+        detectedPort = null;
+        setStatus('error', t('Failed to start OpenCode: {0}', `The shared service runs unsupported OpenCode ${version}.`));
+        return false;
+      }
+      if (previous && (previous.url !== next.url || previous.authHeaders.Authorization !== next.authHeaders.Authorization)) {
+        sharedConnection = null;
+        setStatus('disconnected');
+      }
+      sharedConnection = next;
+      detectedPort = resolvePortFromUrl(next.url);
+      setStatus('connected');
+      return true;
+    } catch (error) {
+      if (signal.aborted) return false;
+      sharedConnection = null;
+      detectedPort = null;
+      version = null;
+      setStatus('error', t('Failed to start OpenCode: {0}', error instanceof Error ? error.message : String(error)));
+      return false;
+    }
+  };
+
+  function probeHealth(): Promise<boolean> {
+    if (status === 'disconnected' || startupAbort || (mode === 'managed' && (!managedApiUrlOverride || server?.exited))) {
+      return Promise.resolve(status === 'connected');
+    }
+    if (externalProbe) return externalProbe.result;
+    const controller = new AbortController();
+    const refreshServiceAuth = async (signal: AbortSignal) => {
+      if (userProvidedEnvPassword || readEnvOpenCodePassword()) return null;
+      const password = await readOpenCodeServicePassword(configuredApiUrl, signal);
+      if (signal.aborted || !password || password === servicePassword) return null;
+      servicePassword = password;
+      return getOpenCodeAuthHeaders();
+    };
+    const running = server;
+    const probe = mode === 'shared' ? connectSharedService(controller.signal)
+      : probeExternalOpenCode(managedApiUrlOverride ?? configuredApiUrl, getOpenCodeAuthHeaders(), controller.signal, refreshServiceAuth)
+      .then((detectedVersion) => {
+        if (controller.signal.aborted || server !== running || running?.exited) return false;
+        version = detectedVersion;
+        if (detectedVersion && isSupportedOpenCodeVersion(detectedVersion)) setStatus('connected');
+        else setStatus('error', detectedVersion ? t('OpenChamber: OpenCode is not ready') : undefined);
+        return detectedVersion !== null;
+      });
+    const result = probe.finally(() => {
+      if (externalProbe?.controller === controller) externalProbe = null;
+    });
+    externalProbe = { controller, result };
+    return result;
+  }
+
   const setManagedPasswordState = (
     password: string,
-    source: 'user-env' | 'generated' | 'rotated'
+    source: 'user-env' | 'rotated'
   ): string => {
     const normalized = password.trim();
     managedPassword = normalized;
@@ -589,29 +399,15 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     return normalized;
   };
 
-  const ensureManagedOpenCodeServerPassword = async ({ rotateManaged = false }: { rotateManaged?: boolean } = {}): Promise<string> => {
+  const ensureManagedOpenCodeServerPassword = async (): Promise<string> => {
     if (userProvidedEnvPassword) {
       return setManagedPasswordState(userProvidedEnvPassword, 'user-env');
     }
 
-    if (rotateManaged) {
-      return setManagedPasswordState(generateSecureOpenCodePassword(), 'rotated');
-    }
-
-    if (managedPassword && isValidOpenCodePassword(managedPassword)) {
-      return setManagedPasswordState(
-        managedPassword,
-        managedPasswordSource || 'generated'
-      );
-    }
-
-    return setManagedPasswordState(generateSecureOpenCodePassword(), 'generated');
+    return setManagedPasswordState(generateSecureOpenCodePassword(), 'rotated');
   };
 
-  async function startInternal(
-    workdir?: string,
-    options: { rotateManaged?: boolean } = {}
-  ): Promise<void> {
+  async function startInternal(workdir?: string): Promise<void> {
     startCount += 1;
     setStatus('connecting');
     lastStartAt = Date.now();
@@ -624,32 +420,26 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     }
 
     if (useConfiguredUrl && configuredApiUrl) {
-      setStatus('connecting');
-      if (!userProvidedEnvPassword && !readEnvOpenCodePassword()) {
-        servicePassword = readOpenCodeServicePassword(configuredApiUrl);
-      }
-      setStatus('connected');
+      await probeHealth();
       return;
     }
 
-    if (server) {
-      if (status !== 'connected') {
-        setStatus('connected');
-      }
+    if (server && !server.exited) {
+      await probeHealth();
       return;
     }
 
     const startup = new AbortController();
     startupAbort = startup;
+    if (server) await stopInternal();
 
-    if (!reapedOrphansOnce) {
-      reapedOrphansOnce = true;
+    if (mode === 'shared') {
       try {
-        const { reaped } = await registry.reapOrphanedProcesses({ log: (msg) => console.log(msg) });
-        if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
-      } catch (error) {
-        console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
+        await connectSharedService(startup.signal, true);
+      } finally {
+        if (startupAbort === startup) startupAbort = null;
       }
+      return;
     }
 
     setStatus('connecting');
@@ -661,13 +451,19 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     managedApiUrlOverride = null;
 
     try {
-      const configuredCli = validateConfiguredOpencodeBinaryForManagedStart();
-      if (configuredCli) {
-        cliPath = configuredCli;
-        appendToPath(path.dirname(configuredCli));
-        process.env.OPENCODE_BINARY = configuredCli;
+      if (!reapedOrphansOnce) {
+        try {
+          const { reaped } = await registry.reapOrphanedProcesses({ log: (msg) => console.log(msg), signal: startup.signal });
+          if (reaped > 0) console.log(`[opencode] startup reaped ${reaped} orphaned process(es)`);
+        } catch (error) {
+          startup.signal.throwIfAborted();
+          console.warn('[opencode] orphan reap failed:', error instanceof Error ? error.message : error);
+        }
+        startup.signal.throwIfAborted();
+        reapedOrphansOnce = true;
       }
 
+      const configuredCli = validateConfiguredOpencodeBinaryForManagedStart();
       const resolvedCli = configuredCli || resolveOpencodeCliPath();
       if (resolvedCli) {
         cliPath = resolvedCli;
@@ -675,9 +471,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
         process.env.OPENCODE_BINARY = resolvedCli;
       }
 
-      await ensureManagedOpenCodeServerPassword({
-        rotateManaged: options.rotateManaged === true,
-      });
+      await ensureManagedOpenCodeServerPassword();
 
       const serverCwd = serverWorkingDirectory();
       startup.signal.throwIfAborted();
@@ -686,12 +480,13 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
       startup.signal.throwIfAborted();
       userOwnsOpenCodeConfig = (process.env.OPENCODE_CONFIG ?? '').trim().length > 0;
       serverEnv = withManagedOpenCodeProxy(prepareManagedOpenCodeEnv({ ...process.env }));
+      Object.assign(serverEnv, await checkOpenCodeFileWatching(serverEnv, null));
       applyPluginSwitchPolicies(serverEnv, serverWorkingDirectory(), { userOwnsConfig: userOwnsOpenCodeConfig });
-      server = spawnManagedOpenCodeServer(registry, serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
+      server = await spawnManagedOpenCodeServer(registry, serverCwd, port, READY_CHECK_TIMEOUT_MS, startup.signal, serverEnv);
       await server.ready;
 
       if (server && server.url) {
-        const ready = await waitForReady(server.url, READY_CHECK_TIMEOUT_MS, getOpenCodeAuthHeaders(), startup.signal);
+        const ready = await waitForManagedOpenCodeReadiness(server.url, READY_CHECK_TIMEOUT_MS, getOpenCodeAuthHeaders(), startup.signal);
         startup.signal.throwIfAborted();
         lastReadyElapsedMs = ready.elapsedMs;
         lastReadyAttempts = ready.attempts;
@@ -700,6 +495,12 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
           detectedPort = resolvePortFromUrl(ready.baseUrl);
           version = ready.version;
           setStatus('connected');
+          const running = server;
+          void running.unexpectedExit.then((exit) => {
+            if (!exit || server !== running) return;
+            lastExitCode = exit.code;
+            setStatus('error');
+          });
         } else {
           throw new Error('Server started but health check failed');
         }
@@ -739,12 +540,15 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
   }
 
   async function stopInternal(): Promise<void> {
+    externalProbe?.controller.abort();
+    externalProbe = null;
     if (server) {
       await server.close();
       server = null;
     }
 
     managedApiUrlOverride = null;
+    sharedConnection = null;
     detectedPort = null;
     version = null;
     setStatus('disconnected');
@@ -756,40 +560,41 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     await stopInternal();
     await new Promise(r => setTimeout(r, 250));
     if (revision !== lifecycleRevision) return;
-    await startInternal(restartDirectory, { rotateManaged: true });
+    await startInternal(restartDirectory);
   }
 
-  async function enqueueOperation(operation: () => Promise<void>): Promise<void> {
+  async function enqueueOperation<T>(operation: () => Promise<T>): Promise<T> {
     const pending = (pendingOperation ?? Promise.resolve()).catch(() => {}).then(operation);
     pendingOperation = pending;
     try {
-      await pending;
+      return await pending;
     } finally {
       if (pendingOperation === pending) pendingOperation = null;
     }
   }
 
-  function start(workdir?: string): Promise<void> {
+  function start(): Promise<void> {
     const revision = lifecycleRevision;
     return enqueueOperation(async () => {
       if (revision !== lifecycleRevision) return;
-      lastStartAttempts = 1;
-      await startInternal(workdir, { rotateManaged: true });
+      await startInternal();
     });
   }
 
   function stop(): Promise<void> {
     lifecycleRevision += 1;
     startupAbort?.abort();
+    externalProbe?.controller.abort();
     return enqueueOperation(stopInternal);
   }
 
-  function restart(): Promise<void> {
+  function restart(): Promise<boolean> {
     const revision = lifecycleRevision;
-    return enqueueOperation(async () => {
-      if (revision !== lifecycleRevision) return;
+    return enqueueOperation(async (): Promise<boolean> => {
+      if (revision !== lifecycleRevision) return false;
       lastStartAttempts = 1;
       await restartInternal(revision);
+      return revision === lifecycleRevision && status === 'connected';
     });
   }
 
@@ -822,10 +627,11 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
     start,
     stop,
     restart,
+    probeHealth,
     getCompatibility: async () => {
-      if (useConfiguredUrl) {
-        const detected = await readExternalOpenCodeVersion(configuredApiUrl, getOpenCodeAuthHeaders()).catch(() => null);
-        return describeOpenCodeCompatibility(detected, 'external', false);
+      if (mode !== 'managed') {
+        await probeHealth();
+        return describeOpenCodeCompatibility(version, 'external', false);
       }
       const binary = cliPath || resolveOpencodeCliPath();
       const detected = binary ? await readOpenCodeCliVersion(resolveWindowsLaunchSpec(binary, []), { env: process.env }).catch(() => null) : null;
@@ -836,7 +642,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
       const revision = lifecycleRevision;
       installInFlight = enqueueOperation(async () => {
         if (revision !== lifecycleRevision) throw new Error('OpenCode installation was cancelled.');
-        if (useConfiguredUrl || !supportsOpenCodeV2Install() || readPinnedOpencodeBinary()) throw new Error('Automatic OpenCode v2 installation is unavailable for this runtime.');
+        if (mode !== 'managed' || !supportsOpenCodeV2Install() || readPinnedOpencodeBinary()) throw new Error('Automatic OpenCode v2 installation is unavailable for this runtime.');
         const previousBinary = cliPath || resolveOpencodeCliPath();
         const previousVersion = previousBinary
           ? await readOpenCodeCliVersion(resolveWindowsLaunchSpec(previousBinary, []), { env: process.env })
@@ -862,7 +668,7 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
       return installInFlight;
     },
     upgradeCli: () => enqueueOperation(async () => {
-      if (useConfiguredUrl) {
+      if (mode !== 'managed') {
         throw new Error('This OpenCode runtime cannot be upgraded by OpenChamber.');
       }
       const binary = cliPath || resolveOpencodeCliPath();
@@ -881,12 +687,12 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
       try {
         await upgrade();
       } finally {
-        if (revision === lifecycleRevision) await startInternal(restartDirectory, { rotateManaged: true });
+        if (revision === lifecycleRevision) await startInternal(restartDirectory);
       }
     }),
     setWorkingDirectory,
     refreshPluginSwitches: async () => {
-      if (useConfiguredUrl) return { updated: false, requiresManualRestart: false };
+      if (mode !== 'managed') return { updated: false, requiresManualRestart: false };
       if (!serverEnv) return { updated: true, requiresManualRestart: false };
       return applyPluginSwitchPolicies(serverEnv, serverWorkingDirectory(), { userOwnsConfig: userOwnsOpenCodeConfig });
     },
@@ -900,14 +706,11 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
       const secureConnection = Boolean(getOpenCodeAuthHeaders().Authorization);
       const detectedCliPath = cliPath || resolveOpencodeCliPath();
       return {
-        mode: useConfiguredUrl && configuredApiUrl ? 'external' : 'managed',
+        mode,
         status,
         lastError,
         workingDirectory,
-        cliAvailable: !cliMissing || Boolean(detectedCliPath),
         cliPath: detectedCliPath,
-        configuredApiUrl: useConfiguredUrl && configuredApiUrl ? configuredApiUrl.replace(/\/+$/, '') : null,
-        configuredPort,
         detectedPort,
         apiPrefix: '',
         apiPrefixDetected: true,
@@ -922,7 +725,8 @@ export function createOpenCodeManager(context: vscode.ExtensionContext): OpenCod
         lastStartAttempts,
         version,
         secureConnection,
-        authSource: managedPasswordSource || (userProvidedEnvPassword ? 'user-env' : null),
+        authSource: mode === 'shared' ? (secureConnection ? 'shared-service' : null)
+          : managedPasswordSource || (userProvidedEnvPassword ? 'user-env' : null),
       };
     },
     onStatusChange(callback) {

@@ -25,6 +25,7 @@ const runScript = (args) =>
 // Command lines of the workflow's "Build Electron app" step for one matrix arch.
 const workflowCommands = (arch) =>
   buildStep.run
+    .replace(/if \[\[ "\$DRY_RUN" == true \]\]; then\n[\s\S]*?\n\s*else\n([\s\S]*?)\n\s*fi\b/, '$1')
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith('#'))

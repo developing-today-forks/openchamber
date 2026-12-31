@@ -1,10 +1,12 @@
 import { readOpenCodeInfo, isSupportedOpenCodeVersion } from './compatibility.js';
 import { createSharedHealthProbe, parseHealthWaitMs, waitForOpenCodeHealth } from './health-wait.js';
 import express from 'express';
+import { z } from 'zod';
 import { resolveNpmRegistryRequest } from '../npm/npm-registry-config.js';
 import { readBoundedResponseJson, readBoundedResponseText } from '../shared/response-body.js';
 import { readBoundedFile } from '../shared/bounded-file-read.js';
 import { renameWithRetry } from '../shared/atomic-rename.js';
+import { compareVersions } from '../version-order.js';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -12,13 +14,16 @@ import {
 } from './config-mutation-response.js';
 import { getClaudeCliAuthStatus } from './claude-cli-auth.js';
 import { outboundProxyUrlSchema, supportsOutboundProxySetting } from '../outbound-proxy.js';
-import { OPENCODE_CONFIG_DIR, readConfigLayers } from './config-files.js';
+import { OPENCODE_CONFIG_DIR } from './config-files.js';
 import { settingsSurfaceOf } from '../settings/settings-files.js';
-import { compactionUpdateSchema, parseWebSearchSelection, readSectionEntry, toProviderEntity } from './config-v2.js';
-import { getWebSearchSource, setCompactionSettings, setMcpSkillsEnabled, setWarmingEnabled, setWebSearchSelection } from './websearch-config.js';
+import { registerBehaviorConfigRoutes } from './behavior-config-routes.js';
+import { errorFields, isConfigObject, optionalErrorFields, routeInputFields } from './route-inputs.js';
+import { providerDiscoveryOwner } from './provider-discovery-owner.js';
+import { machineProviderLabels } from './machine-provider-labels.js';
+import { removeMachineProvider } from './machine-provider-removal.js';
+import { machineProviderConfigPaths } from './machine-provider-endpoint.js';
 import { getMessagingConfig, parseMessagingConfig, setMessagingConfig } from './messaging-config.js';
 import { createSkillClientFactory } from './skill-body.js';
-import { applyMcpSkillsFlag } from './mcp-skills-apply.js';
 import {
   CREDENTIAL_LIST_ERROR,
   ENTERPRISE_MODE_ERROR,
@@ -30,6 +35,7 @@ import { discoverProviderModels } from './model-discovery.js';
 import {
   modelSettingsRequestSchema,
   modelSettingsRequestError,
+  checkProviderRemoval,
   readDisabledProviders,
   readModelSettings,
   readProviderOffState,
@@ -37,6 +43,10 @@ import {
   writeModelSettings,
 } from './providers.js';
 import { getModelsMetadata, peekModelsMetadata } from './models-metadata.js';
+import { renewProviderAccount } from './login-exchange.js';
+import { registeredProviderProjects, registerMachineProviderSetup } from './machine-provider-setup.js';
+import { registerSettingsProjections } from './settings-projections.js';
+import { isHubRequest } from '../upstreams/own-origin.js';
 import { vcsInitRefusal, vcsInitRefusalBody } from '../git/repository-root.js';
 import { isString, isBoolean, isRecord } from '../shared/object-guards.js';
 import type { Application, RequestHandler } from '../shared/http-contracts.js';
@@ -59,7 +69,7 @@ export interface OpenCodeRouteDependencies<Settings extends { opencodeBinary?: u
   formatSettingsResponse: (settings: Settings) => SettingsResponse;
   readSettingsFromDiskMigrated: (options?: { surface?: SettingsSurface | null }) => Promise<Settings>;
   takeSetAsideSettingsFiles: () => string[];
-  persistSettings: (update: JsonObject, options?: { surface?: SettingsSurface | null }) => Promise<SettingsResponse>;
+  persistSettings: (update: JsonObject, options?: { surface?: SettingsSurface | null; client?: string | null }) => Promise<SettingsResponse>;
   resolveProjectDirectory: ReturnType<typeof createProjectDirectoryRuntime>['resolveProjectDirectory'];
   getProviderSources: typeof getProviderSources;
   removeProviderConfig: typeof removeProviderConfig;
@@ -68,36 +78,7 @@ export interface OpenCodeRouteDependencies<Settings extends { opencodeBinary?: u
   getOpenCodeAuthHeaders: () => Record<string, string>;
 }
 
-interface RouteInputFields {
-  version?: unknown;
-  error?: unknown;
-  disabled?: unknown;
-  providerID?: unknown;
-  providerId?: unknown;
-  config?: unknown;
-  scope?: unknown;
-  hasCredential?: unknown;
-  selection?: unknown;
-  enabled?: unknown;
-  content?: unknown;
-  expectedContent?: unknown;
-}
-const hasRouteInputFields = (value: unknown): value is RouteInputFields => value != null;
-const routeInputFields = <Value>(value: Value) => hasRouteInputFields(value) ? value : undefined;
 const isNumber = (value: unknown): value is number => typeof value === 'number';
-const isConfigObject = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
-interface RouteErrorFields {
-  message?: unknown;
-  stack?: unknown;
-  statusCode?: unknown;
-  code?: unknown;
-}
-const hasRouteErrorFields = (value: unknown): value is RouteErrorFields => value != null;
-const optionalErrorFields = <Value>(value: Value) => hasRouteErrorFields(value) ? value : undefined;
-const errorFields = <Value>(value: Value, property: 'message' | 'stack' = 'message') => {
-  if (hasRouteErrorFields(value)) return value;
-  throw new TypeError(`Cannot read properties of ${value} (reading '${property}')`);
-};
 
 // The local /api/info probes share one named 3s deadline: a stalled
 // OpenCode must settle the version, upgrade-status and health answers with
@@ -111,6 +92,8 @@ export const OPENCODE_INFO_MAX_BYTES = 64 * 1024;
 // registry can make the upgrade-status poll buffer (#1040).
 export const OPENCODE_LATEST_VERSION_MAX_BYTES = 1024 * 1024;
 let openCodeInfoDeadlineMs = OPENCODE_INFO_DEADLINE_MS;
+
+const isDottedVersion = (version: string) => /^\d+(\.\d+)*$/.test(version.split(/[-+]/)[0] ?? '');
 
 /** Test hook: replace the /api/info probe deadline; no argument restores the default. */
 export const setOpenCodeInfoDeadlineForTest = (ms = OPENCODE_INFO_DEADLINE_MS) => {
@@ -145,32 +128,6 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     return authLibrary;
   };
 
-  const parseVersionForComparison = <Value>(value: Value) => {
-    const normalized = String(value || '').replace(/^v/, '').split('+')[0] ?? '';
-    const prereleaseIndex = normalized.indexOf('-');
-    const core = prereleaseIndex >= 0 ? normalized.slice(0, prereleaseIndex) : normalized;
-    const rawParts = core.split('.');
-    // Strict like versionParts in packages/ui mobileReleaseUpdate: parseInt
-    // alone accepts '1junk' as 1 and '' as 0, so a malformed version would
-    // compare as a real one and could claim an upgrade that is not there.
-    if (!core || rawParts.some((part) => !/^\d+$/.test(part))) return null;
-    return { parts: rawParts.map((part) => Number(part)), prerelease: prereleaseIndex >= 0 };
-  };
-
-  const compareVersions = (left: string, right: string) => {
-    const a = parseVersionForComparison(left);
-    const b = parseVersionForComparison(right);
-    // An unparseable version never claims an update.
-    if (!a || !b) return 0;
-    const length = Math.max(a.parts.length, b.parts.length);
-    for (let index = 0; index < length; index += 1) {
-      const diff = (a.parts[index] || 0) - (b.parts[index] || 0);
-      if (diff !== 0) return diff;
-    }
-    if (a.prerelease !== b.prerelease) return a.prerelease ? -1 : 1;
-    return 0;
-  };
-
   const fetchLatestOpenCodeVersion = async () => {
     const request = resolveNpmRegistryRequest('@opencode/cli', 'latest');
     const response = await fetch(request.url, {
@@ -190,6 +147,8 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     if (!version) throw new Error('Failed to resolve latest OpenCode version');
     return version;
   };
+
+  registerSettingsProjections(app, { readSettingsFromDiskMigrated, persistSettings }, settingsSurfaceOf);
 
   app.get('/api/config/settings', async (req, res) => {
     try {
@@ -299,9 +258,10 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       if (!currentVersion || !latestVersion) {
         return res.json({ available: null, currentVersion, latestVersion: latestVersion || null, upgrade: capability });
       }
+      // A malformed version on either side never claims an update.
       const available = capability.reason === 'bundled' || capability.reason === 'policy'
         ? false
-        : compareVersions(latestVersion, currentVersion) > 0;
+        : isDottedVersion(latestVersion) && isDottedVersion(currentVersion) && compareVersions(latestVersion, currentVersion) > 0;
       return res.json({
         available,
         currentVersion,
@@ -404,7 +364,8 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
       }
     }
     try {
-      const updated = await persistSettings(req.body ?? {}, { surface });
+      const client = z.string().regex(/^[A-Za-z0-9-]{1,64}$/).safeParse(req.query.client).data ?? null;
+      const updated = await persistSettings(req.body ?? {}, { surface, client });
       res.json(updated);
     } catch (error) {
       console.error('[API:PUT /api/config/settings] Failed to save settings:', error);
@@ -439,6 +400,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
         offProviders: offState.providers,
         offReasons: offState.reasons,
         enabledProviders: offState.enabledProviders,
+        enterpriseMode: isEnterpriseMode(),
       });
     } catch (error) {
       console.error('Failed to read disabled providers:', error);
@@ -447,6 +409,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
   });
 
   app.put<unknown, { providerId: string }>('/api/provider/:providerId/disabled', async (req, res) => {
+    if (isHubRequest(req) && isEnterpriseMode()) return res.status(403).json({ error: ENTERPRISE_MODE_ERROR, code: 'enterprise_mode' });
     const body = routeInputFields(req.body);
     if (!isBoolean(body?.disabled)) {
       return res.status(400).json({ error: 'disabled must be true or false' });
@@ -461,7 +424,7 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   });
 
-  app.get('/api/provider/:providerId/source', async (req, res) => {
+  app.get<unknown, { providerId: string }>(['/api/provider/:providerId/source', '/api/provider/:providerId/source/machine'], async (req, res) => {
     try {
       const { providerId } = req.params;
       if (!providerId) {
@@ -488,10 +451,11 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
         ? getClaudeCliAuthStatus().connected
         : Boolean(await getProviderAuth(providerId));
 
+      const pairedView = isHubRequest(req) || req.path.endsWith('/machine');
       return res.json({
         providerId,
-        sources: sources.sources,
-        config: sources.config,
+        sources: pairedView ? { ...sources.sources, editableLabels: machineProviderLabels(providerId, directory) !== null } : sources.sources,
+        config: pairedView ? null : sources.config,
         inheritedCanonical: sources.inheritedCanonical,
       });
     } catch (error) {
@@ -608,29 +572,48 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   });
 
+  const machineClientFor = createSkillClientFactory(getOpenCodeAuthHeaders, buildOpenCodeUrl);
+  const readRegisteredProjects = async () => registeredProviderProjects.parse(await readSettingsFromDiskMigrated());
+  registerMachineProviderSetup(app, refuseInEnterpriseMode, resolveProjectDirectory, machineClientFor, readRegisteredProjects);
+
+  app.post<unknown, { credentialId: string }>('/api/provider/accounts/:credentialId/renew', refuseInEnterpriseMode, async (req, res) => {
+    const credentialId = isString(req.params?.credentialId) ? req.params.credentialId.trim() : '';
+    if (!credentialId) {
+      return res.status(400).json({ error: 'Credential ID is required' });
+    }
+    try {
+      const result = await renewProviderAccount(credentialId);
+      return res.json(result);
+    } catch (error) {
+      console.error('Failed to renew provider account:', error);
+      return res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to renew provider account' });
+    }
+  });
   app.post('/api/provider/discover-models', refuseInEnterpriseMode, async (req, res) => {
     try {
       const body = routeInputFields(req.body);
       const providerID = isString(body?.providerID) ? body.providerID.trim() : '';
       let storedApiKey: DiscoverProviderModelsOptions['storedApiKey'] = null;
       let storedBaseURL: DiscoverProviderModelsOptions['storedBaseURL'];
+      let storedKeyIsLiteral = false;
       if (providerID) {
+        const resolved = await resolveProjectDirectory(req);
+        if (req.query.directory && !resolved.directory) return res.status(404).json({ error: 'The selected checkout is unavailable.' });
         try {
           const { getProviderAuth } = await getAuthLibrary();
           const storedAuth = await getProviderAuth(providerID);
-          storedApiKey = storedAuth?.type === 'api' && isString(storedAuth.key) ? storedAuth.key : null;
-          const { value: rawProvider } = readSectionEntry(readConfigLayers().mergedConfig, 'providers', providerID);
-          const providerEntity = rawProvider ? toProviderEntity(rawProvider) : null;
-          storedBaseURL = providerEntity?.settings?.baseURL;
-          if (!storedApiKey) {
-            const envName = providerEntity?.env?.find((name) => process.env[name]) ?? providerEntity?.env?.[0];
-            storedApiKey = providerEntity?.settings?.apiKey || (envName ? `{env:${envName}}` : null);
+          const owner = providerDiscoveryOwner(providerID, resolved.directory || null);
+          if (owner.authorized) {
+            storedBaseURL = owner.url;
+            storedKeyIsLiteral = storedAuth?.type === 'api';
+            storedApiKey = storedAuth?.type === 'api' ? storedAuth.key : owner.inlineKey ?? owner.env.map((name) => process.env[name]).find(Boolean);
+            if (!owner.inlineKey) storedKeyIsLiteral = true;
           }
         } catch {
           storedApiKey = null;
         }
       }
-      return res.json(await discoverProviderModels(req.body, { storedApiKey, storedBaseURL }));
+      return res.json(await discoverProviderModels(req.body, { storedApiKey, storedBaseURL, storedKeyIsLiteral }));
     } catch (error) {
       const failure = optionalErrorFields(error);
       const status = isNumber(failure?.statusCode) ? failure.statusCode : 500;
@@ -641,32 +624,10 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   });
 
-  app.get('/api/config/websearch', async (req, res) => {
-    try {
-      const resolved = await resolveProjectDirectory(req);
-      return res.json(getWebSearchSource(resolved.directory || null));
-    } catch (error) {
-      console.error('Failed to read the web search config source:', error);
-      return res.status(500).json({ error: errorFields(error).message || 'Failed to read the web search config source' });
-    }
-  });
-
-  app.put('/api/config/websearch', (req, res) => {
-    const selection = parseWebSearchSelection(routeInputFields(req.body)?.selection);
-    if (selection === undefined) {
-      return res.status(400).json({ error: 'selection must be false, null, "random" or a provider id' });
-    }
-    try {
-      const result = setWebSearchSelection(selection);
-      return res.json({ success: true, changed: result.changed });
-    } catch (error) {
-      console.error('Failed to save the web search choice:', error);
-      return res.status(500).json({ error: errorFields(error).message || 'Failed to save the web search choice' });
-    }
-  });
+  registerBehaviorConfigRoutes(app, resolveProjectDirectory, machineClientFor);
 
   // Inter-session messaging (`messaging` in OpenCode config), written like
-  // the web search choice above. Writes are refused in enterprise mode: a
+  // the web search choice. Writes are refused in enterprise mode: a
   // remote embedding endpoint or search model would receive message text.
   app.get('/api/config/messaging', async (req, res) => {
     try {
@@ -691,49 +652,6 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     }
   });
 
-  app.put('/api/config/warming', (req, res) => {
-    const enabled = routeInputFields(req.body)?.enabled;
-    if (!isBoolean(enabled)) {
-      return res.status(400).json({ error: 'enabled must be a boolean' });
-    }
-    try {
-      const result = setWarmingEnabled(enabled);
-      return res.json({ success: true, changed: result.changed });
-    } catch (error) {
-      console.error('Failed to save session warming:', error);
-      return res.status(500).json({ error: errorFields(error).message || 'Failed to save session warming' });
-    }
-  });
-
-  app.put('/api/config/skill-mcp', async (req, res) => {
-    const enabled = routeInputFields(req.body)?.enabled;
-    if (!isBoolean(enabled)) {
-      return res.status(400).json({ error: 'enabled must be a boolean' });
-    }
-    try {
-      const { changed, path: configPath } = setMcpSkillsEnabled(enabled);
-      if (changed) await applyMcpSkillsFlag(createSkillClientFactory(getOpenCodeAuthHeaders, buildOpenCodeUrl), configPath, enabled).catch((error) => console.warn('MCP skills apply on the next OpenCode start:', error));
-      return res.json({ success: true, changed });
-    } catch (error) {
-      console.error('Failed to save MCP skills:', error);
-      return res.status(500).json({ error: errorFields(error).message || 'Failed to save MCP skills' });
-    }
-  });
-
-  app.put('/api/config/compaction', (req, res) => {
-    const parsed = compactionUpdateSchema.safeParse(req.body ?? {});
-    if (!parsed.success) {
-      return res.status(400).json({ error: 'buffer must be a token count, a share such as "20%" or null, keepTokens a token count or null, auto and background booleans' });
-    }
-    try {
-      const result = setCompactionSettings(parsed.data);
-      return res.json({ success: true, changed: result.changed });
-    } catch (error) {
-      console.error('Failed to save compaction settings:', error);
-      return res.status(500).json({ error: errorFields(error).message || 'Failed to save compaction settings' });
-    }
-  });
-
   const removeProviderFromAllLayers = (providerId: string, directory: string | null) => {
     let removed = false;
     while (removeProviderConfig(providerId, directory, 'user')) removed = true;
@@ -741,6 +659,16 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
     if (removeProviderConfig(providerId, directory, 'custom')) removed = true;
     return removed;
   };
+
+  app.get('/api/provider/:providerId/removal-check', refuseInEnterpriseMode, async (req, res) => {
+    const target = await resolveProjectDirectory(req);
+    if (!target.directory && req.query.machineOnly !== '1') return res.sendStatus(404);
+    try {
+      return res.json({ removable: checkProviderRemoval(req.params.providerId ?? '', target.directory) });
+    } catch {
+      return res.status(409).json({ error: 'The provider configuration could not be read or is read-only.' });
+    }
+  });
 
   app.delete('/api/provider/:providerId/auth', refuseInEnterpriseMode, async (req, res) => {
     try {
@@ -778,6 +706,13 @@ export const registerOpenCodeRoutes = <Settings extends { opencodeBinary?: unkno
         });
       } else if (scope === 'user' || scope === 'project' || scope === 'custom') {
         removed = removeProviderConfig(providerId, directory, scope);
+      } else if (scope === 'machine') {
+        const target = directory;
+        const failure = await removeMachineProvider(providerId, target, () => target
+          ? removeProviderConfig(providerId, target, 'project') : removeProviderFromAllLayers(providerId, null),
+          async () => machineProviderConfigPaths(machineClientFor(target), await readRegisteredProjects(), target));
+        if (failure) return res.status(failure.status).json({ error: failure.error });
+        removed = true;
       } else if (scope === 'all') {
         removed = removeProviderFromAllLayers(providerId, directory);
       } else {

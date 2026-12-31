@@ -3,7 +3,7 @@ import type { OpenCodeClient } from "@opencode/client"
 import type { Config } from "@/lib/opencode/model"
 import { normalizePath } from "@/lib/pathNormalization"
 import type { ChildStoreManager } from "./child-store"
-import { getSessionUpdatedAt } from "./live-aggregate"
+import { findLiveSession, getSessionUpdatedAt } from "./live-aggregate"
 import { getSessionMaterializationStatus } from "./materialization"
 import { countSyncPerformance } from "./performance-diagnostics"
 import type { State } from "./types"
@@ -104,13 +104,18 @@ export function subscribeToConfigCatalogInvalidation(directory: string | null | 
   return () => { configCatalogListeners.delete(listener) }
 }
 
-export function emitConfigCatalogInvalidated(directories: ReadonlySet<string> | null): void {
+export function emitConfigCatalogInvalidated(directories: ReadonlySet<string> | null): Set<() => void> {
   const invalidated = directories === null
     ? null
     : new Set([...directories].flatMap((directory) => normalizePath(directory) ?? []))
+  const notified = new Set<() => void>()
   for (const [listener, directory] of configCatalogListeners) {
-    if (invalidated === null || (directory !== null && invalidated.has(directory))) listener()
+    if (invalidated === null || (directory !== null && invalidated.has(directory))) {
+      notified.add(listener)
+      listener()
+    }
   }
+  return notified
 }
 
 export function getSyncSessions(directory?: string) {
@@ -160,6 +165,11 @@ export function getAllSyncSessionMap(): ReadonlyMap<string, State["session"][num
   cachedSessionsById = nextSessionsById
   cachedSessionDirectoryById = nextDirectoriesById
   return cachedSessionsById
+}
+
+export function getSyncSession(sessionId: string): State["session"][number] | undefined {
+  const stores = _childStores
+  return stores ? findLiveSession(Array.from(stores.children.values(), (store) => store.getState()), sessionId) : undefined
 }
 
 export function getSyncSessionDirectory(sessionId: string): string | null {

@@ -664,12 +664,21 @@ export const createMessageSearchIndexer = ({
       if (refusal) {
         logger.warn?.(`[message-search] REFUSING to remove ${unlisted.length} of ${indexedIds.length} indexed session(s) that OpenCode no longer lists (${refusal}). This looks like a lost or replaced OpenCode database, not deletions; the index is left untouched.`);
       } else {
+        let deletedCount = 0;
         for (const id of unlisted) {
           if (run !== backfillRun || stopped) return;
           if (!(await confirmSessionDeleted(id))) continue;
           if (run !== backfillRun || stopped) return;
           await store.deleteSession(id);
           recordSessionDeletion(id);
+          deletedCount += 1;
+        }
+        if (deletedCount > 0) {
+          try {
+            await store.optimizeFts?.();
+          } catch (error) {
+            logger.warn?.('[message-search] FTS optimize failed:', (hasMessage(error) ? error.message : undefined) ?? error);
+          }
         }
       }
     }

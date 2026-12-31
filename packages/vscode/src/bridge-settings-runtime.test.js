@@ -104,22 +104,51 @@ test.skipIf(!settingsHome)('a VS Code read does not seed preferences while the s
   expect((await persistSettings({})).fontSize).toBe(120);
 });
 
+test.skipIf(!settingsHome)('a VS Code read migrates the old attachment preference and an unrelated save preserves it', async () => {
+  const file = path.join(settingsHome, '.config', 'openchamber', 'settings.json');
+  const preferences = path.join(path.dirname(file), 'preferences.json');
+  try {
+    for (const [legacy, mode] of [[true, 'pasted-images'], [false, 'none']]) {
+      await publishSettingsFile(file, '{}');
+      await publishSettingsFile(preferences, JSON.stringify({
+        version: 1, fields: { savePastedImagesAsFiles: { value: legacy, updatedAt: 42 } },
+      }));
+      expect(readSettings().attachmentSaveMode).toBe(mode);
+      await persistSettings({ fontSize: 123 });
+      expect(readSettings().attachmentSaveMode).toBe(mode);
+      const saved = JSON.parse(fs.readFileSync(preferences, 'utf8'));
+      expect(saved.fields.attachmentSaveMode).toEqual({ value: mode, updatedAt: 42 });
+      expect(saved.fields.savePastedImagesAsFiles).toEqual({ value: legacy, updatedAt: 42 });
+      const instance = JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect(instance).not.toHaveProperty('attachmentSaveMode');
+      expect(instance.savePastedImagesAsFiles).toBe(legacy);
+      await persistSettings({ attachmentSaveMode: 'all' });
+      expect(readSettings().attachmentSaveMode).toBe('all');
+      const rollback = JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect(rollback.savePastedImagesAsFiles).toBe(true);
+      expect(rollback).not.toHaveProperty('saveAllAttachmentsAsFiles');
+    }
+  } finally {
+    await rm(path.join(settingsHome, '.config'), { recursive: true, force: true });
+  }
+});
+
 test.skipIf(!settingsHome)('a VS Code read retains contextual migration and reports later blank recovery', async () => {
   const file = path.join(settingsHome, '.config', 'openchamber', 'settings.json');
   const preferences = path.join(path.dirname(file), 'preferences.json');
-  let backup = { desktopLanAccessEnabled: true };
+  let backup = { desktopLanAccessEnabled: true, gitChangesViewMode: 'flat' };
   const ctx = { context: { globalState: {
     get: () => backup,
     update: async (_key, settings) => { backup = settings; },
   } } };
   await rm(preferences, { force: true });
-  await publishSettingsFile(file, '{}');
+  await publishSettingsFile(file, '{"gitChangesViewMode":"flat"}');
   let contextualRead;
   await withSettingsFileLock(file, async () => {
     readSettings();
     contextualRead = readSettingsForBridge(ctx);
   });
-  expect((await contextualRead).desktopLanAccessEnabled).toBe(true);
+  expect(await contextualRead).toMatchObject({ desktopLanAccessEnabled: true, gitChangesViewMode: 'tree', gitChangesViewModeExplicit: false });
   expect(JSON.parse(fs.readFileSync(file, 'utf8')).desktopLanAccessEnabled).toBe(true);
 
   await persistSettings({}, ctx);
@@ -163,6 +192,40 @@ test.skipIf(!settingsHome)('a VS Code read retains contextual migration and repo
     expect(fs.readFileSync(file, 'utf8')).toBe('\0');
   } finally {
     denyLock.mockRestore();
+  }
+});
+
+test.skipIf(!settingsHome)('a VS Code read resets the old Changes view default once and a save keeps a pick of Flat list', async () => {
+  const file = path.join(settingsHome, '.config', 'openchamber', 'settings.json');
+  const preferences = path.join(path.dirname(file), 'preferences.json');
+  try {
+    await publishSettingsFile(file, '{}');
+    await publishSettingsFile(preferences, JSON.stringify({ version: 1, fields: { gitChangesViewMode: { value: 'flat', updatedAt: 1 } } }));
+    const reset = { gitChangesViewMode: 'tree', gitChangesViewModeExplicit: false };
+    expect(await readSettingsForBridge()).toMatchObject(reset);
+    await persistSettings({ fontSize: 123 });
+    expect(readSettings()).toMatchObject(reset);
+
+    const pick = { gitChangesViewMode: 'flat', gitChangesViewModeExplicit: true };
+    await persistSettings(pick);
+    expect(readSettings()).toMatchObject(pick);
+    const { fields } = JSON.parse(fs.readFileSync(preferences, 'utf8'));
+    expect(fields.gitChangesViewMode.value).toBe('flat');
+    expect(fields.gitChangesViewModeExplicit.value).toBe(true);
+  } finally {
+    await rm(path.join(settingsHome, '.config'), { recursive: true, force: true });
+  }
+});
+
+test.skipIf(!settingsHome)('a VS Code save ignores a goal budget below 1 and stores a budget of 1', async () => {
+  try {
+    await persistSettings({ sessionGoalDefaultBudget: 50_000 });
+    await persistSettings({ sessionGoalDefaultBudget: 0.5 });
+    expect(readSettings().sessionGoalDefaultBudget).toBe(50_000);
+    await persistSettings({ sessionGoalDefaultBudget: 1 });
+    expect(readSettings().sessionGoalDefaultBudget).toBe(1);
+  } finally {
+    await rm(path.join(settingsHome, '.config'), { recursive: true, force: true });
   }
 });
 
@@ -226,7 +289,7 @@ describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
     const workspaces = [
       { id: 'v2-path-skill', name: 'v2-path-skill', path: path.join(projectRoot, '.agents', 'skills', 'v2-path-skill'), description: 'v2 path', content: 'content-v2' },
       { id: 'v1-location-skill', name: 'v1-location-skill', location: path.join(projectRoot, '.agents', 'skills', 'v1-location-skill'), description: 'v1 location', content: 'content-v1' },
-      { id: 'builtin-skill', name: 'builtin-skill', path: '<built-in>', description: 'built-in' },
+      { id: 'builtin-skill', name: 'builtin-skill', path: '<built-in>', description: 'built-in', autoinvoke: false },
       { id: 'opencode', name: 'OpenCode', path: '/builtin/opencode.md', description: 'v2 built-in', content: 'builtin-content' },
       { id: 'report', name: 'Report', path: 'skill://report/SKILL.md', description: '2.2.7 built-in', content: 'report-content' },
       { id: 'unlocated-skill', name: 'unlocated-skill', description: 'no location at all' },
@@ -241,6 +304,7 @@ describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
 
     // OpenCode v2 payload: the item carries `path` instead of `location`.
     expect(byName.get('v2-path-skill')).toEqual({
+      modelSkillId: 'v2-path-skill',
       name: 'v2-path-skill',
       path: path.join(projectRoot, '.agents', 'skills', 'v2-path-skill'),
       scope: 'project',
@@ -251,6 +315,7 @@ describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
 
     // OpenCode v1 payload: `location` is still accepted as the fallback.
     expect(byName.get('v1-location-skill')).toEqual({
+      modelSkillId: 'v1-location-skill',
       name: 'v1-location-skill',
       path: path.join(projectRoot, '.agents', 'skills', 'v1-location-skill'),
       scope: 'project',
@@ -272,6 +337,7 @@ describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
 
     // OpenCode v2 built-ins carry a synthetic `/builtin/` path; normalize to the read-only marker.
     expect(byName.get('OpenCode')).toEqual({
+      modelSkillId: 'opencode',
       id: 'opencode',
       name: 'OpenCode',
       path: '<built-in>',
@@ -283,6 +349,7 @@ describe('fetchOpenCodeSkillsFromApi payload mapping', () => {
 
     // OpenCode 2.2.7 reports a built-in as `skill://<id>/SKILL.md`, which is no file either.
     expect(byName.get('Report')).toEqual({
+      modelSkillId: 'report',
       id: 'report',
       name: 'Report',
       path: '<built-in>',

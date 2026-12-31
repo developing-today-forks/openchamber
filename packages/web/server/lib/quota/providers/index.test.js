@@ -5,6 +5,9 @@ import path from 'node:path';
 
 const authState = vi.hoisted(() => ({ projected: {}, rows: [], readError: null, rowsError: null }));
 
+// A Claude provider connected in OpenCode, without which Claude is hidden.
+const CLAUDE_AGENT = { 'claude-agent': { type: 'oauth' } };
+
 // Dependency seam: the registry's credential reads are injected per call.
 const authDeps = {
   readAuth: async () => {
@@ -28,7 +31,7 @@ vi.hoisted(() => {
   process.env.OPENCODE_CONFIG_DIR = 'quota-providers-test-without-config-dir';
 });
 
-import { resetClaudeQuotaCache } from './claude/index.js';
+import { configureClaudeCredentialDiscovery, resetClaudeQuotaCache } from './claude/index.js';
 import * as google from './google/index.js';
 import { configureClaudeCredentialEnvironment } from './claude/auth.js';
 import { OpenCodeUpstreamAuthError } from '../../opencode/credential-auth-error.js';
@@ -118,7 +121,13 @@ afterEach(() => {
 });
 
 describe('quota provider registry', () => {
+  beforeEach(() => {
+    authState.projected = CLAUDE_AGENT;
+    configureClaudeCredentialDiscovery({ readOpenCodeCredentials: authDeps.readAuth });
+  });
+
   afterEach(() => {
+    configureClaudeCredentialDiscovery(null);
     resetClaudeQuotaCache();
     configureClaudeCredentialEnvironment(() => process.env);
     vi.unstubAllGlobals();
@@ -147,6 +156,27 @@ describe('quota provider registry', () => {
       fs.rmSync(home, { recursive: true, force: true });
     }
   });
+  it('shows Claude usage from a Claude Code sign-in only once a Claude provider is connected', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-quota-signed-in-'));
+    fs.writeFileSync(path.join(home, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fixture-claude-code' } }));
+    configureClaudeCredentialEnvironment(() => ({ CLAUDE_CONFIG_DIR: home }));
+    const network = vi.fn().mockResolvedValue({ ok: true, status: 200, headers: new Headers(), json: async () => ({ limits: [{ kind: 'session', percent: 12 }] }) });
+    vi.stubGlobal('fetch', network);
+    try {
+      authState.projected = { 'github-copilot': { type: 'oauth', access: 'fixture-copilot' } };
+      expect(await listConfiguredQuotaProviders({}, authDeps)).not.toContain('claude');
+      expect(await fetchQuotaForProvider('claude', authDeps)).toMatchObject({ ok: false, configured: false, usage: null });
+      expect(network).not.toHaveBeenCalled();
+
+      authState.projected = { ...CLAUDE_AGENT, 'github-copilot': { type: 'oauth', access: 'fixture-copilot' } };
+      expect(await listConfiguredQuotaProviders({}, authDeps)).toContain('claude');
+      expect(await fetchQuotaForProvider('claude', authDeps)).toMatchObject({ ok: true, configured: true });
+      expect(network).toHaveBeenCalledTimes(1);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it('answers a Claude read whose OpenCode credential lookup rejects with the failure envelope', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-quota-no-local-'));
     const platform = Object.getOwnPropertyDescriptor(process, 'platform');
@@ -155,6 +185,7 @@ describe('quota provider registry', () => {
     vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', '');
     configureClaudeCredentialEnvironment(() => ({}));
     // Claude reads the shared credential source, not the injected reads.
+    configureClaudeCredentialDiscovery(null);
     configureOpenCodeCredentials({ list: async () => { throw new Error('OpenCode is unreachable'); } });
     try {
       await expect(fetchQuotaForProvider('claude', authDeps)).resolves.toMatchObject({

@@ -1,8 +1,7 @@
 import { GUEST_BLOCK_RESERVED_NAMES } from '@openchamber/sdk';
 import { describe, expect, test } from 'bun:test';
-import { NO_EXTENSION_BLOCKS, collectExtensionBlocks, blockDecisions, blockFields, blockNode, cardDecision, decisionTitles, blockProps, noteSlot, parseUiBlock, type BlockValue, type UiBlockParse } from './catalog';
+import { NO_EXTENSION_BLOCKS, collectExtensionBlocks, blockDecisions, blockFields, blockNode, cardDecision, decisionTitles, blockProps, noteSlot, parseUiBlock, startingValues, type BlockValue, type UiBlockParse } from './catalog';
 import { STRAY_QUOTE_ERROR } from './strayQuote';
-import { DANGLING_CALL_ERROR } from './danglingCall';
 
 const program = `root = Stack([note, flow])
 note = Callout("Routers rewrite **MAC** addresses", "info")
@@ -52,6 +51,8 @@ describe('parseUiBlock', () => {
   });
 
   test('a chart series must carry one value per label', () => {
+    expect(parseUiBlock('root = Stack([Heatmap(["a", "b"], [Series("s", [10])])])', true).kind).toBe('invalid');
+    expect(parseUiBlock('root = Stack([Gantt([{label:"Backwards",start:5,end:2}])])', true).kind).toBe('invalid');
     expect(parseUiBlock('root = Stack([BarChart(["a", "b"], [Series("s", [10])])])', true).kind).toBe('invalid');
     expect(parseUiBlock('root = Stack([BarChart(["a", "b"], [Series("s", [10, 20])])])', true).kind).toBe('ready');
   });
@@ -68,14 +69,50 @@ describe('parseUiBlock', () => {
     expect(errorsOf('root = Stack([Badge("x", "info", tone: "error")])')).toEqual(["Named arguments aren't supported: pass tone by position"]);
   });
 
-  test('a reply block that keeps its sound parts names the key under them', () => {
-    const parsed = parseUiBlock('root = Stack([Text("kept"), Badge("x", tone: "info")])', true, true);
-    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${parsed.kind}`);
-    expect(parsed.dropped).toEqual(["Named arguments aren't supported: pass tone by position"]);
+  test('reply recovery preserves all values exactly as in a positional block', () => {
+    const chart = 'BarChart(["A","B"],[Series("S",[-3.5,null])])';
+    const cases = [
+      [`root = ${chart}`, `root = Stack([${chart}])`],
+      [chart, `root = Stack([${chart}])`],
+      [`chart = ${chart}`, `chart = ${chart}\nroot = Stack([chart])`],
+      ['root = Stack([Text("kept"), Badge("x", tone: "info")])', 'root = Stack([Text("kept"), Badge("x","info")])'],
+      ['root = Stack([Card("Title",Text("Item"))])', 'root = Stack([Card("Title",[Text("Item")])])'],
+      ['root = Stack([Card("Title",item)])\nitem = Text("Item")', 'root = Stack([Card("Title",[item])])\nitem = Text("Item")'],
+      ['root = Stack([Card("Title",item)])\nitem = alias\nalias = Text("Item")', 'root = Stack([Card("Title",[item])])\nitem = alias\nalias = Text("Item")'],
+      ['root = Stack([LineChart(["x"],s)])\ns = data\ndata = Series("X",[0])', 'root = Stack([LineChart(["x"],[s])])\ns = data\ndata = Series("X",[0])'],
+      ['root = Stack([LineChart(["x"],s)])\ns = Series("X",[0])', 'root = Stack([LineChart(["x"],[s])])\ns = Series("X",[0])'],
+      ['root = BarChart(series: Series(values:[-3.5,null], name:"S"), # data\n labels:["A","B"])', `root = Stack([${chart}])`],
+      ['root = Stack([Steps([{title:"Run "build" first",status:"done"}])])', 'root = Stack([Steps([{title:"Run \\"build\\" first",status:"done"}])])'],
+      ['root = Stack([Steps([{title:"Run "build"."}], direction:"row")])', 'root = Stack([Steps([{title:"Run \\"build\\"."}], "row")])'],
+      ['root = Stack([Card(children: Text("label: a, # // ]"), title:"Title")])', 'root = Stack([Card("Title",[Text("label: a, # // ]")])])'],
+    ];
+    for (const [broken, fixed] of cases) {
+      const expected = parseUiBlock(fixed, true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(broken, true, true)).toEqual(expected);
+    }
+  });
+
+  test('recovery never invents values, chooses between duplicates or rewrites forms', () => {
+    for (const body of [
+      'Badge(label:"A",label:"B")', 'Badge("A",label:"B")', 'Badge(label:"A","info")',
+      'Badge(text:"A")', 'Callout("A", title:"B")', 'BarChart(["A","B"],Series("s",[1]))',
+      'Card("Title",Series("s",[1]))', 'Card("Title",Button("Go"))', 'Card("Title",missing)',
+      'Steps([{title:"Run "build" first"}]), Button("OK")',
+    ]) {
+      const result = parseUiBlock(`root = Stack([${body}])`, true, true);
+      expect(result.kind === 'invalid' || (result.kind === 'ready' && result.dropped.length > 0)).toBe(true);
+    }
   });
 
   test('a form with a key stays invalid in a reply and names the key', () => {
     expect(parseUiBlock('root = Stack([Choice("a", ["x"], label: "Pick")])', true, true)).toEqual({ kind: 'invalid', errors: ["Named arguments aren't supported: pass label by position"] });
+  });
+
+  test('ambiguous object quotes cannot silently truncate steps or selectable answers', () => {
+    for (const body of ['Steps([{title:"Run, "build" first"}])', 'Choice("q",[{label:"Run, "build" first"},"Other"])']) {
+      expect(parseUiBlock(`root = Stack([${body}])`, true, true)).toEqual({ kind: 'invalid', errors: [STRAY_QUOTE_ERROR] });
+    }
   });
 
   test('a key the parser never read keeps the real error', () => {
@@ -107,9 +144,54 @@ describe('parseUiBlock', () => {
     expect(parseUiBlock('root = Stack([Text("Use "a", "b" or c")])', true)).toEqual(cut);
     expect(parseUiBlock('root = Stack([Text("Open "#7500" now")])', true)).toEqual(cut);
     expect(parseUiBlock('root = Stack([Text("Open "https://a.dev/b" now")])', true)).toEqual(cut);
-    const parsed = parseUiBlock('root = Stack([Text("Press "Save" now"), Badge("draft", "info")])', true, true);
+    const parsed = parseUiBlock('root = Stack([Text("Keep, "Drop" now"), Badge("draft", "info")])', true, true);
     if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${parsed.kind}`);
     expect(parsed.dropped).toEqual([STRAY_QUOTE_ERROR]);
+  });
+
+  test('reply text keeps ASCII quotes touching Han characters and the entire suffix', () => {
+    for (const term of ['包裹真名', '内置被跳过', '非发布构件', '接口只做加法', '坐标拼出的合成文件名']) {
+      const text = `整条线上只有"${term}"带平台信息, ...`;
+      const source = `root = Stack([Callout("${text}")])`;
+      const expected = parseUiBlock(`root = Stack([Callout(${JSON.stringify(text)})])`, true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(source, true, true)).toEqual(expected);
+      expect(parseUiBlock(source, true).kind).toBe('invalid');
+    }
+  });
+
+  test('a missing closing quote on a step title key preserves every title and description', () => {
+    const items = ['生存服 B', '创建 ConnectedPlayer', '检查连接归属'].map((title) => `{"title:"${title}",markdown:"..."}`);
+    for (const list of [...items, items.join(',')]) {
+      const source = `root = Stack([Steps([${list}])])`;
+      const expected = parseUiBlock(source.replaceAll('"title:', '"title":'), true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(source, true, true)).toEqual(expected);
+      expect(parseUiBlock(source, true).kind).toBe('invalid');
+    }
+    for (const body of [
+      'Steps([{"title:"生存服 B",title:"other"}])',
+      'Steps([{"title:"生存服 B",markdown:"..."}]), Button("OK")',
+    ]) {
+      expect(parseUiBlock(`root = Stack([${body}])`, true, true).kind).toBe('invalid');
+    }
+    const cut = parseUiBlock('root = Stack([Steps([{"title:"生存服 B}])])', true, true);
+    expect(cut).toMatchObject({ dropped: expect.arrayContaining([expect.stringContaining('missing required field')]) });
+  });
+
+  test('finished replies recover quoted labels and series without changing the chart data', () => {
+    for (const chart of ['LineChart', 'BarChart', 'Heatmap']) {
+      const source = `root = Stack([chart])\nchart = ${chart}(["Team "Альфа" today","Feb"], [Series("Plan "A"",[3,5])])`;
+      const expected = parseUiBlock(source.replace('"Альфа"', '\\"Альфа\\"').replace('"A"', '\\"A\\"'), true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(source, true, true)).toEqual(expected);
+      expect(parseUiBlock(source, true).kind).toBe('invalid');
+    }
+  });
+
+  test('ambiguous separators and interactive replies keep their diagnostics', () => {
+    expect(parseUiBlock('root = Stack([Text("Keep, "Drop" now")])', true, true)).toMatchObject({ dropped: [STRAY_QUOTE_ERROR] });
+    expect(parseUiBlock('root = Stack([Text("Press "Save" now"), Button("OK")])', true, true)).toEqual({ kind: 'invalid', errors: [STRAY_QUOTE_ERROR] });
   });
 
   test('an error the quote did not cause stays, on a page and under a partial reply', () => {
@@ -149,63 +231,58 @@ describe('parseUiBlock', () => {
     expect(errors('root = Stack([Badge("x" missing, "y")])')).not.toContain(STRAY_QUOTE_ERROR);
     expect(errors('root = Stack([missing, Text("say \\"hi\\" now")])')).toEqual(missing);
     expect(errors('root = Stack([Input("email", label: "Email" placeholder: "you")])')).toEqual(["Named arguments aren't supported: pass label by position"]);
-    expect(errors('root = Stack([Text("fine")]')).toEqual([DANGLING_CALL_ERROR]);
     expect(errors('root = Stack([Text("Hello)])')).toEqual([incomplete]);
     expect(errors('root = Stack([Text("Hello), b])\nb = Text("Hi there")')).not.toContain(STRAY_QUOTE_ERROR);
     expect(errors('root = Stack([c])\nc = Choice("q", ["Keep", Move", "Drop"])')).not.toContain(STRAY_QUOTE_ERROR);
   });
 
-  test('a call left open at the end of a line is named in place of the errors it swallowed', () => {
-    const page = 'root = Stack([bg1, s1, s2, s3, risk, q, tail]\nbg1 = Text("Plan for the 5K training run, starting tonight once the speed measurements finish:")\ns1 = Text("**1.** The PC only prepares each chunk (about 74 min per chunk, 5 chunks). The live server stays **up** the whole time.")\ns2 = Text("**2.** Training runs on a free Colab T4, one chunk per session (about 30 min each, checkpoints saved to Hugging Face.)")\ns3 = Text("**3.** Each trained draft gets a speed and quality A/B on the PC.")\nrisk = Callout("The free Colab GPU quota may run out after 2 to 3 chunks.", "warning", "The risk")\nq = Choice("quota_fallback", [{label: "Overnight windows OK (1 to 8 AM IST)"}, {label: "Wait for me"}], "If the quota runs out, what is the fallback?")\ntail = Text("If you do not answer, nothing touches live without your word.")';
-    expect(parseUiBlock(page, true)).toEqual({ kind: 'invalid', errors: [DANGLING_CALL_ERROR] });
-    expect(parseUiBlock(page, true, true)).toEqual({ kind: 'invalid', errors: [DANGLING_CALL_ERROR] });
-    expect(parseUiBlock('root = Stack([head, q])\nhead = Text("Plan:")\nq = Choice("fallback", ["Wait"], "What is the fallback?"', true)).toEqual({ kind: 'invalid', errors: [DANGLING_CALL_ERROR] });
-    expect(parseUiBlock('root = Stack([bg, q, tail]\nbg = Text("Plan")\nq = Choice("quota_fallback", ["Wait"], "What is the fallback?")\ntail = Text("Nothing changes without you.")', true)).toEqual({ kind: 'invalid', errors: [DANGLING_CALL_ERROR] });
-  });
-
-  test('a ( that only groups, or a close that would strand the next line, keeps the parser errors', () => {
-    const incomplete = 'The block ends in the middle of a statement';
-    expect(parseUiBlock('root = (Stack([Text("fine")])', true)).toEqual({ kind: 'invalid', errors: [incomplete] });
-    const stranded = parseUiBlock('root = Stack([a])\na = Text("first"\n+ "second"', true);
-    if (stranded.kind !== 'invalid') throw new Error(`expected invalid, got ${stranded.kind}`);
-    expect(stranded.errors).not.toContain(DANGLING_CALL_ERROR);
-  });
-
-  test('a call wrapped over lines beside a missing close still gets the close hint', () => {
-    expect(parseUiBlock('root = Stack([q])\nq = Choice("id", ["A",\n  "B"], "Which?")', true).kind).toBe('ready');
-    const beside = parseUiBlock('root = Stack([q, Ghost("x")])\nq = Choice("id", ["A",\n  "B"],\n  "Which?")', true);
-    if (beside.kind !== 'invalid') throw new Error(`expected invalid, got ${beside.kind}`);
-    expect(beside.errors.join()).toContain('Unknown component "Ghost"');
-    expect(beside.errors).not.toContain(DANGLING_CALL_ERROR);
-    expect(parseUiBlock('root = Stack([q]\nq = Choice("id", ["A", "B"],\n  "Which?")', true)).toEqual({ kind: 'invalid', errors: [DANGLING_CALL_ERROR] });
-    expect(parseUiBlock('root = Stack([a, b]\na = Text("x"\nb = Text("y")', true)).toEqual({ kind: 'invalid', errors: [DANGLING_CALL_ERROR] });
-    expect(parseUiBlock('root = Stack([a])\na = Progress("Files", 3', true)).toEqual({ kind: 'invalid', errors: [DANGLING_CALL_ERROR] });
-    expect(parseUiBlock('root = Stack([a])\na = Text(body\nbody = "Plan"', true)).toEqual({ kind: 'invalid', errors: [DANGLING_CALL_ERROR] });
-  });
-
-  test('a block cut mid-argument keeps the honest cut-short error', () => {
-    const incomplete = 'The block ends in the middle of a statement';
-    expect(parseUiBlock('root = Stack([a])\na = Choice("q", ["A"],', true)).toEqual({ kind: 'invalid', errors: [incomplete] });
-    expect(parseUiBlock('root = Stack([a])\na = Input("email",', true)).toEqual({ kind: 'invalid', errors: [incomplete] });
-    expect(parseUiBlock('root = Stack([a])\na = Text("first" +', true)).toEqual({ kind: 'invalid', errors: [incomplete] });
-  });
-
-  test('a comment sharing the broken line still gets the close hint', () => {
-    const hint = { kind: 'invalid', errors: [DANGLING_CALL_ERROR] } as const;
-    expect(parseUiBlock('root = Stack([b] // pick from these\nb = Text("x")', true)).toEqual(hint);
-    expect(parseUiBlock('root = Stack([b] # pick from these\nb = Text("x")', true)).toEqual(hint);
-    expect(parseUiBlock('root = Stack([Text("x")] // the list', true)).toEqual(hint);
-  });
-
-  test('a cut block keeps its own report and never the close hint', () => {
-    const incomplete = 'The block ends in the middle of a statement';
-    expect(parseUiBlock('root = Stack([Text("The plan', true)).toEqual({ kind: 'invalid', errors: [incomplete] });
-    for (const cut of ['root = Stack([a,\nb = Text("x")', 'root = Stack([a\nb = Text("x")']) {
-      const parsed = parseUiBlock(cut, true);
-      if (parsed.kind !== 'invalid') throw new Error(`expected invalid, got ${parsed.kind}`);
-      expect(parsed.errors).toContain(incomplete);
-      expect(parsed.errors).not.toContain(DANGLING_CALL_ERROR);
+  test('a closing parenthesis missing where a line ends is put back, and the block draws as if it were there', () => {
+    const repairs = [
+      ['root = Stack([c])\nc = Card("Example", [Text("Hello")]', 'root = Stack([c])\nc = Card("Example", [Text("Hello")])'],
+      ['root = Stack([a, q]\na = Text("Plan (5 chunks)")\nq = Choice("pick", ["A", "B"], "Which?")', 'root = Stack([a, q])\na = Text("Plan (5 chunks)")\nq = Choice("pick", ["A", "B"], "Which?")'],
+      ['root = Stack([a, b]\na = Text("x"\nb = Text("y")', 'root = Stack([a, b])\na = Text("x")\nb = Text("y")'],
+      ['root = Stack([q]\nq = Choice("id", ["A", "B"],\n  "Which?")', 'root = Stack([q])\nq = Choice("id", ["A", "B"],\n  "Which?")'],
+      ['root = Stack([a])\na = Text(body\nbody = "Plan"', 'root = Stack([a])\na = Text(body)\nbody = "Plan"'],
+      ['root = Stack([b] // pick from these\nb = Text("x")', 'root = Stack([b]) // pick from these\nb = Text("x")'],
+      ['root = Stack([Text("x")] # the list', 'root = Stack([Text("x")]) # the list'],
+    ];
+    for (const [broken, intended] of repairs) {
+      const expected = parseUiBlock(intended, true);
+      expect(expected.kind).toBe('ready');
+      expect(parseUiBlock(broken, true)).toEqual(expected);
+      expect(parseUiBlock(broken, true, true)).toEqual(expected);
     }
+  });
+
+  test('a missing parenthesis with more than one reading, or a cut value, stays an error', () => {
+    const incomplete = 'The block ends in the middle of a statement';
+    const ambiguous = [
+      'root = (Stack([Text("fine")])',
+      'root = Stack([a])\na = Text("first"\n+ "second"',
+      'root = Stack([a, b)\na = Text("x")\nb = Text("y")',
+      'root = Stack([a,\nb = Text("x")',
+      'root = Stack([a\nb = Text("x")',
+      'root = Stack([a])\na = Choice("q", ["A"],',
+      'root = Stack([a])\na = Text("first" +',
+      'root = Stack([a])\na = Progress("Files", 3',
+      'root = Stack([s])\ns = Slider("count", 1, 3\n',
+      'root = Stack([q])\nq = Choice("target", [{label: "Delete "production" database"}]',
+      'root = Stack([Text("The plan',
+      'root = Stack([Text("Hello)])',
+    ];
+    for (const source of ambiguous) {
+      for (const salvage of [false, true]) {
+        const parsed = parseUiBlock(source, true, salvage);
+        if (parsed.kind !== 'invalid') throw new Error(`expected invalid, got ${parsed.kind} for ${source}`);
+        expect(parsed.errors).toContain(incomplete);
+      }
+    }
+  });
+
+  test('a missing parenthesis beside another mistake keeps the parser errors', () => {
+    const parsed = parseUiBlock('root = Stack([a, missing]\na = Text("x")', true, true);
+    if (parsed.kind !== 'invalid') throw new Error(`expected invalid, got ${parsed.kind}`);
+    expect(parsed.errors.join()).toContain('missing');
   });
 
   test('Choice options take a label or a label with a description', () => {
@@ -230,6 +307,22 @@ describe('parseUiBlock', () => {
       { name: 'sessions', label: 'sessions', initial: '9' },
       { name: 'share', label: 'share', initial: '50' },
     ]);
+  });
+
+  test('a prefilled Choice starts on the options it names and an Input on its text; unknown labels drop out', () => {
+    const parsed = parseUiBlock([
+      'root = Stack([one, many, ghost, mixed, text, blank, old])',
+      'one = Choice("one", ["A", {label: "B", description: "the second"}], "", false, "B")',
+      'many = Choice("many", ["A", "B", "C"], "", true, ["C", "X", "A", "C"])',
+      'ghost = Choice("ghost", ["A"], "", false, "Z")',
+      'mixed = Choice("mixed", ["A", "B"], "", true, "B")',
+      'text = Input("text", "", "", false, "draft reply")',
+      'blank = Input("blank", "", "", false, "")',
+      'old = Input("old", "Old", "hint", true)',
+    ].join('\n'), true);
+    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${JSON.stringify(parsed)}`);
+    expect(startingValues(blockFields(parsed.root))).toEqual({ one: 'B', many: ['C', 'A'], mixed: ['B'], text: 'draft reply' });
+    expect(parseUiBlock('root = Stack([Choice("n", ["A"], "", false, 3)])', true).kind).toBe('invalid');
   });
 
   test('a node whose child slot is not a list is invalid, not a crash', () => {
@@ -444,6 +537,7 @@ describe('noteSlot', () => {
 
 describe('extension blocks', () => {
   const extensions = collectExtensionBlocks([{ guestId: 'desk', name: 'DeskChart', description: 'A chart', args: ['title', 'values'], entry: 'b.html' }]);
+  const diagram = collectExtensionBlocks([{ guestId: 'viz', name: 'DeskDiagram', description: 'A diagram', args: ['spec', 'title'], jsonArgs: ['spec'], entry: 'd.html' }]);
 
   test('a call parses with its arguments under their names', () => {
     const parsed = parseUiBlock('root = Stack([chart])\nchart = DeskChart("Builds", "3,5,8")', true, false, extensions);
@@ -451,6 +545,46 @@ describe('extension blocks', () => {
     const [chart] = childrenOf(parsed.root);
     expect(chart.typeName).toBe('DeskChart');
     expect(chart.props).toMatchObject({ title: 'Builds', values: '3,5,8' });
+  });
+
+  test('a declared JSON argument parses alongside a string argument', () => {
+    const spec = { direction: 'row', nodes: [{ id: 'a', label: 'A' }], edges: [] };
+    const parsed = parseUiBlock(`root = Stack([DeskDiagram(${JSON.stringify(spec)}, "Draft")])`, true, false, diagram);
+    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${JSON.stringify(parsed)}`);
+    const [chart] = childrenOf(parsed.root);
+    expect(chart?.props).toEqual({ spec, title: 'Draft' });
+  });
+
+  test('a legacy CSV argument rejects arrays, including when salvaging the reply', () => {
+    const source = 'root = Stack([DeskChart("Builds", [3, 5, 8]), DeskChart("Sales", "2,4")])';
+    const page = parseUiBlock(source, true, false, extensions);
+    if (page.kind !== 'invalid') throw new Error(`expected invalid, got ${page.kind}`);
+    expect(page.errors.join('\n')).toContain('DeskChart /values: field "/values" expects string but got array');
+    const reply = parseUiBlock(source, true, true, extensions);
+    if (reply.kind !== 'ready') throw new Error(`expected ready, got ${reply.kind}`);
+    expect(childrenOf(reply.root).map((child) => child.props)).toEqual([{ title: 'Sales', values: '2,4' }]);
+  });
+
+  test('a JSON declaration does not accept objects in a different argument', () => {
+    const source = 'root = Stack([DeskDiagram({nodes: []}, {text: "Draft"})])';
+    expect(parseUiBlock(source, true, false, diagram).kind).toBe('invalid');
+  });
+
+  test('a salvaged reply keeps an extension call whose argument is JSON', () => {
+    const parsed = parseUiBlock('root = Stack([bad, chart])\nbad = Text(1)\nchart = DeskDiagram({"nodes": [{"id": "a", "label": "A"}]})', true, true, diagram);
+    if (parsed.kind !== 'ready') throw new Error(`expected ready, got ${JSON.stringify(parsed)}`);
+    expect(childrenOf(parsed.root).map((child) => child.typeName)).toEqual(['DeskDiagram']);
+  });
+
+  test('a JSON workflow does not allow salvage when the block also has an expression', () => {
+    const source = 'root = Stack([Text(1), DeskDiagram({steps: []}), Stat("Total", 2 * 100)])';
+    expect(parseUiBlock(source, true, true, diagram).kind).toBe('invalid');
+  });
+
+  test('a wrong value on a catalog component still names its type', () => {
+    const parsed = parseUiBlock('root = Stack([Text(1)])', true, false, extensions);
+    if (parsed.kind !== 'invalid') throw new Error(`expected invalid, got ${parsed.kind}`);
+    expect(parsed.errors.join('\n')).toContain('expects string');
   });
 
   test('it sits inside a card like any other item', () => {

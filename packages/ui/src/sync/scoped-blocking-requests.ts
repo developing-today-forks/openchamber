@@ -1,10 +1,14 @@
 import type { Session } from "@/lib/opencode/model"
 import { resolveGlobalSessionDirectory } from "@/stores/globalSessionStructure"
+import { isOperatorChildSession } from "@/lib/sessionOperatorChild"
+import { isWorkflowAgentSession } from "@/lib/sessionWorkflowMetadata"
 
 type BlockingRequest = { id: string }
 
 /** The record of a session, or nothing when none is held. */
 export type SessionLookup = (sessionID: string) => Session | undefined
+
+export const blockingRequestKey = (sessionID: string, requestID: string): string => `${sessionID}\0${requestID}`
 
 const NO_CHILDREN: readonly Session[] = []
 
@@ -28,7 +32,11 @@ export const readChildSessions = (sessions: readonly Session[], parentId: string
   readChildrenByParent(sessions).get(parentId) ?? NO_CHILDREN
 )
 
-export const computeSubtreeIds = (sessions: readonly Session[], rootId: string): Set<string> => {
+export const computeSubtreeIds = (
+  sessions: readonly Session[],
+  rootId: string,
+  includeChild?: (session: Session) => boolean,
+): Set<string> => {
   const childrenByParent = readChildrenByParent(sessions)
   const ids = new Set<string>([rootId])
   const queue = [rootId]
@@ -37,6 +45,7 @@ export const computeSubtreeIds = (sessions: readonly Session[], rootId: string):
     if (!children) continue
     for (const child of children) {
       if (ids.has(child.id)) continue
+      if (includeChild && !includeChild(child)) continue
       ids.add(child.id)
       queue.push(child.id)
     }
@@ -44,15 +53,45 @@ export const computeSubtreeIds = (sessions: readonly Session[], rootId: string):
   return ids
 }
 
+export const isSendDismissableChild = (session: Session): boolean => (
+  !isOperatorChildSession(session) && !isWorkflowAgentSession(session)
+)
+
+export const computeSendDismissableSubtreeIds = (sessions: readonly Session[], rootId: string): Set<string> => (
+  computeSubtreeIds(sessions, rootId, isSendDismissableChild)
+)
+
+export function createRequestAncestry(
+  rootID: string,
+  findSession: (id: string) => Session | undefined,
+  includeChild?: (session: Session) => boolean,
+) {
+  const results = new Map<string, boolean>()
+  return {
+    clear: () => results.clear(),
+    contains: (id: string) => {
+      const cached = results.get(id)
+      if (cached !== undefined) return cached
+      const visited = new Set<string>()
+      let cursor: string | undefined = id
+      while (cursor && cursor !== rootID && !visited.has(cursor)) {
+        visited.add(cursor)
+        const session = findSession(cursor)
+        if (!session || (includeChild && !includeChild(session))) break
+        cursor = session.parentID
+      }
+      const inside = cursor === rootID
+      results.set(id, inside)
+      return inside
+    },
+  }
+}
+
 /**
- * The sessions whose composer docks a permission request or form raised in
- * `sessionID`: that session, then each ancestor above it that runs in the same
- * directory, nearest first. A subagent moved to another directory takes its
- * requests to that directory's store, which no dock above the move reads, so
- * the walk stops before an ancestor in another directory. It also stops at a
- * parent `lookup` holds no record of. Docks and the alerts about a request
- * both read this one lineage, so an alert opens a session whose dock shows
- * the request.
+ * That session, then each ancestor above it that runs in the same directory,
+ * nearest first. The walk stops before an ancestor in another directory and at
+ * a parent `lookup` holds no record of. Alerts about a request open the last
+ * one, so the reader lands in the directory the request is answered in.
  */
 export const blockingRequestLineage = (sessionID: string, lookup: SessionLookup): string[] => {
   const lineage = [sessionID]
@@ -69,11 +108,12 @@ export const blockingRequestLineage = (sessionID: string, lookup: SessionLookup)
   return lineage
 }
 
-/** The request comes from a subagent below the viewed session, at any depth. */
-export const isSubagentRequest = (requestSessionId: string, viewedSessionId: string | null, lookup: SessionLookup): boolean => {
-  if (!viewedSessionId || requestSessionId === viewedSessionId) return false
-  return blockingRequestLineage(requestSessionId, lookup).includes(viewedSessionId)
-}
+/** The request comes from a subagent below the viewed session, at any depth and in any directory, as the dock collects it. */
+export const isSubagentRequest = (requestSessionId: string, viewedSessionId: string | null, lookup: SessionLookup): boolean => (
+  viewedSessionId !== null
+  && requestSessionId !== viewedSessionId
+  && createRequestAncestry(viewedSessionId, lookup).contains(requestSessionId)
+)
 
 export const areRequestArraysReferentiallyEqual = <T extends BlockingRequest>(left: T[], right: T[]): boolean => {
   if (left === right) return true
@@ -84,40 +124,21 @@ export const areRequestArraysReferentiallyEqual = <T extends BlockingRequest>(le
   return true
 }
 
-const hasAnyRequest = <T>(requestsBySession: Record<string, T[] | undefined>): boolean => {
-  for (const sessionID in requestsBySession) {
-    if (requestsBySession[sessionID]?.length) return true
-  }
-  return false
-}
-
-/**
- * The requests the composer of `sessionID` docks: each one whose lineage
- * reaches that session, its own first and a nearer subagent's before a farther
- * one's.
- */
-export const collectScopedBlockingRequests = <T extends BlockingRequest>(
+/** The requests of the named sessions, in that order, each once. */
+export function collectScopedBlockingRequests<T extends BlockingRequest>(
+  sessionIDs: Iterable<string>,
   requestsBySession: Record<string, T[] | undefined>,
-  sessionID: string | null,
-  lookup: SessionLookup,
   empty: T[],
-): T[] => {
-  if (!sessionID || !hasAnyRequest(requestsBySession)) return empty
-
-  const docked = Object.entries(requestsBySession)
-    .flatMap(([requestSessionID, entries]) => {
-      if (!entries?.length) return []
-      const distance = blockingRequestLineage(requestSessionID, lookup).indexOf(sessionID)
-      return distance < 0 ? [] : [{ distance, entries }]
-    })
-    .sort((left, right) => left.distance - right.distance)
-
+): T[] {
   const seen = new Set<string>()
   const result: T[] = []
-  for (const { entries } of docked) {
+  for (const id of sessionIDs) {
+    const entries = requestsBySession[id]
+    if (!entries) continue
     for (const entry of entries) {
-      if (seen.has(entry.id)) continue
-      seen.add(entry.id)
+      const key = blockingRequestKey(id, entry.id)
+      if (seen.has(key)) continue
+      seen.add(key)
       result.push(entry)
     }
   }

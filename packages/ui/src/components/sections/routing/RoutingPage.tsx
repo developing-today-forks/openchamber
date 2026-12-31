@@ -1,20 +1,17 @@
 import React from 'react';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Switch } from '@/components/ui/switch';
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
 import {
-  SETTINGS_CUSTOM_TRIGGER_CLASS,
   SETTINGS_DESCRIPTION_CLASS,
   SETTINGS_FIELDS_STACK_CLASS,
   SETTINGS_HELPER_CLASS,
   SETTINGS_OPTION_STACK_CLASS,
-  SETTINGS_SELECT_ROW_TRIGGER_CLASS,
   SettingsCheckboxRow,
   SettingsFieldRow,
   SettingsSection,
@@ -39,7 +36,6 @@ import { SortableTabsStrip, type SortableTabsStripItem } from '@/components/ui/s
 import { useUIStore } from '@/stores/useUIStore';
 import { useFallbackPrefill } from '@/hooks/useFallbackPrefill';
 
-const DEFAULT_VARIANT_VALUE = '__default__';
 const SAVE_DEBOUNCE_MS = 500;
 
 
@@ -67,35 +63,6 @@ const knownVariant = (value: string | null | undefined, variants: string[]): str
   value && (variants.length === 0 || variants.includes(value)) ? value : null
 );
 
-const VariantSelect: React.FC<{
-  providerID: string | null | undefined;
-  modelID: string | null | undefined;
-  value: string | null;
-  onChange: (variant: string | null) => void;
-  ariaLabel: string;
-  className?: string;
-}> = ({ providerID, modelID, value, onChange, ariaLabel, className }) => {
-  const { t } = useI18n();
-  const variants = useModelVariants(providerID, modelID);
-  const selected = knownVariant(value, variants) ?? DEFAULT_VARIANT_VALUE;
-  const label = (variant: string) => (variant === DEFAULT_VARIANT_VALUE
-    ? t('settings.routing.thinking.default')
-    : variant.charAt(0).toUpperCase() + variant.slice(1));
-  return (
-    <Select value={selected} onValueChange={(next) => onChange(next === DEFAULT_VARIANT_VALUE ? null : next)} disabled={variants.length === 0}>
-      <SelectTrigger className={cn(SETTINGS_SELECT_ROW_TRIGGER_CLASS, className)} aria-label={ariaLabel}>
-        <SelectValue>{label(selected)}</SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={DEFAULT_VARIANT_VALUE}>{label(DEFAULT_VARIANT_VALUE)}</SelectItem>
-        {variants.map((variant) => (
-          <SelectItem key={variant} value={variant}>{label(variant)}</SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-};
-
 
 const CategoryRow: React.FC<{
   category: RoutingCategory;
@@ -119,9 +86,9 @@ const CategoryRow: React.FC<{
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-start hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-start [&_svg]:hover:text-foreground oc-control-focus outline-none"
         >
-          <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="size-4 flex-shrink-0 text-muted-foreground" />
+          <Icon name="arrow-down-s" className={cn('size-4 flex-shrink-0 text-muted-foreground transition-[color,transform] duration-150 motion-reduce:transition-none', !expanded && '-rotate-90 rtl:rotate-90')} />
           <span className="typography-ui-label font-medium text-foreground truncate">{category.name || category.id}</span>
           <span className="typography-meta text-muted-foreground truncate">{summary}</span>
         </button>
@@ -139,7 +106,7 @@ const CategoryRow: React.FC<{
                 value={category.name}
                 onChange={(event) => onChange({ name: event.target.value })}
                 aria-label={t('settings.routing.category.name')}
-                className="h-8 w-full rounded-md px-3"
+                className="w-full"
                 maxLength={60}
               />
             </SettingsStackedField>
@@ -148,7 +115,6 @@ const CategoryRow: React.FC<{
                 agentName={category.agent ?? ''}
                 onChange={(agentName) => onChange({ agent: agentName || null })}
                 filter={(agent) => isPrimaryMode(agent.mode)}
-                className={cn(SETTINGS_CUSTOM_TRIGGER_CLASS, 'w-full')}
               />
             </SettingsStackedField>
             <SettingsStackedField label={t('settings.routing.category.model')} info={t('settings.routing.category.modelInfo')} controlClassName="max-w-none">
@@ -156,18 +122,9 @@ const CategoryRow: React.FC<{
                 providerId={category.model?.providerID ?? ''}
                 modelId={category.model?.modelID ?? ''}
                 onChange={(providerID, modelID) => onChange({ model: providerID && modelID ? { providerID, modelID } : null, variant: null })}
-                className={cn(SETTINGS_CUSTOM_TRIGGER_CLASS, 'w-full')}
+                variant={category.variant}
+                onVariantChange={(variant) => onChange({ variant: variant ?? null })}
                 placeholder={t('settings.routing.model.useFallback')}
-              />
-            </SettingsStackedField>
-            <SettingsStackedField label={t('settings.routing.category.thinking')} controlClassName="max-w-none">
-              <VariantSelect
-                providerID={category.model?.providerID}
-                modelID={category.model?.modelID}
-                value={category.variant}
-                onChange={(variant) => onChange({ variant })}
-                ariaLabel={t('settings.routing.category.thinking')}
-                className="w-full"
               />
             </SettingsStackedField>
           </SettingsTwoColumn>
@@ -176,7 +133,7 @@ const CategoryRow: React.FC<{
             info={t('settings.routing.category.descriptionInfo')}
             controlClassName="max-w-none"
           >
-            <Textarea
+            <ProseTextarea
               value={category.description}
               onChange={(event) => onChange({ description: event.target.value })}
               aria-label={t('settings.routing.category.description')}
@@ -331,12 +288,12 @@ export const RoutingPage: React.FC = () => {
 
   const flush = React.useCallback(() => {
     const pending = pendingRef.current;
-    if (!pending) return saveChainRef.current;
+    if (!pending) return;
     pendingRef.current = null;
-    if (pending.runtimeKey !== getRuntimeKey()) return saveChainRef.current;
+    if (pending.runtimeKey !== getRuntimeKey()) return;
     savesInFlightRef.current += 1;
     reportSettingsSaveState('saving');
-    const run = saveChainRef.current.then(async () => {
+    saveChainRef.current = saveChainRef.current.then(async () => {
       try {
         if (pending.runtimeKey !== getRuntimeKey()) {
           reportSettingsSaveState('saved');
@@ -350,13 +307,11 @@ export const RoutingPage: React.FC = () => {
         savesInFlightRef.current -= 1;
       }
     });
-    saveChainRef.current = run;
-    return run;
   }, [saveConfig]);
 
   React.useEffect(() => () => {
     if (timerRef.current) clearTimeout(timerRef.current);
-    void flush();
+    flush();
   }, [flush]);
 
   const settingsDefaultModel = useConfigStore((state) => state.settingsDefaultModel);
@@ -367,7 +322,7 @@ export const RoutingPage: React.FC = () => {
       const next = mutate(current);
       pendingRef.current = { config: next, runtimeKey: getRuntimeKey() };
       if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => { timerRef.current = null; void flush(); }, SAVE_DEBOUNCE_MS);
+      timerRef.current = setTimeout(() => { timerRef.current = null; flush(); }, SAVE_DEBOUNCE_MS);
       return next;
     });
   }, [flush]);
@@ -478,21 +433,9 @@ export const RoutingPage: React.FC = () => {
                         providerId={draft.fallback?.model.providerID ?? ''}
                         modelId={draft.fallback?.model.modelID ?? ''}
                         onChange={chooseFallback}
-                        className={SETTINGS_CUSTOM_TRIGGER_CLASS}
+                        variant={draft.fallback?.variant ?? undefined}
+                        onVariantChange={(variant) => update((config) => (config.fallback ? { ...config, fallback: { ...config.fallback, variant: variant ?? null } } : config))}
                         placeholder={t('settings.routing.model.placeholder')}
-                      />
-                    </SettingsFieldRow>
-                    <SettingsFieldRow
-                      settingsItem="routing.fallback-thinking"
-                      label={t('settings.routing.auto.fallbackThinking')}
-                      info={t('settings.routing.auto.fallbackThinkingInfo')}
-                    >
-                      <VariantSelect
-                        providerID={draft.fallback?.model.providerID}
-                        modelID={draft.fallback?.model.modelID}
-                        value={draft.fallback?.variant ?? null}
-                        onChange={(variant) => update((config) => (config.fallback ? { ...config, fallback: { ...config.fallback, variant } } : config))}
-                        ariaLabel={t('settings.routing.auto.fallbackThinking')}
                       />
                     </SettingsFieldRow>
                     <div className={SETTINGS_OPTION_STACK_CLASS}>
@@ -575,7 +518,7 @@ export const RoutingPage: React.FC = () => {
                           onKeyDown={(event) => { if (event.key === 'Enter') addCategory(); }}
                           placeholder={t('settings.routing.categories.addPlaceholder')}
                           aria-label={t('settings.routing.categories.addLabel')}
-                          className="h-8 rounded-md px-3 min-w-0 flex-1"
+                          className="min-w-0 flex-1"
                           maxLength={60}
                         />
                         <Button size="sm" variant="outline" onClick={addCategory} disabled={newCategoryName.trim().length === 0}>

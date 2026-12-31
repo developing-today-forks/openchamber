@@ -49,7 +49,6 @@ describe('PWA manifest route', () => {
 
     try {
       registerPwaManifestRoute(app, {
-        process: { platform: 'darwin' },
         resolveProjectDirectory: async () => ({ directory: '/workspace/app' }),
         buildOpenCodeUrl: (route) => route,
         getOpenCodeAuthHeaders: () => ({}),
@@ -102,7 +101,6 @@ describe('PWA manifest route', () => {
 
     try {
       registerPwaManifestRoute(app, {
-        process: { platform: 'darwin' },
         resolveProjectDirectory: async () => ({ directory: '/' }),
         buildOpenCodeUrl: (route) => route,
         getOpenCodeAuthHeaders: () => ({}),
@@ -214,7 +212,6 @@ describe('PWA manifest route', () => {
 
     try {
       registerPwaManifestRoute(app, {
-        process: { platform: 'darwin' },
         resolveProjectDirectory: async (req) => {
           resolvedFrom.push(req);
           return { directory: '/workspace/app' };

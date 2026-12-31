@@ -87,7 +87,7 @@ const createRecordingApp = () => {
   };
 };
 
-const createStubDeps = (baseUrl, { realpath, getArchivedSessions, getStoredSessionMetadata } = {}) => ({
+const createStubDeps = (baseUrl, { realpath, getArchivedSessions, getStoredSessionState } = {}) => ({
   fs: { promises: { realpath: realpath ?? (async (value) => value) } },
   os: {},
   path: {},
@@ -98,9 +98,8 @@ const createStubDeps = (baseUrl, { realpath, getArchivedSessions, getStoredSessi
   getRuntime: () => ({ openCodePort: null, openCodeBaseUrl: baseUrl }),
   getOpenCodeAuthHeaders: () => ({}),
   buildOpenCodeUrl: (pathname) => `${baseUrl}${pathname}`,
-  ensureOpenCodeApiPrefix: (pathname) => pathname,
   getArchivedSessions,
-  getStoredSessionMetadata,
+  getStoredSessionState,
 });
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -215,7 +214,7 @@ describe('session routes bound their upstream read', () => {
       // The detail route only intercepts when an overlay reader is present.
       registerOpenCodeProxy(
         app,
-        createStubDeps(baseUrl, { getArchivedSessions: async () => null, getStoredSessionMetadata: async () => null }),
+        createStubDeps(baseUrl, { getArchivedSessions: async () => null, getStoredSessionState: async () => null }),
       );
       const handler = app.routes.get('/api/session/:sessionID');
       expect(handler).toBeTypeOf('function');
@@ -345,7 +344,7 @@ describe('session list metadata', () => {
       const app = createRecordingApp();
       registerOpenCodeProxy(app, createStubDeps(`http://127.0.0.1:${upstream.address().port}`, {
         getArchivedSessions: async () => null,
-        getStoredSessionMetadata: async () => ({ ses_legacy: { openchamber: { knowledge_context_delivered: 'mg:b:2', pinned: true } } }),
+        getStoredSessionState: async () => ({ metadata: { ses_legacy: { openchamber: { knowledge_context_delivered: 'mg:b:2', pinned: true } } }, modes: new Map() }),
       }));
       const res = createResponseDouble();
       await app.routes.get('/api/session')(createRequestDouble('/api/session'), res, () => {});

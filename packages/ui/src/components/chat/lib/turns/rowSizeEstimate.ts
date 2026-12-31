@@ -1,5 +1,6 @@
 import type { Part } from '@/lib/opencode/model';
-import { isShownInPlace } from '@/lib/opencode/tools';
+import { isShownInPlace, normalizeToolName } from '@/lib/opencode/tools';
+import { mcpAppViews } from '@/lib/opencode/mcp-apps';
 import { filterVisibleParts, isEmptyTextPart } from '../../message/partUtils';
 import { AFTER_LAST_PART, type TimelineRow } from './timelineRows';
 import type { ChatMessageEntry } from './types';
@@ -9,6 +10,7 @@ export type RowSizeMetrics = {
     lineHeight: number;
     showReasoningTraces: boolean;
     collapsibleThinkingBlocks: boolean;
+    collapsibleUserMessages: boolean;
 };
 
 const TEXT_LINE_PX = 26;
@@ -19,11 +21,14 @@ const CODE_BLOCK_CHROME_PX = 48;
 const PROMPT_CHROME_PX = 78;
 const PROMPT_ATTACHMENT_PX = 66;
 const EMPTY_PROMPT_PX = 40;
+const COLLAPSED_PROMPT_LINES = 2;
+const SHOW_MORE_PX = 31;
 const DETAILED_TOOL_EXTRA_PX = 14;
 const DETAILED_TOOLS = new Set(['patch', 'edit', 'write', 'subagent', 'task']);
 const TURN_END_PX = 76;
 const TURN_END_WITHOUT_ANSWER_PX = 8;
 const SHOWN_PAGE_PX = 320;
+const MCP_APP_PX = 200;
 const NESTED_INDENT_PX = 20;
 const UNGROUPED_PX = 120;
 const PATCH_FILE_CHIP_PX = 155;
@@ -36,12 +41,13 @@ const patchFileCount = (part: Part & { type: 'tool' }): number => {
 };
 
 const toolHeight = (part: Part & { type: 'tool' }, metrics: RowSizeMetrics): number => {
-    const files = part.tool === 'patch' ? patchFileCount(part) : 0;
+    const tool = normalizeToolName(part.tool);
+    const files = tool === 'patch' ? patchFileCount(part) : 0;
     if (files > 1) {
         const perRow = Math.max(1, metrics.columnWidth / PATCH_FILE_CHIP_PX);
         return metrics.lineHeight + PATCH_FILES_EXTRA_PX + (Math.ceil(files / perRow) - 1) * PATCH_FILE_ROW_PX;
     }
-    return metrics.lineHeight + (DETAILED_TOOLS.has(part.tool) ? DETAILED_TOOL_EXTRA_PX : 0);
+    return metrics.lineHeight + (DETAILED_TOOLS.has(tool) ? DETAILED_TOOL_EXTRA_PX : 0);
 };
 
 const textLines = (text: string, charsPerLine: number): number => {
@@ -100,12 +106,11 @@ const messageRowHeight = (row: TurnRowOf<'turn-message'>, metrics: RowSizeMetric
             hasText = true;
             height += markdownHeight(sliceText(part, row), metrics.columnWidth);
         } else if (part.type === 'reasoning') {
-            if (!part.text.trim()) continue;
             height += metrics.collapsibleThinkingBlocks ? metrics.lineHeight : markdownHeight(part.text, metrics.columnWidth);
         } else if (part.type === 'tool' && isShownInPlace(part.tool, part.state)) {
             height += SHOWN_PAGE_PX;
         } else if (part.type === 'tool') {
-            height += toolHeight(part, metrics);
+            height += toolHeight(part, metrics) + mcpAppViews(part).length * MCP_APP_PX;
         } else {
             height += metrics.lineHeight;
         }
@@ -115,11 +120,17 @@ const messageRowHeight = (row: TurnRowOf<'turn-message'>, metrics: RowSizeMetric
 };
 
 const promptHeight = (message: ChatMessageEntry, metrics: RowSizeMetrics): number => {
+    const collapsed = metrics.collapsibleUserMessages ? COLLAPSED_PROMPT_LINES * TEXT_LINE_PX : Number.POSITIVE_INFINITY;
     let height = 0;
+    let clamped = false;
     for (const part of message.parts) {
-        if (part.type === 'text' && part.text.trim()) height += markdownHeight(part.text, metrics.columnWidth * 0.8) - PARAGRAPH_GAP_PX;
-        else if (part.type === 'file') height += PROMPT_ATTACHMENT_PX;
+        if (part.type === 'text' && part.text.trim()) {
+            const text = markdownHeight(part.text, metrics.columnWidth * 0.8) - PARAGRAPH_GAP_PX;
+            clamped ||= text > collapsed;
+            height += Math.min(text, collapsed);
+        } else if (part.type === 'file') height += PROMPT_ATTACHMENT_PX;
     }
+    if (clamped) height += SHOW_MORE_PX;
     return height > 0 ? PROMPT_CHROME_PX + height : EMPTY_PROMPT_PX;
 };
 

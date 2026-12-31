@@ -6,7 +6,6 @@ import {
   buildCommandFromDesktopExec,
   buildLinuxInstalledApps,
   buildLinuxOpenSpecs,
-  fetchLinuxAppIcons,
   iconFileToDataUrl,
   MAX_INSTALLED_APP_ICON_BYTES,
   filterLinuxInstalledApps,
@@ -199,15 +198,6 @@ try {
   assert(terminalInfo?.iconDataUrl === expectedTerminalIconDataUrl, `Terminal should resolve the TerminalEmulator entry icon, got ${terminalInfo?.iconDataUrl}`);
   assert(terminalInfo?.iconDataUrl !== expectedHelperIconDataUrl, 'Terminal icon must not resolve to a non-terminal entry whose Exec uses a terminal launcher (loose name/exec match regression)');
 
-  const fetchedIcons = await fetchLinuxAppIcons(['Finder', 'Visual Studio Code'], {
-    entries,
-    env,
-    homeDir: tempRoot,
-    execFileSyncImpl: () => 'thunar.desktop',
-  });
-  assert(fetchedIcons.length === 2, 'fetchLinuxAppIcons should return resolved icons');
-  assert(fetchedIcons.every((entry) => entry.data_url?.startsWith('data:image/png;base64,')), 'fetched icons should be PNG data URLs');
-
   // Bounded icon reads (#1257): the stat gate refuses an over-cap icon
   // before it is read, so the caller falls back to no icon; an at-cap
   // icon returns its byte-identical data URL; missing and non-PNG
@@ -296,7 +286,6 @@ try {
     installed,
     finderIcon: Boolean(finderInfo?.iconDataUrl),
     codeIcon: Boolean(codeInfo?.iconDataUrl),
-    fetchedIcons: fetchedIcons.map((entry) => entry.app),
     specs,
     terminalFileSpecs,
     fallbackTerminalSpecs,

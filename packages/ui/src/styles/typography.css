@@ -39,7 +39,6 @@
    * L2 section     → typography-settings-section-title (+ text-foreground)
    * L3 group       → typography-settings-group-title (+ text-foreground)
    * L4 field label → typography-settings-field-label (+ text-foreground)
-   * typography-settings-title remains as L2 alias for older call sites.
    */
   .typography-settings-page-title {
     font-size: var(--text-settings-page-title);
@@ -48,8 +47,7 @@
     letter-spacing: -0.01em;
   }
 
-  .typography-settings-section-title,
-  .typography-settings-title {
+  .typography-settings-section-title {
     font-size: var(--text-ui-header);
     font-weight: 600;
     line-height: 1.2;
@@ -73,18 +71,6 @@
     line-height: 1.5;
   }
 
-  .typography-settings-link {
-    font-size: 0.8125rem; /* 13px */
-    font-weight: 500;
-    line-height: 1.2;
-    color: var(--primary-base);
-    transition: color var(--transition-fast, 150ms ease-in-out);
-  }
-
-  .typography-settings-link:hover {
-    text-decoration: underline;
-  }
-
   .chat-column {
     width: min(100%, 48rem);
     margin-inline: auto;
@@ -105,22 +91,32 @@
   }
 
   /* Chat width (`data-chat-width` on the root, see useChatWidthAttribute).
-     Wider: every column takes the same wider cap. */
-  [data-chat-width="wider"] .chat-column,
-  [data-chat-width="wider"] .chat-input-column,
+     Wider: every column takes the same wider cap. Full: the transcript uses
+     the whole chat width; the composer and the rows docked above it
+     (.chat-input-column, .chat-column cards) keep the wider cap. */
+  [data-chat-width] .chat-column,
+  [data-chat-width] .chat-input-column,
   [data-chat-width="wider"] .chat-message-column {
     width: min(100%, 64rem);
   }
 
+  [data-chat-width="full"] .chat-message-column {
+    width: 100%;
+  }
+
   /* The prompt navigator's end edge is the message column's, so its
      indicator stands in the column's side padding; a chat narrower than the
-     column keeps the 12px inset. */
+     column, or the full width, keeps the 12px inset. */
   .oc-prompt-navigator {
     inset-inline-end: max(0.75rem, calc((100% - 48rem) / 2));
   }
 
   [data-chat-width="wider"] .oc-prompt-navigator {
     inset-inline-end: max(0.75rem, calc((100% - 64rem) / 2));
+  }
+
+  [data-chat-width="full"] .oc-prompt-navigator {
+    inset-inline-end: 0.75rem;
   }
 
   /* On a wide window the side padding follows the chat's own width (a
@@ -150,7 +146,7 @@
   .model-favorite-button:focus-visible {
     outline: 2px solid var(--primary);
     outline-offset: 2px;
-    border-radius: 0.25rem;
+    border-radius: calc(0.25rem * var(--oc-corners, 1));
   }
 
   .model-favorite-button:active {
@@ -166,33 +162,11 @@
     font-weight: var(--h1-font-weight);
   }
 
-  .typography-h2 {
-    font-size: var(--text-markdown);
-    line-height: var(--h2-line-height);
-    letter-spacing: var(--h2-letter-spacing);
-    font-weight: var(--h2-font-weight);
-  }
-
   .typography-h3 {
     font-size: var(--text-markdown);
     line-height: var(--h3-line-height);
     letter-spacing: var(--h3-letter-spacing);
     font-weight: var(--h3-font-weight);
-  }
-
-  /* UI element typography - mapped to semantic variables */
-  .typography-ui-button {
-    font-size: var(--text-ui-label);
-    line-height: var(--ui-button-line-height);
-    letter-spacing: var(--ui-button-letter-spacing);
-    font-weight: var(--ui-button-font-weight);
-  }
-
-  .typography-ui-caption {
-    font-size: var(--text-micro);
-    line-height: var(--ui-caption-line-height);
-    letter-spacing: var(--ui-caption-letter-spacing);
-    font-weight: var(--ui-caption-font-weight);
   }
 
   /* Markdown typography - all use semantic markdown size */
@@ -201,34 +175,6 @@
     line-height: var(--markdown-body-line-height);
     letter-spacing: var(--markdown-body-letter-spacing);
     font-weight: var(--markdown-body-font-weight);
-  }
-
-  .typography-markdown-h1 {
-    font-size: var(--text-markdown);
-    line-height: var(--markdown-h1-line-height);
-    letter-spacing: var(--markdown-h1-letter-spacing);
-    font-weight: var(--markdown-h1-font-weight);
-  }
-
-  .typography-markdown-h2 {
-    font-size: var(--text-markdown);
-    line-height: var(--markdown-h2-line-height);
-    letter-spacing: var(--markdown-h2-letter-spacing);
-    font-weight: var(--markdown-h2-font-weight);
-  }
-
-  .typography-markdown-h3 {
-    font-size: var(--text-markdown);
-    line-height: var(--markdown-h3-line-height);
-    letter-spacing: var(--markdown-h3-letter-spacing);
-    font-weight: var(--markdown-h3-font-weight);
-  }
-
-  .typography-markdown-h4 {
-    font-size: var(--text-markdown);
-    line-height: var(--markdown-h4-line-height);
-    letter-spacing: var(--markdown-h4-letter-spacing);
-    font-weight: var(--markdown-h4-font-weight);
   }
 }
 
@@ -245,6 +191,10 @@
 
 [data-chat-width="wider"] .chat-message-column {
   width: min(100%, 64rem);
+}
+
+[data-chat-width="full"] .chat-message-column {
+  width: 100%;
 }
 
 /* A message reached through a message link shows a selection tint behind its
@@ -270,7 +220,7 @@
 
 [data-message-link-target]:not(:has([data-user-message-bubble])) > .chat-message-column::before {
   inset: -0.5rem 0;
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--oc-corners, 1));
 }
 
 [data-message-link-target] [data-user-message-bubble] {
@@ -342,6 +292,10 @@
   }
 }
 
+[data-chat-width="full"] [data-message-selecting] .chat-message-column:not(.chat-message-column .chat-message-column) {
+  padding-inline-start: var(--oc-message-selection-gutter);
+}
+
 /* The answer's text box clips what overflows it (on touch screens through
    mobile.css's !important overflow rule); the checkbox and the tint stand
    outside it, and flow-root keeps the margins it contained. */
@@ -380,7 +334,7 @@
 
 [data-message-selecting] [data-message-text-export-source][data-message-select-unit]::before {
   inset: -0.375rem -0.625rem;
-  border-radius: 0.75rem;
+  border-radius: calc(0.75rem * var(--oc-corners, 1));
 }
 
 [data-message-selecting] [data-message-select-unit] [data-user-message-bubble] {
@@ -400,6 +354,14 @@
   }
 }
 
+/* The desktop layout shows hover styles whatever the browser reports about
+   the primary pointer, like the hover variant in index.css. :where() keeps
+   the selected state below winning over hover. */
+:where(:root.device-desktop) [data-message-selecting] [data-message-text-export-source][data-message-select-unit]:hover::before,
+:where(:root.device-desktop) [data-message-selecting] [data-message-select-unit]:hover [data-user-message-bubble]::before {
+  background: var(--interactive-hover);
+}
+
 [data-message-selecting] [data-message-text-export-source][data-message-select-unit]:has(> [data-message-selection-mark="selected"])::before,
 [data-message-selecting] [data-message-select-unit]:has(> [data-message-selection-mark="selected"]) [data-user-message-bubble]::before {
   background: var(--interactive-selection);
@@ -410,8 +372,7 @@
 [data-message-selecting] .message-content-text > :not([data-message-select-unit], [data-oc-island]),
 [data-message-selecting] .message-content-text > :where([data-oc-island]) > *,
 [data-message-selecting] [data-message-footer],
-[data-message-selecting] [data-turn-row]:not(:has([data-message-select-unit])),
-[data-message-selecting] .oc-recap-hint {
+[data-message-selecting] [data-turn-row]:not(:has([data-message-select-unit])) {
   opacity: 0.4;
   pointer-events: none;
 }

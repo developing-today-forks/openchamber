@@ -125,10 +125,6 @@ export function keyToShortcutToken(key: string): string {
   if (lowered === 'esc') return 'escape';
   if (lowered === '+') return 'plus';
   if (lowered === '-' || lowered === '_') return 'minus';
-  if (lowered === 'arrowup') return 'arrowup';
-  if (lowered === 'arrowdown') return 'arrowdown';
-  if (lowered === 'arrowleft') return 'arrowleft';
-  if (lowered === 'arrowright') return 'arrowright';
 
   return dictionaryValue(SHIFTED_KEY_BASE_MAP, lowered) ?? lowered;
 }
@@ -295,7 +291,7 @@ export function resolveShortcutEventKey(
   event: Pick<KeyboardEvent, 'key' | 'code' | 'altKey'>,
 ): string {
   const raw = event.key;
-  if (event.altKey) return keyFromEventCode(event.code) ?? raw;
+  if (event.altKey || raw === 'Unidentified') return keyFromEventCode(event.code) ?? raw;
   if (raw.length === 1 && raw.charCodeAt(0) > 127) return keyFromEventCode(event.code) ?? raw;
   return raw;
 }

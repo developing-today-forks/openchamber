@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { z } from 'zod';
+import { escapeDesktopString, quoteExecArgument } from './linux-desktop-entry.mjs';
 
 const nonEmptyTrimmedString = (value) => {
   const parsed = z.string().safeParse(value);
@@ -36,13 +37,11 @@ export const resolveLinuxLaunchExecutable = ({
   return execPath;
 };
 
-const quoteDesktopExecArg = (value) => {
-  const text = String(value ?? '');
-  if (!/[ \t\n"$\\]/.test(text)) {
-    return text;
-  }
-  return `"${text.replace(/(["\\$`])/g, '\\$1')}"`;
-};
+// external: https://specifications.freedesktop.org/desktop-entry-spec/latest/exec-variables.html An argument with a reserved character must be quoted.
+const EXEC_RESERVED = /[ \t\n"'\\><~|&;$*?#()`]/;
+const quoteDesktopExecArg = (value) => (EXEC_RESERVED.test(value)
+  ? escapeDesktopString(quoteExecArgument(value))
+  : value.replace(/%/g, '%%'));
 
 // Desktop Entry spec: keys are local to their group, and within a group the
 // first occurrence of a key is the one that counts.

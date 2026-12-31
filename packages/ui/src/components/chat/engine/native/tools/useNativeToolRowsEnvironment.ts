@@ -3,32 +3,38 @@ import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { ClockPausedContext } from '@/hooks/clockPausedContext';
-import { useGuestsStore } from '@/lib/guests/store';
+import { useGuestsHere } from '@/lib/guests/machine-scope-context';
 import { matchGuestToolRule, rulesForCatalog } from '@/lib/guests/tool-presentation';
-import { useSkillsStore } from '@/stores/useSkillsStore';
+import { useGuestToolAccents } from '@/lib/guests/useGuestToolAccents';
+import { selectSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
+import { useSessionPermissions } from '@/sync/sync-context';
 import { useOpenChatLink } from '../../../useOpenChatLink';
 import { useOpenSubtask } from '../../../message/parts/toolRow/useOpenSubtask';
 import type { NativeContext } from '../types';
 
-export function useNativeToolRowsEnvironment(directory: string | undefined): NonNullable<NativeContext['toolRows']> {
+export function useNativeToolRowsEnvironment(sessionId: string, directory: string | undefined): NonNullable<NativeContext['toolRows']> {
     const runtime = React.useContext(RuntimeAPIContext);
     const mobileActions = useMobileAppActions();
     const clockPaused = React.useContext(ClockPausedContext);
+    const permissions = useSessionPermissions(sessionId, directory);
+    const callsAwaitingPermission = React.useMemo(() => new Set(permissions.flatMap(({ source }) => source?.type === 'tool' ? [source.id] : [])), [permissions]);
     const openChatLink = useOpenChatLink(directory ?? '');
     const openSubtask = useOpenSubtask();
-    const skills = useSkillsStore((state) => state.skills);
-    const skillsByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name, skill])), [skills]);
-    const guests = useGuestsStore((state) => state.guests);
-    const rules = rulesForCatalog(guests);
+    const skills = useSkillsStore((state) => selectSkillsForDirectory(state, directory));
+    const rules = rulesForCatalog(useGuestsHere()).tools;
+    const resolvePresentation = React.useCallback((name: string) => matchGuestToolRule(rules, name), [rules]);
+    const resolveAccent = useGuestToolAccents(directory);
     const themeVariant = useOptionalThemeSystem()?.currentTheme.metadata.variant === 'light' ? 'light' : 'dark';
     return React.useMemo<NonNullable<NativeContext['toolRows']>>(() => ({
         runtime,
         mobileActions,
         openChatLink,
         openSubtask,
-        skillsByName,
+        skills,
         themeVariant,
-        resolvePresentation: (name) => matchGuestToolRule(rules, name),
+        resolvePresentation,
+        resolveAccent,
         clockPaused,
-    }), [runtime, mobileActions, openChatLink, openSubtask, skillsByName, themeVariant, rules, clockPaused]);
+        callsAwaitingPermission,
+    }), [runtime, mobileActions, openChatLink, openSubtask, skills, themeVariant, resolvePresentation, resolveAccent, clockPaused, callsAwaitingPermission]);
 }

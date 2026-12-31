@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'child_process';
-import type { TunnelAvailability, TunnelReachabilityOptions } from './tunnel-process-contracts.js';
-import { interruptTunnelProcess } from './tunnel-process-contracts.js';
+import type { TunnelAvailability } from './tunnel-process-contracts.js';
+import { checkTunnelApiReachability, interruptTunnelProcess } from './tunnel-process-contracts.js';
 import {
   createExecutableSearchEnv,
   resolveExecutableLaunchTarget,
@@ -51,6 +51,7 @@ interface NgrokLog {
 interface NgrokTunnel {
   proto?: unknown;
   public_url?: unknown;
+  config?: unknown;
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string';
@@ -127,29 +128,7 @@ export async function checkNgrokAuthtokenConfigured(ngrokPath: string | null = n
   }
 }
 
-export async function checkNgrokApiReachability({ fetchImpl = globalThis.fetch, timeoutMs = 5000 }: TunnelReachabilityOptions = {}) {
-  if (!isFetch(fetchImpl)) {
-    return { reachable: false, status: null, error: 'Fetch API is unavailable in this runtime.' };
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl('https://api.ngrok.com/', {
-      method: 'GET',
-      signal: controller.signal,
-    });
-    return { reachable: true, status: response.status, error: null };
-  } catch (error) {
-    return {
-      reachable: false,
-      status: null,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
+export const checkNgrokApiReachability = () => checkTunnelApiReachability('https://api.ngrok.com/');
 
 const spawnNgrok = (args: string[], resolvedBinaryPath = 'ngrok') => {
   const launch = wrapNonServerChildLaunch(resolvedBinaryPath, args, { env: process.env });
@@ -275,7 +254,17 @@ const appendNgrokOutputSummary = (message: string, lines: string[]) => {
   return summary ? `${message}: ${summary}` : message;
 };
 
-export async function fetchNgrokPublicUrl({ fetchImpl = globalThis.fetch, timeoutMs = NGROK_POLL_TIMEOUT_MS, signal }: { fetchImpl?: unknown; timeoutMs?: number; signal?: AbortSignal } = {}) {
+const hasAddress = (value: unknown): value is { addr: string } => value !== null && typeof value === 'object'
+  && 'addr' in value && isText(value.addr);
+
+export const ngrokPublicUrlFor = (tunnels: NgrokTunnel[], port: number) => {
+  const own = tunnels.filter(({ config }) => hasAddress(config) && config.addr.endsWith(`:${port}`));
+  const urls = own.toSorted((left, right) => Number(right.proto === 'https') - Number(left.proto === 'https'))
+    .map(({ public_url: url }) => normalizeNgrokPublicUrl(isText(url) ? url : undefined));
+  return urls.find(Boolean) ?? null;
+};
+
+export async function fetchNgrokPublicUrl({ port, fetchImpl = globalThis.fetch, timeoutMs = NGROK_POLL_TIMEOUT_MS, signal }: { port: number; fetchImpl?: unknown; timeoutMs?: number; signal?: AbortSignal }) {
   if (!isFetch(fetchImpl)) {
     return null;
   }
@@ -298,12 +287,7 @@ export async function fetchNgrokPublicUrl({ fetchImpl = globalThis.fetch, timeou
     }
     const payload: unknown = await readBoundedResponseJson(response, NGROK_TUNNELS_RESPONSE_MAX_BYTES);
     const tunnels: unknown[] = hasTunnels(payload) && Array.isArray(payload.tunnels) ? payload.tunnels : [];
-    const httpsTunnel = tunnels.find((entry): entry is NgrokTunnel =>
-      isNgrokTunnel(entry) && entry.proto === 'https' && isText(entry.public_url) && Boolean(normalizeNgrokPublicUrl(entry.public_url)));
-    const fallbackTunnel = tunnels.find((entry): entry is NgrokTunnel =>
-      isNgrokTunnel(entry) && isText(entry.public_url) && Boolean(normalizeNgrokPublicUrl(entry.public_url)));
-    return normalizeNgrokPublicUrl(isText(httpsTunnel?.public_url) ? httpsTunnel.public_url : undefined)
-      || normalizeNgrokPublicUrl(isText(fallbackTunnel?.public_url) ? fallbackTunnel.public_url : undefined);
+    return ngrokPublicUrlFor(tunnels.filter(isNgrokTunnel), port);
   } catch {
     return null;
   } finally {
@@ -314,13 +298,14 @@ export async function fetchNgrokPublicUrl({ fetchImpl = globalThis.fetch, timeou
   }
 }
 
-export function pollNgrokPublicUrl({ fetchImpl, timeoutMs = NGROK_POLL_TIMEOUT_MS, intervalMs = NGROK_POLL_INTERVAL_MS, getPublicUrl, onPublicUrl }: {
+export function pollNgrokPublicUrl({ port, fetchImpl, timeoutMs = NGROK_POLL_TIMEOUT_MS, intervalMs = NGROK_POLL_INTERVAL_MS, getPublicUrl, onPublicUrl }: {
+  port: number;
   fetchImpl?: unknown;
   timeoutMs?: number;
   intervalMs?: number;
   getPublicUrl?: () => string | null;
   onPublicUrl?: (url: string) => void;
-} = {}) {
+}) {
   let stopped = false;
   let inFlight = false;
   let currentController: AbortController | null = null;
@@ -345,7 +330,7 @@ export function pollNgrokPublicUrl({ fetchImpl, timeoutMs = NGROK_POLL_TIMEOUT_M
     const controller = new AbortController();
     currentController = controller;
     try {
-      const fetched = await fetchNgrokPublicUrl({ fetchImpl, timeoutMs, signal: controller.signal });
+      const fetched = await fetchNgrokPublicUrl({ port, fetchImpl, timeoutMs, signal: controller.signal });
       const resolved = (isFunction(getPublicUrl) ? getPublicUrl() : null) || fetched;
       if (resolved && !stopped) {
         onPublicUrl?.(resolved);
@@ -381,7 +366,7 @@ export async function startNgrokQuickTunnel({ port }: { port?: number | null | u
     throw new Error(`ngrok authtoken is not configured. ${authtokenCheck.detail || NGROK_AUTHTOKEN_HELP}`);
   }
 
-  if (!Number.isFinite(port)) {
+  if (!port) {
     throw new Error('A local port is required to start an ngrok tunnel');
   }
 
@@ -453,6 +438,7 @@ export async function startNgrokQuickTunnel({ port }: { port?: number | null | u
     }, DEFAULT_STARTUP_TIMEOUT_MS);
 
     poller = pollNgrokPublicUrl({
+      port,
       getPublicUrl: () => publicUrl,
       onPublicUrl: (url: string) => {
         publicUrl = url;
@@ -484,7 +470,6 @@ export async function startNgrokQuickTunnel({ port }: { port?: number | null | u
     stop: () => {
       interruptTunnelProcess(child);
     },
-    process: child,
     getPublicUrl: () => publicUrl,
   };
 }

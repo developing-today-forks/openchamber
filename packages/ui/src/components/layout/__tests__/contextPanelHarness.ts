@@ -38,8 +38,11 @@ const FakeTerminalInput = (): React.ReactElement => {
 mock.module('@/components/chat/markdown/markdown-shiki.worker.ts?worker&url', () => ({ default: 'blob:test-shiki-worker' }));
 mock.module('@pierre/diffs/worker/worker.js?worker&url', () => ({ default: 'blob:test-diff-worker' }));
 // The panel's project. Resolving it for real needs a sync runtime and a session list.
+const realEffectiveDirectory = { ...(await import('@/hooks/useEffectiveDirectory')) };
 mock.module('@/hooks/useEffectiveDirectory', () => ({
+  ...realEffectiveDirectory,
   useEffectiveDirectory: () => DIRECTORY,
+  useVisibleDirectory: () => DIRECTORY,
   resolveEffectiveDirectory: () => DIRECTORY,
 }));
 mock.module('@/components/views/TerminalView', () => ({

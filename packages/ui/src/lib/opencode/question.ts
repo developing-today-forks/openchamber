@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { FormField, FormValue } from "@opencode/client"
 import type { FormRequest, ToolInput, ToolState } from "./model"
+import { questionList } from "./questionInput"
 
 /**
  * OpenCode's `question` tool (`packages/core/src/tool/plugin/question.ts`):
@@ -37,7 +38,7 @@ const promptSchema = z
   })
   .catch({ header: "", question: "", options: [], multiple: false })
 
-const inputSchema = z.object({ questions: z.array(promptSchema).catch([]) }).catch({ questions: [] })
+const inputSchema = z.object({ questions: questionList.pipe(z.array(promptSchema)).catch([]) }).catch({ questions: [] })
 
 /** The questions a `question` call asked, in order; empty when its input holds none. */
 export function questionPrompts(input: ToolInput | undefined): QuestionPrompt[] {

@@ -23,6 +23,13 @@ class RelativePattern {
 }
 
 mock.module('vscode', () => ({
+  CancellationTokenSource: class {
+    token = { isCancellationRequested: false };
+    cancel() {
+      this.token.isCancellationRequested = true;
+    }
+    dispose() {}
+  },
   workspace: {
     get workspaceFolders() {
       return state.workspaceRoot ? [{ uri: { fsPath: state.workspaceRoot } }] : undefined;
@@ -86,7 +93,10 @@ const deps: Parameters<typeof handleFsBridgeMessage>[1] = {
   resolveDirectoryListPath: helpers.resolveDirectoryListPath,
   resolveDirectoryCreatePath: async () => ({ ok: false, status: 400, error: 'not used by fs:search tests' }),
   resolveRevealPath: async () => ({ ok: false, status: 400, error: 'not used by fs:search tests' }),
-  parseDroppedFileReference: () => {
+  getOpenCodeConnection: () => {
+    throw new Error('not used by fs:search tests');
+  },
+  listGitIgnored: async () => {
     throw new Error('not used by fs:search tests');
   },
   readUriAsAttachment: async () => {

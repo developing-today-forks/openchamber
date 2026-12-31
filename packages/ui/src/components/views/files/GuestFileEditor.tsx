@@ -12,6 +12,7 @@ type GuestFileEditorProps = {
   guestId: string;
   editorId: string;
   title: string;
+  pinnedDirectory: string | undefined;
   contentKind: FileEditorContentKind;
   path: string;
   content: string;
@@ -29,7 +30,7 @@ const fileNameOf = (filePath: string): string => filePath.slice(filePath.replace
 
 export const GuestFileEditor = React.forwardRef<FileCanvasHandle, GuestFileEditorProps>(
   function GuestFileEditor(props, ref) {
-    const { guestId, editorId, title, contentKind, path, content, readOnly } = props;
+    const { guestId, editorId, title, pinnedDirectory, contentKind, path, content, readOnly } = props;
     const { t } = useI18n();
     const eventsRef = React.useRef(props);
     eventsRef.current = props;
@@ -49,9 +50,8 @@ export const GuestFileEditor = React.forwardRef<FileCanvasHandle, GuestFileEdito
 
     const [mounted] = React.useState(() => ({ contentKind, path, readOnly }));
     React.useEffect(() => {
-      if (mounted.contentKind !== 'binary') return;
       let cancelled = false;
-      void (async () => {
+      if (mounted.contentKind === 'binary') void (async () => {
         try {
           const bytes = await eventsRef.current.loadBytes();
           if (cancelled) return;
@@ -68,7 +68,10 @@ export const GuestFileEditor = React.forwardRef<FileCanvasHandle, GuestFileEdito
           else eventsRef.current.onLoadFailed();
         }
       })();
-      return () => { cancelled = true; };
+      return () => {
+        cancelled = true;
+        eventsRef.current.onDirtyChange(false);
+      };
     }, [mounted, openChannel]);
 
     React.useImperativeHandle(ref, () => ({
@@ -96,6 +99,6 @@ export const GuestFileEditor = React.forwardRef<FileCanvasHandle, GuestFileEdito
     if (!fileEditor) {
       return <ContentLoadingState label={t('filesView.artifact.state.loading')} />;
     }
-    return <PluginPane mode={pluginModeFromId(guestId)} surface="file" fileEditor={fileEditor} />;
+    return <PluginPane mode={pluginModeFromId(guestId)} surface="file" fileEditor={fileEditor} pinnedDirectory={pinnedDirectory} />;
   },
 );

@@ -1,9 +1,13 @@
 import React from 'react';
 import { ensureLineageLoaded } from '@/sync/session-children-window';
 import { areChildSessionsWindowed } from '@/stores/childSessionsWindow';
-import { collectSessionSubtreeIds } from '../sessions/sessionSubtreeActions';
+import { collectSessionSubtreeIds, deleteSessionsAfterUndo } from '../sessions/sessionSubtreeActions';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { useMachineActionUnavailable } from '../works/useMachineActionUnavailable';
+import type { SessionUIState } from '@/sync/session-ui-store';
 import { takeSessionActionFailure } from '@/sync/session-action-failures';
 import { describeSessionActionError } from '../sessions/sessionActionError';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
@@ -11,7 +15,7 @@ import type { SessionFolder } from '@/stores/useSessionFoldersStore';
 import { deriveSessionRowBulkSelectAll, deriveSessionRowSelectionArchived, useSessionRowOrderRegistry } from '../sessions/sessionRowOrder';
 import type { BulkDeleteSessionsConfirmState } from '../shell/ConfirmDialogs';
 
-const EMPTY_SESSIONS_BY_ID = new Map<string, { time?: { archived?: number | null } }>();
+const EMPTY_SESSIONS_BY_ID = new Map<string, { directory?: string; time?: { archived?: number | null } }>();
 
 type Args = {
   isInlineEditing: boolean;
@@ -28,7 +32,7 @@ type Args = {
   createFolderAndStartRename: (scopeKey: string, parentId?: string | null) => { id: string } | null;
   archiveSessions: (ids: string[]) => Promise<{ archivedIds: string[]; failedIds: string[] }>;
   unarchiveSessions: (ids: string[]) => Promise<{ restoredIds: string[]; failedIds: string[] }>;
-  deleteSessions: (ids: string[]) => Promise<{ deletedIds: string[]; failedIds: string[] }>;
+  deleteSessions: SessionUIState['deleteSessions'];
   bulkDeleteConfirm: BulkDeleteSessionsConfirmState;
   setBulkDeleteConfirm: React.Dispatch<React.SetStateAction<BulkDeleteSessionsConfirmState>>;
 };
@@ -100,10 +104,20 @@ export const useSidebarBulkActions = (args: Args) => {
 
   const selectionModeEnabled = useSessionMultiSelectStore((state) => state.enabled);
   const selectedIdsSize = useSessionMultiSelectStore((state) => state.selectedIds.size);
-  const hasSelection = selectedIdsSize > 0;
   const selectedIds = useSessionMultiSelectStore((state) => state.selectedIds);
   const selectionScopeKey = useSessionMultiSelectStore((state) => state.scopeKey);
   const rowOrderRegistry = useSessionRowOrderRegistry();
+  const offlineDirectory = useNodesStore((state) => {
+    const sessions = rowOrderRegistry?.getSessionsById();
+    for (const id of selectedIds) {
+      const directory = sessions?.get(id)?.directory;
+      const machine = nodeIdOfLocation(directory);
+      if (machine && state.nodes.get(machine)?.reach !== 'online') return directory;
+    }
+    return null;
+  });
+  const unavailable = useMachineActionUnavailable(offlineDirectory);
+  const hasSelection = selectedIdsSize > 0 && !unavailable;
 
   const handleToggleSelectionMode = React.useCallback(() => {
     useSessionMultiSelectStore.getState().toggleMode();
@@ -112,7 +126,7 @@ export const useSidebarBulkActions = (args: Args) => {
     useSessionMultiSelectStore.getState().disable();
   }, []);
 
-  const bulkScopeIsArchived = hasSelection && deriveSessionRowSelectionArchived(
+  const bulkScopeIsArchived = selectedIdsSize > 0 && deriveSessionRowSelectionArchived(
     selectedIds,
     rowOrderRegistry?.getSessionsById() ?? EMPTY_SESSIONS_BY_ID,
   );
@@ -188,18 +202,20 @@ export const useSidebarBulkActions = (args: Args) => {
   const executeBulkDelete = React.useCallback(async (ids: string[], archivedBucket: boolean) => {
     if (ids.length === 0) return;
     if (archivedBucket) {
-      const { deletedIds, failedIds } = await deleteSessions(ids);
-      if (deletedIds.length > 0) {
-        toast.success(deletedIds.length === 1
-          ? t('sessions.sidebar.bulkActions.deletedSingle', { count: deletedIds.length })
-          : t('sessions.sidebar.bulkActions.deletedPlural', { count: deletedIds.length }));
-      }
+      useSessionMultiSelectStore.getState().removeMany(ids);
+      const result = await deleteSessionsAfterUndo({
+        ids,
+        message: ids.length === 1
+          ? t('sessions.sidebar.bulkActions.deletedSingle', { count: ids.length })
+          : t('sessions.sidebar.bulkActions.deletedPlural', { count: ids.length }),
+        remove: deleteSessions,
+      }, t);
+      const failedIds = result?.failedIds ?? [];
       if (failedIds.length > 0) {
         toast.error(failedIds.length === 1
           ? t('sessions.sidebar.bulkActions.failedDeleteSingle', { count: failedIds.length })
           : t('sessions.sidebar.bulkActions.failedDeletePlural', { count: failedIds.length }), failureDescription(failedIds));
       }
-      useSessionMultiSelectStore.getState().removeMany(deletedIds);
     } else {
       const { archivedIds, failedIds } = await archiveSessions(ids);
       if (archivedIds.length > 0) {
@@ -318,6 +334,7 @@ export const useSidebarBulkActions = (args: Args) => {
     derivedSelectionScope,
     bulkScopeFolders,
     bulkCanRemoveFromFolder,
+    unavailable,
     handleToggleSelectionMode,
     handleExitSelectionMode,
     handleBulkMoveToFolder,

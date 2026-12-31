@@ -51,6 +51,10 @@ export const SNIPPET_FILE_MAX_BYTES = 4 * 1024 * 1024;
 const SNIPPET_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
 const HASHTAG_PATTERN = /#([a-z0-9_-]+)/gi;
 const MAX_EXPANSION_COUNT = 15;
+const snippetChanges = new Map<string, Set<(user: boolean) => void>>();
+const notifySnippetChange = (directory: string, user: boolean) => {
+  for (const listener of snippetChanges.get(directory) ?? []) listener(user);
+};
 
 function getProjectSnippetDirs(workingDirectory?: string | null) {
   if (!workingDirectory) return [];
@@ -128,7 +132,7 @@ function writeMarkdownFile(filePath: string, { content, aliases = [], descriptio
   }
 
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileAtomic(filePath, output);
+  writeFileAtomic(filePath, output, { requireAtomic: true });
 }
 
 function loadSnippetFile(dir: string, filename: string, source: SnippetScope): Snippet | null {
@@ -210,12 +214,6 @@ function getWritableSnippetDir(scope: string, workingDirectory?: string | null) 
     : GLOBAL_SNIPPET_DIR;
 }
 
-function findSnippetByName(name: string, workingDirectory?: string | null) {
-  assertValidSnippetName(name);
-  const registry = loadSnippetRegistry(workingDirectory);
-  return registry.get(name.toLowerCase()) ?? null;
-}
-
 function assertSnippetNameFree(name: string, registry: Map<string, Snippet>, owner: Snippet | null = null) {
   const current = registry.get(name.toLowerCase());
   if (current && current !== owner) throw new Error(`Snippet "${name}" already exists`);
@@ -233,7 +231,7 @@ function moveSnippetFile(from: string, to: string) {
     fs.renameSync(from, to);
   } catch (error) {
     if (!hasCrossDeviceCode(error)) throw error;
-    fs.copyFileSync(from, to);
+    writeFileAtomic(to, fs.readFileSync(from, 'utf8'), { requireAtomic: true });
     fs.unlinkSync(from);
   }
 }
@@ -295,8 +293,66 @@ export function listSnippets(workingDirectory?: string | null) {
   return listUniqueSnippets(loadSnippetRegistry(workingDirectory));
 }
 
+export function createGlobalSnippetFiles(configDir: string) {
+  const preferred = path.join(configDir, 'snippet');
+  const legacy = path.join(configDir, 'snippets');
+  const valid = (file: string) => file.endsWith(SNIPPET_EXTENSION) && SNIPPET_NAME_PATTERN.test(path.basename(file, SNIPPET_EXTENSION)) && !/[/\\]/.test(file);
+  const files = () => {
+    const result = new Map<string, { path: string; fingerprint: string; duplicate: boolean }>();
+    for (const root of [legacy, preferred]) {
+      const directory = fs.lstatSync(root, { throwIfNoEntry: false });
+      if (!directory) continue;
+      if (!directory.isDirectory()) throw new Error('Snippet folder is not a directory');
+      for (const file of fs.readdirSync(root)) {
+        if (!valid(file)) continue;
+        const absolute = path.join(root, file);
+        const stat = fs.lstatSync(absolute);
+        if (!stat.isFile()) throw new Error('Snippet is not a regular file');
+        const key = file.toLowerCase();
+        result.set(key, { path: absolute, fingerprint: `${absolute}:${stat.ctimeMs}:${stat.mtimeMs}:${stat.size}`, duplicate: result.has(key) });
+      }
+    }
+    return result;
+  };
+  return {
+    files,
+    subscribeChanges(listener: (user: boolean) => void) {
+      const listeners = snippetChanges.get(configDir) ?? new Set<(user: boolean) => void>();
+      listeners.add(listener);
+      snippetChanges.set(configDir, listeners);
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) snippetChanges.delete(configDir);
+      };
+    },
+    importFile(file: string, mutate: (current: Buffer | null) => Buffer | null | undefined) {
+      if (!valid(file) || file !== file.toLowerCase()) throw new Error('Invalid snippet file name');
+      const current = files().get(file);
+      const next = mutate(current ? fs.readFileSync(current.path) : null);
+      if (next === undefined) return 'unchanged';
+      if (next === null) {
+        if (current?.duplicate) return 'duplicate';
+        if (current) {
+          fs.unlinkSync(current.path);
+          notifySnippetChange(configDir, false);
+        }
+        return 'written';
+      }
+      const text = next.toString('utf8');
+      if (!Buffer.from(text).equals(next)) throw new Error('Snippet is not UTF-8');
+      const dir = fs.existsSync(legacy) && !fs.existsSync(preferred) ? legacy : preferred;
+      fs.mkdirSync(dir, { recursive: true });
+      writeFileAtomic(current?.path ?? path.join(dir, file), text, { requireAtomic: true });
+      notifySnippetChange(configDir, false);
+      return 'written';
+    },
+  };
+}
+
 export function getSnippet(name: string, workingDirectory?: string | null) {
-  return findSnippetByName(name, workingDirectory);
+  assertValidSnippetName(name);
+  const registry = loadSnippetRegistry(workingDirectory);
+  return registry.get(name.toLowerCase()) ?? null;
 }
 
 export function createSnippet(name: string, config: SnippetConfig | null | undefined, workingDirectory?: string | null, scope = 'global') {
@@ -306,6 +362,7 @@ export function createSnippet(name: string, config: SnippetConfig | null | undef
   const filePath = path.join(dir, `${name}${SNIPPET_EXTENSION}`);
   if (fs.existsSync(filePath)) throw new Error(`Snippet "${name}" already exists`);
   writeMarkdownFile(filePath, config || {});
+  if (scope !== 'project') notifySnippetChange(OPENCODE_CONFIG_DIR, true);
   return getSnippet(name, workingDirectory);
 }
 
@@ -331,13 +388,15 @@ export function updateSnippet(name: string, updates: SnippetUpdates | null | und
 
   writeMarkdownFile(existing.filePath, { ...existing, ...fields });
   if (targetPath !== existing.filePath) moveSnippetFile(existing.filePath, targetPath);
+  if (existing.source === 'global' || nextScope === 'global') notifySnippetChange(OPENCODE_CONFIG_DIR, true);
   return getSnippet(nextName, workingDirectory);
 }
 
 export function deleteSnippet(name: string, workingDirectory?: string | null) {
-  const existing = findSnippetByName(name, workingDirectory);
+  const existing = getSnippet(name, workingDirectory);
   if (!existing) throw new Error(`Snippet "${name}" not found`);
   fs.unlinkSync(existing.filePath);
+  if (existing.source === 'global') notifySnippetChange(OPENCODE_CONFIG_DIR, true);
 }
 
 export function expandSnippets(text: string | null | undefined, workingDirectory?: string | null) {

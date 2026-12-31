@@ -12,11 +12,16 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { Icon } from '@/components/icon/Icon';
 import { cn, getRevealLabelKey } from '@/lib/utils';
+import type { FileManager } from '@/lib/api/files-api';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import { CrossfadeZoneHeader } from './CrossfadeZoneHeaders';
 import { useProjectFolderMissing } from './useProjectFolderMissing';
+import { openMachineWorkDialog } from '@/components/machine-work/machineWorkDialogState';
+import { useHasPairedMachines } from '@/hooks/useMachines';
+import { traitsOf } from '@/lib/locations/traits';
+import { ProjectMachineMark } from '../works/MachineStatus';
 
 export type SortableDragHandleProps = {
   listeners: ReturnType<typeof useSortable>['listeners'];
@@ -30,12 +35,14 @@ type ProjectIdentityProps = {
   projectColor?: string;
   projectIconImage?: { mime: string; updatedAt: number; source: 'custom' | 'auto' };
   projectIconBackground?: string;
+  projectDirectory?: string;
 };
 
 type ProjectHeaderIdentityProps = ProjectIdentityProps & {
   isCollapsed?: boolean;
   alwaysShowActions?: boolean;
   labelClassName?: string;
+  machineClassName?: string;
 };
 
 type ProjectPickerOption = ProjectIdentityProps & { projectDescription: string };
@@ -50,6 +57,8 @@ const ProjectHeaderIdentity: React.FC<ProjectHeaderIdentityProps> = ({
   isCollapsed,
   alwaysShowActions = false,
   labelClassName,
+  projectDirectory,
+  machineClassName,
 }) => {
   const { currentTheme } = useThemeSystem();
   const projectIconName = projectIcon ? PROJECT_ICON_MAP[projectIcon] : null;
@@ -103,6 +112,7 @@ const ProjectHeaderIdentity: React.FC<ProjectHeaderIdentityProps> = ({
       {/* One size up from rows: projects and zones are the top level of the
           tree, above semibold-free worktree and folder headers. */}
       <span className={cn('truncate typography-ui-header font-semibold text-foreground', labelClassName)}>{projectLabel}</span>
+      <ProjectMachineMark directory={projectDirectory} className={machineClassName} />
     </>
   );
 };
@@ -110,7 +120,6 @@ const ProjectHeaderIdentity: React.FC<ProjectHeaderIdentityProps> = ({
 interface SortableProjectItemProps extends ProjectIdentityProps {
   disabled?: boolean;
   projectDescription: string;
-  projectDirectory?: string;
   isCollapsed: boolean;
   isRepo: boolean;
   hideDirectoryControls: boolean;
@@ -125,10 +134,11 @@ interface SortableProjectItemProps extends ProjectIdentityProps {
   /** The issues and PRs board on this project's repository; absent in VS Code. */
   onOpenSourceBoard?: () => void;
   onOpenFolder?: () => void;
-  onRenameStart: () => void;
+  fileManager?: FileManager;
+  onRenameStart?: () => void;
   /** Archives the project's sessions except pinned, running and In work ones. */
   onArchiveAll?: () => void;
-  onClose: () => void;
+  onClose?: () => void;
   children?: React.ReactNode;
   showCreateButtons?: boolean;
   hideHeader?: boolean;
@@ -161,6 +171,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
   onManageSpaces,
   onOpenSourceBoard,
   onOpenFolder,
+  fileManager,
   onRenameStart,
   onArchiveAll,
   onClose,
@@ -197,6 +208,8 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
     setOpenSidebarMenuKey(open ? menuInstanceKey : null);
   }, [menuInstanceKey, setOpenSidebarMenuKey]);
 
+  const hasMachines = useHasPairedMachines();
+  const canSendToMachine = hasMachines && !hideDirectoryControls && Boolean(projectDirectory) && !traitsOf(projectDirectory).ownServer;
   const renderProjectMenuItems = (Item: React.ElementType) => (
     <>
       {showCreateButtons && !isRepo && !hideDirectoryControls && onNewSession && (
@@ -223,26 +236,39 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
           {t('sourceBoard.title')}
         </Item>
       )}
+      {canSendToMachine && projectDirectory && (
+        <Item onClick={() => openMachineWorkDialog({ kind: 'use-project', directory: projectDirectory, label: projectLabel })}>
+          <Icon name="machine" className="me-1.5 h-4 w-4" />
+          {t('machineWork.send.menu')}
+        </Item>
+      )}
       {onOpenFolder && (
         <Item onClick={onOpenFolder}>
           <Icon name="folder-received" className="me-1.5 h-4 w-4" />
-          {t(getRevealLabelKey())}
+          {t(fileManager === 'finder' ? 'common.revealPath.finder'
+            : fileManager === 'explorer' ? 'sessions.sidebar.project.actions.showInExplorer'
+            : fileManager === 'other' ? 'sessions.sidebar.project.actions.showInFileManager'
+            : getRevealLabelKey())}
         </Item>
       )}
-      <Item onClick={onRenameStart}>
-        <Icon name="pencil-ai" className="me-1.5 h-4 w-4" />
-        {t('sessions.sidebar.project.actions.edit')}
-      </Item>
+      {onRenameStart ? (
+        <Item onClick={onRenameStart}>
+          <Icon name="pencil-ai" className="me-1.5 h-4 w-4" />
+          {t('sessions.sidebar.project.actions.edit')}
+        </Item>
+      ) : null}
       {onArchiveAll && (
         <Item onClick={onArchiveAll}>
           <Icon name="archive" className="me-1.5 h-4 w-4" />
           {t('sessions.sidebar.project.actions.archiveAll')}
         </Item>
       )}
-      <Item onClick={onClose} className="text-destructive focus:text-destructive">
-        <Icon name="close" className="me-1.5 h-4 w-4" />
-        {t('sessions.sidebar.project.actions.closeProject')}
-      </Item>
+      {onClose ? (
+        <Item onClick={onClose} className="text-destructive focus:text-destructive">
+          <Icon name="close" className="me-1.5 h-4 w-4" />
+          {t('sessions.sidebar.project.actions.closeProject')}
+        </Item>
+      ) : null}
     </>
   );
 
@@ -331,6 +357,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
             <div
               className="relative flex items-center gap-1 py-1 ps-4 pe-3.5"
               {...attributes}
+              aria-disabled={undefined}
             >
               {isProjectPicker ? (
                 <DropdownMenu>
@@ -338,7 +365,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                     <button
                       type="button"
                       className={cn(
-                        'flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        'flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-start oc-control-focus outline-none',
                         // Reserve hover space for the absolute action buttons,
                         // matching the collapse-toggle branch below.
                         isRepo && !hideDirectoryControls
@@ -347,7 +374,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                       )}
                       aria-label={t('sessions.sidebar.project.selectAria', { project: projectLabel })}
                     >
-                      <ProjectHeaderIdentity id={id} projectLabel={projectLabel} projectIcon={projectIcon} projectColor={projectColor} projectIconImage={projectIconImage} projectIconBackground={projectIconBackground} />
+                      <ProjectHeaderIdentity id={id} projectLabel={projectLabel} projectIcon={projectIcon} projectColor={projectColor} projectIconImage={projectIconImage} projectIconBackground={projectIconBackground} projectDirectory={projectDirectory} />
                       <Icon name="arrow-down-s" className="h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
                       {projectDirectory ? <DirectoryActionIndicator directory={projectDirectory} className="ms-auto" /> : null}
                     </button>
@@ -371,7 +398,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                       onClick={handleToggleClick}
                       {...listeners}
                       className={cn(
-                        '@container flex-1 min-w-0 flex items-center gap-1.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md cursor-grab active:cursor-grabbing',
+                        '@container flex-1 min-w-0 flex items-center gap-1.5 text-start oc-control-focus outline-none rounded-md cursor-grab active:cursor-grabbing',
                         alwaysShowActions
                           ? (isRepo && !hideDirectoryControls ? 'pe-20' : 'pe-14')
                           : headerActionsReserveClass,
@@ -388,6 +415,8 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                       alwaysShowActions={alwaysShowActions}
                       // The label starts past the 14px icon and the 6px gap.
                       labelClassName={cn('[--oc-actions-inset:20px]', headerLabelMaskClass)}
+                      projectDirectory={projectDirectory}
+                      machineClassName={headerCoveredFadeClass}
                     />
                     {folderMissing ? (
                       <span
@@ -423,7 +452,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                           onNewWorktreeSession();
                         }}
                         className={cn(
-                        'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring hover:text-foreground transition-opacity',
+                        'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground oc-control-focus outline-none hover:text-foreground transition-opacity',
                           alwaysShowActions ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover/project:opacity-100 group-hover/project:pointer-events-auto group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:pointer-events-auto',
                         )}
                         aria-label={t('sessions.sidebar.project.actions.newWorktree')}
@@ -446,7 +475,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                       <button
                         type="button"
                         className={cn(
-                          'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring hover:text-foreground',
+                          'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-opacity oc-control-focus outline-none hover:text-foreground',
                           isMenuOpen
                             ? 'opacity-100 pointer-events-auto'
                             : alwaysShowActions
@@ -479,7 +508,7 @@ export const SortableProjectItem: React.FC<SortableProjectItemProps> = ({
                           onNewSession();
                         }}
                         className={cn(
-                          'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-opacity',
+                          'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none transition-opacity',
                           alwaysShowActions ? 'opacity-100' : 'opacity-0 pointer-events-none group-hover/project:opacity-100 group-hover/project:pointer-events-auto group-has-[:focus-visible]/project:opacity-100 group-has-[:focus-visible]/project:pointer-events-auto',
                         )}
                         aria-label={isRepo

@@ -1,14 +1,19 @@
 import { describe, expect, spyOn, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { extensionFixture } from '../account-sync/test-support/extension.fixture.js';
+import { importSyncedExtension, readPortableExtensions } from './sync-store.js';
+import { extensionSourceId } from './sync-source.js';
+import { installGuestFromZipBuffer } from './install.js';
+import { findInstalledGuest } from './catalog.js';
 import {
   extensionsPersistPath,
   guestCopiesDir,
   isCopiedGuestRoot,
-  readExtensionPaths,
   setCapabilityGrants,
   readExtensionStore,
   writeExtensionPaths,
@@ -16,6 +21,7 @@ import {
   ensureGuestStorageIds,
   updateExtensionStore,
   EXTENSIONS_STORE_READ_MAX_BYTES,
+  onExtensionStorePublished,
 } from './persist.js';
 
 describe('extensionsPersistPath', () => {
@@ -28,12 +34,38 @@ describe('extensionsPersistPath', () => {
 });
 
 describe('extension persist', () => {
+  test('imports through the installer with the original ID and keeps a concurrent store change', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-import-'));
+    const a = extensionsPersistPath(path.join(dir, 'a'));
+    const b = extensionsPersistPath(path.join(dir, 'b'));
+    const publications = [];
+    const unsubscribe = onExtensionStorePublished((file, origin) => {
+      if (file === a || file === b) publications.push({ file, origin });
+    });
+    try {
+      const fixture = await extensionFixture(dir, 'demo');
+      expect(await installGuestFromZipBuffer(fixture.bytes, a)).toMatchObject({ ok: true });
+      const guest = await findInstalledGuest('demo', a);
+      await setCapabilityGrants('demo', a, ['filesystem'], { filesystem: ['~/notes/**'] }, guest.packageRoot);
+      const [item] = await readPortableExtensions(a);
+      const key = extensionSourceId(item.source);
+      expect(await importSyncedExtension({ persistPath: b }, key, item, (current) => current === null)).toEqual({ result: 'applied' });
+      expect(await findInstalledGuest('demo', b)).toMatchObject({ id: 'demo', capabilityGrants: ['filesystem'] });
+      expect(await importSyncedExtension({ persistPath: b }, key, null, (current) => current?.disabled === true)).toEqual({ result: 'changed' });
+      expect(await readPortableExtensions(b)).toEqual([item]);
+      expect(publications).toEqual([{ file: a, origin: 'user' }, { file: a, origin: 'user' }, { file: b, origin: undefined }]);
+    } finally {
+      unsubscribe();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('round-trips paths and treats a missing file as empty', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-'));
     const file = extensionsPersistPath(dir);
-    expect(await readExtensionPaths(file)).toEqual([]);
+    expect((await readExtensionStore(file)).paths).toEqual([]);
     await writeExtensionPaths(['/one', '/two'], file);
-    expect(await readExtensionPaths(file)).toEqual(['/one', '/two']);
+    expect((await readExtensionStore(file)).paths).toEqual(['/one', '/two']);
     await fs.rm(dir, { recursive: true, force: true });
   });
 
@@ -43,8 +75,8 @@ describe('extension persist', () => {
     const b = extensionsPersistPath(path.join(parent, 'b'));
     await writeExtensionPaths(['/one'], a);
     await writeExtensionPaths(['/two'], b);
-    expect(await readExtensionPaths(a)).toEqual(['/one']);
-    expect(await readExtensionPaths(b)).toEqual(['/two']);
+    expect((await readExtensionStore(a)).paths).toEqual(['/one']);
+    expect((await readExtensionStore(b)).paths).toEqual(['/two']);
     await fs.rm(parent, { recursive: true, force: true });
   });
 
@@ -241,7 +273,7 @@ describe('extension persist', () => {
     const file = extensionsPersistPath(dir);
     await fs.writeFile(file, '{"paths":[1]}', 'utf8');
     try {
-      await readExtensionPaths(file);
+      (await readExtensionStore(file)).paths;
       throw new Error('should have thrown');
     } catch (error) {
       expect(error).toBeInstanceOf(Error);
@@ -284,6 +316,59 @@ describe('extension persist', () => {
 });
 
 describe('concurrent store changes', () => {
+  test('an import sees an enable change committed by another host under the store lock', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-shared-'));
+    const file = extensionsPersistPath(dir);
+    const childScript = `
+      import { updateExtensionStore } from ${JSON.stringify(new URL('./persist.ts', import.meta.url).href)};
+      await updateExtensionStore(process.argv[1], async (store) => {
+        console.log('writing');
+        await new Promise((resolve) => process.stdin.on('end', resolve).resume());
+        return { ...store, disabledGuests: { demo: true } };
+      });
+    `;
+    let child;
+    let exit;
+    try {
+      const fixture = await extensionFixture(dir, 'demo');
+      expect(await installGuestFromZipBuffer(fixture.bytes, file)).toMatchObject({ ok: true });
+      const [item] = await readPortableExtensions(file);
+      expect(await findInstalledGuest('demo', file)).toMatchObject({ enabled: true });
+      const register = new URL('../../../scripts/register-server-sources.mjs', import.meta.url);
+      child = spawn('node', ['--import', register.href, '--input-type=module', '-e', childScript, file], { stdio: ['pipe', 'pipe', 'inherit'] });
+      exit = once(child, 'exit');
+      const state = await Promise.race([once(child.stdout, 'data').then(() => 'writing'), exit.then(() => 'exited')]);
+      expect(state).toBe('writing');
+      const waiting = Promise.withResolvers();
+      const open = fs.open;
+      fs.open = async (target, flags, ...args) => {
+        try {
+          return await open(target, flags, ...args);
+        } catch (error) {
+          if (target === `${file}.write.lock` && flags === 'wx') waiting.resolve(error.code);
+          throw error;
+        }
+      };
+      const attempt = importSyncedExtension({ persistPath: file }, extensionSourceId(item.source), null,
+        (current) => current?.disabled === false);
+      try {
+        expect(await Promise.race([attempt, waiting.promise])).toBe('EEXIST');
+      } finally {
+        fs.open = open;
+        child.stdin.end();
+        await exit;
+        await attempt;
+      }
+      expect(await attempt).toEqual({ result: 'changed' });
+      expect(await findInstalledGuest('demo', file)).toMatchObject({ enabled: false });
+      expect((await readExtensionStore(file)).pendingSyncRemovals).toBeUndefined();
+    } finally {
+      if (child?.exitCode === null) child.kill();
+      await exit;
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('does not mint a stale installation identity and preserves unrelated concurrent changes', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-guest-persist-'));
     const file = extensionsPersistPath(dir);
@@ -482,7 +567,7 @@ describe('extension persist temp files', () => {
       for (const name of planted) {
         expect((await fs.lstat(path.join(dir, name))).isSymbolicLink()).toBe(true);
       }
-      expect(await readExtensionPaths(file)).toEqual(['/one']);
+      expect((await readExtensionStore(file)).paths).toEqual(['/one']);
       expect((await fs.readdir(dir)).sort()).toEqual(['extensions.json', 'victim.txt', ...planted].sort());
     } finally {
       now.mockRestore();

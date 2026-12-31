@@ -1,8 +1,10 @@
 import React from 'react';
 import { QuotaProviderLogo } from '@/components/usage/QuotaProviderLogo';
-import { formatQuotaResetLabel, formatQuotaWindowValueLabel } from '@/lib/quota';
-import { useI18n } from '@/lib/i18n';
+import { formatQuotaResetLabel, formatQuotaResetRelative, formatQuotaWindowValueLabel } from '@/lib/quota';
+import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useQuotaStore } from '@/stores/useQuotaStore';
+import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import type { TimeFormatPreference } from '@/stores/useUIStore';
 import type { UsageWindow } from '@/types';
 import type { UsageProviderGroup } from './usageGroups';
@@ -26,13 +28,14 @@ export const UsageProviderCards: React.FC<{
   groups: UsageProviderGroup[];
   displayMode: 'usage' | 'remaining';
   timeFormatPreference: TimeFormatPreference;
-  className?: string;
-}> = ({ groups, displayMode, timeFormatPreference, className }) => {
+}> = ({ groups, displayMode, timeFormatPreference }) => {
   const { t } = useI18n();
+  const resetDisplay = useQuotaStore((state) => state.resetDisplay);
+  const now = useMinuteTickerNow(resetDisplay === 'relative');
   return (
-  <div className={cn('space-y-1.5', className)}>
+  <div className="space-y-1.5">
     {groups.map((group) => (
-      <div key={group.providerId} className="min-w-0 rounded-xl bg-foreground/[0.03] p-2.5">
+      <div key={group.providerId} className="oc-tile min-w-0 rounded-[var(--oc-radius-tile)] p-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <QuotaProviderLogo providerId={group.providerId} className="size-4 shrink-0" />
           <span className="min-w-0 flex-1 truncate typography-ui-label font-medium text-foreground">
@@ -48,6 +51,9 @@ export const UsageProviderCards: React.FC<{
               {group.accountLabel}
             </span>
           ) : null}
+          {group.staleSince !== null ? (
+            <span className="shrink-0 typography-micro text-[var(--status-warning)]">{t('chat.workStatus.usageAccounts.stale')}</span>
+          ) : null}
           {group.status && group.rows.length === 0 ? (
             <span className="shrink-0 truncate typography-micro text-muted-foreground">{group.status}</span>
           ) : null}
@@ -60,12 +66,13 @@ export const UsageProviderCards: React.FC<{
                 ? row.window.remainingPercent
                 : row.window.usedPercent;
               const metricLabel = formatQuotaWindowValueLabel(row.window, displayPercent, t, displayMode);
-              const resetLabel = formatQuotaResetLabel(
-                row.window.resetAt,
-                row.window.resetAfterFormatted ?? row.window.resetAtFormatted,
-                timeFormatPreference,
-                group.providerId,
-              );
+              const resetLabel = (resetDisplay === 'relative' ? formatQuotaResetRelative(row.window.resetAt, { now }) : null)
+                ?? formatQuotaResetLabel(
+                  row.window.resetAt,
+                  row.window.resetAfterFormatted ?? row.window.resetAtFormatted,
+                  timeFormatPreference,
+                  group.providerId,
+                );
               return (
                 <div key={row.key} className="flex min-w-0 items-baseline justify-between gap-3">
                   <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
@@ -92,6 +99,11 @@ export const UsageProviderCards: React.FC<{
           </div>
         ) : null}
 
+        {group.staleSince !== null ? (
+          <div className="mt-1.5 typography-micro text-muted-foreground">
+            {t('chat.workStatus.usageAccounts.sampledAt', { time: new Date(group.staleSince).toLocaleString(getCurrentIntlLocale()) })}
+          </div>
+        ) : null}
         {group.status && group.rows.length > 0 ? (
           <div className="mt-1.5 typography-micro text-muted-foreground">{group.status}</div>
         ) : null}

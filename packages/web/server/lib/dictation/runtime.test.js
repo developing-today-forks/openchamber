@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import { WebSocket } from 'ws';
-
+import { clientConnections, rememberRequestClient } from '../client-auth/client-connections.js';
 
 const DICTATION_WS_MAX_PAYLOAD_BYTES = 512 * 1024;
 
@@ -59,7 +59,7 @@ describe('dictation runtime frame guard', () => {
       socket.emit('message', Buffer.alloc(DICTATION_WS_MAX_PAYLOAD_BYTES + 1), false);
       expect(socket.closeCalls).toEqual([{ code: 1009, reason: 'Dictation frame too large' }]);
       // Only the ready frame was sent: the oversized frame never reached JSON.parse.
-      expect(socket.sent).toEqual([{ type: 'ready' }]);
+      expect(socket.sent).toEqual([{ type: 'ready', opencodeVoice: true }]);
     } finally {
       runtime.stop();
     }
@@ -75,7 +75,7 @@ describe('dictation runtime frame guard', () => {
       expect(Buffer.byteLength(frame)).toBe(DICTATION_WS_MAX_PAYLOAD_BYTES);
       socket.emit('message', Buffer.from(frame), false);
       expect(socket.closeCalls).toEqual([]);
-      expect(socket.sent).toEqual([{ type: 'ready' }, { type: 'pong' }]);
+      expect(socket.sent).toEqual([{ type: 'ready', opencodeVoice: true }, { type: 'pong' }]);
       socket.close();
     } finally {
       runtime.stop();
@@ -385,5 +385,41 @@ describe('dictation runtime', () => {
 
     expect(session.closed).toBe(true);
     socket.close();
+  });
+});
+
+describe('dictation sockets of a client', () => {
+  it('close when the client is revoked', async () => {
+    const app = express();
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const runtime = createDictationRuntime({
+      app,
+      server,
+      express,
+      uiAuthController: {
+        enabled: true,
+        ensureSessionToken: async (req) => {
+          rememberRequestClient(req, 'client:dictation-phone');
+          return 'client:dictation-phone';
+        },
+      },
+      isRequestOriginAllowed: async () => true,
+      rejectWebSocketUpgrade: (socket, status, message) => {
+        socket.write(`HTTP/1.1 ${status} ${message}\r\n\r\n`);
+        socket.destroy();
+      },
+      modelsDir: path.join(os.tmpdir(), 'openchamber-dictation-runtime-test'),
+      service: fakeService,
+    });
+    try {
+      const { socket } = await connect(`ws://127.0.0.1:${server.address().port}/api/dictation/ws`);
+      const closed = once(socket, 'close');
+      expect(clientConnections.closeClient('dictation-phone')).toBe(1);
+      await closed;
+    } finally {
+      runtime.stop();
+      server.close();
+    }
   });
 });

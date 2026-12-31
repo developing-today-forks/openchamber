@@ -1,4 +1,5 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { defaultRangeExtractor, measureElement, useVirtualizer, type VirtualItem, type Virtualizer } from '@tanstack/react-virtual';
 import type { SessionSidebarRow, SessionSidebarRowModel } from './sessionSidebarRowModel';
 import { SessionTreeGuides } from './sessions/SessionTreeGuides';
@@ -160,8 +161,8 @@ export function SessionSidebarRows({
     const from = (followingBefore?.start ?? headerBefore.end) + shift;
     const to = followingAfter?.start ?? headerAfter.end;
 
-    const top = scrollElement.scrollTop - scrollElement.clientHeight;
-    const bottom = scrollElement.scrollTop + scrollElement.clientHeight * 2;
+    const top = scrollElement.scrollTop;
+    const bottom = scrollElement.scrollTop + scrollElement.clientHeight;
     const revealKeys = new Set<string>();
     const ghosts: GhostRow[] = [];
     const slidingIndexes: number[] = [];
@@ -190,7 +191,7 @@ export function SessionSidebarRows({
 
   React.useLayoutEffect(() => {
     const container = containerRef.current;
-    if (!motion || !container) return;
+    if (!motion || !container || !scrollElement) return;
     const timing: KeyframeAnimationOptions = { duration: SIDEBAR_DISCLOSURE_MS, easing: SIDEBAR_DISCLOSURE_EASING };
     const distance = motion.from - motion.to;
     const animations: Animation[] = [];
@@ -211,15 +212,22 @@ export function SessionSidebarRows({
         ], timing));
       }
     }
+    // Only rows on screen were prepared, so a scroll ends the motion at once.
+    const preparedScrollTop = scrollElement.scrollTop;
+    const settleOnScroll = () => {
+      if (scrollElement.scrollTop !== preparedScrollTop) flushSync(() => setMotion(null));
+    };
+    scrollElement.addEventListener('scroll', settleOnScroll, { passive: true });
     let cancelled = false;
     void Promise.all(animations.map((animation) => animation.finished)).then(() => {
       if (!cancelled) setMotion((current) => (current?.id === motion.id ? null : current));
     }, () => undefined);
     return () => {
       cancelled = true;
+      scrollElement.removeEventListener('scroll', settleOnScroll);
       for (const animation of animations) animation.cancel();
     };
-  }, [motion]);
+  }, [motion, scrollElement]);
 
   // Tree guides draw over the row, so they show on its hover and selection
   // fills too. The box contains the row's margins, so the lines of

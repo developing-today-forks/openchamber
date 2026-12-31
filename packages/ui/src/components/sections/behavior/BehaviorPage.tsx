@@ -1,9 +1,9 @@
 import React from 'react';
 import { z } from 'zod';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
-import type { DesktopSettings } from '@/lib/desktop';
+import { updateDesktopSettings } from '@/lib/persistence';
+import { Button } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -13,11 +13,16 @@ import {
 } from '@/components/ui/select';
 import {
   getResponseStylePresetInstructions,
+  loadResponseStyleSettings,
   isResponseStylePreset,
   RESPONSE_STYLE_PRESETS,
   type ResponseStylePreset,
 } from '@/lib/responseStyle';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { useSettingsTarget } from '@/lib/settings/machine-target';
+import { remoteDirectoryHeaders } from '@/lib/locations/location';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import {
   useAutosave,
@@ -69,7 +74,7 @@ const getResponseStylePreview = (preset: ResponseStyleValue, customInstructions:
   return preset === 'custom' ? customInstructions : getResponseStylePresetInstructions(preset);
 };
 
-const sanitizeResponseStylePreset = (value: DesktopSettings['responseStylePreset']): ResponseStyleValue => {
+const sanitizeResponseStylePreset = (value: string | undefined): ResponseStyleValue => {
   if (value === 'custom') return 'custom';
   return isResponseStylePreset(value) ? value : 'concise';
 };
@@ -86,56 +91,51 @@ const RESPONSE_STYLE_OPTION_LABEL_KEYS = {
 
 export const BehaviorPage: React.FC = () => {
   const { t } = useI18n();
+  const target = useSettingsTarget('opencode', 'machine');
+  const directory = isVSCodeRuntime() ? null : target.routeDirectory;
+  const remoteHeaders = React.useMemo(() => remoteDirectoryHeaders(directory), [directory]);
+  const currentRuntime = React.useMemo(captureRuntimeInstance, [remoteHeaders]);
   const [prompt, setPrompt] = React.useState('');
   const [agentsMdPath, setAgentsMdPath] = React.useState('AGENTS.md');
   const [responseStyleEnabled, setResponseStyleEnabled] = React.useState(DEFAULT_BEHAVIOR_SETTINGS.responseStyleEnabled);
   const [responseStylePreset, setResponseStylePreset] = React.useState<ResponseStyleValue>(DEFAULT_BEHAVIOR_SETTINGS.responseStylePreset);
   const [responseStyleCustomInstructions, setResponseStyleCustomInstructions] = React.useState(DEFAULT_BEHAVIOR_SETTINGS.responseStyleCustomInstructions);
   const [isLoading, setIsLoading] = React.useState(true);
+  const [failed, setFailed] = React.useState(false);
+  const [revision, retry] = React.useReducer((value: number) => value + 1, 0);
   const savedRef = React.useRef<BehaviorSettingsState | null>(null);
   const agentsMdOnDiskRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     const abort = new AbortController();
+    setFailed(false);
+    setIsLoading(true);
 
     const load = async () => {
       try {
         const [data, agentsMdRes] = await Promise.all([
-          loadDesktopSettings(),
+          loadResponseStyleSettings(directory, abort.signal),
           runtimeFetch('/api/behavior/agents-md', {
             method: 'GET',
-            headers: { Accept: 'application/json' },
+            headers: { ...remoteHeaders, Accept: 'application/json' },
             signal: abort.signal,
           }),
         ]);
 
-        let nextSettings: BehaviorSettingsState = DEFAULT_BEHAVIOR_SETTINGS;
-        let settingsGlobalBehaviorPrompt: string | undefined;
-        if (data) {
-          nextSettings = {
-            ...nextSettings,
-            responseStyleEnabled: data.responseStyleEnabled === true,
-            responseStylePreset: sanitizeResponseStylePreset(data.responseStylePreset),
-            responseStyleCustomInstructions: data.responseStyleCustomInstructions ?? '',
-          };
-          if (data.globalBehaviorPrompt !== undefined) {
-            settingsGlobalBehaviorPrompt = data.globalBehaviorPrompt;
-          }
-        }
-
-        let promptSource: BehaviorPromptSource = { kind: 'missing' };
-        if (agentsMdRes.ok) {
-          const agentsData = agentsMdResponseSchema.parse(await agentsMdRes.json());
-          if (abort.signal.aborted) return;
-          setAgentsMdPath(agentsData.path ?? 'AGENTS.md');
-          agentsMdOnDiskRef.current = agentsData.exists ? agentsData.content : null;
-          if (agentsData.exists) {
-            promptSource = { kind: 'file', content: agentsData.content };
-          }
-        }
-        nextSettings = {
-          ...nextSettings,
-          prompt: resolveBehaviorPrompt(promptSource, settingsGlobalBehaviorPrompt),
+        if (!agentsMdRes.ok || !data) throw new Error('Could not read behavior settings.');
+        if (abort.signal.aborted || !currentRuntime()) return;
+        const agentsData = agentsMdResponseSchema.parse(await agentsMdRes.json());
+        if (abort.signal.aborted) return;
+        setAgentsMdPath(agentsData.path ?? 'AGENTS.md');
+        agentsMdOnDiskRef.current = agentsData.exists ? agentsData.content : null;
+        const promptSource: BehaviorPromptSource = agentsData.exists
+          ? { kind: 'file', content: agentsData.content }
+          : { kind: 'missing' };
+        const nextSettings: BehaviorSettingsState = {
+          prompt: resolveBehaviorPrompt(promptSource, data.globalBehaviorPrompt),
+          responseStyleEnabled: data.responseStyleEnabled === true,
+          responseStylePreset: sanitizeResponseStylePreset(data.responseStylePreset),
+          responseStyleCustomInstructions: data.responseStyleCustomInstructions ?? '',
         };
 
         setPrompt(nextSettings.prompt);
@@ -144,17 +144,18 @@ export const BehaviorPage: React.FC = () => {
         setResponseStyleCustomInstructions(nextSettings.responseStyleCustomInstructions);
         savedRef.current = nextSettings;
       } catch (error) {
-        if ((error as Error).name !== 'AbortError') {
+        if (!abort.signal.aborted) {
+          setFailed(true);
           console.warn('Failed to load behavior settings:', error);
         }
       } finally {
-        setIsLoading(false);
+        if (!abort.signal.aborted) setIsLoading(false);
       }
     };
 
     void load();
     return () => abort.abort();
-  }, []);
+  }, [directory, remoteHeaders, currentRuntime, revision]);
 
   const promptRef = React.useRef(prompt);
   promptRef.current = prompt;
@@ -168,7 +169,7 @@ export const BehaviorPage: React.FC = () => {
       try {
         const response = await runtimeFetch('/api/behavior/agents-md', {
           method: 'GET',
-          headers: { Accept: 'application/json' },
+          headers: { ...remoteHeaders, Accept: 'application/json' },
           signal: controller.signal,
         });
         if (!response.ok) return;
@@ -191,11 +192,11 @@ export const BehaviorPage: React.FC = () => {
       window.removeEventListener('focus', onRefresh);
       document.removeEventListener('visibilitychange', onRefresh);
     };
-  }, []);
+  }, [remoteHeaders]);
 
   const save = React.useCallback(async (): Promise<AutosaveResult> => {
     const saved = savedRef.current;
-    if (!saved || isLoading) return AUTOSAVE_UNCHANGED;
+    if (!saved || isLoading || !currentRuntime()) return AUTOSAVE_UNCHANGED;
 
     const promptChanged = prompt !== saved.prompt;
     const settingsChanged =
@@ -209,7 +210,7 @@ export const BehaviorPage: React.FC = () => {
     if (promptChanged) {
       const response = await runtimeFetch('/api/behavior/agents-md', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: { ...remoteHeaders, 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ content, expectedContent: agentsMdOnDiskRef.current }),
       });
       if (response.status === 409) {
@@ -222,13 +223,16 @@ export const BehaviorPage: React.FC = () => {
       setPrompt((current) => current === prompt ? content : current);
     }
 
-    const settingsChanges: Parameters<typeof updateDesktopSettings>[0] = {
+    const changes: Parameters<typeof updateDesktopSettings>[0] = {
       responseStyleEnabled,
       responseStylePreset,
       responseStyleCustomInstructions,
     };
-    if (promptChanged) settingsChanges.globalBehaviorPrompt = content;
-    const result = await updateDesktopSettings(settingsChanges);
+    if (promptChanged) changes.globalBehaviorPrompt = content;
+    if (!currentRuntime()) return autosaveFailed(t('settings.behavior.page.toast.saveFailed'));
+    const result = remoteHeaders
+      ? await runtimeFetch('/api/behavior/settings', { method: 'PUT', headers: { ...remoteHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(changes) })
+      : await updateDesktopSettings(changes);
     if (!result.ok) {
       return autosaveFailed(t('settings.behavior.page.toast.saveFailed'));
     }
@@ -241,6 +245,7 @@ export const BehaviorPage: React.FC = () => {
     };
     return AUTOSAVE_SAVED;
   }, [
+    currentRuntime, remoteHeaders,
     isLoading,
     prompt,
     responseStyleCustomInstructions,
@@ -253,6 +258,9 @@ export const BehaviorPage: React.FC = () => {
   const { requestSave } = autosave;
 
   const responseStylePreview = getResponseStylePreview(responseStylePreset, responseStyleCustomInstructions);
+  if (failed) return <SettingsPageLayout title={t('settings.behavior.page.title')} namedBySidebar>
+    <p role="status">{t('common.unavailable')}</p><Button variant="outline" onClick={retry}>{t('settings.webSearch.actions.retry')}</Button>
+  </SettingsPageLayout>;
 
   return (
     <SettingsPageLayout
@@ -275,14 +283,14 @@ export const BehaviorPage: React.FC = () => {
         settingsItem="behavior.system-prompt"
         contentClassName="space-y-3"
       >
-        <Textarea
+        <ProseTextarea
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           placeholder={t('settings.behavior.page.field.systemPromptPlaceholder')}
           rows={12}
           disabled={isLoading}
           outerClassName="min-h-[160px] max-h-[70vh]"
-          className="w-full font-mono typography-meta bg-transparent"
+          className="w-full font-mono typography-meta"
         />
       </SettingsSection>
 
@@ -337,14 +345,14 @@ export const BehaviorPage: React.FC = () => {
           </Select>
         </SettingsFieldRow>
 
-        <Textarea
+        <ProseTextarea
           value={responseStylePreview}
           onChange={(event) => setResponseStyleCustomInstructions(event.target.value)}
           placeholder={t('settings.behavior.page.responseStyle.customPlaceholder')}
           rows={5}
           disabled={isLoading || !responseStyleEnabled || responseStylePreset !== 'custom'}
           outerClassName="min-h-[120px]"
-          className="w-full font-mono typography-meta bg-transparent"
+          className="w-full font-mono typography-meta"
         />
       </SettingsSection>
     </SettingsPageLayout>

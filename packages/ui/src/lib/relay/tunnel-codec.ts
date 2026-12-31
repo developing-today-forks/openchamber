@@ -255,29 +255,19 @@ export const decodeFrameBatch = (plaintext: Uint8Array): Uint8Array[] => {
   return frames;
 };
 
-const BUFFERED_FRAME_TYPES = new Set<number>([
-  TunnelFrameType.HttpBody,
-  TunnelFrameType.WsText,
-  TunnelFrameType.WsBinary,
-]);
-
 export const DEFAULT_BATCH_WINDOW_MS = 150;
 const DEFAULT_BATCH_MAX_BYTES = 24 * 1024;
 const DEFAULT_BATCH_MAX_FRAMES = 32;
 
 interface OutboundFrameBatcherOptions {
   windowMs?: number;
-  maxBatchBytes?: number;
-  maxBatchFrames?: number;
+  defer?: (flush: () => void) => void;
   sendBatch: (plaintext: Uint8Array) => void;
   now?: () => number;
-  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
-  clearTimer?: (handle: ReturnType<typeof setTimeout>) => void;
 }
 
 export interface OutboundFrameBatcher {
   enqueue(frame: Uint8Array): void;
-  flush(): void;
   dispose(): void;
 }
 
@@ -285,21 +275,19 @@ export const createOutboundFrameBatcher = (
   options: OutboundFrameBatcherOptions,
 ): OutboundFrameBatcher => {
   const windowMs = options.windowMs ?? DEFAULT_BATCH_WINDOW_MS;
-  const maxBatchBytes = options.maxBatchBytes ?? DEFAULT_BATCH_MAX_BYTES;
-  const maxBatchFrames = options.maxBatchFrames ?? DEFAULT_BATCH_MAX_FRAMES;
   const now = options.now ?? (() => Date.now());
-  const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
-  const clearTimer = options.clearTimer ?? ((handle) => clearTimeout(handle));
 
   let buffer: Uint8Array[] = [];
   let bufferedBytes = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastFlushAt = 0;
+  let lastBodyStreamId: number | undefined;
+  let flushDeferred = false;
   let disposed = false;
 
   const clearPendingTimer = (): void => {
     if (timer !== null) {
-      clearTimer(timer);
+      clearTimeout(timer);
       timer = null;
     }
   };
@@ -317,33 +305,37 @@ export const createOutboundFrameBatcher = (
   const enqueue = (frame: Uint8Array): void => {
     if (disposed) return;
     const frameType = frame[0] & ~TUNNEL_FRAGMENT_FLAG;
-    if (!BUFFERED_FRAME_TYPES.has(frameType)) {
-      buffer.push(frame);
-      flush();
-      return;
-    }
-    const at = now();
-    if (buffer.length === 0 && at - lastFlushAt >= windowMs) {
-      buffer.push(frame);
-      flush();
-      return;
-    }
+    const streamId = new DataView(frame.buffer, frame.byteOffset).getUint32(1);
+    const immediate = frameType !== TunnelFrameType.HttpBody || streamId !== lastBodyStreamId
+      || (buffer.length === 0 && now() - lastFlushAt >= windowMs);
+    if (frameType === TunnelFrameType.HttpBody) lastBodyStreamId = streamId;
     const frameCost = BATCH_FRAME_LENGTH_BYTES + frame.length;
     if (buffer.length > 0 && 1 + bufferedBytes + frameCost > MAX_PLAINTEXT_FRAME_BYTES) {
       flush();
     }
     buffer.push(frame);
     bufferedBytes += frameCost;
-    if (bufferedBytes >= maxBatchBytes || buffer.length >= maxBatchFrames) {
+    if (bufferedBytes >= DEFAULT_BATCH_MAX_BYTES || buffer.length >= DEFAULT_BATCH_MAX_FRAMES) {
       flush();
       return;
     }
-    if (timer === null) timer = setTimer(flush, windowMs);
+    if (immediate) {
+      if (!options.defer) {
+        flush();
+      } else if (!flushDeferred) {
+        flushDeferred = true;
+        options.defer(() => {
+          flushDeferred = false;
+          flush();
+        });
+      }
+      return;
+    }
+    if (timer === null) timer = setTimeout(flush, windowMs);
   };
 
   return {
     enqueue,
-    flush,
     dispose(): void {
       disposed = true;
       clearPendingTimer();

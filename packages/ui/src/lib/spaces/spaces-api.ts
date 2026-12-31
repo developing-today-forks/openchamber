@@ -105,7 +105,29 @@ const SPACE_CREATION_STEPS = ['checking_place', 'creating', 'downloading_image',
 
 export type SpaceCreationStep = (typeof SPACE_CREATION_STEPS)[number];
 
-export const spaceCreationStepSchema = z.enum(SPACE_CREATION_STEPS);
+const spaceCreationStepSchema = z.enum(SPACE_CREATION_STEPS);
+
+export const openchamberSpaceProgressSchema = z.object({
+  type: z.literal('openchamber:space-progress'),
+  properties: z.object({
+    spaceId: z.string().regex(/^[0-9a-f]{12}$/),
+    step: z.union([spaceCreationStepSchema, z.literal('failed'), z.literal('removed')]),
+    directory: z.string().min(1).optional(),
+    failure: z.object({ code: z.string(), message: z.string() }).nullable(),
+  }),
+});
+
+export type SpaceProgress = z.infer<typeof openchamberSpaceProgressSchema>['properties'];
+
+export const openchamberSpaceTaskTitleSchema = z.object({
+  type: z.literal('openchamber:space-task-title.updated'),
+  properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), taskTitle: spaceTaskTitleSchema.nullable() }),
+});
+
+export const openchamberSpaceSetupSchema = z.object({
+  type: z.literal('openchamber:space-setup'),
+  properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/) }),
+});
 
 const setupSchema = z.discriminatedUnion('state', [
   z.object({ state: z.literal('queued'), total: z.number().int().min(1) }),
@@ -213,6 +235,7 @@ const catalogProviderSchema = z.object({
   name: z.string(),
   supported: z.boolean(),
   storedKey: z.boolean(),
+  storedLogin: z.boolean().catch(false),
 });
 
 export type SpaceCatalogProvider = z.infer<typeof catalogProviderSchema>;
@@ -290,8 +313,8 @@ export const startDockerSetup = async (action: DockerSetupAction): Promise<Docke
 export const pullSpaceImage = (placeId: string): Promise<SpaceDisk> =>
   request(`${SPACES_ROUTE}/places/${encodeURIComponent(placeId)}/image`, spaceDiskSchema, { method: 'POST' });
 
-export const listSpaces = async (signal?: AbortSignal): Promise<SpaceEntry[]> =>
-  (await request(SPACES_ROUTE, z.object({ spaces: z.array(spaceEntrySchema) }), { signal })).spaces;
+export const listSpaces = async (): Promise<SpaceEntry[]> =>
+  (await request(SPACES_ROUTE, z.object({ spaces: z.array(spaceEntrySchema) }))).spaces;
 
 export const createSpace = (body: CreateSpaceRequest): Promise<SpaceEntry> =>
   request(SPACES_ROUTE, spaceEntrySchema, { method: 'POST', body: JSON.stringify(body) });
@@ -299,11 +322,11 @@ export const createSpace = (body: CreateSpaceRequest): Promise<SpaceEntry> =>
 export const readSpaceHostLogins = async (signal?: AbortSignal): Promise<SpaceHostLogin[]> =>
   (await request(`${SPACES_ROUTE}/logins`, z.object({ logins: z.array(hostLoginSchema) }), { signal })).logins;
 
-export const readSpaceCustomProviders = async (projectDirectory: string, signal?: AbortSignal): Promise<SpaceCustomProvider[]> =>
-  (await request(`${SPACES_ROUTE}/custom-providers?directory=${encodeURIComponent(projectDirectory)}`, z.object({ providers: z.array(customProviderSchema) }), { signal })).providers;
+export const readSpaceCustomProviders = async (projectDirectory: string): Promise<SpaceCustomProvider[]> =>
+  (await request(`${SPACES_ROUTE}/custom-providers?directory=${encodeURIComponent(projectDirectory)}`, z.object({ providers: z.array(customProviderSchema) }))).providers;
 
-export const readSpaceCatalogProviders = async (projectDirectory: string, signal?: AbortSignal): Promise<SpaceCatalogProvider[]> =>
-  (await request(`${SPACES_ROUTE}/catalog-providers?directory=${encodeURIComponent(projectDirectory)}`, z.object({ providers: z.array(catalogProviderSchema) }), { signal })).providers;
+export const readSpaceCatalogProviders = async (projectDirectory: string): Promise<SpaceCatalogProvider[]> =>
+  (await request(`${SPACES_ROUTE}/catalog-providers?directory=${encodeURIComponent(projectDirectory)}`, z.object({ providers: z.array(catalogProviderSchema) }))).providers;
 
 export const grantSpaceAccess = async (spaceId: string, body: GrantRequest): Promise<SpaceGrant> =>
   (await request(`${SPACES_ROUTE}/${spaceId}/grants`, z.object({ grant: grantSchema }), { method: 'POST', body: JSON.stringify(body) })).grant;
@@ -395,8 +418,8 @@ const archiveSchema = z.object({ spaceId: spaceIdSchema, name: z.string(), direc
 
 export type SpaceArchive = z.infer<typeof archiveSchema>;
 
-export const listSpaceArchives = async (signal?: AbortSignal): Promise<SpaceArchive[]> =>
-  (await request(`${SPACES_ROUTE}/archives`, z.object({ archives: z.array(archiveSchema) }), { signal })).archives;
+export const listSpaceArchives = async (): Promise<SpaceArchive[]> =>
+  (await request(`${SPACES_ROUTE}/archives`, z.object({ archives: z.array(archiveSchema) }))).archives;
 
 const applyPreviewSchema = z.object({
   changedPaths: z.number().int().min(0),

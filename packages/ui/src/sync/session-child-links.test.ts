@@ -12,6 +12,11 @@ const readMap = (entries: Record<string, ChildLink>): ChildLinkMap => {
 }
 
 describe("child link map", () => {
+  test("counts the links it holds, so a runtime switch knows there were some to forget", () => {
+    expect(new ChildLinkMap().size).toBe(0)
+    expect(readMap({ a: native("root"), b: native("root") }).size).toBe(2)
+  })
+
   test("a child created while the map is read is linked by the answer that missed it", () => {
     const map = new ChildLinkMap()
     map.beginRead()

@@ -9,6 +9,8 @@ import { hasStatusCode, isJsonObject, isNumber, isString } from './inputs.js';
 import type { JsonValue, PushSettings, SessionRecords } from './contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { isObjectLike } from '../shared/object-guards.js';
+import { beforePushDeadline } from './push-deadline.js';
+import type { PushDeadline } from './push-deadline.js';
 
 interface PushStore {
   version: number;
@@ -20,6 +22,13 @@ interface PushSubscription {
   p256dh: string;
   auth: string;
   createdAt: number | null;
+  platform: string | undefined;
+}
+
+interface UiVisibility {
+  visible: boolean;
+  desktopActive: boolean;
+  updatedAt: number;
   platform: string | undefined;
 }
 
@@ -43,6 +52,7 @@ interface PushDependencies {
 
 const PUSH_SUBSCRIPTIONS_VERSION = 1;
 const UI_VISIBILITY_TTL_MS = 30_000;
+const MAX_VISIBILITY_CLIENTS_PER_TOKEN = 32;
 
 const hasVapidKeys = (settings: PushSettings): settings is PushSettings & {
   vapidKeys: { publicKey: string; privateKey: string };
@@ -68,10 +78,15 @@ export const createPushRuntime = (deps: PushDependencies) => {
   let pushInitialized = false;
   let legacyKeysScrubQueued = false;
 
-  const uiVisibilityByToken = new Map<string, { visible: boolean; updatedAt: number; platform: string | undefined }>();
+  const uiVisibilityByToken = new Map<string, Map<string, UiVisibility>>();
   const pruneUiVisibility = (now = Date.now()) => {
-    for (const [token, state] of uiVisibilityByToken) {
-      if (!state || now - state.updatedAt > UI_VISIBILITY_TTL_MS) {
+    for (const [token, clients] of uiVisibilityByToken) {
+      for (const [clientId, state] of clients) {
+        if (now - state.updatedAt > UI_VISIBILITY_TTL_MS) {
+          clients.delete(clientId);
+        }
+      }
+      if (clients.size === 0) {
         uiVisibilityByToken.delete(token);
       }
     }
@@ -194,10 +209,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const run = async () => {
       await fsPromises.mkdir(path.dirname(PUSH_SUBSCRIPTIONS_FILE_PATH), { recursive: true });
       const current = await readPushSubscriptionsFromDisk({ serialized: true });
-      const next = mutate({
-        version: PUSH_SUBSCRIPTIONS_VERSION,
-        subscriptionsBySession: current.subscriptionsBySession || {},
-      });
+      const next = mutate(current);
       await writePushSubscriptionsToDisk(next);
       return next;
     };
@@ -267,7 +279,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const now = Date.now();
 
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       const record = subsBySession[sessionKey];
       const existing = Array.isArray(record) ? record : [];
 
@@ -302,7 +314,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     await ensurePushInitialized();
 
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       const record = subsBySession[sessionKey];
       const existing = Array.isArray(record) ? record : [];
       const filtered = existing.filter((entry) => isJsonObject(entry) && isString(entry.endpoint) && entry.endpoint !== endpoint);
@@ -321,7 +333,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     await ensurePushInitialized();
 
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       for (const [token, entries] of Object.entries(subsBySession)) {
         if (!Array.isArray(entries)) continue;
         const filtered = entries.filter((entry) => isJsonObject(entry) && isString(entry.endpoint) && entry.endpoint !== endpoint);
@@ -337,7 +349,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
   const removePushDevicesOfSessions = async (sessionKeys: string[], keep: Set<string>) => {
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       const endpoints = new Set<string | undefined>(
         sessionKeys.flatMap((key) => normalizePushSubscriptions(subsBySession[key]).map((entry) => entry.endpoint)),
       );
@@ -354,7 +366,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     });
   };
 
-  const sendPushToSubscription = async <Payload>(sub: PushSubscription, payload: Payload) => {
+  const sendPushToSubscription = async <Payload>(sub: PushSubscription, payload: Payload, deadline: PushDeadline) => {
     await ensurePushInitialized();
     const body = JSON.stringify(payload);
 
@@ -368,22 +380,25 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
     try {
       const webPush = await loadWebPush();
+      if (!beforePushDeadline(deadline)) return false;
       await webPush.sendNotification(pushSubscription, body);
+      return true;
     } catch (error) {
       const statusCode = hasStatusCode(error) ? error.statusCode : null;
       if (statusCode === 410 || statusCode === 404) {
         await removePushSubscriptionFromAllSessions(sub.endpoint);
-        return;
+        return false;
       }
       console.warn('[Push] Failed to send notification:', error);
+      return false;
     }
   };
 
-  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean } = {}) => {
+  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean; suppressMobilePushWhileDesktopActive?: boolean } & PushDeadline = {}) => {
     const requireNoSse = options.requireNoSse === true;
     const store = await readPushSubscriptionsFromDisk();
     const invalidSessionKeys = await getInvalidSessionKeys();
-    const sessions = store.subscriptionsBySession || {};
+    const sessions = store.subscriptionsBySession;
     const subscriptionsByEndpoint = new Map<string, PushSubscription>();
 
     for (const [sessionKey, record] of Object.entries(sessions)) {
@@ -398,58 +413,73 @@ export const createPushRuntime = (deps: PushDependencies) => {
       }
     }
 
-    await Promise.all(Array.from(subscriptionsByEndpoint.values()).map(async (sub) => {
+    const sent = await Promise.all(Array.from(subscriptionsByEndpoint.values()).map(async (sub) => {
       if (requireNoSse) {
-        const suppressed = isMobilePlatform(sub.platform) ? isAnyInteractiveClientVisible() : isAnyUiVisible();
-        if (suppressed) return;
+        const suppressed = isMobilePlatform(sub.platform)
+          ? isAnyInteractiveClientVisible(options.suppressMobilePushWhileDesktopActive)
+          : isAnyUiVisible();
+        if (suppressed) return false;
       }
-      await sendPushToSubscription(sub, payload);
+      return sendPushToSubscription(sub, payload, options);
     }));
+    return sent.includes(true);
   };
 
   const MOBILE_PLATFORMS = new Set(['ios', 'android']);
   const isMobilePlatform = (platform: string | undefined) => platform !== undefined && MOBILE_PLATFORMS.has(platform);
 
-  const updateUiVisibility = (token: string, visible: boolean, platform?: string) => {
+  const updateUiVisibility = (token: string, visible: boolean, platform?: string, clientId?: string, desktopActive?: boolean) => {
     if (!token) return;
     const now = Date.now();
-    const nextVisible = Boolean(visible);
-    const existing = uiVisibilityByToken.get(token);
+    const clientKey = clientId ?? '';
+    let clients = uiVisibilityByToken.get(token);
+    if (!clients) {
+      clients = new Map();
+      uiVisibilityByToken.set(token, clients);
+    }
+    const existing = clients.get(clientKey);
     const nextPlatform = platform ? platform : existing?.platform;
-    uiVisibilityByToken.set(token, { visible: nextVisible, updatedAt: now, platform: nextPlatform });
+    clients.delete(clientKey);
+    clients.set(clientKey, { visible: Boolean(visible), desktopActive: desktopActive === true, updatedAt: now, platform: nextPlatform });
+    if (clients.size > MAX_VISIBILITY_CLIENTS_PER_TOKEN) {
+      const oldest = clients.keys().next().value;
+      if (oldest !== undefined) clients.delete(oldest);
+    }
   };
 
   const isAnyUiVisible = () => {
-    const now = Date.now();
-    pruneUiVisibility(now);
-    for (const state of uiVisibilityByToken.values()) {
-      if (state.visible === true && now - state.updatedAt <= UI_VISIBILITY_TTL_MS) {
-        return true;
+    pruneUiVisibility();
+    for (const clients of uiVisibilityByToken.values()) {
+      for (const state of clients.values()) {
+        if (state.visible === true) {
+          return true;
+        }
       }
     }
     return false;
   };
 
-  const isAnyInteractiveClientVisible = () => {
-    const now = Date.now();
-    pruneUiVisibility(now);
-    for (const state of uiVisibilityByToken.values()) {
-      if (
-        state.visible === true &&
-        now - state.updatedAt <= UI_VISIBILITY_TTL_MS &&
-        !isMobilePlatform(state.platform)
-      ) {
-        return true;
+  const isAnyInteractiveClientVisible = (includeDesktopActivity = false) => {
+    pruneUiVisibility();
+    for (const clients of uiVisibilityByToken.values()) {
+      for (const state of clients.values()) {
+        if (state.visible && !isMobilePlatform(state.platform)) return true;
+        if (includeDesktopActivity && state.platform === 'desktop' && state.desktopActive) return true;
       }
     }
     return false;
   };
 
   const isUiVisible = (token: string) => {
-    const now = Date.now();
-    pruneUiVisibility(now);
-    const state = uiVisibilityByToken.get(token);
-    return state?.visible === true && now - state.updatedAt <= UI_VISIBILITY_TTL_MS;
+    pruneUiVisibility();
+    const clients = uiVisibilityByToken.get(token);
+    if (!clients) return false;
+    for (const state of clients.values()) {
+      if (state.visible === true) {
+        return true;
+      }
+    }
+    return false;
   };
 
   const resolveVapidSubject = async () => {

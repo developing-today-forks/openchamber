@@ -12,6 +12,7 @@ import { getRuntimeKey } from "@/lib/runtime-switch"
 import { toast } from "@/components/ui"
 import { appendErrorNotification } from "./notification-store"
 import { recordSessionError, responseBodyOf, summarizeOpenCodeError } from "./session-error-log"
+import { extensionToastAction } from "@/lib/guests/extension-toast-action"
 import { openSessionFromToast } from "./session-navigation"
 import { revealPanelQuestion } from "@/lib/workflows/panel"
 import { revealRequest, revealWaitingPage } from "./request-reveal"
@@ -24,7 +25,7 @@ export const pendingFormToastIds = new Set<string>()
 
 export const pendingPermissionToastIds = new Set<string>()
 
-export const pendingVSCodePermissionEvents = new Map<string, symbol>()
+export const pendingVSCodePermissionEvents = new Map<string, { sessionID: string }>()
 
 export const getVSCodePermissionEventKey = (
   runtimeKey: string,
@@ -122,11 +123,12 @@ const notificationToastId = (kind?: string, title?: string, body?: string, tag?:
   return fallback || undefined
 }
 
-export const showPluginNotificationToast = (kind?: string, title?: string, body?: string, tag?: string): void => {
+export const showPluginNotificationToast = (kind?: string, title?: string, body?: string, tag?: string, guestId?: string): void => {
   if (kind !== "plugin" || !title) return
   toast.info(title, {
     id: notificationToastId(kind, title, body, tag),
     description: body,
+    action: extensionToastAction(guestId),
   })
 }
 

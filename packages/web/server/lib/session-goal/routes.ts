@@ -11,6 +11,7 @@ import {
   writeObjective,
 } from './objectives.js';
 import { writeGoalSpec } from './spec-writer.js';
+import { parseGoalMetadata } from './runtime.js';
 
 // Optional text fields: anything but a string is left out, not refused.
 const optionalText = z.string().optional().catch(undefined);
@@ -33,6 +34,7 @@ const GoalSpecBodySchema = z.object({
 }).catch({});
 const ErrorCodeSchema = z.object({ code: z.string() });
 import type { ObjectiveContent } from './objectives.js';
+import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { Request, Router } from '../shared/http-contracts.js';
 
 type GoalRequest = Request<ObjectiveContent | undefined, { sessionId: string }>;
@@ -44,18 +46,28 @@ const isObjectiveBody = (value: ObjectiveContent): value is { [key: string]: Obj
 const isRouteError = (value: unknown): value is { statusCode?: unknown; message?: unknown } =>
   value !== null && (typeof value === 'object' || typeof value === 'function');
 
-
 interface GoalSpecErrorBody {
   error: string;
   code?: string;
 }
 
-export function registerSessionGoalRoutes(app: GoalApp, { writeSpec = writeGoalSpec }: { writeSpec?: typeof writeGoalSpec } = {}) {
+export function registerSessionGoalRoutes(app: GoalApp, { writeSpec = writeGoalSpec, getMetadata }: {
+  writeSpec?: typeof writeGoalSpec;
+  getMetadata: (sessionId: string) => Promise<{ metadata: SessionMetadata | undefined }>;
+}) {
   app.put('/api/goals/objective/:sessionId', async (req: GoalRequest, res) => {
     try {
       const raw = req.body ?? null;
       const body: { [key: string]: ObjectiveContent } = isObjectiveBody(raw) ? raw : {};
-      const { content, record } = body;
+      const { content, record, goalId } = body;
+      // An edit names the goal it was made for: the file is written only while
+      // that goal is still the stored one and not complete.
+      if (goalId !== undefined) {
+        const goal = parseGoalMetadata(await getMetadata(req.params.sessionId));
+        if (goal?.id !== goalId || goal.status === 'complete') {
+          throw Object.assign(new Error('goal changed'), { statusCode: 409 });
+        }
+      }
       const saved = await writeObjective(req.params.sessionId, content);
       // The save that changes the text is the version boundary (#1830) unless
       // the caller says otherwise — an internal rollback restores the prior
@@ -72,7 +84,7 @@ export function registerSessionGoalRoutes(app: GoalApp, { writeSpec = writeGoalS
         versionId = recorded?.versionId ?? null;
       }
       // The saved length lets a client notice a server that cut the text.
-      res.json({ ok: true, length: saved.content.length, versionId });
+      res.json({ ok: true, length: saved.content.length, versionId, goalId });
     } catch (error) {
       const statusCode = Number(isRouteError(error) ? error.statusCode : undefined) || 500;
       if (statusCode >= 500) {

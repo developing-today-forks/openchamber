@@ -23,6 +23,22 @@ afterEach(async () => {
 });
 
 describe('source-control auth storage', () => {
+  it('imports static extension credentials by their original ID without switching a local OAuth account', async () => {
+    const { store } = await makeStore();
+    const provider = 'ext-example';
+    const origin = 'https://code.example.com';
+    const section = store.section(provider);
+    const user = { id: 'person', login: 'sample' };
+    const oauth = await section.setAccount(origin, { token: 'fixture-oauth', source: 'oauth', user });
+    const value = { origin, user, scope: 'repository', token: 'fixture-key' };
+    await store.importExtensionToken(provider, 'imported-id', (current) => ({ result: current, next: value }));
+    expect(await store.listExtensionTokens()).toEqual([{ provider, credentialId: 'imported-id', value }]);
+    expect((await section.readInstance(origin)).activeAccountId).toBe(oauth.id);
+    expect(await section.readAccount(origin, oauth.id)).toMatchObject({ source: 'oauth', token: 'fixture-oauth' });
+    await store.importExtensionToken(provider, 'imported-id', () => ({ result: null, next: null }));
+    expect(await section.listAccounts(origin)).toHaveLength(1);
+  });
+
   it('round trips distinct OAuth and PAT credentials for the same provider user', async () => {
     const { store } = await makeStore();
     const origin = 'https://gitlab.example.com';
@@ -425,6 +441,9 @@ describe('source-control auth storage', () => {
     await expect(store.setAccount('https://gitlab.com', { token: 'secret', user: { id: 1, login: 'user' }, source: 'pat' }))
       .rejects.toMatchObject({ code: 'INVALID_SOURCE_CONTROL_AUTH' });
     expect(await fs.readFile(filePath, 'utf8')).toBe('{broken');
+
+    await fs.writeFile(filePath, 'null', 'utf8');
+    await expect(store.readInstance('https://gitlab.com')).rejects.toMatchObject({ code: 'INVALID_SOURCE_CONTROL_AUTH' });
 
     await fs.writeFile(filePath, JSON.stringify({ version: 3, providers: { gitlab: { instances: {} } } }), 'utf8');
     await expect(store.readInstance('https://gitlab.com')).rejects.toMatchObject({ code: 'INVALID_SOURCE_CONTROL_AUTH' });
