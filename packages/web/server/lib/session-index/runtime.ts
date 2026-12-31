@@ -7,6 +7,7 @@ import type { JsonValue } from '../shared/json-values.js';
 import { readBoundedResponseText } from '../shared/response-body.js';
 import { createSessionIndex, toIndexedSession, type ArchiveOverlay, type IndexedSession } from './index.js';
 import { registerSessionIndexRoutes } from './routes.js';
+import { namesDatabaseError } from '../opencode/database-health.js';
 
 const jsonSchema: z.ZodType<JsonValue> = z.json();
 const pageSchema = z.object({
@@ -22,8 +23,19 @@ const READ_TIMEOUT_MS = 15_000;
 export const SESSION_LIST_MAX_BYTES = 16 * 1024 * 1024;
 export const SESSION_DETAIL_MAX_BYTES = 4 * 1024 * 1024;
 const ERROR_DETAIL_MAX_BYTES = 4 * 1024;
-const PAGE_SIZE = 500;
+// OpenCode rejects a session-list limit above 200 with a 400.
+const PAGE_SIZE = 200;
 const FALLBACK_PAGE_SIZE = 200;
+
+class OpenCodeReadError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 const REBUILD_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 10_000, 30_000];
 
 const newestFirst = (left: IndexedSession, right: IndexedSession) =>
@@ -54,7 +66,7 @@ export const createSessionIndexRuntime = ({
     if (!response.ok) {
       // OpenCode's error text (a SQLite failure, for one) says why; keep a bounded slice of it.
       const detail = await readBoundedResponseText(response, ERROR_DETAIL_MAX_BYTES).then((read) => (read.tooLarge ? '' : read.text.trim()), () => '');
-      throw new Error(`${route} answered ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`);
+      throw new OpenCodeReadError(`${route} answered ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`, response.status);
     }
     const bounded = await readBoundedResponseText(response, maxBytes);
     if (bounded.tooLarge) throw new Error(`${route} answered more than ${maxBytes} bytes`);
@@ -67,7 +79,11 @@ export const createSessionIndexRuntime = ({
       try {
         page = pageSchema.parse(await readJson(cursor ? `/api/session?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}` : `/api/session?limit=${PAGE_SIZE}`, SESSION_LIST_MAX_BYTES));
       } catch (error) {
-        reportSessionList({ ok: false, detail: error instanceof Error ? error.message : String(error) });
+        const detail = error instanceof Error ? error.message : String(error);
+        // A 4xx that names no database error is a bad request from this
+        // server, not a database failure; reporting it would raise a false banner.
+        const rejectedRequest = error instanceof OpenCodeReadError && error.status >= 400 && error.status < 500 && !namesDatabaseError(detail);
+        if (!rejectedRequest) reportSessionList({ ok: false, detail });
         throw error;
       }
       reportSessionList({ ok: true });
