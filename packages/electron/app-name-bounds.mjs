@@ -1,7 +1,6 @@
 // Bounds for renderer-controlled installed-app name lists (#2722).
 //
-// The desktop_filter_installed_apps / desktop_fetch_app_icons /
-// desktop_get_installed_apps IPC handlers take an `apps` array straight
+// The desktop_get_installed_apps IPC handler takes an `apps` array straight
 // from the renderer. Without bounds, one call could force the main
 // process to scan thousands of names — each miss can spawn subprocesses
 // (mdfind / where.exe / PowerShell / sips) or walk the filesystem — and a

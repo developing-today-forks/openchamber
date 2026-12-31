@@ -210,7 +210,7 @@ export const createWorktreeCreation = ({
   };
 
   /** The input `validateWorktreeCreate` checks: a change request becomes the server-resolved remote and head. */
-  const validationInput = async (directory: string, input: WorktreeCreationInput) => {
+  const validationInput = async (directory: string, input: WorktreeCreationInput): Promise<WorktreeCreationInput> => {
     if (!input.changeRequestSource) return input;
     if (input.mode === 'new') return resolveBranchOffInput(directory, input);
     return worktreeInputForSource(input, await resolveSource(directory, input));

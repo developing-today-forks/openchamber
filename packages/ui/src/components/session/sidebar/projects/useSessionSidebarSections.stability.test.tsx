@@ -7,6 +7,7 @@ import type { WorktreeMetadata } from '@/types/worktree';
 import { I18nProvider } from '@/lib/i18n';
 import { useSessionGrouping } from './useSessionGrouping';
 import { useSessionSidebarSections } from './useSessionSidebarSections';
+import { buildWorktreeByPathIndex } from '../worktreeIndex';
 
 // The sidebar's group headers are memoized on the section's group objects and
 // the shared search-data map. These tests pin which inputs may replace them:
@@ -43,7 +44,7 @@ const EMPTY: Session[] = [];
 const stableMaps = { worktreeMetadata: new Map(), pinnedSessionIds: new Set<string>(), gitBranches: new Map<string, string | null>(), projectRepoStatus: new Map(), projectRootBranches: new Map(), foldersMap: {} };
 
 type Owners = ReadonlyMap<string, { scopeDirectory: string }>;
-type Inputs = { ranks: ReadonlyMap<string, number>; owners: Owners };
+type Inputs = { ranks: ReadonlyMap<string, number>; owners: Owners; sessions?: ReadonlyMap<string, Session[]>; worktrees?: Map<string, WorktreeMetadata[]> };
 type Sections = ReturnType<typeof useSessionSidebarSections>;
 
 // Each project's sessions are listed under the project; the ownership map
@@ -54,7 +55,11 @@ const ownersFor = (scopes: Record<string, string>): Owners => new Map(
 const defaultScopes = { a1: '/a/.wt/one', a2: '/a/.wt/two', b1: '/b/.wt/one', b2: '/b/.wt/two' };
 
 const Harness = ({ inputs, capture }: { inputs: Inputs; capture: (sections: Sections) => void }) => {
+  const currentWorktrees = inputs.worktrees ?? worktreesByProject;
+  const currentSessions = inputs.sessions ?? sessionsByProject;
+  const allWorktreeByPath = React.useMemo(() => buildWorktreeByPathIndex(currentWorktrees, projects), [currentWorktrees]);
   const grouping = useSessionGrouping({
+    allWorktreeByPath,
     homeDirectory: null,
     worktreeMetadata: stableMaps.worktreeMetadata,
     pinnedSessionIds: stableMaps.pinnedSessionIds,
@@ -65,13 +70,13 @@ const Harness = ({ inputs, capture }: { inputs: Inputs; capture: (sections: Sect
     sessionOwners: inputs.owners,
   });
   // Rebuilt on every render, the way the sidebar rebuilds the ownership index.
-  const getSessionsForProject = React.useCallback((projectId: string) => [...(sessionsByProject.get(projectId) ?? [])], []);
+  const getSessionsForProject = React.useCallback((projectId: string) => [...(currentSessions.get(projectId) ?? [])], [currentSessions]);
   const getArchivedSessionsForProject = React.useCallback(() => EMPTY, []);
   capture(useSessionSidebarSections({
     normalizedProjects: projects,
     getSessionsForProject,
     getArchivedSessionsForProject,
-    availableWorktreesByProject: worktreesByProject,
+    availableWorktreesByProject: currentWorktrees,
     projectRepoStatus: stableMaps.projectRepoStatus,
     projectRootBranches: stableMaps.projectRootBranches,
     gitBranches: stableMaps.gitBranches,
@@ -169,5 +174,23 @@ describe('sidebar project sections keep references across unrelated updates', ()
     expect(worktreeLabels(current(), 'a')).toEqual(['two', 'one']);
     expect(section('b')).toBe(sectionB);
     expect(current().groupSearchDataByGroup).toBe(before.groupSearchDataByGroup);
+  });
+
+  test("a session under another project's worktree follows that worktree into its own project's section", async () => {
+    const foreign = session('foreign', '/b/.wt/one');
+    const sessions = new Map([['a', [a1, a2, foreign]], ['b', [b2]]]);
+    const owners = ownersFor(defaultScopes);
+    const initialWorktrees = new Map([['/a', [worktree('/a', 'one'), worktree('/a', 'two')]], ['/b', [worktree('/b', 'two')]]]);
+    await render({ ranks: new Map(), owners, sessions, worktrees: initialWorktrees });
+    const beforeA = section('a');
+    const foreignWorktreeOf = () => section('a')?.groups.flatMap((group) => group.sessions)
+      .find((node) => node.session.id === 'foreign')?.worktree ?? null;
+    expect(foreignWorktreeOf()).toBeNull();
+
+    const updatedWorktrees = new Map([['/a', initialWorktrees.get('/a') ?? []], ['/b', [worktree('/b', 'one'), worktree('/b', 'two')]]]);
+    await render({ ranks: new Map(), owners, sessions, worktrees: updatedWorktrees });
+
+    expect(section('a')).not.toBe(beforeA);
+    expect(foreignWorktreeOf()?.branch).toBe('one');
   });
 });

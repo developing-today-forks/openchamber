@@ -191,16 +191,18 @@ describe('upstream session goal routes', () => {
 
   let upstreamDataDir;
   let handlers;
+  let storedGoal;
 
   beforeEach(async () => {
     upstreamDataDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'openchamber-goal-routes-'));
     vi.stubEnv('OPENCHAMBER_DATA_DIR', upstreamDataDir);
     handlers = {};
+    storedGoal = undefined;
     // Only the objective routes themselves; the versions and goal-writer routes are tested elsewhere.
     registerSessionGoalRoutes(Object.fromEntries(['put', 'get', 'delete', 'post'].map((method) => [
       method,
       (route, handler) => { if (route === '/api/goals/objective/:sessionId') handlers[method] = handler; },
-    ])));
+    ])), { getMetadata: async () => ({ metadata: { openchamber: { goal: storedGoal } } }) });
   });
 
   afterEach(async () => {
@@ -249,5 +251,22 @@ describe('upstream session goal routes', () => {
       });
       expect(await fsp.readdir(upstreamDataDir)).toEqual([]);
     });
+  });
+
+  it('confirms the goal an edit names when it writes the objective', async () => {
+    storedGoal = { id: 'goal-1', objectiveFile: true, status: 'paused' };
+    expect(await request('put', { content: 'edited', goalId: 'goal-1' })).toMatchObject({ status: 200, body: { ok: true, goalId: 'goal-1' } });
+    expect(await request('get')).toEqual({ status: 200, body: { content: 'edited' } });
+  });
+
+  it.each([
+    ['completed', { id: 'goal-1', objectiveFile: true, status: 'complete' }],
+    ['replaced', { id: 'goal-2', objectiveFile: true, status: 'active' }],
+    ['cleared', undefined],
+  ])('leaves the objective alone when the goal an edit names was %s meanwhile', async (_change, current) => {
+    expect(await request('put', { content: 'original' })).toMatchObject({ status: 200, body: { ok: true } });
+    storedGoal = current;
+    expect(await request('put', { content: 'edited', goalId: 'goal-1' })).toEqual({ status: 409, body: { error: 'goal changed' } });
+    expect(await request('get')).toEqual({ status: 200, body: { content: 'original' } });
   });
 });

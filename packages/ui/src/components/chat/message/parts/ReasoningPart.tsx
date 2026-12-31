@@ -26,6 +26,7 @@ type ReasoningTimelineBlockProps = {
     time?: { start?: number; end?: number };
     isStreaming?: boolean;
     actions?: React.ReactNode;
+    body?: React.ReactNode;
     defaultExpanded?: boolean;
     expandWhileStreaming?: boolean;
     revealRequest?: number;
@@ -34,6 +35,7 @@ type ReasoningTimelineBlockProps = {
         icon: IconName;
         iconClassName?: string;
         title: React.ReactNode;
+        truncateTitle?: boolean;
         expandLabel: string;
         collapseLabel: string;
         markdownVariant: MarkdownVariant;
@@ -52,6 +54,7 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
     time,
     isStreaming = false,
     actions,
+    body,
     defaultExpanded,
     expandWhileStreaming = true,
     revealRequest = 0,
@@ -178,8 +181,9 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
                         </span>
                     ) : (
                         <span
-                            className={REASONING_TITLE_CLASS}
+                            className={cn(REASONING_TITLE_CLASS, presentation?.truncateTitle && !isExpanded && 'min-w-0 truncate')}
                             style={{ color: 'var(--tools-description)' }}
+                            title={presentation?.truncateTitle && typeof title === 'string' ? title : undefined}
                         >
                             {title}
                         </span>
@@ -204,7 +208,7 @@ export const ReasoningTimelineBlock: React.FC<ReasoningTimelineBlockProps> = ({
             {shouldRenderExpandedContent ? (
                 <ReasoningBody contentId={contentId} blockId={blockId} text={text} expanded={isExpanded} streaming={isStreaming}
                     onToggle={handleToggle} variant={presentation?.markdownVariant} maxHeightClassName={presentation?.maxHeightClassName}
-                    actions={actions} />
+                    actions={actions} body={body} />
             ) : null}
         </div>
     );

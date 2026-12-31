@@ -25,7 +25,7 @@ export async function loadLaneFirstPrompt(sessionId: string, directory: string):
   if (!first) return null;
   return {
     messageId: first.info.id,
-    text: flattenUserTextParts(first.parts),
+    text: flattenAssistantTextParts(first.parts),
     files: first.parts.filter(isFilePart).map(({ mime, filename, url, inlineImage }) => ({ mime, filename, url, inlineImage })),
   };
 }

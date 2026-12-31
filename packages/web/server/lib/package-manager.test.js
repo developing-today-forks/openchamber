@@ -3,6 +3,8 @@ const spawnSync = vi.fn(() => ({ status: 0, stdout: '/usr/local/bin', stderr: ''
 const packageManager = await import('./package-manager.js');
 const { checkForUpdates, detectPackageManager, executeUpdate, fetchRequiredOpenCodeVersion, getCurrentVersion } = packageManager;
 const getUpdateCommand = (pm, options) => packageManager.getUpdateCommand(pm, { ...options, spawnSync });
+// Cached up front so checks neither probe a real package manager nor start the detection worker.
+packageManager.detectPackageManagerDetails({ spawnSync });
 
 /** Helper: create a fetch mock that routes by URL pattern */
 function createFetchMock() {

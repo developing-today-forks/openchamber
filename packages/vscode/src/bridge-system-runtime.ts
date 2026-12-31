@@ -3,17 +3,21 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { randomUUID } from 'crypto';
-import { getProviderSources, getStoredProviderConfig, readConfig, readConfigLayers, upsertProviderConfig } from './opencodeConfig';
+import { getProviderSources, getStoredProviderConfig, readConfigLayers, upsertProviderConfig } from './opencodeConfig';
 import { providerRemovePayloadSchema, removeProviderFromAllLayers } from './providerRemoval';
 import { readInheritedProviderCanonical } from '../../web/server/lib/opencode/inherited-canonical.js';
+import { createArchivedSessionShellStop } from '../../web/server/lib/openchamber-sessions/archived-session-shells.js';
 import { getProviderAuth } from './opencodeAuth';
+import { handleRenewProviderAccountBridge } from './providerRenewBridge';
 import { OpenCode } from '@opencode/client';
 import { asSessionId, asSessionIdList, asSessionMetadata, asTimestamp, parseJson, type JsonValue, type SessionArchiveOnOpenCode, type SessionMetadataOnOpenCode, type SessionStateStore } from './openchamberSessionState';
 import type { OpenCodeManager } from './opencode';
 import { activateQuotaGiftReset, fetchQuotaForProvider, listConfiguredQuotaProviders, type QuotaGiftResetType } from './quotaProviders';
+import { handleQuotaLimitResetsBridge } from './bridge-quota-limit-resets';
 import { credentialStatus, deleteCredential, importCursorCredential, MANAGED_PROVIDERS, normalizeCredential, readCredential, validateCredential, writeCredential, type ManagedProvider } from './quotaCredentials';
 import { getSessionActivitySnapshot } from './sessionActivityWatcher';
 import { sessionNotificationSchema } from './sessionNotifications';
+import { readUpdateCheckAnswer } from './updateCheckAnswer';
 import { getOpenCodeUpgradeStatus, upgradeManagedOpenCode } from './opencode-upgrade-runtime';
 import { normalizeWindowsDriveLetter, pathsEqualWithNormalizedDriveLetter } from './pathUtils';
 import { resolveWorkspaceFolders } from './workspaceResolver';
@@ -21,7 +25,7 @@ import { fileSidesFromFullPatch, isFileDeletionPatch, reconstructOriginalContent
 import type { BridgeContext, BridgeResponse } from './bridge';
 import { ENTERPRISE_MODE_ERROR, isEnterpriseMode, publicEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
 import { isDoNotTrackSet, isUsageReportingAllowed } from '../../web/server/lib/usage-reporting.js';
-import { discoverProviderModels } from './model-discovery';
+import { discoverProviderModels, getProviderDiscoveryEndpoint } from './model-discovery';
 import { readOpenCodeInfoResponse } from './opencode-info-runtime';
 
 // Update answers are small JSON documents; anything past this cap is not one.
@@ -70,14 +74,6 @@ import {
   externalUrlPayloadSchema,
 } from './bridge-vscode-policy';
 
-const readStoredProviderBaseURL = (providerID: string): string | undefined => {
-  const provider = readConfig().provider;
-  if (!provider || typeof provider !== 'object') return undefined;
-  const entry = (provider as Record<string, { options?: { baseURL?: unknown } } | undefined>)[providerID];
-  const baseURL = entry?.options?.baseURL;
-  return typeof baseURL === 'string' ? baseURL : undefined;
-};
-
 const isSessionNotFound = (error: Error): boolean => error.name === 'SessionNotFoundError';
 
 const openCodeClientFor = (manager: OpenCodeManager | undefined, directory?: string) => {
@@ -88,10 +84,18 @@ const openCodeClientFor = (manager: OpenCodeManager | undefined, directory?: str
   return OpenCode.make({ baseUrl: apiUrl.replace(/\/+$/, ''), headers });
 };
 
+const archivedShellStops = new WeakMap<OpenCodeManager, ReturnType<typeof createArchivedSessionShellStop>>();
+const archivedShellStopFor = (manager: OpenCodeManager) => {
+  const stop = archivedShellStops.get(manager) ?? createArchivedSessionShellStop((directory) => openCodeClientFor(manager, directory));
+  archivedShellStops.set(manager, stop);
+  return stop;
+};
+
 const sessionArchiveOnOpenCode = (manager: OpenCodeManager | undefined): SessionArchiveOnOpenCode => {
   const client = openCodeClientFor(manager);
   return {
     setArchived: (sessionID, archived) => client.session.update({ sessionID, archived }),
+    stopShells: (sessionID) => { if (manager) void archivedShellStopFor(manager).stop(sessionID); },
     readArchivedAt: async (sessionID) => {
       try {
         return (await client.session.get({ sessionID })).time?.archived ?? null;
@@ -182,15 +186,9 @@ const getOpenChamberConfigDir = (): string => {
   return path.join(os.homedir(), '.config', 'openchamber');
 };
 
-const sanitizeInstallScope = (scope: string): 'vscode' | 'web' => {
-  if (scope === 'vscode' || scope === 'web') return scope;
-  return 'web';
-};
-
-const getOrCreateInstallId = (scope: string): string => {
+const getOrCreateInstallId = (): string => {
   const configDir = getOpenChamberConfigDir();
-  const normalizedScope = sanitizeInstallScope(scope);
-  const idPath = path.join(configDir, `install-id-${normalizedScope}`);
+  const idPath = path.join(configDir, 'install-id-vscode');
 
   try {
     const existing = fs.readFileSync(idPath, 'utf8').trim();
@@ -263,8 +261,6 @@ const createVirtualOriginalDiffUri = (modifiedPath: string, content: string, com
   });
 };
 
-const fetchFreeZenModels = async (): Promise<Array<{ id: string; owned_by?: string }>> => [];
-
 export async function handleSystemBridgeMessage(
   message: BridgeMessageInput,
   ctx: BridgeContext | undefined,
@@ -296,6 +292,11 @@ export async function handleSystemBridgeMessage(
         const errorMessage = error instanceof Error ? error.message : String(error);
         return { id, type, success: false, error: errorMessage };
       }
+    }
+
+    case 'api:opencode/health': {
+      const healthy = await ctx?.manager?.probeHealth() ?? false;
+      return { id, type, success: true, data: { healthy } };
     }
 
     case 'api:opencode/version': {
@@ -357,8 +358,7 @@ export async function handleSystemBridgeMessage(
     }
 
     case 'api:zen:models': {
-      const models = await fetchFreeZenModels();
-      return { id, type, success: true, data: { models } };
+      return { id, type, success: true, data: { models: [] } };
     }
 
     case 'api:openchamber:enterprise-policy': {
@@ -395,7 +395,7 @@ export async function handleSystemBridgeMessage(
           instanceMode,
           reportUsage,
         };
-        if (reportUsage) requestBody.installId = getOrCreateInstallId('vscode');
+        if (reportUsage) requestBody.installId = getOrCreateInstallId();
 
         const response = await fetch(deps.updateCheckUrl, {
           method: 'POST',
@@ -421,18 +421,11 @@ export async function handleSystemBridgeMessage(
           return { id, type, success: false, error: text || `Update check failed with ${response.status}` };
         }
 
-        // Test doubles pass a plain { ok, json } without a body; real
-        // responses go through the bounded reader (the web twin's shape).
-        if (!response.body && typeof response.json === 'function') {
-          const data = await response.json();
-          return { id, type, success: true, data };
-        }
         const bounded = await readBoundedResponseText(response, UPDATE_RESPONSE_MAX_BYTES);
         if (bounded.tooLarge) {
           throw new Error('update check response exceeded size limit');
         }
-        const data = JSON.parse(bounded.text);
-        return { id, type, success: true, data };
+        return { id, type, ...await readUpdateCheckAnswer(new Response(bounded.text)) };
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         return { id, type, success: false, error: errorMessage };
@@ -694,12 +687,20 @@ export async function handleSystemBridgeMessage(
         const storedApiKey = storedAuth?.type === 'api' && typeof storedAuth.key === 'string'
           ? storedAuth.key
           : null;
-        const storedBaseURL = providerID ? readStoredProviderBaseURL(providerID) : undefined;
-        return { id, type, success: true, data: await discoverProviderModels(payload, { storedApiKey, storedBaseURL }) };
+        const directory = payload && typeof payload === 'object' && 'directory' in payload && typeof payload.directory === 'string'
+          ? payload.directory : undefined;
+        const storedBaseURL = providerID ? getProviderDiscoveryEndpoint(providerID) : undefined;
+        const checkoutBaseURL = directory && providerID ? getProviderDiscoveryEndpoint(providerID, directory) : storedBaseURL;
+        return { id, type, success: true, data: await discoverProviderModels(payload, {
+          storedApiKey: storedBaseURL && checkoutBaseURL === storedBaseURL ? storedApiKey : null, storedBaseURL: checkoutBaseURL, storedKeyIsLiteral: true,
+        }) };
       } catch (error) {
         return { id, type, success: false, error: error instanceof Error ? error.message : String(error) };
       }
     }
+
+    case 'api:provider:renew-account':
+      return handleRenewProviderAccountBridge(id, type, payload);
 
     case 'api:quota:providers': {
       try {
@@ -755,6 +756,7 @@ export async function handleSystemBridgeMessage(
       }
     }
 
+    case 'api:quota:limitResets:get': return handleQuotaLimitResetsBridge(id, type, payload);
     case 'api:quota:giftReset:use': {
       // SAFETY: bridge payloads are untrusted JSON from the webview; the cast
       // only reads the expected fields, and activateQuotaGiftReset re-validates

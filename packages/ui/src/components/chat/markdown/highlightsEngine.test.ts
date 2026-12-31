@@ -9,9 +9,7 @@ const PLAIN = '<span style="color:var(--md-foreground, var(--md-syntax-foregroun
 
 test('a language without a lexer takes its relative, an unknown one is plain text', () => {
   expect(highlightsLanguage(highlights, 'typescript')).toBe('typescript');
-  expect(highlightsLanguage(highlights, 'purescript')).toBe('haskell');
-  expect(highlightsLanguage(highlights, 'console')).toBe('bash');
-  expect(highlightsLanguage(highlights, 'glimmer-ts')).toBe('typescript');
+  expect(highlightsLanguage(highlights, 'closure-templates')).toBe('html');
   expect(highlightsLanguage(highlights, 'no-such-language')).toBe('text');
   expect(highlightsLanguage(highlights, 'ansi')).toBe('text');
 });
@@ -19,6 +17,7 @@ test('a language without a lexer takes its relative, an unknown one is plain tex
 test('a lexer of its own wins over the relative', () => {
   expect(highlights.isSupportedLanguage('ini')).toBe(true);
   expect(highlightsLanguage(highlights, 'ini')).toBe('ini');
+  expect(highlightsLanguage(highlights, 'purescript')).toBe('purescript');
 });
 
 test('every relative has a lexer', () => {
@@ -43,6 +42,14 @@ test('an ANSI block renders as uncolored text without its escapes', async () => 
 
 test('a relative colors the code', async () => {
   await loadHighlights();
-  const input = highlightsNow('purescript', '-- note');
-  expect(input && highlightsLineHtml(input)).toEqual(['<span style="color:var(--md-syntax-comment)">-- note</span>']);
+  const input = highlightsNow('closure-templates', '<!-- note -->');
+  expect(input && highlightsLineHtml(input)).toEqual(['<span style="color:var(--md-syntax-comment)">&lt;!-- note --&gt;</span>']);
+});
+
+test('Blood code blocks use the active theme for attributes and function names', async () => {
+  await loadHighlights();
+  const input = highlightsNow('blood', '@derive(Copy)\npriv fn line(t: u64) {}');
+  const lines = input && highlightsLineHtml(input);
+  expect(lines?.[0]).toContain('var(--md-token-tagAttribute)">@derive');
+  expect(lines?.[1]).toContain('var(--md-syntax-function)');
 });

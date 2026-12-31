@@ -187,7 +187,7 @@ export function AutoWorktreeSourcePicker({ projectId, projectPath, isMobile }: {
                             <span>{t('chat.chatInput.autoWorktree.source.branchOff')}</span>
                         </span>
                     </TooltipTrigger>
-                    <TooltipContent showArrow side="top" sideOffset={8} className="max-w-72">
+                    <TooltipContent side="top" sideOffset={8} className="max-w-72">
                         {t('chat.chatInput.autoWorktree.source.branchOffTooltip')}
                     </TooltipContent>
                 </Tooltip>

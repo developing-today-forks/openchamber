@@ -153,6 +153,7 @@ export const createExtensionSessionEvents = ({
   persistPath,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
+  knownWalkLink,
   fetchImpl = (...args) => fetch(...args),
   fetchLastAssistantMessageText,
   readSessionMetadata = null,
@@ -175,7 +176,7 @@ export const createExtensionSessionEvents = ({
       });
     },
   };
-  const activityProbe = createSessionActivityProbe({ ...openCode, timeoutMs: 2_000 });
+  const activityProbe = createSessionActivityProbe({ ...openCode, timeoutMs: 2_000, knownWalkLink });
 
   const openAsks = new Map<string, Set<string>>();
   const permissionTimers = new Map<string, ReturnType<typeof setTimeout>>();

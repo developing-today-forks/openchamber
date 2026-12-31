@@ -20,7 +20,7 @@ describe('GET /api/sessions/status', () => {
       ...dependencies,
     });
     const res = { json: vi.fn() };
-    await handlers.get('/api/sessions/status')({}, res);
+    await handlers.get('/api/sessions/status')({ headers: {}, url: '/api/sessions/status' }, res);
     return res.json.mock.calls[0][0];
   };
 

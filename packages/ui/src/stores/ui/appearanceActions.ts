@@ -1,4 +1,4 @@
-import { SEMANTIC_TYPOGRAPHY, getTypographyVariable } from '@/lib/typography';
+import { SEMANTIC_TYPOGRAPHY, clampChatLineHeight, getTypographyVariable } from '@/lib/typography';
 import type { SemanticTypographyKey } from '@/lib/typography';
 import type { UIStoreSlice } from './types';
 import { clipPairSafe } from './preferences';
@@ -7,6 +7,7 @@ export const createAppearanceActions: UIStoreSlice<
   | 'setTheme'
   | 'setFontSize'
   | 'setChatFontSize'
+  | 'setChatLineHeight'
   | 'setTerminalFontSize'
   | 'setEditorFontSize'
   | 'setUiFont'
@@ -35,9 +36,13 @@ export const createAppearanceActions: UIStoreSlice<
     set({ chatFontSize: Math.max(50, Math.min(200, Math.round(size))) });
   },
 
+  setChatLineHeight: (percent) => {
+    set({ chatLineHeight: clampChatLineHeight(percent) });
+  },
+
   setTerminalFontSize: (size) => {
     const rounded = Math.round(size);
-    const clamped = Math.max(9, Math.min(52, rounded));
+    const clamped = Math.max(9, Math.min(32, rounded));
     set({ terminalFontSize: clamped });
   },
 

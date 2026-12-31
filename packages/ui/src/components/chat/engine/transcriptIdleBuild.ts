@@ -1,6 +1,9 @@
+import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 import { onIdle } from '@/lib/timing/onIdle';
+import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 const URGENT_BUILD_VIEWPORTS = 1;
+const OPENING_BUILD_VIEWPORTS = 0.25;
 const IDLE_SLICE_MS = 4;
 const IDLE_TIMEOUT_MS = 120;
 
@@ -22,6 +25,8 @@ export type IdleBuildHost<S extends IdleBuildSlot> = {
 export class IdleBuilds<S extends IdleBuildSlot> {
     private readonly queue = new Set<S>();
     private cancel: (() => void) | null = null;
+    private cancelSettling: (() => void) | null = null;
+    private opening = true;
 
     constructor(private readonly host: IdleBuildHost<S>) {}
 
@@ -33,11 +38,12 @@ export class IdleBuilds<S extends IdleBuildSlot> {
     take(pending: Iterable<S>): void {
         this.queue.clear();
         for (const slot of pending) if (this.host.owns(slot) && !slot.built) this.queue.add(slot);
+        const margin = this.opening ? OPENING_BUILD_VIEWPORTS : URGENT_BUILD_VIEWPORTS;
         let built = false;
         for (;;) {
             const { top, height } = this.viewport();
-            const first = this.host.indexAt(top - height * URGENT_BUILD_VIEWPORTS);
-            const last = this.host.indexAt(top + height * (1 + URGENT_BUILD_VIEWPORTS));
+            const first = this.host.indexAt(top - height * margin);
+            const last = this.host.indexAt(top + height * (1 + margin));
             const urgent = new Set([...this.queue].filter((slot) => slot.sticky));
             for (const slot of this.host.shellsIn(first, last)) urgent.add(slot);
             if (urgent.size === 0) break;
@@ -52,7 +58,18 @@ export class IdleBuilds<S extends IdleBuildSlot> {
         this.schedule();
     }
 
+    settling(): boolean {
+        return this.cancelSettling !== null;
+    }
+
+    private holdUntilNextFrame(): void {
+        if (this.cancelSettling || typeof window === 'undefined') return;
+        this.cancelSettling = onNextFrame(() => { this.cancelSettling = null; });
+    }
+
     stop(): void {
+        this.cancelSettling?.();
+        this.cancelSettling = null;
         this.cancel?.();
         this.cancel = null;
         this.queue.clear();
@@ -60,6 +77,15 @@ export class IdleBuilds<S extends IdleBuildSlot> {
 
     private schedule(): void {
         if (this.cancel !== null || this.queue.size === 0 || !this.host.connected()) return;
+        if (isLayoutAnimating()) {
+            const resume = () => {
+                this.cancel = null;
+                this.schedule();
+            };
+            this.cancel = () => cancelWhenLayoutSettled(resume);
+            runWhenLayoutSettled(resume);
+            return;
+        }
         this.cancel = (this.host.idle ?? onIdle)((budget) => {
             this.cancel = null;
             if (!this.host.connected()) return;
@@ -75,8 +101,10 @@ export class IdleBuilds<S extends IdleBuildSlot> {
                     this.host.build(slot);
                     this.host.commit();
                     void slot.carrier.offsetHeight;
+                    this.holdUntilNextFrame();
                 }
             }
+            if (this.queue.size === 0) this.opening = false;
             this.schedule();
         }, IDLE_TIMEOUT_MS, IDLE_SLICE_MS);
     }

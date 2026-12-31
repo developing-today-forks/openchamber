@@ -5,7 +5,6 @@ import { isSkippedTimelineMessage } from '../../../lib/timelineRoles';
 import { turnHeaderCanStick } from '../../../lib/turns/stickyPrompt';
 import { turnRealModelRef } from '../../../lib/turns/modelChange';
 import type { ChatMessageEntry, Turn } from '../../../lib/turns/types';
-import { isEmptyTextPart } from '../../../message/partUtils';
 import { el, syncAttribute, syncChildren, syncClass } from '../dom';
 import type { NativeContext } from '../types';
 import { TimelineNoticeView, isNoticeEntry } from './timelineNotice';
@@ -53,12 +52,11 @@ export class TurnItemView {
         const headerSticks = context.settings?.stickyUserHeader === true && !sessionPrompt && turnHeaderCanStick(turn.userMessage);
         const origin = sessionPrompt ? readPromptOrigin(turn.userMessage.info) : undefined;
         const opensWithNotice = origin !== undefined || turn.userMessage.info.role !== 'user';
-        const answersAtOnce = turn.assistantMessages[0]?.parts.find((part) => part.type === 'tool' || (part.type === 'text' && !isEmptyTextPart(part)))?.type === 'text';
         const from = input.previousAssistantModel;
         const to = turnRealModelRef(turn);
         const modelChanged = from !== undefined && to !== undefined && from !== to;
         const firstAssistantId = turn.assistantMessages[0]?.info.id;
-        const drawn = [context, turn.turnId, turn.userMessage, turn.waitingNotices, gapBelow, sessionPrompt, headerSticks, isMobile, answersAtOnce,
+        const drawn = [context, turn.turnId, turn.userMessage, turn.waitingNotices, gapBelow, sessionPrompt, headerSticks, isMobile,
             input.animateUserOnMount, input.onUserAnimationConsumed, modelChanged && from, modelChanged && to, firstAssistantId];
         if (drawn.length === this.drawn.length && drawn.every((value, index) => value === this.drawn[index])) return;
         this.drawn = drawn;
@@ -66,7 +64,7 @@ export class TurnItemView {
         syncClass(this.element, cn(
             'relative w-full',
             gapBelow && 'pb-2',
-            opensWithNotice && (answersAtOnce ? '[&_[data-notice-row]]:pb-2' : '[&_[data-notice-row]]:pb-0'),
+            opensWithNotice && '[&_[data-notice-row]]:pb-0',
             headerSticks && isMobile && 'pointer-events-none [&>*]:pointer-events-auto',
             headerSticks && isMobile && !hasNotices && 'pb-4',
         ));

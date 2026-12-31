@@ -137,7 +137,7 @@ test('text the panel cuts off shows in full in a tooltip, and text that fits sho
     const branch = 'feature/a-branch-name-longer-than-the-panel';
     await render(
       <>
-        <WorkStatusSection title="Project" icon="git-branch">
+        <WorkStatusSection title="Project">
           <WorkStatusRow icon="git-branch" onClick={() => undefined} ariaLabel="Open branch" label={branch} />
           <WorkStatusRow icon="file-edit" onClick={() => undefined} ariaLabel="Open changes" label="2 files" />
           <WorkStatusRow label="Subagent title" tooltip="Model name" />
@@ -189,7 +189,7 @@ test('a section title keeps its width and its summary is cut first', async () =>
     const { WorkStatusCollapsibleSection, WorkStatusSection } = primitives;
     await render(
       <>
-        <WorkStatusSection title="Project" icon="git-branch" subject="a-project-name-longer-than-the-panel" summary="2 apps">
+        <WorkStatusSection title="Project" subject="a-project-name-longer-than-the-panel" summary="2 apps">
           <span>Body</span>
         </WorkStatusSection>
         <WorkStatusCollapsibleSection id="probe-usage" title="Usage" icon="timer" summary="Five-hour window 42%" defaultExpanded>

@@ -91,7 +91,6 @@ export const readWorkflowArgs = (
     const text = (Object.hasOwn(draft.text, name) ? draft.text[name] : '').trim();
     if (!text) {
       if (arg.required && arg.default === undefined) return { args: null, problem: { name, kind: 'required' } };
-      delete args[name];
       continue;
     }
     const itemType = arg.type === 'array' ? arg.items ?? 'string' : arg.type;

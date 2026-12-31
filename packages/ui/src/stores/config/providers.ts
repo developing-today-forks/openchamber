@@ -128,13 +128,13 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
 
     loadProviders: async (options) => {
         const runtimeContext = captureConfigRuntimeContext();
-        const requestedDirectory = options?.directory ?? fromDirectoryKey(get().activeDirectoryKey);
+        const requestedDirectory = options?.directory === undefined ? fromDirectoryKey(get().activeDirectoryKey) : options.directory;
         const configDirectory = resolveConfigDirectory(requestedDirectory);
-        if (!configDirectory) {
+        if (!configDirectory && options?.directory !== null) {
             markStartupTrace('loadProviders:skippedUnknownDirectory', { requestedDirectory, source: options?.source ?? 'unknown' });
             return;
         }
-        const effectiveDirectory = configDirectory ?? opencodeClient.getDirectory() ?? null;
+        const effectiveDirectory = configDirectory;
         const directoryKey = toDirectoryKey(configDirectory);
         const inFlightKey = getConfigLoadKey(runtimeContext, directoryKey);
         const source = options?.source ?? 'unknown';
@@ -165,17 +165,26 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
         const previousProviders = existingSnapshot?.providers ?? (get().activeDirectoryKey === directoryKey ? get().providers : []);
         const previousDefaults = existingSnapshot?.defaultProviders ?? (get().activeDirectoryKey === directoryKey ? get().defaultProviders : {});
                     let lastError = null;
+        const ensureMetadata = () => ensureModelsMetadataFetch(
+            () => get().modelsMetadata,
+            () => {
+                const { providers, directoryScoped, settingsOnlyProviders } = get();
+                return [
+                    ...providers,
+                    ...Object.values(directoryScoped).flatMap((snapshot) => snapshot.providers),
+                    ...Object.values(settingsOnlyProviders).flat(),
+                ];
+            },
+            (metadata) => {
+                if (isConfigRuntimeContextCurrent(runtimeContext)) {
+                    set({ modelsMetadata: metadata });
+                }
+            },
+        );
 
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
-                ensureModelsMetadataFetch(
-                    () => get().modelsMetadata,
-                    (metadata) => {
-                        if (isConfigRuntimeContextCurrent(runtimeContext)) {
-                            set({ modelsMetadata: metadata });
-                        }
-                    },
-                );
+                ensureMetadata();
                 const apiResult = await measureStartupTrace(
                     'loadProviders:api',
                     () => opencodeClient.getProvidersForConfig(fromDirectoryKey(directoryKey), { fresh: options?.fresh }),
@@ -270,7 +279,7 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
                             isActive ? state.opencodeDefaultModel : baseSnapshot.opencodeDefaultModel,
                         ),
                         allowFallback: state.settingsDefaultsLoaded,
-                        fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded),
+                        fallbackPrefs: readFallbackModelPrefs(get().settingsDefaultsLoaded, fromDirectoryKey(directoryKey)),
                     });
                     const currentSelectedProviderId = state.activeDirectoryKey === directoryKey
                         ? state.selectedProviderId
@@ -341,6 +350,7 @@ export const createProviderCatalog: ConfigSlice<'invalidateProviderCache' | 'loa
                 });
 
                 if (!isCurrentProviderLoad()) return;
+                ensureMetadata();
                 const loaderEnded = typeof performance !== 'undefined' ? performance.now() : Date.now();
                 markStartupTrace('loadProviders:end', {
                     directoryKey,

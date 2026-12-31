@@ -1,13 +1,20 @@
 import { WebSocket, WebSocketServer } from 'ws';
+import { z } from 'zod';
 import type { IncomingHttpHeaders, IncomingMessage, OutgoingHttpHeader, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { Application, Query, Request } from './shared/http-contracts.js';
 import type { RawData } from './shared/websocket-contracts.js';
 import { isString } from './shared/object-guards.js';
+import { readBoundedResponseJson } from './shared/response-body.js';
+import { openWindowConnection, withoutCredentials } from './nodes/transport.js';
+import { asMessage, joinSockets, SEND_STALL_MS } from './nodes/upstream-socket.js';
+import { isProxiedByEnv } from './outbound-proxy.js';
+import { trackRequestClientConnection } from './client-auth/client-connections.js';
 
 export interface DesktopRuntimeConfig {
   apiBaseUrl?: unknown;
   requestHeaders?: unknown;
+  serverId?: unknown;
 }
 
 type RuntimeConfigReader = () => DesktopRuntimeConfig | null;
@@ -25,6 +32,7 @@ export interface RealtimeProxyOptions {
   handshakeTimeoutMs?: number;
   maxPendingBytes?: number;
   maxBufferedBytes?: number;
+  stallTimeoutMs?: number;
 }
 
 const isHeaderString = (value: unknown): value is string => typeof value === 'string';
@@ -39,7 +47,7 @@ const HANDSHAKE_TIMEOUT_MS = 15_000;
  * below): a smaller cap dropped a single at-cap frame with 1013 "queue is
  * full" whenever it raced the upstream handshake (#1394). */
 const MAX_PENDING_BYTES = 1024 * 1024;
-/** A peer further behind than this after connect is closed as too slow (event-stream precedent). */
+/** An SSE reader further behind than this is closed as too slow (event-stream precedent). */
 const MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 /**
  * Largest single WebSocket frame the proxy accepts from a client. ws
@@ -60,14 +68,12 @@ export const REALTIME_PROXY_WS_MAX_PAYLOAD_BYTES = 1024 * 1024;
  * Largest single WebSocket frame the proxy accepts from its upstream
  * (#1249). The upstream direction carries OpenCode event and terminal
  * payloads, which legitimately exceed the client-direction cap above, so
- * this bound is larger: it equals MAX_BUFFERED_BYTES, the most the pair
- * would ever hold for a peer that stopped draining — a larger single
- * frame could never be forwarded without tripping that too-slow close,
- * so it is refused at assembly instead (dev-tunnel MAX_FRAME_BYTES
- * precedent). Under Node the ws layer refuses an oversized frame (close
- * 1009) before assembly; under Bun the bundled ws does not enforce
- * maxPayload, so the upstream message handler ALSO checks the assembled
- * size and drops the pair before the frame is forwarded. Either way no
+ * this bound is larger: it equals MAX_BUFFERED_BYTES, and a larger frame
+ * is refused at assembly (dev-tunnel MAX_FRAME_BYTES precedent). Under
+ * Node the ws layer refuses an oversized frame (close 1009) before
+ * assembly; under Bun the bundled ws does not enforce maxPayload, so
+ * openWsUpstream ALSO checks the assembled size and drops the pair before
+ * the frame is forwarded. Either way no
  * oversized upstream frame is ever forwarded.
  */
 export const REALTIME_PROXY_UPSTREAM_WS_MAX_PAYLOAD_BYTES = MAX_BUFFERED_BYTES;
@@ -80,12 +86,15 @@ const isAllowedSsePath = (pathname: string) => {
 };
 
 const SPACE_WS_PATH = /^\/api\/spaces\/[0-9a-f]{12}\/(?:terminal\/ws|event\/ws|global\/event\/ws)$/;
+const GUEST_SURFACE_WS_PATH = /^\/api\/guests\/[a-z][a-z0-9-]*\/surface\/ws$/;
 
 const isAllowedWebSocketPath = (pathname: string) => {
   return pathname === '/api/event/ws'
     || pathname === '/api/global/event/ws'
     || pathname === '/api/terminal/ws'
-    || SPACE_WS_PATH.test(pathname);
+    || pathname === '/api/dictation/ws'
+    || SPACE_WS_PATH.test(pathname)
+    || GUEST_SURFACE_WS_PATH.test(pathname);
 };
 
 const normalizeBaseUrl = (value: string | undefined) => {
@@ -166,8 +175,10 @@ const resolveProxyTarget = (req: ProxyRequest, getDesktopRuntimeConfig: RuntimeC
   if (!protocolMatchesProxyType(target, type)) return null;
   if (!pathMatchesProxyType(target, type)) return null;
   if (!urlsMatchRuntime(target, apiBaseUrl)) return null;
-  return { target, requestHeaders };
+  return { target, requestHeaders, serverId: isHeaderString(config?.serverId) ? config.serverId : '' };
 };
+
+type ProxyTarget = NonNullable<ReturnType<typeof resolveProxyTarget>>;
 
 const safeHeader = (headers: IncomingHttpHeaders, name: string) => {
   const value = headers?.[name.toLowerCase()];
@@ -182,6 +193,31 @@ const buildSseRequestHeaders = (req: Request, requestHeaders: Record<string, str
   if (accept) headers.Accept = accept;
   if (lastEventId) headers['Last-Event-ID'] = lastEventId;
   return { ...headers, ...requestHeaders };
+};
+
+const MAX_QUEUED_BYTES = 32 * 1024 * 1024;
+const healthSchema = z.object({ serverId: z.string() });
+const MAX_HEALTH_BYTES = 64 * 1024;
+
+const confirmServer = async (target: URL, headers: Record<string, string>, serverId: string, signal: AbortSignal) => {
+  for (const asked of [{}, withoutCredentials(headers)]) {
+    const answer = await fetch(new URL('/health', target), { headers: asked, redirect: 'manual', cache: 'no-store', signal });
+    const named = answer.ok ? healthSchema.safeParse(await readBoundedResponseJson(answer, MAX_HEALTH_BYTES)).data?.serverId : undefined;
+    if (named === serverId) return;
+    if (named !== undefined) break;
+  }
+  throw new Error('A different server answers at this address now');
+};
+
+const openEventStream = async ({ target, requestHeaders, serverId }: ProxyTarget, headers: Record<string, string>, signal: AbortSignal) => {
+  if (!serverId || isProxiedByEnv(target)) {
+    if (serverId) await confirmServer(target, requestHeaders, serverId, signal);
+    return fetch(target.toString(), { headers, redirect: serverId ? 'manual' : 'follow', signal });
+  }
+  const connection = openWindowConnection({ url: target.origin, headers: requestHeaders, serverId });
+  const { status, headers: answered, body } = await connection.request({ path: `${target.pathname}${target.search}`, headers, signal });
+  body.once('close', connection.close);
+  return { ok: status >= 200 && status < 300, status, headers: new Headers({ 'content-type': answered['content-type'] ?? '', 'cache-control': answered['cache-control'] ?? '' }), body };
 };
 
 const rejectWebSocketUpgrade = (socket: Duplex, statusCode: number, message: string) => {
@@ -202,7 +238,7 @@ export const buildRealtimeProxyWsUrl = (localOrigin: string, targetUrl: string) 
   return url.toString();
 };
 
-export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getUiAuthController, isRequestOriginAllowed, handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS, maxPendingBytes = MAX_PENDING_BYTES, maxBufferedBytes = MAX_BUFFERED_BYTES }: RealtimeProxyOptions) => {
+export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getUiAuthController, isRequestOriginAllowed, handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS, maxPendingBytes = MAX_PENDING_BYTES, maxBufferedBytes = MAX_BUFFERED_BYTES, stallTimeoutMs = SEND_STALL_MS }: RealtimeProxyOptions) => {
   if (!app || !server || !getDesktopRuntimeConfig) {
     return { stop: () => {} };
   }
@@ -241,6 +277,8 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
 
     const abort = new AbortController();
     req.on('close', () => abort.abort());
+    res.once('close', trackRequestClientConnection(req, () => res.destroy()));
+
     // Bound only obtaining the upstream response with the handshake
     // deadline (#2698): a remote that accepts the connection but never
     // sends response headers must not pin this handler forever. The
@@ -253,10 +291,7 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
       abort.abort();
     }, handshakeTimeoutMs);
     try {
-      const response = await fetch(resolved.target.toString(), {
-        headers: buildSseRequestHeaders(req, resolved.requestHeaders),
-        signal: abort.signal,
-      });
+      const response = await openEventStream(resolved, buildSseRequestHeaders(req, resolved.requestHeaders), abort.signal);
       clearTimeout(handshakeTimer);
       if (!response.ok || !response.body) {
         res.status(response.status || 502).end();
@@ -269,12 +304,11 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
       res.setHeader('Connection', 'keep-alive');
 
       // Honour downstream backpressure (#2715): the WebSocket branch
-      // already bounds a slow peer with maxBufferedBytes /
-      // closeIfPeerTooSlow, but this loop ignored the buffered length,
+      // already bounds a slow peer through joinSockets, but this loop
+      // ignored the buffered length,
       // so a fast upstream buffered without limit behind a stalled
-      // reader. Mirror that pattern: check the buffered length before
-      // and after every write and close the pair as too slow past the
-      // same cap. The loop must not wait for 'drain' instead: 'drain'
+      // reader. Check the buffered length before and after every write
+      // and close the pair as too slow past the cap. The loop must not wait for 'drain' instead: 'drain'
       // fires only once the buffer has fully emptied, and write()
       // reports backpressure at the stream's high-water mark, which
       // can sit far below the cap — a stalled downstream would park
@@ -295,7 +329,7 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
         }
       }
       if (ssePeerTooSlow) {
-        // Close the pair as too slow, mirroring closeIfPeerTooSlow:
+        // Close the pair as too slow:
         // aborting stops the upstream pull and destroying the response
         // drops what the stalled downstream never drained, so memory
         // held per stalled connection stays bounded by the cap.
@@ -325,147 +359,73 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
       return;
     }
 
-    const upstream = new WebSocket(resolved.target.toString(), {
-      headers: resolved.requestHeaders,
-      origin: `${resolved.target.protocol === 'wss:' ? 'https:' : 'http:'}//${resolved.target.host}`,
-      // A wedged remote must fail the pair, not hold it open forever.
-      handshakeTimeout: handshakeTimeoutMs,
-      // Bound upstream frames at assembly (#1249); the message handler
-      // below re-checks because maxPayload is not enforced everywhere.
-      maxPayload: REALTIME_PROXY_UPSTREAM_WS_MAX_PAYLOAD_BYTES,
-    });
-
-    // The ws handshake timeout is not honoured on every runtime this
-    // server runs on, so the bound is also kept here (dev-tunnel keeps its
-    // own timer for the same reason): expiry kills the attempt and fails
-    // the client instead of leaving its session open on a dead remote.
-    const handshakeTimer = setTimeout(() => {
-      try { upstream.terminate(); } catch { /* already gone */ }
-      if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-        try { client.close(1011, 'Realtime proxy upstream handshake timed out'); } catch { /* already closing */ }
-      }
-    }, handshakeTimeoutMs);
-    upstream.once('open', () => clearTimeout(handshakeTimer));
-    upstream.once('error', () => clearTimeout(handshakeTimer));
-    upstream.once('close', () => clearTimeout(handshakeTimer));
-    client.once('close', () => clearTimeout(handshakeTimer));
-    const pending: [RawData, boolean][] = [];
-    let pendingBytes = 0;
-
-    const closePair = (code: number, reason: string) => {
+    // Frames sent before the upstream opens are held, within maxPendingBytes.
+    const early: [RawData, boolean][] = [];
+    let earlyBytes = 0;
+    let settled = false;
+    const attempt = new AbortController();
+    const abandon = (code: number, reason: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(handshakeTimer);
+      early.length = 0;
+      attempt.abort();
       if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
         try { client.close(code, reason); } catch { /* already closing */ }
       }
-      if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-        try { upstream.close(); } catch { /* already closing */ }
-      }
     };
-
-    // Forwarding ignores how far behind the receiving peer is falling;
-    // past the bound the pair is closed instead of buffering without limit.
-    // The amount is read before the send: after a send it still holds the
-    // frame just queued plus its header bytes, so a single at-cap frame
-    // would always trip a bound equal to the frame cap (#1394).
-    const closeIfPeerTooSlow = (_peer: WebSocket, bufferedAmountBeforeSend: number) => {
-      if (bufferedAmountBeforeSend <= maxBufferedBytes) return;
-      closePair(1013, 'Realtime proxy peer is too slow');
-    };
-
-    const flush = () => {
-      while (pending.length > 0 && upstream.readyState === WebSocket.OPEN) {
-        const frame = pending.shift();
-        if (!frame) break;
-        const [data, isBinary] = frame;
-        upstream.send(data, { binary: isBinary });
-      }
-      pendingBytes = 0;
-    };
-
-    client.on('message', (data, isBinary) => {
-      // Per-frame bound (#1109): maxPayload alone is not enforced by the
-      // bundled ws under every runtime (Bun delivers the oversized message
-      // whole), so refuse it here — before it is forwarded or queued —
-      // with the same 1009 the ws layer would have used.
+    // A wedged remote must fail the pair, not hold it open forever. The ws
+    // handshake timeout is not honoured on every runtime this server runs on.
+    const handshakeTimer = setTimeout(() => abandon(1011, 'Realtime proxy upstream handshake timed out'), handshakeTimeoutMs);
+    // Per-frame bound (#1109): maxPayload alone is not enforced by the
+    // bundled ws under every runtime (Bun delivers the oversized message
+    // whole), so refuse it here, before it is forwarded or queued.
+    const bounded = (listener: (data: RawData, isBinary: boolean) => void) => (data: RawData, isBinary: boolean) => {
       const frameBytes = Array.isArray(data) ? data.reduce((total, part) => total + part.byteLength, 0) : data.byteLength;
-      if (frameBytes > REALTIME_PROXY_WS_MAX_PAYLOAD_BYTES) {
-        closePair(1009, 'Realtime proxy frame too large');
+      if (frameBytes <= REALTIME_PROXY_WS_MAX_PAYLOAD_BYTES) {
+        listener(data, isBinary);
         return;
       }
-      if (upstream.readyState === WebSocket.OPEN) {
-        const bufferedAmountBeforeSend = upstream.bufferedAmount;
-        upstream.send(data, { binary: isBinary });
-        closeIfPeerTooSlow(upstream, bufferedAmountBeforeSend);
+      client.close(1009, 'Realtime proxy frame too large');
+    };
+    const keep = bounded((data, isBinary) => {
+      earlyBytes += Array.isArray(data) ? data.reduce((total, part) => total + part.byteLength, 0) : data.byteLength;
+      if (earlyBytes > maxPendingBytes) {
+        abandon(1013, 'Realtime proxy queue is full');
         return;
       }
-      if (upstream.readyState === WebSocket.CONNECTING) {
-        pendingBytes += frameBytes;
-        if (pendingBytes > maxPendingBytes) {
-          // The handshake is stalled and the queue is full: drop the pair
-          // rather than hold every byte until the remote recovers, and
-          // never flush what was queued.
-          pending.length = 0;
-          pendingBytes = 0;
-          try { upstream.terminate(); } catch { /* already gone */ }
-          if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-            try { client.close(1013, 'Realtime proxy queue is full'); } catch { /* already closing */ }
-          }
+      early.push([data, isBinary]);
+    });
+    client.on('message', keep);
+    client.on('error', () => undefined);
+    client.once('close', () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(handshakeTimer);
+      early.length = 0;
+      attempt.abort();
+    });
+    openWindowConnection({ url: resolved.target.origin.replace(/^ws/, 'http'), headers: resolved.requestHeaders, serverId: resolved.serverId })
+      .openSocket({ pathWithQuery: `${resolved.target.pathname}${resolved.target.search}`, protocols: [], sendOrigin: true, headers: {}, compress: true, maxPayload: REALTIME_PROXY_UPSTREAM_WS_MAX_PAYLOAD_BYTES, signal: attempt.signal })
+      .then((upstream) => {
+        client.off('message', keep);
+        if (settled || client.readyState !== WebSocket.OPEN) {
+          upstream.close(1001, 'The client left');
           return;
         }
-        pending.push([data, isBinary]);
-      }
-    });
-    upstream.on('open', flush);
-    upstream.on('message', (data, isBinary) => {
-      // Per-frame bound (#1249): maxPayload alone is not enforced by the
-      // bundled ws under every runtime (Bun delivers the oversized message
-      // whole), so refuse it here — before it is forwarded — with the
-      // same 1009 the ws layer would have used.
-      if (data.length > REALTIME_PROXY_UPSTREAM_WS_MAX_PAYLOAD_BYTES) {
-        closePair(1009, 'Realtime proxy upstream frame too large');
-        return;
-      }
-      if (client.readyState === WebSocket.OPEN) {
-        const bufferedAmountBeforeSend = client.bufferedAmount;
-        client.send(data, { binary: isBinary });
-        closeIfPeerTooSlow(client, bufferedAmountBeforeSend);
-      }
-    });
-    upstream.on('close', (code, reason) => {
-      if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-        client.close(code || 1000, reason);
-      }
-    });
-    upstream.on('error', (error) => {
-      // Where the ws layer DOES enforce the upstream maxPayload (Node),
-      // the refusal surfaces here as a RangeError instead of a 'message'
-      // event; the pair still closes with the same 1009 (#1249).
-      if (error instanceof RangeError && /max payload/i.test(error.message)) {
-        closePair(1009, 'Realtime proxy upstream frame too large');
-        return;
-      }
-      if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-        client.close(1011, 'Realtime proxy upstream error');
-      }
-    });
-    client.on('error', (error) => {
-      // Where the ws layer DOES enforce the client maxPayload (Node), the
-      // refusal surfaces here as a RangeError instead of a 'message' event;
-      // the pair still closes with the same 1009 (#1394, client-direction
-      // counterpart of the upstream handler above). Without this handler
-      // the RangeError escapes as an uncaught exception.
-      if (error instanceof RangeError && /max payload/i.test(error.message)) {
-        closePair(1009, 'Realtime proxy frame too large');
-        return;
-      }
-      if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-        try { upstream.close(); } catch { /* already closing */ }
-      }
-    });
-    client.on('close', () => {
-      if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-        upstream.close();
-      }
-    });
+        settled = true;
+        clearTimeout(handshakeTimer);
+        for (const [data, binary] of early) void upstream.send(asMessage(data, binary)).catch(() => undefined);
+        joinSockets({
+          send: (data, options, callback) => client.send(data, options, callback),
+          close: (code, reason) => client.close(code, reason),
+          terminate: () => client.terminate(),
+          on: (event, listener) => { client.on(event, bounded(listener)); },
+          once: (event, listener) => { client.once(event, listener); },
+          pause: () => client.pause(),
+          resume: () => client.resume(),
+        }, upstream, { maxQueuedBytes: MAX_QUEUED_BYTES, stallMs: stallTimeoutMs });
+      }, () => abandon(1011, 'Realtime proxy upstream error'));
   });
 
   const upgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -484,6 +444,7 @@ export const attachRealtimeProxy = ({ app, server, getDesktopRuntimeConfig, getU
           return;
         }
         wsServer.handleUpgrade(req, socket, head, (ws) => {
+          ws.once('close', trackRequestClientConnection(req, () => ws.terminate()));
           wsServer.emit('connection', ws, req);
         });
       }).catch(() => {

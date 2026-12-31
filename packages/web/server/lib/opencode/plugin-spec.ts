@@ -1,15 +1,11 @@
 import path from 'path';
-import { isString } from '../shared/object-guards.js';
+import { fileURLToPath } from 'node:url';
 
 export type ParsedNpmSpec = { name: string; version: string | null };
 export type MalformedSpec = { malformed: true; raw: string };
 export type ParsedPathSpec = { absolutePath: string };
 
-export function parseNpmSpec<Spec>(spec: Spec): ParsedNpmSpec | MalformedSpec {
-  if (!isString(spec)) {
-    return { malformed: true, raw: String(spec) };
-  }
-
+export function parseNpmSpec(spec: string): ParsedNpmSpec | MalformedSpec {
   if (spec.startsWith('@')) {
     const slashIdx = spec.indexOf('/');
     if (slashIdx < 2) return { malformed: true, raw: spec };
@@ -42,6 +38,7 @@ export function isPathSpec(spec: string) {
     || spec.startsWith('./')
     || spec.startsWith('../')
     || spec.startsWith('~')
+    || spec.startsWith('file://')
     || path.win32.isAbsolute(spec);
 }
 
@@ -49,13 +46,20 @@ export function isGitSpec(spec: string) {
   if (/^(?:github|gitlab|bitbucket|gist):[^\s]+$/i.test(spec)) return true;
   if (/^git\+(?:https?|ssh|file):\/\/[^\s]+$/i.test(spec)) return true;
   if (/^git:\/\/[^\s]+$/i.test(spec)) return true;
-  return false;
+  if (/^[\w.-]+@[\w-]+(?:\.[\w-]+)+:\S+$/.test(spec)) return true;
+  return /^\w[\w.-]*\/[\w.-]+(?:#\S+)?$/.test(spec);
 }
 
 export function isPluginControlSpec(spec: string) {
   if (spec.startsWith('-')) return spec.length > 1;
   return spec === '*' || spec.endsWith('.*') || spec.startsWith('opencode.');
 }
+
+const portableNpmRef = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@[a-z0-9*^~][a-z0-9.*^~+-]*)?$/i;
+const portableGitRef = /^(?:github|gitlab|bitbucket|gist):[a-z0-9._-]+\/[a-z0-9._-]+(?:#[a-z0-9._/-]+)?$/i;
+
+export const isPortablePluginRef = (ref: string) => !isPluginControlSpec(ref) && (portableNpmRef.test(ref) || portableGitRef.test(ref));
+export const isPortablePluginSwitch = (resource: string) => resource.startsWith('plugin:') && isPortablePluginRef(resource.slice('plugin:'.length));
 
 export function parsedKindForSpec(spec: string) {
   if (isPluginControlSpec(spec)) return 'control';
@@ -65,6 +69,13 @@ export function parsedKindForSpec(spec: string) {
 }
 
 export function parsePathSpec(spec: string, { homedir, cwd }: { homedir: string; cwd: string }): ParsedPathSpec {
+  if (spec.startsWith('file://')) {
+    try {
+      return { absolutePath: fileURLToPath(spec) };
+    } catch {
+      return { absolutePath: spec };
+    }
+  }
   if (spec === '~') {
     return { absolutePath: path.resolve(homedir) };
   }

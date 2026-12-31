@@ -24,6 +24,7 @@ type LinkedTrackerItem = {
   kind: 'tracker';
   provider: string;
   identifier: string;
+  instance?: string;
   title: string;
   url: string;
   author?: string;
@@ -45,10 +46,6 @@ export type LinkedGuestIssue = {
   data?: JsonValue;
   linkedAt: number;
 };
-
-const isGuestPull = (entry: { thread?: 'issue' | 'pull' }): boolean => (
-  entry.thread === 'pull'
-);
 
 type LinkedExternalItem = {
   id: string;
@@ -89,7 +86,11 @@ const trackerEntryFields = z.object({
 });
 
 const linkedTrackerItemSchema = z.union([
-  trackerEntryFields.extend({ kind: z.literal('tracker'), provider: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/) }),
+  trackerEntryFields.extend({
+    kind: z.literal('tracker'),
+    provider: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
+    instance: z.string().min(1).optional().catch(undefined),
+  }),
   trackerEntryFields.extend({ kind: z.literal('linear') })
     .transform((entry) => ({ ...entry, kind: 'tracker' as const, provider: 'linear' })),
 ]) satisfies z.ZodType<LinkedTrackerItem>;
@@ -143,11 +144,11 @@ const linkedIssueListSchema = z.array(z.unknown()).catch([]).transform((values) 
 
 export const isLinkedChange = (entry: LinkedIssue): boolean => (
   entry.kind === 'pull'
-  || (entry.kind === 'guest' && isGuestPull(entry))
+  || (entry.kind === 'guest' && entry.thread === 'pull')
   || (entry.kind === 'external' && entry.thread === 'change')
 );
 
-export const buildLinkedIssueId = (owner: string, repo: string, number: number): string =>
+const buildLinkedIssueId = (owner: string, repo: string, number: number): string =>
   `${owner}/${repo}#${number}`;
 
 
@@ -253,21 +254,26 @@ export const buildLinkedDiscussion = (input: { url: string; number: number; titl
 export const buildLinkedTrackerItem = (input: {
   provider: string;
   identifier: string;
+  instance?: string;
   title: string;
   url: string;
   author?: { login?: string; avatarUrl?: string } | null;
   linkedAt: number;
-}): LinkedTrackerItem => ({
-  id: `${input.provider}:${input.identifier}`,
-  kind: 'tracker',
-  provider: input.provider,
-  identifier: input.identifier,
-  title: input.title,
-  url: input.url,
-  author: input.author?.login ?? undefined,
-  authorAvatarUrl: input.author?.avatarUrl ?? undefined,
-  linkedAt: input.linkedAt,
-});
+}): LinkedTrackerItem => {
+  const entry: LinkedTrackerItem = {
+    id: input.instance ? `${input.provider}:${input.identifier.toUpperCase()}@${input.instance}` : `${input.provider}:${input.identifier}`,
+    kind: 'tracker',
+    provider: input.provider,
+    identifier: input.identifier,
+    title: input.title,
+    url: input.url,
+    author: input.author?.login ?? undefined,
+    authorAvatarUrl: input.author?.avatarUrl ?? undefined,
+    linkedAt: input.linkedAt,
+  };
+  if (input.instance) entry.instance = input.instance;
+  return entry;
+};
 
 type StoredLinkedIssue = Exclude<LinkedIssue, LinkedTrackerItem> | (Omit<LinkedTrackerItem, 'kind'> & { kind: 'tracker' | 'linear' });
 
@@ -355,7 +361,7 @@ const buildLinkedSidebarChanges = (session: Session | null | undefined, matcher:
 
 export type LinkedSidebarIssue =
   | { source: 'repository'; key: string; ref: RepositoryThreadRef & { thread: 'issue' | 'discussion' }; identifier: string; url: string; title: string }
-  | { source: 'tracker'; provider: string; key: string; identifier: string; url: string; title: string }
+  | { source: 'tracker'; provider: string; instance?: string; key: string; identifier: string; url: string; title: string }
   | { source: 'guest' | 'external'; key: string; identifier: string; url: string; title: string };
 
 const buildLinkedSidebarIssues = (session: Session | null | undefined, matcher: RepositoryUrlMatcher): LinkedSidebarIssue[] => {
@@ -373,7 +379,9 @@ const buildLinkedSidebarIssues = (session: Session | null | undefined, matcher: 
       return [{ source: 'external', key: entry.id, identifier: `#${entry.number}`, url: entry.url, title: entry.title }];
     }
     if (entry.kind === 'tracker') {
-      return [{ source: 'tracker', provider: entry.provider, key: entry.id, identifier: entry.identifier, url: entry.url, title: entry.title }];
+      const issue: LinkedSidebarIssue = { source: 'tracker', provider: entry.provider, key: entry.id, identifier: entry.identifier, url: entry.url, title: entry.title };
+      if (entry.instance) issue.instance = entry.instance;
+      return [issue];
     }
     if (entry.kind === 'guest') {
       return [{ source: 'guest', key: entry.id, identifier: entry.identifier, url: entry.url, title: entry.title }];
@@ -436,9 +444,7 @@ export const withLinkedIssue = (
   linked: boolean,
 ): SessionMetadataRecord => {
   const openchamber = isRecord(metadata.openchamber) ? metadata.openchamber : {};
-  const current = Array.isArray(openchamber.linked_issues)
-    ? linkedIssueListSchema.parse(openchamber.linked_issues)
-    : [];
+  const current = linkedIssueListSchema.parse(openchamber.linked_issues);
   const withoutIssue = current.filter((entry) => !isSameLinkedEntry(entry, issue));
   const next = linked ? [...withoutIssue, issue] : withoutIssue;
 

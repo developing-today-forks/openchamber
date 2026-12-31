@@ -10,6 +10,7 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { useGitStore, useGitAllBranches, useGitRepoStatusMap } from '@/stores/useGitStore';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -44,6 +45,10 @@ import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { streamPerfCount, streamPerfMark } from '@/stores/utils/streamDebug';
 import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { buildKnownSessionDirectories } from './sidebar/list/sessionListDirectories';
+import { useMachineProjects, useOwnWorktreesByProject } from './sidebar/list/useMachineProjects';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
+import type { ProjectIdentitySaveData } from '@/components/sections/projects/useProjectIdentityForm';
 import { sortProjectsByOrder } from './sidebar/list/projectSort';
 import { z } from 'zod';
 import {
@@ -100,6 +105,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const [projectRepoStatus, setProjectRepoStatus] = React.useState<Map<string, boolean | null>>(new Map());
   const newWorktreeDialogOpen = useUIStore((state) => state.isNewWorktreeDialogOpen);
   const setNewWorktreeDialogOpen = useUIStore((state) => state.setNewWorktreeDialogOpen);
+  const newWorktreeProject = useUIStore((state) => state.newWorktreeDialogProject);
   const agentTerminalsPlacement = useUIStore((state) => state.agentTerminalsPlacement);
   const [updateDialogOpen, setUpdateDialogOpen] = React.useState(false);
   const initialActiveSessionByProject = React.useMemo<Map<string, string>>(() => {
@@ -165,7 +171,8 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
   // sessionAttentionStates removed — now using notification-store directly in SessionNodeItem
   const worktreeMetadata = useSessionUIStore((state) => state.worktreeMetadata);
-  const availableWorktreesByProject = useSessionUIStore((state) => state.availableWorktreesByProject);
+  const availableWorktreesByProject = useOwnWorktreesByProject();
+  const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const openNewSessionDraft = useSessionUIStore((state) => state.openNewSessionDraft);
   const knownSessionDirectories = React.useMemo(
     () => buildKnownSessionDirectories(projects, availableWorktreesByProject, { includeWorktrees: !isVSCode }),
@@ -176,14 +183,24 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   // is driven by the openchamber:navigate event, so switch to chat explicitly
   // (a no-op in the expanded side-by-side layout, which is always showing chat).
   const openNewSessionDraftFromTree = React.useCallback<typeof openNewSessionDraft>((options) => {
-    // Starting a draft always leaves any full-page surface, even when a
-    // draft was already open (no store transition fires in that case).
-    useUIStore.getState().closeMainSurfaces();
-    openNewSessionDraft(options);
-    if (isVSCode) {
-      window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
+    if (vscodeApi && sidebarOpensVSCodeSessionTabs()) {
+      void vscodeApi.executeCommand('openchamber.newSessionTab', {
+        directory: options?.directoryOverride ?? undefined,
+        targetFolderId: options?.targetFolderId,
+        lead: options?.lead,
+      });
+      return;
     }
-  }, [isVSCode, openNewSessionDraft]);
+    guardGuestPageLeave(() => {
+      // Starting a draft always leaves any full-page surface, even when a
+      // draft was already open (no store transition fires in that case).
+      useUIStore.getState().closeMainSurfaces();
+      openNewSessionDraft(options);
+      if (isVSCode) {
+        window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
+      }
+    });
+  }, [isVSCode, openNewSessionDraft, vscodeApi]);
   const updateStore = useUpdateStore(useShallow((s) => ({
     checkForUpdates: s.checkForUpdates,
     available: s.available,
@@ -351,7 +368,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
 
   const emptyState = React.useMemo(() => (
     <div className="py-6 text-center text-muted-foreground">
-      <p className="typography-ui-label font-semibold">{t('sessions.sidebar.empty.noSessions.title')}</p>
+      <p className="typography-ui-label font-medium">{t('sessions.sidebar.empty.noSessions.title')}</p>
       <p className="typography-meta mt-1">{t('sessions.sidebar.empty.noSessions.description')}</p>
     </div>
   ), [t]);
@@ -361,31 +378,15 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     [projects, editingProjectDialogId],
   );
 
-  const handleSaveProjectEdit = React.useCallback((data: {
-    label: string;
-    icon: string | null;
-    color: string | null;
-    iconBackground: string | null;
-    defaultAgent: string | null;
-    defaultModel: string | null;
-    defaultVariant: string | null;
-  }) => {
+  const handleSaveProjectEdit = React.useCallback((data: ProjectIdentitySaveData) => {
     if (!editingProjectDialogId) {
       return;
     }
-    updateProjectMeta(editingProjectDialogId, {
-      label: data.label,
-      icon: data.icon,
-      color: data.color,
-      iconBackground: data.iconBackground,
-      defaultAgent: data.defaultAgent ?? null,
-      defaultModel: data.defaultModel ?? null,
-      defaultVariant: data.defaultVariant ?? null,
-    });
+    updateProjectMeta(editingProjectDialogId, data);
   }, [editingProjectDialogId, updateProjectMeta]);
 
-  const openNewWorktreeDialog = React.useCallback(() => {
-    setNewWorktreeDialogOpen(true);
+  const openNewWorktreeDialog = React.useCallback((project: { id: string; path: string }) => {
+    setNewWorktreeDialogOpen(true, project);
   }, [setNewWorktreeDialogOpen]);
 
   const handleOpenUpdateDialog = React.useCallback(() => {
@@ -447,15 +448,17 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     });
   }, [projects]);
 
+  const machineProjects = useMachineProjects(normalizedProjects);
+  const sidebarProjects = React.useMemo(() => [...normalizedProjects, ...machineProjects], [machineProjects, normalizedProjects]);
   const normalizedProjectPaths = React.useMemo(
-    () => normalizedProjects.map((project) => project.normalizedPath),
-    [normalizedProjects],
+    () => sidebarProjects.map((project) => project.normalizedPath),
+    [sidebarProjects],
   );
 
   const gitRepoStatus = useGitRepoStatusMap(normalizedProjectPaths, isVisible);
   useProjectRepoStatus({
     enabled: isVisible,
-    normalizedProjects,
+    normalizedProjects: sidebarProjects,
     gitRepoStatus,
     setProjectRepoStatus,
     setProjectRootBranches,
@@ -526,8 +529,8 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   previousSidebarRenderSourcesRef.current = sidebarRenderSources;
 
   const sortedProjects = React.useMemo(
-    () => sortProjectsByOrder(normalizedProjects, projectSortOrder, manualProjectOrder),
-    [normalizedProjects, projectSortOrder, manualProjectOrder],
+    () => [...sortProjectsByOrder(normalizedProjects, projectSortOrder, manualProjectOrder), ...machineProjects],
+    [machineProjects, normalizedProjects, projectSortOrder, manualProjectOrder],
   );
   const projectView = useSessionProjectViewState({ isVSCode, projects: sortedProjects });
 
@@ -543,9 +546,9 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   // VS Code has no worktree groups, so it renders the merged per-project list.
   const useGroupedSections = !isVSCode;
   const desktopHeaderActionButtonClass =
-    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-foreground hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed';
+    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground oc-control-focus outline-none disabled:cursor-not-allowed';
   const mobileHeaderActionButtonClass =
-    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed';
+    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground oc-control-focus outline-none disabled:cursor-not-allowed';
   const headerActionButtonClass = mobileVariant ? mobileHeaderActionButtonClass : desktopHeaderActionButtonClass;
   const headerActionIconClass = 'h-4 w-4';
 
@@ -730,12 +733,14 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       <NewWorktreeDialog
         open={newWorktreeDialogOpen}
         onOpenChange={setNewWorktreeDialogOpen}
+        project={newWorktreeProject ?? undefined}
+        guardDraftOpen={guardGuestPageLeave}
         onWorktreeCreated={(worktreePath) => {
           useUIStore.getState().closeMainSurfaces();
           if (mobileVariant) {
             setSessionSwitcherOpen(false);
           }
-          openNewSessionDraft({ directoryOverride: worktreePath, preserveDirectoryOverride: true });
+          openNewSessionDraft({ selectedProjectId: newWorktreeProject?.id, directoryOverride: worktreePath, preserveDirectoryOverride: true });
         }}
       />
 

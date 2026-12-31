@@ -3,9 +3,10 @@ import React from 'react';
 import type { Session } from '@/lib/opencode/model';
 import type { WorktreeMetadata } from '@/types/worktree';
 import type { WorktreeSortOrder } from '@/stores/useSessionDisplayStore';
-import type { SessionGroup, SessionNode } from '../types';
+import type { SessionGroup, SessionNode, SidebarMachineWork } from '../types';
 import {
   dedupeSessionsById,
+  namedBranch,
   normalizePath,
   resolveWorktreeGroupLabel,
 } from '../utils';
@@ -15,8 +16,9 @@ import { formatDirectoryName, formatPathForDisplay } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { getWorktreeFirstSeenAt } from './worktreeFirstSeen';
-import { buildProjectWorktreeIndex, findPrefixWorktreeEntry } from '../worktreeIndex';
+import { buildProjectWorktreeIndex, findPrefixWorktreeEntry, isInsideWorktreeCheckout } from '../worktreeIndex';
 import type { SpaceMark } from '@/lib/spaces/spaces-store';
+import { machinePathOf, nodeIdOfLocation } from '@/lib/locations/location';
 
 type Args = {
   homeDirectory: string | null;
@@ -26,9 +28,17 @@ type Args = {
   gitBranches: Map<string, string | null>;
   isVSCode: boolean;
   worktreeSortOrder: WorktreeSortOrder;
-  sessionOwners?: ReadonlyMap<string, { scopeDirectory: string }>;
+  sessionOwners?: ReadonlyMap<string, { scopeDirectory: string; kind?: string; nodeId?: string; checkoutDirectory?: string }>;
   /** The isolated spaces of each project, by the project's normalized root. */
   spacesByProject?: ReadonlyMap<string, readonly SpaceMark[]>;
+  /** Each project's checkouts on other machines, by the project's normalized root. */
+  machineWorksByProject?: ReadonlyMap<string, readonly SidebarMachineWork[]>;
+  machineNames?: ReadonlyMap<string, string>;
+  machineWorktrees?: ReadonlyMap<string, WorktreeMetadata>;
+  /** Every project's worktrees, for a session that works in another project's worktree. */
+  allWorktreeByPath?: ReadonlyMap<string, { meta: WorktreeMetadata }>;
+  /** Sessions whose folder is gone list in Archived. */
+  goneArchivedIds?: ReadonlySet<string>;
   /**
    * Members of active multi-runs. They list under the project root, where the
    * row model collapses them into one run row, instead of each lane's worktree
@@ -45,7 +55,8 @@ const haveSameSessionScopes = (left: SessionScopeOwners, right: SessionScopeOwne
   if (left === right) return true;
   if (!left || !right || left.size !== right.size) return false;
   for (const [sessionId, owner] of right) {
-    if (left.get(sessionId)?.scopeDirectory !== owner.scopeDirectory) return false;
+    const previous = left.get(sessionId);
+    if (previous?.scopeDirectory !== owner.scopeDirectory || previous.checkoutDirectory !== owner.checkoutDirectory) return false;
   }
   return true;
 };
@@ -62,6 +73,8 @@ export const useSessionGrouping = (args: Args) => {
   // section cache compares the ranks of each project's own sessions instead.
   const sessionOrderRanksRef = React.useRef(args.sessionOrderRanks);
   sessionOrderRanksRef.current = args.sessionOrderRanks;
+  const allWorktreeByPathRef = React.useRef(args.allWorktreeByPath);
+  allWorktreeByPathRef.current = args.allWorktreeByPath;
   // The ownership index is rebuilt on every session-list change (a rename, a
   // recency flush), while grouping reads only each session's scope directory.
   // Keeping the map while those scopes are equal keeps the builder, and with it
@@ -148,14 +161,33 @@ export const useSessionGrouping = (args: Args) => {
         if (directory) spaceByDirectory.set(directory, space);
       }
 
+      const machineCheckouts = new Set<string>();
+      for (const work of (normalizedProjectRoot && !args.isVSCode ? args.machineWorksByProject?.get(normalizedProjectRoot) : undefined) ?? []) {
+        const directory = normalizePath(work.directory);
+        if (directory) machineCheckouts.add(directory);
+      }
+      const machineByDirectory = new Map<string, SidebarMachineWork>();
+      for (const [directory, worktree] of args.machineWorktrees ?? []) {
+        if (!machineCheckouts.has(worktree.projectDirectory) && worktree.projectDirectory !== normalizedProjectRoot) continue;
+        const nodeId = nodeIdOfLocation(directory);
+        if (nodeId) machineByDirectory.set(directory, { directory, nodeId, name: args.machineNames?.get(nodeId) ?? '' });
+      }
+
       const getSessionWorktree = (session: Session): WorktreeMetadata | null => {
         const sessionDirectory = normalizePath((session as Session & { directory?: string | null }).directory ?? null);
         const sessionWorktreeMeta = args.worktreeMetadata.get(session.id) ?? null;
         if (sessionWorktreeMeta) return sessionWorktreeMeta;
-        if (sessionDirectory) {
+        if (sessionDirectory && sessionDirectory !== normalizedProjectRoot) {
+          const ownerScope = sessionOwners?.get(session.id)?.scopeDirectory;
           const worktree = findPrefixWorktreeEntry(sessionDirectory, worktreeByPath);
-          if (worktree && sessionDirectory !== normalizedProjectRoot) {
+          if (worktree && isInsideWorktreeCheckout(worktree, ownerScope)) {
             return worktree;
+          }
+          const crossProject = allWorktreeByPathRef.current
+            ? findPrefixWorktreeEntry(sessionDirectory, allWorktreeByPathRef.current)?.meta ?? null
+            : null;
+          if (crossProject && isInsideWorktreeCheckout(crossProject, ownerScope)) {
+            return crossProject;
           }
         }
         return null;
@@ -215,16 +247,20 @@ export const useSessionGrouping = (args: Args) => {
       const archivedKey = '__archived__';
 
       const getGroupKey = (session: Session) => {
-        if (session.time?.archived) return archivedKey;
+        if (session.time?.archived || args.goneArchivedIds?.has(session.id)) return archivedKey;
         // VS Code groups by open workspace, not by worktree: every non-archived
         // session in a project belongs to that project's single (root) group.
         // Worktrees aren't registered in VS Code, so the desktop directory-match
         // below would otherwise dump these sessions into the archived bucket.
         if (args.isVSCode) return normalizedProjectRoot ?? '__project_root__';
-        if (args.runKeyBySessionId?.has(session.id)) return normalizedProjectRoot ?? '__project_root__';
-        const resolvedScope = sessionOwners?.get(session.id)?.scopeDirectory;
+        const resolvedOwner = sessionOwners?.get(session.id);
+        const resolvedScope = resolvedOwner?.scopeDirectory;
+        if (resolvedOwner?.kind !== 'node' && args.runKeyBySessionId?.has(session.id)) return normalizedProjectRoot ?? '__project_root__';
         if (resolvedScope) {
           if (resolvedScope === normalizedProjectRoot) return normalizedProjectRoot ?? '__project_root__';
+          if (resolvedOwner?.kind === 'node' && resolvedOwner.nodeId) {
+            return machineByDirectory.has(resolvedScope) ? resolvedScope : normalizedProjectRoot ?? '__project_root__';
+          }
           if (spaceByDirectory.has(resolvedScope)) return resolvedScope;
           const scopeWorktree = findPrefixWorktreeEntry(resolvedScope, worktreeByPath);
           if (scopeWorktree) return normalizePath(scopeWorktree.path) ?? scopeWorktree.path;
@@ -261,6 +297,9 @@ export const useSessionGrouping = (args: Args) => {
         worktree: null,
         directory: normalizedProjectRoot,
         folderScopeKey: normalizedProjectRoot,
+        ...(machineCheckouts.size > 0 && normalizedProjectRoot ? {
+          folderScopes: [normalizedProjectRoot, ...machineCheckouts].map((directory) => ({ scopeKey: directory, directory })),
+        } : {}),
         sessions: groupedNodes.get(rootKey) ?? [],
       }];
 
@@ -324,7 +363,7 @@ export const useSessionGrouping = (args: Args) => {
       const worktreeGroups = args.isVSCode ? [] : sortedWorktrees;
       worktreeGroups.forEach((meta) => {
         const directory = normalizePath(meta.path) ?? meta.path;
-        const currentBranch = gitBranchesRef.current.get(directory)?.trim() || null;
+        const currentBranch = namedBranch(gitBranchesRef.current.get(directory)?.trim());
         const metadataBranch = meta.branch?.trim() || null;
         const label = resolveWorktreeGroupLabel(meta, currentBranch, formatDirectoryName(directory, args.homeDirectory) || directory);
 
@@ -360,6 +399,25 @@ export const useSessionGrouping = (args: Args) => {
         });
       }
 
+      for (const [directory, machine] of machineByDirectory) {
+        const machineName = machine.name || t('sessions.sidebar.grouping.machineUnnamed');
+        const folderName = formatDirectoryName(machinePathOf(directory), null);
+        const machineLabel = t('sessions.sidebar.group.machineNamed', { machine: machineName });
+        groups.push({
+          id: `node:${directory}`,
+          label: folderName ? `${folderName} · ${machineLabel}` : machineLabel,
+          branch: null,
+          description: null,
+          isMain: false,
+          isArchivedBucket: false,
+          worktree: args.machineWorktrees?.get(directory) ?? null,
+          machine: { ...machine, name: machineName },
+          directory,
+          folderScopeKey: directory,
+          sessions: groupedNodes.get(directory) ?? [],
+        });
+      }
+
       const archivedSessions = groupedNodes.get(archivedKey) ?? [];
       if (archivedSessions.length > 0) {
         groups.push({
@@ -378,7 +436,7 @@ export const useSessionGrouping = (args: Args) => {
 
       return groups;
     },
-    [args.homeDirectory, args.worktreeMetadata, args.isVSCode, args.worktreeSortOrder, sessionOwners, args.spacesByProject, args.runKeyBySessionId, t],
+    [args.homeDirectory, args.worktreeMetadata, args.isVSCode, args.worktreeSortOrder, sessionOwners, args.spacesByProject, args.machineWorksByProject, args.machineWorktrees, args.machineNames, args.goneArchivedIds, args.runKeyBySessionId, t],
   );
 
   return {

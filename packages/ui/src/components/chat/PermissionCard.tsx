@@ -1,4 +1,6 @@
+import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import React from 'react';
+import { isIMECompositionEvent } from '@/lib/ime';
 import { cn, formatPathForDisplay } from '@/lib/utils';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import type { PermissionReply, PermissionRequest } from '@/types/permission';
@@ -7,16 +9,16 @@ import { safetyHoldOf } from '@/lib/permissionSafetyHold';
 import { HighlightedCode } from '@/components/code/HighlightedCode';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Icon } from "@/components/icon/Icon";
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { DiffPreview, WritePreview } from './DiffPreview';
-import { useI18n, type I18nKey } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
 import { getVisiblePermissionPatterns } from './permissionCardPatterns';
 import { permissionFilePreviewsSchema } from './permissionFilePreviews';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo, type ShortcutActionId } from '@/lib/shortcuts';
 import { useUIStore } from '@/stores/useUIStore';
 import { toolFileDiffs } from '@/lib/opencode/tools';
 import { getPermissionToolPresentation, getToolDisplayName } from './permissionToolPresentation';
-import { canSavePermission, describeSavePatterns, isShellAction, permissionSummaryMetadataSchema, shellCommandOfCall, summarizePermission, type PermissionTarget } from './permissionSummary';
+import { canSavePermission, describeSavePatterns, isShellAction, permissionSummaryMetadataSchema, safetyKindLabelKey, shellCommandOfCall, summarizePermission, type PermissionTarget } from './permissionSummary';
 import { useChatTranscriptDirectory } from './chatColumnSession';
 import { useDirectorySync } from '@/sync/directory-sync-hooks';
 import type { State } from '@/sync/types';
@@ -28,7 +30,7 @@ const PERMISSION_BASH_CUSTOM_STYLE: React.CSSProperties = {
   padding: '0.5rem',
   fontSize: 'var(--text-meta)',
   lineHeight: '1.25rem',
-  background: 'color-mix(in srgb, var(--muted) 30%, transparent)',
+  background: 'transparent',
   borderRadius: '0.25rem',
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',
@@ -58,21 +60,9 @@ interface PermissionCardProps {
   onResponse?: (response: 'once' | 'always' | 'reject') => void;
 }
 
-const SAFETY_KIND_LABEL_KEYS = new Map<string, I18nKey>([
-  ['read_only', 'routing.safetyKind.readOnly'],
-  ['writes_project', 'routing.safetyKind.writesProject'],
-  ['git_history', 'routing.safetyKind.gitHistory'],
-  ['deletes_data', 'routing.safetyKind.deletesData'],
-  ['system_change', 'routing.safetyKind.systemChange'],
-  ['external_side_effect', 'routing.safetyKind.externalSideEffect'],
-  ['data_exfiltration', 'routing.safetyKind.dataExfiltration'],
-]);
-
-const safetyKindLabelKey = (kind: string): I18nKey => SAFETY_KIND_LABEL_KEYS.get(kind) ?? 'routing.safetyKind.unknown';
-
 const useSourceShellCommand = (permission: PermissionRequest): string | undefined => {
   const directory = useChatTranscriptDirectory();
-  const source = permission.source?.type === 'tool' && !isShellAction(permission.action) ? permission.source : undefined;
+  const source = permission.source?.type === 'tool' ? permission.source : undefined;
   const messageID = source?.messageID;
   const callID = source?.id;
   const stored = useDirectorySync(
@@ -109,7 +99,7 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
   };
   const displayToolName = getToolDisplayName(toolName);
   const bashCommand = isBashTool
-    ? getMeta('command') || getMeta('cmd') || getMeta('script') || (permission.resources ?? []).join('\n')
+    ? getMeta('command') || getMeta('cmd') || getMeta('script') || sourceCommand || (permission.resources ?? []).join('\n')
     : '';
   const visiblePatterns = getVisiblePermissionPatterns(permission.resources, bashCommand);
   const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
@@ -163,15 +153,20 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
           )}
           {}
           {bashCommand && (
-            <div>
+            <ScrollableOverlay
+              outerClassName="max-h-48 rounded bg-muted/30"
+              className="overscroll-contain"
+              disableHorizontal
+              useScrollShadow
+              scrollShadowSize={16}
+            >
               <HighlightedCode
                 language="bash"
                 code={bashCommand}
                 style={PERMISSION_BASH_CUSTOM_STYLE}
                 codeStyle={PERMISSION_BASH_CODE_TAG_PROPS.style}
-                wrap
               />
-            </div>
+            </ScrollableOverlay>
           )}
         </>
       );
@@ -228,7 +223,7 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
             <div className="mb-2">
               <div className="typography-meta text-muted-foreground mb-1">{t('chat.permissionCard.request')}</div>
               <div className="flex items-center gap-2">
-                <span className="typography-meta font-semibold px-1.5 py-0.5 bg-primary/20 text-primary rounded">
+                <span className="typography-meta font-semibold px-1.5 py-0.5 bg-muted/30 text-foreground rounded">
                   {method}
                 </span>
                 <code className="typography-meta px-2 py-1 bg-muted/30 rounded flex-1 break-all">
@@ -245,7 +240,6 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
                   language="json"
                   code={JSON.stringify(headers, null, 2)}
                   style={PERMISSION_JSON_CUSTOM_STYLE}
-                  wrap
                 />
               </ScrollableOverlay>
             </div>
@@ -258,7 +252,6 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
                   language={typeof body === 'object' ? 'json' : 'text'}
                   code={typeof body === 'object' ? JSON.stringify(body, null, 2) : String(body)}
                   style={PERMISSION_JSON_CUSTOM_STYLE}
-                  wrap
                 />
               </ScrollableOverlay>
             </div>
@@ -283,15 +276,20 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
           <div dir="auto" className="typography-meta text-muted-foreground mb-2">{description}</div>
         )}
         {!genericContent && sourceCommand && (
-          <div className="mb-2">
+          <ScrollableOverlay
+            outerClassName="mb-2 max-h-48 rounded bg-muted/30"
+            className="overscroll-contain"
+            disableHorizontal
+            useScrollShadow
+            scrollShadowSize={16}
+          >
             <HighlightedCode
               language="bash"
               code={sourceCommand}
               style={PERMISSION_BASH_CUSTOM_STYLE}
               codeStyle={PERMISSION_BASH_CODE_TAG_PROPS.style}
-              wrap
             />
-          </div>
+          </ScrollableOverlay>
         )}
         {genericContent && (
           <div className="mb-2">
@@ -394,15 +392,23 @@ const useAlwaysLabel = (permission: PermissionRequest): AlwaysLabel => {
 export const PermissionActions: React.FC<{
   permission: PermissionRequest;
   isResponding: boolean;
+  responding?: PermissionReply | null;
   onRespond: (response: PermissionReply, message?: string) => void;
   variant: 'inline' | 'dock';
-}> = ({ permission, isResponding, onRespond, variant }) => {
+  denyReason?: string;
+  onDenyReasonChange?: (value: string) => void;
+  actionsRef?: React.Ref<HTMLDivElement>;
+}> = ({ permission, isResponding, responding = null, onRespond, variant, denyReason = '', onDenyReasonChange, actionsRef }) => {
   const { t } = useI18n();
+  const offline = useChatActionUnavailable();
+  const disabled = isResponding || offline;
+  const reason = offline ? <span className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</span> : null;
   const always = useAlwaysLabel(permission);
   const hasSave = always.full !== undefined;
   const canSave = canSavePermission(permission.save);
   const isMobile = useUIStore((state) => state.isMobile);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
+  const [noteOpened, setNoteOpened] = React.useState(false);
   const [feedbackOpen, setFeedbackOpen] = React.useState(false);
   const [feedback, setFeedback] = React.useState('');
   const feedbackRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -427,7 +433,7 @@ export const PermissionActions: React.FC<{
   }, [isMobile, submitFeedback]);
 
   const feedbackBox = (
-    <div className={variant === 'dock' ? 'px-3 pb-2 pt-1' : 'px-2 pb-2 sm:pb-1.5 pt-1.5 sm:pt-1 border-t border-border/20'}>
+    <div ref={actionsRef} className={variant === 'dock' ? 'px-3 pb-2 pt-1' : 'px-2 pb-2 sm:pb-1.5 pt-1.5 sm:pt-1 border-t border-border/20'}>
       <textarea
         ref={feedbackRef}
         value={feedback}
@@ -436,116 +442,141 @@ export const PermissionActions: React.FC<{
         placeholder={t('chat.permissionCard.feedbackPlaceholder')}
         aria-label={t('chat.permissionCard.denyWithFeedback')}
         rows={2}
-        disabled={isResponding}
+        disabled={disabled}
+        data-permission-deny-reason=""
         className="w-full resize-none rounded-md border border-border/30 bg-transparent px-2 py-1.5 typography-meta text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/50 disabled:opacity-50"
       />
       <div className="mt-1.5 flex items-center gap-1.5">
         <Button variant="ghost" size="xs" disabled={isResponding} onClick={() => setFeedbackOpen(false)}>
           {t('chat.permissionCard.feedbackCancel')}
         </Button>
+        {reason}
         <div className="min-w-0 flex-1" />
-        <Button size="xs" disabled={isResponding} onClick={submitFeedback} className="bg-[var(--status-error)] text-white hover:bg-[var(--status-error)]/90">
+        <Button size="xs" disabled={disabled} onClick={submitFeedback} className="bg-[var(--status-error)] text-white hover:bg-[var(--status-error)]/90">
           <Icon name="close" className="size-3.5" />
           {t('chat.permissionCard.deny')}
         </Button>
       </div>
     </div>
   );
-
-  if (feedbackOpen) return feedbackBox;
   const shortcutHint = (actionId: ShortcutActionId) => {
     const shortcut = formatShortcutForDisplay(getEffectiveShortcutCombo(actionId, shortcutOverrides), '');
     return shortcut ? <kbd className="ms-1 hidden sm:inline typography-micro opacity-60">{shortcut}</kbd> : null;
   };
 
-  if (variant === 'dock') {
+  const showNote = noteOpened || denyReason !== '';
+  const noteLabel = t('chat.uiBlock.note.add');
+  const noteButton = onDenyReasonChange && !showNote ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="xs"
+      className="shrink-0 pointer-coarse:min-h-9 pointer-coarse:min-w-9"
+      aria-label={noteLabel}
+      title={noteLabel}
+      disabled={disabled}
+      onClick={() => setNoteOpened(true)}
+    >
+      <Icon name="sticky-note" className="size-3.5" />
+    </Button>
+  ) : null;
+  const noteInput = onDenyReasonChange && showNote ? (
+    <input
+      type="text"
+      value={denyReason}
+      autoFocus={noteOpened}
+      onChange={(event) => onDenyReasonChange(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.stopPropagation();
+          if (!isIMECompositionEvent(event)) event.preventDefault();
+        } else if (event.key === 'Escape' && !isIMECompositionEvent(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          onDenyReasonChange('');
+          event.currentTarget.blur();
+        }
+      }}
+      placeholder={t('chat.permissionCard.denyReasonPlaceholder')}
+      aria-label={t('chat.permissionCard.denyReasonPlaceholder')}
+      disabled={disabled}
+      data-permission-deny-reason=""
+      className="oc-raised oc-field w-full rounded-lg bg-surface-elevated px-2.5 py-1.5 typography-meta text-foreground placeholder:text-muted-foreground outline-none disabled:opacity-50"
+    />
+  ) : null;
+
+  const dock = variant === 'dock';
+  const size = dock ? 'xs' : 'sm';
+  const rowClass = dock ? undefined : 'h-8 w-full sm:h-7 sm:w-auto';
+  const state = (response: PermissionReply) => (responding === response ? 'pending' : null);
+  const denyButton = (
+    <Button variant="destructive" size={size} className={cn(rowClass, !dock && 'min-w-0 flex-1 sm:flex-none')} disabled={disabled} aria-busy={responding === 'reject'} onClick={() => onRespond('reject')}>
+      <ButtonFeedback state={state('reject')}>
+        <Icon name="close" className="size-3.5" />
+        {t('chat.permissionCard.deny')}
+        {shortcutHint('permission_deny')}
+      </ButtonFeedback>
+    </Button>
+  );
+  const alwaysButton = canSave ? (
+    <Button variant="outline" size={size} className={rowClass} disabled={disabled} aria-busy={responding === 'always'} onClick={() => onRespond('always')} title={always.full}>
+      <ButtonFeedback state={state('always')}>
+        <Icon name="time" className="size-3.5" />
+        <span className="max-w-[180px] truncate">{always.label}</span>
+        {!hasSave ? shortcutHint('permission_allow_always') : null}
+      </ButtonFeedback>
+    </Button>
+  ) : null;
+  const feedbackButton = (
+    <Button type="button" variant="ghost" size={size} className={cn(rowClass, 'text-[var(--status-error)]')} disabled={disabled} onClick={() => setFeedbackOpen(true)}>
+      {t('chat.permissionCard.denyWithFeedback')}
+    </Button>
+  );
+  const onceButton = (
+    <Button size={size} className={rowClass} disabled={disabled} aria-busy={responding === 'once'} onClick={() => onRespond('once')}>
+      <ButtonFeedback state={state('once')}>
+        <Icon name="check" className="size-3.5" />
+        {t('chat.permissionCard.allowOnce')}
+        {shortcutHint('permission_allow_once')}
+      </ButtonFeedback>
+    </Button>
+  );
+
+  if (feedbackOpen) return feedbackBox;
+
+  if (dock) {
     return (
-      <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2 pt-1">
-        <Button variant="ghost" size="xs" disabled={isResponding} onClick={() => onRespond('reject')} className="text-[var(--status-error)]">
-          <Icon name="close" className="size-3.5" />
-          {t('chat.permissionCard.deny')}
-          {shortcutHint('permission_deny')}
-        </Button>
-        <Button variant="ghost" size="xs" disabled={isResponding} onClick={() => setFeedbackOpen(true)} className="text-[var(--status-error)]">
-          {t('chat.permissionCard.denyWithFeedback')}
-        </Button>
+      <div ref={actionsRef} className="flex flex-wrap items-center gap-1.5 px-3 pb-2 pt-1">
+        {noteInput ? <div className="basis-full">{noteInput}</div> : null}
+        {denyButton}
+        {noteButton}
+        {feedbackButton}
+        {reason}
         <div className="min-w-0 flex-1" />
-        {canSave ? (
-          <Button variant="outline" size="xs" disabled={isResponding} onClick={() => onRespond('always')} title={always.full}>
-            <Icon name="time" className="size-3.5" />
-            <span className="max-w-[180px] truncate">{always.label}</span>
-            {!hasSave ? shortcutHint('permission_allow_always') : null}
-          </Button>
-        ) : null}
-        <Button size="xs" disabled={isResponding} onClick={() => onRespond('once')}>
-          {isResponding ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : <Icon name="check" className="size-3.5" />}
-          {t('chat.permissionCard.allowOnce')}
-          {shortcutHint('permission_allow_once')}
-        </Button>
+        {alwaysButton}
+        {onceButton}
       </div>
     );
   }
 
-  const rowClass = cn(
-    "flex items-center gap-1.5 sm:gap-1 px-3 sm:px-2 py-1.5 sm:py-1 typography-meta font-medium rounded transition-all min-h-[32px] sm:min-h-0 w-full sm:w-auto",
-    "disabled:opacity-50 disabled:cursor-not-allowed",
-  );
-
   return (
-    <div className="px-2 pb-2 sm:pb-1.5 pt-1.5 sm:pt-1 flex flex-col sm:flex-row sm:items-center sm:flex-wrap gap-1.5 border-t border-edge-muted">
-      <button
-        onClick={() => onRespond('once')}
-        disabled={isResponding}
-        className={cn(rowClass, 'bg-[var(--status-success)]/10 text-[var(--status-success)] hover:bg-[var(--status-success)]/20')}
-      >
-        <Icon name="check" className="h-3.5 w-3.5 sm:h-3 sm:w-3 flex-shrink-0" />
-        {t('chat.permissionCard.allowOnce')}
-        {shortcutHint('permission_allow_once')}
-      </button>
-
-      {canSave ? (
-        <button
-          onClick={() => onRespond('always')}
-          disabled={isResponding}
-          title={always.full}
-          className={cn(rowClass, 'bg-[var(--muted)]/50 text-muted-foreground hover:bg-[var(--muted)]/70')}
-        >
-          <Icon name="time" className="h-3.5 w-3.5 sm:h-3 sm:w-3 flex-shrink-0" />
-          <span className="truncate max-w-[180px]">{always.label}</span>
-          {!hasSave ? shortcutHint('permission_allow_always') : null}
-        </button>
-      ) : null}
-
-      <button
-        onClick={() => onRespond('reject')}
-        disabled={isResponding}
-        className={cn(rowClass, 'bg-[var(--status-error)]/10 text-[var(--status-error)] hover:bg-[var(--status-error)]/20')}
-      >
-        <Icon name="close" className="h-3.5 w-3.5 sm:h-3 sm:w-3 flex-shrink-0" />
-        {t('chat.permissionCard.deny')}
-        {shortcutHint('permission_deny')}
-      </button>
-
-      <button
-        onClick={() => setFeedbackOpen(true)}
-        disabled={isResponding}
-        className={cn(rowClass, 'bg-[var(--status-error)]/10 text-[var(--status-error)] hover:bg-[var(--status-error)]/20')}
-      >
-        {t('chat.permissionCard.denyWithFeedback')}
-      </button>
-
-      {isResponding && (
-        <div className="flex justify-center w-full sm:w-auto sm:ms-auto py-1 sm:py-0 typography-meta text-muted-foreground">
-          <div className="animate-spin h-3 w-3 border border-primary border-t-transparent rounded-full" />
-        </div>
-      )}
+    <div ref={actionsRef} className="px-2 pb-2 pt-1.5 flex flex-col sm:flex-row sm:items-center sm:flex-wrap gap-1.5 border-t border-edge-muted">
+      {reason}
+      {noteInput}
+      {onceButton}
+      {alwaysButton}
+      <div className="flex items-center gap-1.5">
+        {denyButton}
+        {noteButton}
+        {feedbackButton}
+      </div>
     </div>
   );
 };
 
 export const PermissionCard: React.FC<PermissionCardProps> = ({ permission, onResponse }) => {
   const { t } = useI18n();
-  const { isResponding, hasResponded, respond } = usePermissionResponse(permission, onResponse);
+  const { isResponding, responding, hasResponded, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission, onResponse);
   const isFromSubagent = usePermissionFromSubagent(permission);
   const tool = getPermissionToolPresentation(permission);
 
@@ -579,7 +610,16 @@ export const PermissionCard: React.FC<PermissionCardProps> = ({ permission, onRe
 
           <PermissionRequestContent permission={permission} />
 
-          <PermissionActions permission={permission} isResponding={isResponding} onRespond={(response, message) => void respond(response, message)} variant="inline" />
+          <PermissionActions
+            actionsRef={actionsRef}
+            permission={permission}
+            isResponding={isResponding}
+            responding={responding}
+            denyReason={denyReason}
+            onDenyReasonChange={setDenyReason}
+            onRespond={respond}
+            variant="inline"
+          />
         </div>
       </div>
     </div>

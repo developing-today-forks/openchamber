@@ -1,7 +1,13 @@
+import { z } from 'zod';
+import type { Server } from 'node:http';
 import { directoryGate } from '../directory-reachability/gate.js';
+import { createForeignServerRefusal, knownFoldersReader } from '../fs/foreign-server.js';
 import { registerNotificationEmitRoutes } from '../notifications/emit-route.js';
 import { registerMcpxRoutes } from '../opencode/mcpx-routes.js';
 import { registerFreePortRoute } from './free-port-route.js';
+import { publishDockerHealthTarget } from './docker-health-target.js';
+import { registerAgentsOffRoute } from '../client-auth/agents-off-route.js';
+import { registerHubExchangeRoute } from '../client-auth/hub-exchange-route.js';
 import { registerHttpResponseDiagnostics } from './core-routes.js';
 import type {
   AuthAndAccessDependencies,
@@ -16,13 +22,17 @@ import type { createAgentToolRuntime } from '../agent-tool/runtime.js';
 import type { createLimitFailoverRuntime } from '../limit-failover/runtime.js';
 import type { registerNotificationRoutes } from '../notifications/routes.js';
 import type { OpenChamberRouteDependencies, OpenChamberRouteTestSeams, registerOpenChamberRoutes } from '../self-update/openchamber-routes.js';
+import { readUpdateShells, type UpdateShellSource } from '../self-update/shells.js';
 import type { SayTtsCapability } from '../tts/capability-runtime.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
+import { registerAccountLoginRoutes } from '../ui-auth/account-login.js';
+import type { AccountLogin } from '../openchamber-account/server.js';
 
 type AgentTool = Pick<ReturnType<typeof createAgentToolRuntime>, 'authorizeRequest' | 'registerRoutes'>;
 type Notifications = Parameters<typeof registerNotificationRoutes>[1];
 type SessionSnapshots = Pick<Notifications, 'getSessionActivitySnapshot' | 'getSessionStateSnapshot' |
-  'getPendingBlockingRequestsSnapshot' | 'getSessionContextSnapshot'>;
+  'getPendingBlockingRequestsSnapshot' | 'getSessionContextSnapshot' | 'isRemoteSession' | 'remoteOriginOf'>;
+const publicOriginSchema = z.object({ publicOrigin: z.string() });
 type SayTtsDependencies = { sayTTSCapability: Promise<SayTtsCapability> };
 
 interface BootstrapDependencies {
@@ -39,20 +49,31 @@ interface BootstrapDependencies {
 
 type BaseRoutesOptions =
   & Required<Omit<ServerStatusDependencies, 'express' | 'uiAuthController' | 'tunnelAuthController'>>
-  & Required<Omit<AuthAndAccessDependencies, 'express' | 'uiAuthController'>>
-  & Required<Omit<CommonRequestDependencies, 'express'>>
+  & Required<Omit<AuthAndAccessDependencies, 'express' | 'uiAuthController' | 'clientRevoker' | 'verifyAccountGrant'>>
+  & Pick<AuthAndAccessDependencies, 'clientRevoker' | 'verifyAccountGrant'>
+  & Required<Omit<CommonRequestDependencies, 'express' | 'authenticateBearerToken'>>
   & Required<Omit<Notifications, 'uiAuthController' | keyof SessionSnapshots>>
-  & Required<Omit<OpenChamberRouteDependencies, 'desktopUpdater' | OpenChamberRouteTestSeams>>
+  & Required<Omit<OpenChamberRouteDependencies, 'desktopUpdater' | 'readUpdateShells' | OpenChamberRouteTestSeams>>
+  & { updateShellSource: UpdateShellSource }
   & { desktopUpdater: OpenChamberRouteDependencies['desktopUpdater'] }
   & SayTtsDependencies
   & {
+    normalizeDirectoryPath: (value: string) => string;
     uiPassword: string | null;
+    accountLogin?: AccountLogin | null;
     sessionRuntime: Required<SessionSnapshots>;
     agentToolRuntime: AgentTool;
     limitFailoverRuntime: Pick<ReturnType<typeof createLimitFailoverRuntime>, 'registerRoutes'> | null;
     registerExternalBridgeRoutes?: (app: Application) => void;
     pluginNotificationEmitter: Parameters<typeof registerNotificationEmitRoutes>[1]['emitter'];
   };
+
+export const configureHttpServer = (server: Server, dockerHealthTarget: string | undefined) => {
+  const containerInstanceId = publishDockerHealthTarget(server, dockerHealthTarget);
+  server.keepAliveTimeout = 125_000;
+  server.headersTimeout = 126_000;
+  return containerInstanceId;
+};
 
 export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
   const {
@@ -73,24 +94,32 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       openchamberVersion,
       runtimeName,
       serverStartedAt,
+      containerInstanceId,
       gracefulShutdown,
+      isHubCaller,
       getHealthSnapshot,
       readOpenCodeLoad,
+      readConversationRewindSupport,
       getServerPort,
       getTunnelUrl,
       verboseRequestLogs,
       uiPassword,
+      accountLogin = null,
       tunnelAuthController,
       remoteClientAuthRuntime,
       clientPairingRuntime,
       getRelayPairingCandidate,
       reconcileRelay,
       removeClientPushDevices,
+      clientRevoker,
+      verifyAccountGrant,
       getPairingTransports,
       getDirectCandidateUrls,
       getServerId,
       getServerLabel,
+      refusesClientKind,
       readSettingsFromDiskMigrated,
+      normalizeDirectoryPath,
       normalizeTunnelSessionTtlMs,
       sayTTSCapability,
       ensurePushInitialized,
@@ -122,7 +151,6 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       modelsDevApiUrl,
       modelsMetadataCacheTtl,
       fetchFreeZenModels,
-      getCachedZenModels,
       isLocalOnlyPushRequest,
       agentToolRuntime,
       limitFailoverRuntime,
@@ -139,17 +167,24 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       password: uiPassword,
       readSettingsFromDiskMigrated,
       clientAuthController: remoteClientAuthRuntime,
+      accountLogin,
+      getServerId,
     });
     if (uiAuthController.enabled) {
       console.log('UI password protection enabled for browser sessions');
     }
 
+    registerCommonRequestMiddleware(app, {
+      express, verboseRequestLogs, skipBodyParsing,
+      authenticateBearerToken: remoteClientAuthRuntime.authenticateBearerToken,
+    });
+
     registerServerStatusRoutes(app, {
-      express,
       process,
       openchamberVersion,
       runtimeName,
       serverStartedAt,
+      containerInstanceId,
       gracefulShutdown,
       getHealthSnapshot,
       getServerId,
@@ -158,9 +193,8 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       tunnelAuthController,
       uiAuthController,
       readOpenCodeLoad,
+      readConversationRewindSupport,
     });
-
-    registerCommonRequestMiddleware(app, { express, verboseRequestLogs, skipBodyParsing });
 
     registerAgentToolRoutes(app, { express, agentToolRuntime });
     limitFailoverRuntime?.registerRoutes(app, express);
@@ -172,7 +206,7 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
     });
     notificationEmitRoutes.registerPluginRoute();
 
-    const { requireApiAuth } = registerAuthAndAccessRoutes(app, {
+    const authAndAccessOptions: AuthAndAccessDependencies = {
       express,
       tunnelAuthController,
       uiAuthController,
@@ -185,10 +219,39 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getDirectCandidateUrls,
       getServerId,
       getServerLabel,
+      refusesClientKind,
       readSettingsFromDiskMigrated,
       normalizeTunnelSessionTtlMs,
-    });
-    app.use('/api', directoryGate);
+    };
+    if (clientRevoker) authAndAccessOptions.clientRevoker = clientRevoker;
+    if (verifyAccountGrant) authAndAccessOptions.verifyAccountGrant = verifyAccountGrant;
+    const { requireApiAuth, runWithClientManagementAuth } = registerAuthAndAccessRoutes(app, authAndAccessOptions);
+    if (accountLogin) {
+      registerAccountLoginRoutes(app, {
+        accountLogin,
+        classifyRequestScope: (req) => tunnelAuthController.classifyRequestScope(req),
+        advertisedOrigins: async (req) => [
+          publicOriginSchema.safeParse(await readSettingsFromDiskMigrated()).data?.publicOrigin,
+          getTunnelUrl(),
+          ...getDirectCandidateUrls(req),
+          `http://localhost:${getServerPort()}`,
+          `http://127.0.0.1:${getServerPort()}`,
+        ],
+        uiSessionsEnabled: () => uiAuthController.enabled,
+        issueUiSession: (req, res, account) => uiAuthController.issueAccountSession(req, res, account),
+        authorizeTunnelAccounts: (isAuthorized) => tunnelAuthController.setAccountAuthorizer(isAuthorized),
+        issueTunnelSession: async (req, res, account, isAuthorized) => tunnelAuthController.issueAuthorizedSession({
+          req,
+          res,
+          isAuthorized,
+          account,
+          sessionTtlMs: normalizeTunnelSessionTtlMs((await readSettingsFromDiskMigrated())?.tunnelSessionTtlMs),
+        }),
+      });
+    }
+    registerAgentsOffRoute(app, { express, runWithClientManagementAuth, remoteClientAuthRuntime });
+    registerHubExchangeRoute(app, { express, uiAuthController, remoteClientAuthRuntime, refusesClientKind });
+    app.use('/api', createForeignServerRefusal({ normalizeDirectoryPath, readKnownFolders: knownFoldersReader(process.env, readSettingsFromDiskMigrated) }), directoryGate);
 
     notificationEmitRoutes.registerApiRoute(requireApiAuth);
 
@@ -219,27 +282,30 @@ export const createBootstrapRuntime = (dependencies: BootstrapDependencies) => {
       getSessionStateSnapshot: sessionRuntime.getSessionStateSnapshot,
       getPendingBlockingRequestsSnapshot: sessionRuntime.getPendingBlockingRequestsSnapshot,
       getSessionContextSnapshot: sessionRuntime.getSessionContextSnapshot,
+      isRemoteSession: sessionRuntime.isRemoteSession,
+      remoteOriginOf: sessionRuntime.remoteOriginOf,
       isSessionStatusComplete,
       setPushInitialized,
       isLocalOnlyPushRequest,
     });
 
     registerOpenChamberRoutes(app, {
+      readUpdateShells: () => readUpdateShells(options.updateShellSource),
       fs,
       os,
       path,
       process,
       server,
       cliEntry,
+      openchamberVersion,
       openchamberDataDir,
       modelsDevApiUrl,
       modelsMetadataCacheTtl,
-      readSettingsFromDiskMigrated,
       fetchFreeZenModels,
-      getCachedZenModels,
       desktopUpdater,
       getOpenCodeCompatibility,
       gracefulShutdown,
+      isHubCaller,
     });
 
     registerMcpxRoutes(app);

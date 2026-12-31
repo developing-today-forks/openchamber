@@ -2,7 +2,6 @@ import { directoryReachability } from '../directory-reachability/index.js';
 import { GIT_LAUNCH_DIRECTORY, launchesFrom } from '../git/git-launch.js';
 import path from 'node:path';
 
-import { summarizeText as summarizeSharedText } from '../text/summarization.js';
 import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
 import { readBoundedResponseJson } from '../shared/response-body.js';
 import { hasErrorMessage, isJsonObject, isString } from './inputs.js';
@@ -37,6 +36,8 @@ export interface NotificationTemplateSource {
   getOpenCodeAuthHeaders: () => HeadersInit;
   fetchImpl: SessionReadFetch;
   isSpace?: boolean;
+  projectNameOf?: (directory: string) => Promise<string>;
+  machineNameOf?: () => Promise<string>;
 }
 
 export interface NotificationTemplateProject {
@@ -57,6 +58,7 @@ export interface NotificationTemplateVariableValues {
 
 export interface NotificationTemplateVariables extends NotificationTemplateVariableValues {
   project_name: string;
+  machine_name: string;
   worktree: string;
   branch: string;
   session_name: JsonValue;
@@ -108,8 +110,6 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
   // the process.
   const SESSION_CACHE_LIMIT = 500;
 
-  const cachedZenModels = { models: [] };
-
   const sessionTitleCache = new Map<string, string>();
   const sessionInfoCache = new Map<string, { data: { [key: string]: JsonValue | undefined }; at: number }>();
 
@@ -123,15 +123,6 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
       if (oldest.done) break;
       cache.delete(oldest.value);
     }
-  };
-
-  const createTimeoutSignal = (timeoutMs: number) => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    return {
-      signal: controller.signal,
-      cleanup: () => clearTimeout(timer),
-    };
   };
 
   const formatProjectLabel = (label: string) => {
@@ -173,22 +164,6 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     return isString(settings?.zenModel) && settings.zenModel.trim().length > 0
       ? settings.zenModel.trim()
       : '';
-  };
-
-  const validateZenModelAtStartup = async () => {};
-
-  const summarizeText = async (text: JsonValue | undefined, targetLength: number, zenModel: string) => {
-    if (!text || !isString(text) || text.trim().length === 0) return text;
-    const result = await summarizeSharedText({
-      text,
-      threshold: 0,
-      maxLength: targetLength,
-        zenModel,
-      mode: 'notification',
-    });
-    return result.summary.trim().length > 0
-      ? result.summary
-      : text;
   };
 
   // A length cut must not split a surrogate pair: text cut right after a
@@ -403,7 +378,12 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     return label || (project ? folderName(project.path) : folderName(directory));
   };
 
-  const buildTemplateVariables = async (payload: NotificationTemplateEvent | null | undefined, sessionId?: string, source = hostSource): Promise<NotificationTemplateVariables> => {
+  const buildTemplateVariables = async (
+    payload: NotificationTemplateEvent | null | undefined,
+    sessionId?: string,
+    source = hostSource,
+    template: { title: string; message: string } | null = null,
+  ): Promise<NotificationTemplateVariables> => {
     const info = payload?.properties?.info || {};
 
     const session = payload?.properties?.session;
@@ -417,9 +397,10 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
       }
     }
 
-    let sessionInfo = null;
+    let sessionRead: ReturnType<typeof fetchSessionInfo> | null = null;
+    const readSessionInfo = (id: string) => (sessionRead ??= fetchSessionInfo(id, source));
     if (!sessionTitle && sessionId) {
-      sessionInfo = await fetchSessionInfo(sessionId, source);
+      const sessionInfo = await readSessionInfo(sessionId);
       if (sessionInfo && isString(sessionInfo.title)) {
         sessionTitle = sessionInfo.title;
         if (isHost) cacheSessionTitle(sessionId, sessionTitle);
@@ -446,14 +427,19 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     let projectName = '';
     let branch = '';
     let worktreeDir = '';
-    if (isHost) {
-      worktreeDir = isString(payload?.properties?.directory) ? payload.properties.directory.trim() : '';
-      if (!worktreeDir && sessionId) {
-        sessionInfo ??= await fetchSessionInfo(sessionId, source);
+    const machineProjectNameOf = template && !`${template.title}${template.message}`.includes('{project_name}') ? null : source.projectNameOf;
+    const machineNameOf = template && !`${template.title}${template.message}`.includes('{machine_name}') ? null : source.machineNameOf;
+    let directory = '';
+    if (isHost || machineProjectNameOf) {
+      directory = isString(payload?.properties?.directory) ? payload.properties.directory.trim() : '';
+      if (!directory && sessionId) {
+        const sessionInfo = await readSessionInfo(sessionId);
         const sessionDirectory = isJsonObject(sessionInfo?.location) ? sessionInfo.location.directory : undefined;
-        if (isString(sessionDirectory)) worktreeDir = sessionDirectory.trim();
+        if (isString(sessionDirectory)) directory = sessionDirectory.trim();
       }
     }
+    if (isHost) worktreeDir = directory;
+    else if (machineProjectNameOf && directory) projectName = await machineProjectNameOf(directory);
 
     try {
       const settings = await readSettingsFromDisk();
@@ -461,7 +447,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
 
       if (worktreeDir) {
         projectName = await resolveProjectNameForDirectory(projects, worktreeDir);
-      } else {
+      } else if (!source.projectNameOf) {
         const activeId = isString(settings.activeProjectId) ? settings.activeProjectId : '';
         const activeProject = activeId ? projects.find((project) => project && project.id === activeId) : projects[0];
         if (activeProject) {
@@ -496,6 +482,7 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
 
     return {
       project_name: formatProjectLabel(projectName),
+      machine_name: await machineNameOf?.().catch(() => '') ?? '',
       worktree: worktreeDir,
       branch: branch.trim(),
       session_name: sessionTitle,
@@ -506,22 +493,16 @@ export const createNotificationTemplateRuntime = (deps: NotificationTemplateDepe
     };
   };
 
-  const getCachedZenModels = () => cachedZenModels;
-
   return {
-    createTimeoutSignal,
     formatProjectLabel,
     resolveNotificationTemplate,
     shouldApplyResolvedTemplateMessage,
     fetchFreeZenModels,
     resolveZenModel,
-    validateZenModelAtStartup,
-    summarizeText,
     extractTextFromParts,
     extractLastMessageText,
     fetchLastAssistantMessageText,
     maybeCacheSessionInfoFromEvent,
     buildTemplateVariables,
-    getCachedZenModels,
   };
 };

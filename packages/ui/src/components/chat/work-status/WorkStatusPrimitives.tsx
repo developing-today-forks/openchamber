@@ -1,21 +1,29 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
 import { Icon } from '@/components/icon/Icon';
+import { ButtonFeedback } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useHoverTooltipAnchor } from '@/hooks/useRowTooltip';
 import { useUIStore } from '@/stores/useUIStore';
 import type { IconName } from '@/components/icon/icons';
+import { useSettledHeightMorphRef } from '@/lib/motion/useSizeMorph';
+import { useI18n } from '@/lib/i18n';
+import { shouldFoldRows, useListFold } from './listFold';
+import { WorkStatusSettleKeyContext } from './settleContext';
+import { useHeldHeightRef } from '@/hooks/useHeldHeightRef';
 import { WorkStatusTouchContext } from './touchContext';
 
 
-const SECTION_CLASS = cn(
-  'flex flex-col',
-  '[&:not(:first-child)]:mt-5',
-);
+const TOUCH_SECTION_CLASS = 'flex flex-col [&:not(:first-child)]:mt-5';
+const CARD_CLASS = 'oc-tile flex flex-col rounded-xl p-1 *:shrink-0 [&:not(:first-child)]:mt-2';
 
-const HEADING_CLASS = 'text-[0.8125rem] font-medium text-foreground';
-const TOUCH_HEADING_CLASS = 'typography-meta font-semibold text-muted-foreground';
+const HEADING_CLASS = 'text-[0.8125rem] font-semibold tracking-[-0.01em] text-[var(--oc-text-intermediate)]';
+const TOUCH_HEADING_CLASS = 'typography-meta font-medium text-[var(--oc-text-intermediate)]';
+const HEADING_HOVER_CLASS = 'group-has-[>[aria-expanded]:hover]/section:text-foreground';
+const CHEVRON_CLASS = cn('shrink-0 text-muted-foreground transition-[color,transform] duration-150 motion-reduce:transition-none', HEADING_HOVER_CLASS);
 const SUMMARY_CLASS = 'min-w-0 max-w-[60%] truncate text-end tabular-nums';
-const SUMMARY_DESKTOP_CLASS = 'text-[0.8125rem] text-foreground';
+const TITLE_BESIDE_SUMMARY_CLASS = 'max-w-[60%] shrink-0';
+const SUMMARY_DESKTOP_CLASS = 'typography-micro text-muted-foreground';
 const SUMMARY_TOUCH_CLASS = 'typography-meta text-muted-foreground';
 
 /** Whether text in `element` or inside it is cut off by the panel's width. */
@@ -27,57 +35,117 @@ const isTextCut = (element: Element | undefined): boolean => {
 /**
  * Text the panel's width cuts off shows in full in a tooltip above it, as the
  * UI guidance asks of every truncated value; text that fits shows none, unless
- * `always` is set. Widths are read as the tooltip is about to open, so nothing
- * touches the layout before a pointer or focus arrives. Above, as on every
+ * `always` is set. Widths are read as a pointer or focus arrives, and the
+ * tooltip mounts only then, so an idle panel carries none. Above, as on every
  * dense row, so it never covers the rows under it.
  */
 export const WorkStatusFullTextTooltip: React.FC<{
   content: React.ReactNode;
   always?: boolean;
-  children: React.ReactElement;
-}> = ({ content, always = false, children }) => (
-  <Tooltip
-    delayDuration={300}
-    onOpenChange={(open, details) => {
-      if (open && !always && !isTextCut(details.trigger)) details.cancel();
-    }}
-  >
-    <TooltipTrigger asChild>{children}</TooltipTrigger>
-    <TooltipContent side="top" sideOffset={4} className="max-w-[min(320px,calc(100vw-24px))] whitespace-normal break-words text-start">
-      {content}
-    </TooltipContent>
-  </Tooltip>
-);
+  children: React.ReactElement<React.HTMLAttributes<HTMLElement>>;
+}> = ({ content, always = false, children }) => {
+  const { anchor, close, enter, focus } = useHoverTooltipAnchor();
+  const child = children.props;
+  const wanted = (element: HTMLElement) => always || isTextCut(element);
+  const trigger = React.cloneElement(children, {
+    onPointerEnter: (event: React.PointerEvent<HTMLElement>) => {
+      child.onPointerEnter?.(event);
+      if (event.pointerType === 'mouse' && wanted(event.currentTarget)) enter(event.currentTarget);
+    },
+    onPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
+      child.onPointerLeave?.(event);
+      close();
+    },
+    onPointerDown: (event: React.PointerEvent<HTMLElement>) => {
+      child.onPointerDown?.(event);
+      close();
+    },
+    onFocus: (event: React.FocusEvent<HTMLElement>) => {
+      child.onFocus?.(event);
+      if (event.target.matches(':focus-visible') && wanted(event.currentTarget)) focus(event.currentTarget);
+    },
+    onBlur: (event: React.FocusEvent<HTMLElement>) => {
+      child.onBlur?.(event);
+      close();
+    },
+  });
+
+  return (
+    <>
+      {trigger}
+      {anchor?.isConnected ? (
+        <Tooltip open onOpenChange={close}>
+          <TooltipContent anchor={anchor} side="top" sideOffset={4} className="max-w-[min(320px,calc(100vw-24px))] whitespace-normal break-words text-start">
+            {content}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
+    </>
+  );
+};
 
 const TouchCard: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="flex flex-col rounded-xl bg-foreground/[0.03] py-0.5">{children}</div>
 );
 
+const WorkStatusCard: React.FC<{
+  label: string;
+  sectionId?: string;
+  hold?: boolean;
+  children: React.ReactNode;
+}> = ({ label, sectionId, hold = false, children }) => {
+  const morph = useSettledHeightMorphRef(React.useContext(WorkStatusSettleKeyContext));
+  const held = useHeldHeightRef(hold);
+  const ref = React.useCallback((element: HTMLElement | null) => {
+    morph(element);
+    held(element);
+  }, [held, morph]);
+  return (
+    <section ref={ref} aria-label={label} data-work-status-section={sectionId} className={CARD_CLASS}>
+      {children}
+    </section>
+  );
+};
+
 export const WorkStatusSection: React.FC<{
   title: string;
-  icon: IconName;
   subject?: React.ReactNode;
   summary?: React.ReactNode;
+  headless?: boolean;
   children: React.ReactNode;
-}> = ({ title, icon, subject, summary, children }) => {
+}> = ({ title, subject, summary, headless = false, children }) => {
   const touch = React.useContext(WorkStatusTouchContext);
   const trailing = summary ?? subject;
   const hasTrailing = trailing !== undefined && trailing !== null;
+  if (!touch) {
+    return (
+      <WorkStatusCard label={title}>
+        {headless ? null : (
+          <div data-work-status-heading className="flex h-7 items-center gap-2 px-1.5">
+            <WorkStatusFullTextTooltip content={title}>
+              <h3 className={cn(HEADING_CLASS, 'truncate', hasTrailing ? TITLE_BESIDE_SUMMARY_CLASS : 'min-w-0 flex-1')}>{title}</h3>
+            </WorkStatusFullTextTooltip>
+            {hasTrailing ? <span dir="auto" className={cn(SUMMARY_CLASS, 'ms-auto', SUMMARY_DESKTOP_CLASS)}>{trailing}</span> : null}
+          </div>
+        )}
+        {children}
+      </WorkStatusCard>
+    );
+  }
   return (
-    <section className={SECTION_CLASS}>
-      <div data-work-status-heading className={cn('flex items-center gap-2', touch ? 'mb-1.5 min-h-6 px-2.5' : 'mb-0.5 h-6 px-1')}>
-        {touch ? null : <Icon name={icon} className="size-[13px] shrink-0 text-muted-foreground" />}
+    <section className={TOUCH_SECTION_CLASS}>
+      <div data-work-status-heading className="mb-1.5 flex min-h-6 items-center gap-2 px-2.5">
         <WorkStatusFullTextTooltip content={title}>
           {/* With a summary beside it the title keeps its width, so the summary is cut first. */}
-          <h3 className={cn(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, 'truncate', hasTrailing ? 'shrink-0' : 'min-w-0 flex-1')}>
+          <h3 className={cn(TOUCH_HEADING_CLASS, 'truncate', hasTrailing ? TITLE_BESIDE_SUMMARY_CLASS : 'min-w-0 flex-1')}>
             {title}
           </h3>
         </WorkStatusFullTextTooltip>
         {hasTrailing ? (
-          <span dir="auto" className={cn(SUMMARY_CLASS, 'ms-auto', touch ? SUMMARY_TOUCH_CLASS : SUMMARY_DESKTOP_CLASS)}>{trailing}</span>
+          <span dir="auto" className={cn(SUMMARY_CLASS, 'ms-auto', SUMMARY_TOUCH_CLASS)}>{trailing}</span>
         ) : null}
       </div>
-      {touch ? <TouchCard>{children}</TouchCard> : children}
+      <TouchCard>{children}</TouchCard>
     </section>
   );
 };
@@ -94,8 +162,9 @@ export const WorkStatusCollapsibleSection: React.FC<{
   actionLayout?: 'inline' | 'below';
   defaultExpanded?: boolean;
   collapsedContent?: React.ReactNode;
+  hold?: boolean;
   children: React.ReactNode;
-}> = ({ id, title, icon, iconNode, iconColor, summary, titleAction, action, actionLayout = 'inline', defaultExpanded = false, collapsedContent, children }) => {
+}> = ({ id, title, icon, iconNode, iconColor, summary, titleAction, action, actionLayout = 'inline', defaultExpanded = false, collapsedContent, hold = false, children }) => {
   const titleId = React.useId();
   const summaryId = React.useId();
   const stored = useUIStore(
@@ -105,9 +174,58 @@ export const WorkStatusCollapsibleSection: React.FC<{
   const touch = React.useContext(WorkStatusTouchContext);
   const expanded = stored ?? defaultExpanded;
   const hasSummary = summary !== undefined && summary !== null;
+  const toggle = () => setExpandedInStore(id, !expanded);
+  const touchHeld = useHeldHeightRef(touch && hold);
+  if (!touch) {
+    return (
+      <WorkStatusCard label={title} sectionId={id} hold={hold}>
+        <div data-work-status-heading className={cn('flex items-center gap-1', actionLayout === 'inline' && 'h-7')}>
+          <WorkStatusFullTextTooltip
+            content={(
+              <>
+                <p className="font-medium">{title}</p>
+                {hasSummary ? <p>{summary}</p> : null}
+              </>
+            )}
+          >
+          <div className="group/section relative flex min-w-0 flex-1 items-center self-stretch">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-labelledby={titleId}
+              aria-describedby={hasSummary ? summaryId : undefined}
+              onClick={toggle}
+              className="oc-control-focus absolute inset-0 rounded-md"
+            />
+            <div className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-1 px-1.5 text-start">
+              <span id={titleId} className={cn(HEADING_CLASS, 'truncate transition-colors', hasSummary ? TITLE_BESIDE_SUMMARY_CLASS : 'min-w-0', HEADING_HOVER_CLASS)}>{title}</span>
+              <Icon
+                name="arrow-right-s"
+                aria-hidden
+                className={cn(CHEVRON_CLASS, 'size-[0.8125rem]', expanded && 'rotate-90 rtl:-rotate-90')}
+              />
+              {titleAction ? (
+                <span className="pointer-events-auto inline-flex shrink-0 items-center">
+                  {titleAction}
+                </span>
+              ) : null}
+              <span className="flex-1" />
+              {hasSummary ? (
+                <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, SUMMARY_DESKTOP_CLASS, id === 'recap' && 'basis-3/5')}>{summary}</span>
+              ) : null}
+            </div>
+          </div>
+          </WorkStatusFullTextTooltip>
+          {actionLayout === 'inline' ? action : null}
+        </div>
+        {actionLayout === 'below' ? action : null}
+        {expanded ? children : collapsedContent}
+      </WorkStatusCard>
+    );
+  }
   return (
-    <section data-work-status-section={id} className={SECTION_CLASS}>
-      <div data-work-status-heading className={cn('flex items-center gap-1', touch ? 'mb-1.5 min-h-9 ps-2.5' : 'mb-0.5', actionLayout === 'inline' && !touch && 'h-6')}>
+    <section ref={touchHeld} data-work-status-section={id} className={TOUCH_SECTION_CLASS}>
+      <div data-work-status-heading className={cn('mb-1.5 flex min-h-9 items-center gap-1 ps-2.5')}>
         <WorkStatusFullTextTooltip
           content={(
             <>
@@ -122,46 +240,19 @@ export const WorkStatusCollapsibleSection: React.FC<{
             aria-expanded={expanded}
             aria-labelledby={titleId}
             aria-describedby={hasSummary ? summaryId : undefined}
-            onClick={() => setExpandedInStore(id, !expanded)}
-            className="absolute inset-0 rounded-md focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--interactive-focus-ring)]"
+            onClick={toggle}
+            className="oc-control-focus absolute inset-0 rounded-md"
           />
-          <div
-            className={cn(
-              'pointer-events-none relative flex min-w-0 flex-1 items-center gap-2 rounded-md text-start',
-              touch ? 'min-h-9' : 'px-1',
-              'transition-colors group-has-[>[aria-expanded]:hover]/section:text-foreground',
-            )}
-          >
-            {touch ? (iconNode ?? (icon ? (
+          <div className="pointer-events-none relative flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md text-start">
+            {iconNode ?? (icon ? (
               <Icon
                 name={icon}
                 className={cn('size-3.5 shrink-0', !iconColor && 'text-muted-foreground')}
                 style={iconColor ? { color: iconColor } : undefined}
               />
-            ) : null)) : (
-              <span className="relative inline-flex size-[13px] shrink-0 items-center justify-center">
-                {iconNode || icon ? (
-                  <span className={cn('inline-flex transition-opacity', expanded ? 'opacity-0' : 'group-has-[>[aria-expanded]:hover]/section:opacity-0 group-has-[>[aria-expanded]:focus-visible]/section:opacity-0')}>
-                    {iconNode ?? (icon ? (
-                      <Icon
-                        name={icon}
-                        className={cn('size-[13px] shrink-0', !iconColor && 'text-muted-foreground')}
-                        style={iconColor ? { color: iconColor } : undefined}
-                      />
-                    ) : null)}
-                  </span>
-                ) : null}
-                <Icon
-                  name={expanded ? 'arrow-down-s' : 'arrow-right-s'}
-                  className={cn(
-                    'absolute inset-0 size-[13px] text-muted-foreground transition-opacity rtl:-scale-x-100',
-                    !(iconNode || icon) || expanded ? 'opacity-100' : 'opacity-0 group-has-[>[aria-expanded]:hover]/section:opacity-100 group-has-[>[aria-expanded]:focus-visible]/section:opacity-100',
-                  )}
-                />
-              </span>
-            )}
+            ) : null)}
             {/* With a summary beside it the title keeps its width, so the summary is cut first. */}
-            <span id={titleId} className={cn(touch ? TOUCH_HEADING_CLASS : HEADING_CLASS, 'truncate transition-colors group-has-[>[aria-expanded]:hover]/section:text-foreground', hasSummary ? 'shrink-0' : 'min-w-0')}>{title}</span>
+            <span id={titleId} className={cn(TOUCH_HEADING_CLASS, 'truncate transition-colors', hasSummary ? TITLE_BESIDE_SUMMARY_CLASS : 'min-w-0', HEADING_HOVER_CLASS)}>{title}</span>
             {titleAction ? (
               <span className="pointer-events-auto -ms-1.5 inline-flex shrink-0 items-center">
                 {titleAction}
@@ -169,23 +260,20 @@ export const WorkStatusCollapsibleSection: React.FC<{
             ) : null}
             <span className="flex-1" />
             {hasSummary ? (
-              <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, touch ? SUMMARY_TOUCH_CLASS : SUMMARY_DESKTOP_CLASS)}>{summary}</span>
+              <span id={summaryId} dir="auto" className={cn(SUMMARY_CLASS, SUMMARY_TOUCH_CLASS, id === 'recap' && 'basis-3/5')}>{summary}</span>
             ) : null}
-            {touch ? (
-              <Icon
-                name={expanded ? 'arrow-down-s' : 'arrow-right-s'}
-                className="me-2.5 size-3.5 shrink-0 text-muted-foreground rtl:-scale-x-100"
-              />
-            ) : null}
+            <Icon
+              name="arrow-right-s"
+              aria-hidden
+              className={cn(CHEVRON_CLASS, 'me-2.5 size-3.5', expanded && 'rotate-90 rtl:-rotate-90')}
+            />
           </div>
         </div>
         </WorkStatusFullTextTooltip>
         {actionLayout === 'inline' ? action : null}
       </div>
       {actionLayout === 'below' ? action : null}
-      {touch ? (
-        expanded ? <TouchCard>{children}</TouchCard> : collapsedContent ? <TouchCard>{collapsedContent}</TouchCard> : null
-      ) : (expanded ? children : collapsedContent)}
+      {expanded ? <TouchCard>{children}</TouchCard> : collapsedContent ? <TouchCard>{collapsedContent}</TouchCard> : null}
     </section>
   );
 };
@@ -211,6 +299,7 @@ type RowProps = {
   tooltip?: React.ReactNode;
   className?: string;
   labelDir?: 'auto' | 'ltr';
+  wrapValue?: boolean;
 };
 
 export const WorkStatusRow: React.FC<RowProps> = ({
@@ -229,6 +318,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   tooltip,
   className,
   labelDir,
+  wrapValue = false,
 }) => {
   const labelId = React.useId();
   const touch = React.useContext(WorkStatusTouchContext);
@@ -236,7 +326,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   const leadingNode = leading ?? (icon ? (
     <Icon
       name={icon}
-      className={cn('size-[13px] shrink-0', !iconColor && 'text-muted-foreground')}
+      className={cn('size-[0.8125rem] shrink-0', !iconColor && 'text-muted-foreground')}
       style={iconColor ? { color: iconColor } : undefined}
     />
   ) : null);
@@ -245,11 +335,11 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   ) : leadingNode;
   const firstLine = (
     <>
-      <span id={labelId} dir={labelDir} className={cn('min-w-0 flex-1 truncate', labelDir && 'oc-ui-start-align', touch ? 'typography-ui-label' : 'text-[0.8125rem]', muted && 'text-muted-foreground', inactive && 'opacity-75')}>
+      <span id={labelId} dir={labelDir} className={cn('min-w-0 truncate', wrapValue ? 'flex-auto' : 'flex-1', labelDir && 'oc-ui-start-align', touch ? 'typography-ui-label' : 'typography-meta', muted && cn('text-muted-foreground transition-colors', onClick && 'group-hover/status-row:text-foreground'), inactive && 'opacity-75')}>
         {label}
       </span>
       {value !== undefined && value !== null ? (
-        <span className={cn('flex shrink-0 items-center gap-1.5 tabular-nums text-foreground', touch ? 'typography-ui-label font-medium' : 'text-[0.8125rem]')}>{value}</span>
+        <span className={cn('flex shrink-0 items-center gap-1.5 tabular-nums text-foreground', wrapValue && 'ms-auto', touch ? 'typography-ui-label font-medium' : 'typography-meta font-medium')}>{value}</span>
       ) : null}
     </>
   );
@@ -273,12 +363,13 @@ export const WorkStatusRow: React.FC<RowProps> = ({
     twoLines ? 'items-start' : 'items-center',
     touch
       ? cn('min-h-11 gap-3 rounded-xl px-2.5', twoLines && 'py-1.5')
-      : cn('gap-2 rounded-md px-1', twoLines ? 'py-[3px]' : 'h-[1.625rem]'),
+      : cn('gap-2 rounded-md px-1.5', twoLines ? 'py-0.5' : 'min-h-6'),
+    wrapValue && 'flex-wrap gap-y-0',
     className,
   );
 
   const row = onClick ? (
-    <div className={cn(shared, 'relative transition-colors hover:text-foreground')}>
+    <div className={cn(shared, 'group/status-row relative transition-colors hover:text-foreground')}>
       <button
         type="button"
         onClick={onClick}
@@ -286,13 +377,13 @@ export const WorkStatusRow: React.FC<RowProps> = ({
         aria-labelledby={ariaLabel ? undefined : labelId}
         aria-expanded={expanded}
         aria-controls={controlsId}
-        className="absolute inset-0 rounded-[inherit] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--interactive-focus-ring)]"
+        className="oc-control-focus absolute inset-0 rounded-[inherit]"
       />
-      <div className={cn('pointer-events-none relative flex min-w-0 flex-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto', twoLines ? 'items-start' : 'items-center', touch ? 'gap-3' : 'gap-2')}>
+      <div className={cn('pointer-events-none relative flex min-w-0 flex-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto', twoLines ? 'items-start' : 'items-center', touch ? 'gap-3' : 'gap-2', wrapValue && 'flex-wrap gap-y-0')}>
         {body}
       </div>
     </div>
-  ) : <div className={shared} tabIndex={tooltip ? 0 : undefined}>{body}</div>;
+  ) : <div className={cn(shared, tooltip && 'oc-control-focus')} tabIndex={tooltip ? 0 : undefined}>{body}</div>;
 
   return (
     // Without a tooltip of its own, a label the panel's width cuts off shows
@@ -333,30 +424,30 @@ export const WorkStatusRowAction: React.FC<{
   onClick: () => void;
   tone?: 'default' | 'warning' | 'error' | 'info';
   disabled?: boolean;
+  pending?: boolean;
   ariaLabel?: string;
-}> = ({ children, onClick, tone = 'default', disabled, ariaLabel }) => {
+}> = ({ children, onClick, tone = 'default', disabled, pending = false, ariaLabel }) => {
   const touch = React.useContext(WorkStatusTouchContext);
   const color = tone === 'default' ? undefined : TONE_COLOR[tone];
   const button = (
     <button
       type="button"
       aria-label={ariaLabel}
-      disabled={disabled}
+      disabled={disabled || pending}
+      aria-busy={pending}
       onClick={(event) => {
         event.stopPropagation();
         onClick();
       }}
       className={cn(
-        'shrink-0 rounded-full font-medium transition-opacity',
+        'oc-control-focus shrink-0 rounded-full font-medium transition-colors',
         touch ? PILL_TOUCH_CLASS : PILL_CLASS,
-        'hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50',
-        !color && 'bg-[var(--interactive-hover)] text-muted-foreground',
+        'bg-[color-mix(in_srgb,currentColor_12%,transparent)] enabled:hover:bg-[color-mix(in_srgb,currentColor_18%,transparent)] disabled:cursor-not-allowed disabled:opacity-50',
+        !color && 'text-muted-foreground enabled:hover:text-foreground',
       )}
-      style={color
-        ? { color, backgroundColor: `color-mix(in srgb, ${color} 18%, transparent)` }
-        : undefined}
+      style={color ? { color } : undefined}
     >
-      {children}
+      <ButtonFeedback state={pending ? 'pending' : null}>{children}</ButtonFeedback>
     </button>
   );
   if (!ariaLabel) return button;
@@ -393,37 +484,95 @@ export const WorkStatusCallout: React.FC<{ children: React.ReactNode }> = ({ chi
   return (
     <div
       className={cn(
-        'flex items-center gap-2 font-medium',
-        touch ? 'mx-1.5 my-1 rounded-lg px-2.5 py-2 typography-ui-label' : 'mx-1 mb-1 rounded-md px-2 py-1.5 text-[0.8125rem]',
+        'flex items-center gap-2 font-medium text-foreground',
+        touch ? 'mx-1.5 my-1 rounded-lg px-2.5 py-2 typography-ui-label' : 'mx-0.5 mb-1 rounded-lg px-2 py-1.5 text-[0.8125rem]',
       )}
-      style={{ backgroundColor: 'var(--status-warning-background)', color: 'var(--status-warning)' }}
+      style={{ backgroundColor: 'color-mix(in srgb, var(--status-warning) 8%, transparent)' }}
     >
-      <Icon name="alert" className={cn('shrink-0', touch ? 'size-4' : 'size-[13px]')} />
+      <Icon name="alert" className={cn('shrink-0 text-status-warning', touch ? 'size-4' : 'size-[0.8125rem]')} />
       <span className="min-w-0 truncate">{children}</span>
     </div>
   );
 };
 
-export const WorkStatusMeter: React.FC<{ percent: number; color: string }> = ({ percent, color }) => {
+export const WorkStatusMeter: React.FC<{ percent: number; color: string; inline?: boolean }> = ({ percent, color, inline = false }) => {
   const touch = React.useContext(WorkStatusTouchContext);
   return (
-    <div className={cn('h-1 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] dark:bg-[color-mix(in_srgb,var(--foreground)_14%,transparent)]', touch ? 'mx-2.5 mb-2' : 'mx-1 mt-[3px] mb-[5px]')}>
-      <div
-        className={cn('h-full rounded-full', percent > 0 && 'min-w-1')}
+    <span
+      aria-hidden={inline || undefined}
+      className={cn(
+        'block h-1 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] dark:bg-[color-mix(in_srgb,var(--foreground)_14%,transparent)]',
+        inline ? 'min-w-8 flex-1' : touch ? 'mx-2.5 mb-2' : 'mx-1.5 mt-[3px] mb-[5px]',
+      )}
+    >
+      <span
+        className={cn('block h-full rounded-full', percent > 0 && 'min-w-1')}
         style={{ width: `${Math.max(0, Math.min(100, percent))}%`, backgroundColor: color }}
       />
-    </div>
+    </span>
   );
 };
 
-export const WorkStatusNote: React.FC<{ children: React.ReactNode; truncate?: boolean; tooltip?: string }> = ({ children, truncate, tooltip }) => {
+export const WorkStatusMeterLabel: React.FC<{ label: string; percent: number; color: string }> = ({ label, percent, color }) => (
+  <span className="flex min-w-0 items-center gap-2">
+    <span className="shrink-0">{label}</span>
+    <WorkStatusMeter inline percent={percent} color={color} />
+  </span>
+);
+
+export const WorkStatusFoldRow: React.FC<{
+  open: boolean;
+  onToggle: () => void;
+  label: string;
+}> = ({ open, onToggle, label }) => {
+  const { t } = useI18n();
+  return (
+    <WorkStatusRow
+      leading={(
+        <Icon
+          name="arrow-down-s"
+          className={cn('size-[0.8125rem] shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-180')}
+        />
+      )}
+      muted
+      label={open ? t('chat.workStatus.list.showLess') : label}
+      onClick={onToggle}
+      expanded={open}
+    />
+  );
+};
+
+export const WorkStatusRowFold: React.FC<{
+  rows: React.ReactNode[];
+  limit: number;
+  resetKey: string | null;
+  label?: (hidden: number) => string;
+}> = ({ rows, limit, resetKey, label }) => {
+  const { t } = useI18n();
+  const [open, toggle] = useListFold(resetKey);
+  const hidden = rows.length - limit;
+  if (!shouldFoldRows(rows.length, limit)) return <>{rows}</>;
+  return (
+    <>
+      {rows.slice(0, limit)}
+      {open ? <div className="oc-status-reveal flex flex-col">{rows.slice(limit)}</div> : null}
+      <WorkStatusFoldRow
+        open={open}
+        onToggle={toggle}
+        label={label ? label(hidden) : t('chat.workStatus.list.showMore', { count: hidden })}
+      />
+    </>
+  );
+};
+
+export const WorkStatusNote: React.FC<{ children: React.ReactNode; tooltip?: string }> = ({ children, tooltip }) => {
   const touch = React.useContext(WorkStatusTouchContext);
   const note = (
     <p
       className={cn(
         'text-muted-foreground tabular-nums',
         touch ? 'mb-2 ms-[2.625rem] me-2.5 typography-meta' : 'mx-1 mb-1 text-[0.6875rem] leading-4',
-        (truncate || tooltip) && 'truncate',
+        tooltip && 'truncate',
       )}
       tabIndex={tooltip ? 0 : undefined}
     >

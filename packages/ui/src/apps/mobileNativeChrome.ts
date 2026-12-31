@@ -1,6 +1,8 @@
-import { registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import React from 'react';
 
+import { isNativeAppActive, setNativeAppActive } from '@/lib/appActivity';
+import { useNativeWindowBackground } from '@/hooks/useNativeWindowBackground';
 import { observeNativeKeyboardHeight, resetHardwareKeyboardDetection, startHardwareKeyboardBridge } from '@/lib/hardwareKeyboard';
 import { hasOpenBackLayer, subscribeBackLayers } from '@/lib/mobileBackLayers';
 import { KEYBOARD_EASING_CSS, KEYBOARD_HIDE_MS, KEYBOARD_SHOW_MS, keyboardKeyframes } from '@/lib/mobileKeyboardTiming';
@@ -8,6 +10,8 @@ import { writeMobileKeyboardVar } from '@/lib/mobileKeyboardInsets';
 import { isBackGuardEntry, pushBackGuard } from '@/lib/router/backGuard';
 import type { JsonValue } from '@/lib/opencode/model';
 import { useUIStore } from '@/stores/useUIStore';
+
+import type { NativeWindowBackground } from './nativeWindowBackground';
 
 export const isCapacitorMobileApp = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -20,11 +24,15 @@ export const isCapacitorMobileApp = (): boolean => {
 
 interface WindowLayoutPlugin {
   get(): Promise<{ edgeToEdge: boolean }>;
+  setBackground(background: NativeWindowBackground): Promise<void>;
 }
 
 const WindowLayout = registerPlugin<WindowLayoutPlugin>('WindowLayout');
+const setWindowBackground = (background: NativeWindowBackground) => WindowLayout.setBackground(background);
 
 export const useNativeMobileChrome = (): void => {
+  useNativeWindowBackground(Capacitor.getPlatform() === 'android' ? setWindowBackground : null);
+
   React.useEffect(() => {
     if (!isCapacitorMobileApp()) return;
 
@@ -411,14 +419,17 @@ export const useNativeMobileLifecycle = (onResume: () => void): void => {
         wasInactiveRef.current = true;
         return;
       }
-      resumeAfterInactive();
+      if (isNativeAppActive() !== false) resumeAfterInactive();
     };
     document.addEventListener('visibilitychange', handleVisibility);
     cleanup.push(() => document.removeEventListener('visibilitychange', handleVisibility));
 
     void import('@capacitor/app').then(async ({ App }) => {
       if (disposed) return;
+      let changed = false;
       const state = await App.addListener('appStateChange', ({ isActive }) => {
+        changed = true;
+        setNativeAppActive(isActive);
         document.documentElement.classList.toggle('oc-native-app-active', isActive);
         if (!isActive) {
           wasInactiveRef.current = true;
@@ -433,6 +444,8 @@ export const useNativeMobileLifecycle = (onResume: () => void): void => {
         return;
       }
       cleanup.push(() => void state.remove(), () => void resume.remove());
+      const { isActive } = await App.getState();
+      if (!disposed && !changed) setNativeAppActive(isActive);
     }).catch(() => undefined);
 
     return () => {

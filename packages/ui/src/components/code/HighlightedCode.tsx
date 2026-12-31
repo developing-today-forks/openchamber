@@ -1,5 +1,4 @@
 import React from 'react';
-import { cn } from '@/lib/utils';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { getMarkdownSyntaxVars } from '@/components/chat/markdown/markdownSyntaxVars';
 import { getHighlightedCode, highlightCode } from '@/components/chat/markdown/highlightedCode';
@@ -23,16 +22,20 @@ const styleString = (style?: React.CSSProperties): string => {
     .join('');
 };
 
-const applyPreStyles = (host: HTMLElement, wrap: boolean, codeStyle?: React.CSSProperties): void => {
+const renderCodeHtml = (
+  host: HTMLElement,
+  html: string,
+  preserveLineEndings: boolean,
+  codeStyle?: React.CSSProperties,
+): void => {
+  host.innerHTML = preserveLineEndings ? html.replaceAll('\r', '&#13;') : html;
   const pre = host.querySelector('pre');
   if (pre) {
     pre.style.margin = '0';
     pre.style.background = 'transparent';
-    pre.style.whiteSpace = wrap ? 'pre-wrap' : 'pre';
-    if (wrap) {
-      pre.style.wordBreak = 'break-word';
-      pre.style.overflowWrap = 'break-word';
-    }
+    pre.style.whiteSpace = 'pre-wrap';
+    pre.style.wordBreak = 'break-word';
+    pre.style.overflowWrap = 'break-word';
   }
   const code = host.querySelector('code');
   if (code) {
@@ -46,19 +49,17 @@ const plainHtml = (code: string): string => `<pre><code>${escapeHtml(code)}</cod
 interface HighlightedCodeProps {
   code: string;
   language: string;
-  className?: string;
   style?: React.CSSProperties;
   codeStyle?: React.CSSProperties;
-  wrap?: boolean;
+  preserveLineEndings?: boolean;
 }
 
 export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
   code,
   language,
-  className,
   style,
   codeStyle,
-  wrap = false,
+  preserveLineEndings = false,
 }) => {
   const { currentTheme } = useThemeSystem();
   const hostRef = React.useRef<HTMLDivElement>(null);
@@ -67,9 +68,9 @@ export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
   React.useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    host.innerHTML = getHighlightedCode(code, (language || 'text').toLowerCase()) ?? plainHtml(code);
-    applyPreStyles(host, wrap, codeStyle);
-  }, [code, language, wrap, codeStyle]);
+    const html = getHighlightedCode(code, (language || 'text').toLowerCase()) ?? plainHtml(code);
+    renderCodeHtml(host, html, preserveLineEndings, codeStyle);
+  }, [code, language, preserveLineEndings, codeStyle]);
 
   React.useEffect(() => {
     const host = hostRef.current;
@@ -77,19 +78,18 @@ export const HighlightedCode: React.FC<HighlightedCodeProps> = ({
     if (getHighlightedCode(code, (language || 'text').toLowerCase())) return;
     let active = true;
     void highlightCode(code, (language || 'text').toLowerCase()).then((html) => {
-      if (!active || !host || !html) return;
-      host.innerHTML = html;
-      applyPreStyles(host, wrap, codeStyle);
+      if (!active || !html) return;
+      renderCodeHtml(host, html, preserveLineEndings, codeStyle);
     });
     return () => {
       active = false;
     };
-  }, [code, language, wrap, codeStyle]);
+  }, [code, language, preserveLineEndings, codeStyle]);
 
   return (
     <div
       ref={hostRef}
-      className={cn('oc-surface-code bg-[var(--syntax-background)] typography-code', className)}
+      className="oc-surface-code bg-[var(--syntax-background)] typography-code"
       // SAFETY: the variables are CSS custom properties, which CSSProperties has no keys for.
       style={{ ...(syntaxVars as React.CSSProperties), ...style }}
     />

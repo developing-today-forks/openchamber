@@ -270,7 +270,6 @@ export class TTSService {
     }
   }
 
-  
   async generateSpeechBuffer(options: SpeechOptions) {
     const { timeoutMs = SPEECH_REQUEST_TIMEOUT_MS } = options;
     const client = await this._getClient();

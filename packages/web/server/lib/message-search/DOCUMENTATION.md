@@ -85,11 +85,15 @@ opens it and walks the session list, which re-reads every session changed
 while search was off and drops deleted ones. Start, stop and delete run one
 after another in the order asked. The status endpoint waits for that queue,
 so it answers with the state a switch or delete just asked for produced, not
-the one before it. Shutdown waits for in-flight session reads and lifecycle
-overlays before the file closes under them.
+the one before it. Shutdown aborts in-flight session reads too, since a
+frozen OpenCode never answers them, and waits for lifecycle overlays before the
+file closes under them.
 
 ## Ownership
 
+- `sqlite.ts` also supplies connections to `../orchestrator/`. Only those
+  writers opt into immediate transactions. Search owns its own file and
+  keeps deferred transactions so rebuilding the index cannot reset history.
 - `sqlite.ts` opens the builtin SQLite (`node:sqlite` on Node and Electron,
   `bun:sqlite` on Bun). No dependency; without either the runtime reports
   itself unavailable and the route answers 503.
@@ -281,9 +285,16 @@ repeatable `exclude` parameter accepts at most 200 session ids. Excluded
 sessions remain hits but leave the first page's totals and directory counts.
 The grouped page walks the chronological message index, chooses each session's
 globally newest filtered match, and applies the cursor to those representatives.
-It stops after `limit + 1` distinct sessions. A second indexed lookup counts
+It stops after `limit + 1` distinct sessions. A separate indexed lookup counts
 matching messages only for the selected sessions. Totals inspect at most 20,000
 matching rows and return `null` when they reach that cap.
+
+### Why grouped search reads message bodies after paging
+
+The chronological scan visits earlier pages and repeated matches in a session.
+Only the selected row keys need full text. A single batch fetch uses the same
+read transaction so a concurrent rebuild cannot change what a key refers to.
+The scan supplies the final order, avoiding a second sort with full bodies.
 
 ### Why a snippet centres on the longest term
 
@@ -324,3 +335,13 @@ afterwards; while search is on a new one starts at once.
 repeated on the sessions endpoint. The message endpoint rejects repeated
 `session`, `role`, `lifecycle`, `order` and `before` values. The sessions
 endpoint rejects repeated `role`, `lifecycle` and `limit` values.
+
+## Storage hygiene
+
+When backfill in `indexer.ts` deletes dropped sessions, it calls `optimizeFts()` (`INSERT INTO messages_fts(messages_fts) VALUES('optimize')`) once after the deletion pass. When `store.ts` closes, it checkpoints WAL (`PRAGMA wal_checkpoint(TRUNCATE)`) and runs `PRAGMA optimize` unless `skipMaintenance` is set (used by `deleteIndex()` right before unlinking the database).
+
+Freed pages go back to the disk only on the idle close (`close({ reclaimSpace: true })` from `createIdleClosingStore`), when at least 1024 pages are free. A new index file is created with `auto_vacuum = INCREMENTAL`, and the idle close gives back at most 8192 pages (32 MB at the default page size) with `PRAGMA incremental_vacuum`. An older file without that mode is rewritten once with `VACUUM` into it, and only when a quarter of it is free; the schema 5 migration's `VACUUM` converts it as well.
+
+### Why space comes back incrementally on the idle close and not with VACUUM on every close
+
+`store.close()` also runs on server shutdown and when search is toggled off, where a user waits for it, so those closes never reclaim. A full `VACUUM` rewrites the whole file: 0.3 s on a 116 MB index on an M-series Mac (measured 2026-12-09), seconds on a 560 MB index or a slow disk, and a call arriving meanwhile waits for it. An incremental step frees 32 MB in about 80 ms without the rewrite, and the next idle close continues. In practice the waste stays small, since new messages reuse freed pages (a long-lived real index measured 0.2% free), so the one-time rewrite of an older file waits until deletions leave a quarter of it unused. Settings had no compaction button added: it would sit beside Rebuild for a problem users rarely have.

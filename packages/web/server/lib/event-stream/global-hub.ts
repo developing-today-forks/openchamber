@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createUpstreamSseReader } from './upstream-reader.js';
 import { parseSseEventEnvelope, serializeMessageStreamWsEvent } from './protocol.js';
 import {
+  decodeOpenChamberCursor,
   encodeOpenChamberCursor,
   isOpenCodeEventId,
   parseSseBlock,
@@ -12,7 +13,9 @@ import { createReplayStore, resolveGlobalReplayFilePath } from './replay-store.j
 import { translateWireEvent } from './translate-v2.js';
 import { createDeltaCoalescer, DELTA_COALESCE_WINDOW_MS } from './delta-coalescer.js';
 import { DEFAULT_RESUME_IDLE_TIMEOUT_MS } from './timeouts.js';
+import { createDeltaVisibility, type DeltaVisibility } from './delta-visibility.js';
 import { createTurnBoundaryOrder } from './turn-boundary-order.js';
+import { createReplayRing } from './replay-ring.js';
 import { isJsonObject } from './guards.js';
 import type { JsonValue, SseEnvelope, StreamEvent, UpstreamConnection } from './contracts.js';
 import type { UpstreamDisconnect, UpstreamError } from './upstream-reader.js';
@@ -49,6 +52,11 @@ interface LocalReplayEntry extends ReplayEntry {
   committedAt: number;
 }
 
+interface RemoteReplayEntry extends ReplayEntry {
+  sequence: number;
+  owner: string;
+}
+
 /** A decoded OpenChamber cursor (sse-cursor.js decodeOpenChamberCursor). */
 export interface OpenChamberCursor {
   stream: string;
@@ -60,6 +68,8 @@ export interface GlobalStreamEvent extends StreamEvent {
   directory: string;
   eventId: string;
   spaceId: string | null;
+  nodeId: string | null;
+  visibility: DeltaVisibility;
   position: number;
   upstream: string;
   local: boolean;
@@ -98,6 +108,10 @@ const MESSAGE_STREAM_GLOBAL_REPLAY_BYTES = 8 * 1024 * 1024;
 const MESSAGE_STREAM_LOCAL_REPLAY_LIMIT = 512;
 const MESSAGE_STREAM_LOCAL_REPLAY_BYTES = 2 * 1024 * 1024;
 const MESSAGE_STREAM_LOCAL_REPLAY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+const MESSAGE_STREAM_REMOTE_REPLAY_LIMIT = 512;
+const MESSAGE_STREAM_REMOTE_REPLAY_BYTES = 2 * 1024 * 1024;
+const MAX_REMOTE_GAP_OWNERS = 256;
 
 const SERVER_CONNECTED_PAYLOAD_TYPE = 'server.connected';
 const GLOBAL_MESSAGE_STREAM_ID = 'global';
@@ -185,8 +199,8 @@ export function createGlobalMessageStreamHub({
   const persisted = durable.load();
 
   const eventSubscribers = new Set<Subscriber<GlobalStreamEvent>>();
-  // The event subscribers that also take the events of isolated spaces.
-  const spaceSubscribers = new Set<Subscriber<GlobalStreamEvent>>();
+  // The event subscribers that also take the events of isolated spaces and other machines.
+  const remoteSubscribers = new Set<Subscriber<GlobalStreamEvent>>();
   const statusSubscribers = new Set<Subscriber<GlobalStreamStatus>>();
   // The replay buffer holds every state frame committed in this process: OpenCode's own events, and
   // the local frames (synthetic announcements, id-less events) that OpenCode cannot reconstruct.
@@ -194,6 +208,7 @@ export function createGlobalMessageStreamHub({
   // resolves to exactly the frames it has not applied.
   const replay: ReplayEntry[] = [];
   const isStaleTurnBoundary = createTurnBoundaryOrder();
+  const visibilityOf = createDeltaVisibility();
   let replayBytes = 0;
   // Local frames retained for replay across a process restart. They are written to the store before
   // the frame is sent; the in-memory buffer is what answers an in-process resume.
@@ -220,6 +235,27 @@ export function createGlobalMessageStreamHub({
   let replaySequence = 0;
   // The OpenChamber stream position of the newest state frame, committed or sent by a resume read.
   let position = persisted.head.position;
+  // A cursor before this position may have missed a host frame the buffer no longer holds.
+  let hostDroppedThrough = position;
+  let resumeOnlyThrough = 0;
+  // Another machine's frames (`nodeId`) have their own bounded buffer, so its traffic never evicts
+  // the host's, and a machine that lost frames is repaired alone instead of resetting every client.
+  const remoteGaps = new Map<string, number>();
+  let remoteCommittedThrough = 0;
+  let remoteDroppedThrough = 0;
+  const remoteReplay = createReplayRing<RemoteReplayEntry>(
+    Math.min(replayLimit, MESSAGE_STREAM_REMOTE_REPLAY_LIMIT),
+    Math.min(replayByteLimit, MESSAGE_STREAM_REMOTE_REPLAY_BYTES),
+    (entry) => {
+      remoteGaps.set(entry.owner, entry.position);
+      remoteDroppedThrough = Math.max(remoteDroppedThrough, entry.position);
+      if (remoteGaps.size > MAX_REMOTE_GAP_OWNERS) {
+        hostDroppedThrough = Math.max(hostDroppedThrough, entry.position);
+        remoteGaps.clear();
+      }
+    },
+  );
+  let upstreamConnectedBefore = false;
 
   let controller: AbortController | null = null;
   let reader: ReturnType<typeof createUpstreamSseReader> | null = null;
@@ -295,7 +331,7 @@ export function createGlobalMessageStreamHub({
     }
   };
 
-  const normalizeEvent = ({ envelope, payload }: StreamEvent): GlobalStreamEvent => {
+  const normalizeEvent = ({ envelope, payload }: StreamEvent, visibility = visibilityOf): GlobalStreamEvent => {
     const directory =
       envelope?.directory && envelope.directory.length > 0 ? envelope.directory : 'global';
     const eventId = envelope?.eventId || envelope?.bufferId || `${replayIdPrefix}${String(++replaySequence).padStart(12, '0')}`;
@@ -303,6 +339,7 @@ export function createGlobalMessageStreamHub({
     // asked for space events, because a consumer that acts on the host's OpenCode by
     // directory must never act on a space's directory.
     const spaceId = envelope?.spaceId && envelope.spaceId.length > 0 ? envelope.spaceId : null;
+    const nodeId = envelope?.nodeId && envelope.nodeId.length > 0 ? envelope.nodeId : null;
     let serializedFrame: string | undefined;
     let translated: TranslatedEvent[] | undefined;
     return {
@@ -311,6 +348,8 @@ export function createGlobalMessageStreamHub({
       directory,
       eventId,
       spaceId,
+      nodeId,
+      visibility: visibility(payload),
       // Assigned when the frame is committed, or when a resume read sends it ahead of the shared
       // stream. A frame with no position is not part of the stream state (a greeting, a resync).
       position: 0,
@@ -336,6 +375,53 @@ export function createGlobalMessageStreamHub({
     };
   };
 
+  // Nothing retained runs on into what follows, so no earlier cursor may replay across this point.
+  const resetReplay = () => {
+    position += 1;
+    replay.length = 0;
+    replayBytes = 0;
+    localEntries = [];
+    localBytes = 0;
+    localGeneration += 1;
+    remoteReplay.clear();
+    remoteGaps.clear();
+    remoteDroppedThrough = 0;
+    hostDroppedThrough = position;
+  };
+
+  const recordReset = () => {
+    // The in-memory reset is a live fact, but the drop marker is a claim about the file, and it
+    // advances only when the reset lands there. A refused reset leaves the store holding the
+    // previous state, so the marker must not claim those frames are dropped from it (#2509).
+    if (durable.appendReset({ position, upstream: latestEventId ?? '' })) {
+      droppedLocalThroughPosition = Math.max(droppedLocalThroughPosition, position);
+    }
+  };
+
+  const commitRemoteEvent = (normalized: GlobalStreamEvent, nodeId: string) => {
+    position += 1;
+    normalized.position = position;
+    normalized.upstream = latestEventId ?? '';
+    normalized.local = true;
+    const serializedFrame = normalized.serialize();
+    remoteCommittedThrough = position;
+    // A resume read running now cannot place this frame among the ones it forwards.
+    localGeneration += 1;
+    // The position is persisted so a restart never hands it to another frame.
+    durable.appendHead({ position, upstream: latestEventId ?? '' });
+    remoteReplay.push({
+      position,
+      sequence: position,
+      owner: nodeId,
+      eventId: normalized.eventId,
+      upstream: normalized.upstream,
+      local: true,
+      serializedFrame,
+      bytes: Buffer.byteLength(serializedFrame),
+      cursor: normalized.cursor(),
+    });
+  };
+
   // Replay and fan-out see the same committed sequence: an event enters the
   // replay buffer in the same step that delivers it, so a client's cursor
   // always names a frame the buffer can find. Durable state is written first,
@@ -343,24 +429,14 @@ export function createGlobalMessageStreamHub({
   const commitEvent = (event: StreamEvent) => {
     const normalized = normalizeEvent(event);
     if (normalized.resync) {
-      // The upstream lost the cursor, so what is retained does not run on into what follows it: a
-      // cursor from before the resync must not replay across it. The resync carries the head OpenCode
-      // restarts from when it has an OpenCode id; otherwise there is no head until the next event.
-      position += 1;
-      replay.length = 0;
-      replayBytes = 0;
-      localEntries = [];
-      localBytes = 0;
-      localGeneration += 1;
+      // The upstream lost the cursor. The resync carries the head OpenCode restarts from when it has
+      // an OpenCode id; otherwise there is no head until the next event.
+      resetReplay();
       latestEventId = isOpenCodeEventId(normalized.eventId) ? normalized.eventId : undefined;
       resumeCursor = latestEventId ?? '';
-      // The in-memory reset above is a live fact — pre-resync frames must not replay across
-      // it — but the drop marker is a claim about the file, and it advances only when the
-      // reset lands there. A refused reset leaves the store holding the pre-resync state,
-      // so the marker must not claim those frames are dropped from it (#2509).
-      if (durable.appendReset({ position, upstream: latestEventId ?? '' })) {
-        droppedLocalThroughPosition = Math.max(droppedLocalThroughPosition, position);
-      }
+      recordReset();
+    } else if (normalized.nodeId !== null) {
+      commitRemoteEvent(normalized, normalized.nodeId);
     } else if (payloadType(normalized.payload) === SERVER_CONNECTED_PAYLOAD_TYPE && !isOpenCodeEventId(normalized.eventId)) {
       // An id-less greeting is OpenCode's hello to one connection, not part of the state a browser
       // holds: it goes live without a position, a cursor or a replay entry. A greeting that carries
@@ -420,6 +496,7 @@ export function createGlobalMessageStreamHub({
         // is answered by the durable store until retention drops it and resets the client.
         replay.length = 0;
         replayBytes = 0;
+        hostDroppedThrough = position;
       } else {
         replay.push(entry);
         replayBytes += bytes;
@@ -427,13 +504,14 @@ export function createGlobalMessageStreamHub({
           const oldest = replay.shift();
           if (!oldest) throw new Error('Replay entry missing');
           replayBytes -= oldest.bytes;
+          hostDroppedThrough = Math.max(hostDroppedThrough, oldest.position);
         }
       }
     }
     // Every client that is live receives every frame, local or not.
 
     for (const subscriber of Array.from(eventSubscribers)) {
-      if (normalized.spaceId !== null && !spaceSubscribers.has(subscriber)) continue;
+      if ((normalized.spaceId !== null || normalized.nodeId !== null) && !remoteSubscribers.has(subscriber)) continue;
       notifySubscriber('event', subscriber, normalized);
     }
   };
@@ -455,6 +533,7 @@ export function createGlobalMessageStreamHub({
     }
     if (!isOpenCodeEventId(normalized.eventId)) return;
     position += 1;
+    resumeOnlyThrough = position;
     normalized.position = position;
     normalized.upstream = normalized.eventId;
     const previousLatestEventId = latestEventId;
@@ -466,32 +545,73 @@ export function createGlobalMessageStreamHub({
     }
   };
 
-  const replayAfter = (eventId: string | null | undefined) => {
-    if (!eventId) {
-      return [];
-    }
-
-    // The head can sit outside the buffer after a resync that named it, so it is answered by the buffer's
-    // whole tail. Any other cursor the buffer does not hold cannot be answered.
-    const index = replay.findIndex((entry) => entry.eventId === eventId);
-    if (index === -1 && eventId !== latestEventId) return null;
-    return index === -1 ? replay.slice() : replay.slice(index + 1);
+  const gapEntry = (nodeId: string, lostThrough: number): ReplayEntry => {
+    const serializedFrame = serializeMessageStreamWsEvent(
+      { type: 'openchamber:node-stream', properties: { nodeId, state: 'gap', wasReady: true } },
+      { directory: 'global' },
+    );
+    return { position: lostThrough, eventId: '', upstream: latestEventId ?? '', serializedFrame, bytes: Buffer.byteLength(serializedFrame), cursor: '' };
   };
 
-  // Answers a versioned OpenChamber cursor from the in-memory buffer only when the buffer is
-  // contiguous from the frame the cursor names. A gap is left to `durableResumePlan`, which can
-  // replay durable local frames and read the upstream events OpenCode still holds.
-  const replayAfterCursor = (cursor: OpenChamberCursor | null | undefined) => {
+  // Host and remote frames after a position, in commit order. A machine that lost frames after it
+  // gets a gap notice, for a client that can repair one machine; any other client must refetch.
+  const tailAfter = (after: number, scopedGaps: boolean): ReplayEntry[] | null => {
+    const lost = [...remoteGaps].filter(([, lostThrough]) => lostThrough > after);
+    if (lost.length > 0 && !scopedGaps) return null;
+    const tail = [...replay, ...remoteReplay.entries()]
+      .filter((entry) => entry.position > after)
+      .sort((a, b) => a.position - b.position);
+    if (lost.length === 0) return tail;
+    // The gap notices carry no cursor, so a tail that stops short of the head names it at the end.
+    const reachesHead = tail.some((entry) => entry.position === position);
+    for (const [nodeId, lostThrough] of lost) tail.unshift(gapEntry(nodeId, lostThrough));
+    if (!reachesHead) {
+      const cursor = cursorAt(position, latestEventId ?? '');
+      const serializedFrame = serializeMessageStreamWsEvent({ type: 'openchamber:replay-cursor' }, { eventId: cursor });
+      tail.push({ position, eventId: latestEventId ?? '', upstream: latestEventId ?? '', serializedFrame, bytes: Buffer.byteLength(serializedFrame), cursor });
+    }
+    return tail;
+  };
+
+  // Answers a versioned OpenChamber cursor from the in-memory buffers only when they are contiguous
+  // from the frame the cursor names. A gap is left to `durableResumePlan`, which can replay durable
+  // local frames and read the upstream events OpenCode still holds.
+  const replayAfterCursor = (cursor: OpenChamberCursor | null | undefined, scopedGaps = false): ReplayEntry[] | null => {
     if (!cursor) return [];
     if (cursor.stream !== GLOBAL_MESSAGE_STREAM_ID) return null;
     if (cursor.position > position) return null;
     if (cursor.position === position) return [];
+    if (cursor.position < hostDroppedThrough) return null;
     const start = replay[0]?.position ?? position + 1;
-    if (cursor.position === start - 1) return replay.slice();
-    const index = replay.findIndex((entry) => entry.position === cursor.position);
-    if (index === -1) return null;
-    if (replay[index]?.upstream !== cursor.upstream) return null;
-    return replay.slice(index + 1);
+    const entry = replay.find((candidate) => candidate.position === cursor.position)
+      ?? remoteReplay.entries().find((candidate) => candidate.position === cursor.position);
+    if (entry) {
+      if (entry.upstream !== cursor.upstream) return null;
+    } else if (cursor.position !== start - 1) {
+      // Remote frames share the position sequence, so the cursor may name the last host frame
+      // dropped, or a machine's frame that is gone, without sitting next to the host buffer.
+      const besideRemote = remoteCommittedThrough > cursor.position && (
+        cursor.position === hostDroppedThrough
+        || (cursor.position <= remoteDroppedThrough && cursor.position > resumeOnlyThrough)
+      );
+      if (!besideRemote) return null;
+    }
+    return tailAfter(cursor.position, scopedGaps);
+  };
+
+  // Takes an OpenChamber cursor, or the id of a buffered frame (an older browser's OpenCode id).
+  const replayAfter = (eventId: string | null | undefined, scopedGaps = false): ReplayEntry[] | null => {
+    if (!eventId) {
+      return [];
+    }
+    const cursor = decodeOpenChamberCursor(eventId);
+    if (cursor) return replayAfterCursor(cursor, scopedGaps);
+
+    // The head can sit outside the buffer after a resync that named it, so it is answered by the buffer's
+    // whole tail. Any other id the buffer does not hold cannot be answered.
+    const entry = replay.find((candidate) => candidate.eventId === eventId);
+    if (!entry && eventId !== latestEventId) return null;
+    return tailAfter(entry ? entry.position : -1, scopedGaps);
   };
 
   // What a cursor the buffer cannot answer still needs. `entries` covers the local frames in the gap
@@ -501,6 +621,8 @@ export function createGlobalMessageStreamHub({
     if (!cursor || cursor.stream !== GLOBAL_MESSAGE_STREAM_ID) return null;
     if (cursor.position > position) return null;
     if (cursor.position === position) return { kind: 'locals', upstream: '', entries: [] };
+    // Another machine's frames are not in the durable store, and OpenCode cannot replay them.
+    if (remoteCommittedThrough > cursor.position) return null;
     // A local frame after the cursor was dropped: OpenCode cannot reconstruct it.
     if (cursor.position < droppedLocalThroughPosition) return null;
 
@@ -547,6 +669,15 @@ export function createGlobalMessageStreamHub({
       onConnect({ lastEventId }) {
         if (!isCurrentReader()) return;
         greetings.connected(lastEventId);
+        // Without an OpenCode cursor the new connection replays nothing, so what is buffered no
+        // longer runs on into what follows.
+        if (upstreamConnectedBefore && !isOpenCodeEventId(lastEventId)) {
+          resetReplay();
+          latestEventId = undefined;
+          resumeCursor = '';
+          recordReset();
+        }
+        upstreamConnectedBefore = true;
         connected = true;
         everConnected = true;
         notifyStatus({ type: 'connect' });
@@ -561,7 +692,7 @@ export function createGlobalMessageStreamHub({
         if (isHiddenPayload(event?.payload) || isStaleTurnBoundary(event.payload)) return;
         for (const admitted of greetings.admit(event)) {
           for (const payload of admitPayload(admitted.payload)) {
-            coalescer.push(payload === admitted.payload ? admitted : { envelope: { directory: admitted.envelope.directory, spaceId: admitted.envelope.spaceId ?? null }, payload });
+            coalescer.push(payload === admitted.payload ? admitted : { envelope: { directory: admitted.envelope.directory, spaceId: admitted.envelope.spaceId ?? null, nodeId: admitted.envelope.nodeId ?? null }, payload });
           }
         }
       },
@@ -615,6 +746,8 @@ export function createGlobalMessageStreamHub({
   // without one. Each callback runs once, after the read has ended.
   const openUpstreamAfter = (cursor: string, { onEvent, onCaughtUp, onIdle, onResync, onFailed }: UpstreamReadHandlers) => {
     const readController = new AbortController();
+    // The read replays older events, which must not disturb what the live stream's tracker holds.
+    const readVisibility = createDeltaVisibility();
     // A local frame committed while this read runs is a frame its plan did not include: the read
     // cannot place it among the upstream frames it forwards, so the client refetches instead.
     const localAtStart = localGeneration;
@@ -651,7 +784,7 @@ export function createGlobalMessageStreamHub({
       idleTimer.unref?.();
     };
     const readEvent = (event: StreamEvent) => {
-      const normalized = normalizeEvent(event);
+      const normalized = normalizeEvent(event, readVisibility);
       if (normalized.resync) {
         finish();
         onResync();
@@ -664,7 +797,7 @@ export function createGlobalMessageStreamHub({
         onFailed();
         return;
       }
-      if (replayAfter(normalized.eventId) !== null) {
+      if (normalized.eventId === latestEventId || replay.some((entry) => entry.eventId === normalized.eventId)) {
         assignResumeCursorFromBuffer(normalized);
         finish();
         onCaughtUp(normalized);
@@ -736,6 +869,10 @@ export function createGlobalMessageStreamHub({
     headCursor() {
       return cursorAt(position, latestEventId ?? '');
     },
+    /** The current stream position, whether or not OpenCode has sent an event. */
+    cursor() {
+      return cursorAt(position, latestEventId ?? '');
+    },
     isConnected() {
       return connected;
     },
@@ -743,28 +880,31 @@ export function createGlobalMessageStreamHub({
     hasConnected() {
       return everConnected;
     },
-    subscribeEvent(subscriber: Subscriber<GlobalStreamEvent>, { spaces = false } = {}) {
+    subscribeEvent(subscriber: Subscriber<GlobalStreamEvent>, { remotes = false, spaces = false }: { remotes?: boolean; spaces?: boolean } = {}) {
       eventSubscribers.add(subscriber);
-      if (spaces) spaceSubscribers.add(subscriber);
+      if (remotes || spaces) remoteSubscribers.add(subscriber);
       return () => {
         eventSubscribers.delete(subscriber);
-        spaceSubscribers.delete(subscriber);
+        remoteSubscribers.delete(subscriber);
       };
     },
     /**
-     * One event of an isolated space, from that space's own connection, entered here as if it
-     * had arrived upstream: numbered, coalesced, replayed and fanned out with the host's, so
-     * a client keeps one cursor for everything. `directory` is the space's, `spaceId` marks it.
+     * One event of an isolated space or another machine, from its own connection, entered here as
+     * if it had arrived upstream: numbered, coalesced, replayed and fanned out with the host's, so
+     * a client keeps one cursor for everything. `spaceId` or `nodeId` marks it.
      */
-    injectEvent({ payload, directory, spaceId, eventId }: { payload: JsonValue; directory: string; spaceId: string | null; eventId?: string }) {
+    injectEvent({ payload, directory, spaceId = null, nodeId = null, eventId }: { payload: JsonValue; directory: string; spaceId?: string | null; nodeId?: string | null; eventId?: string }) {
       if (isStaleTurnBoundary(payload)) return;
       // The OpenCode id of a followed upstream or a space's stream is kept, so it is replayed like the host's
       // events. An event without one (a synthetic announcement) is numbered by the hub and is a local frame.
-      coalescer.push({ envelope: { directory, spaceId, eventId }, payload });
+      coalescer.push({ envelope: { directory, spaceId, nodeId, eventId }, payload });
     },
     /** Local frames retained for restart replay. */
     localFrames() {
       return localEntries.length;
+    },
+    hasRemoteFrames() {
+      return remoteCommittedThrough > 0;
     },
     subscribeStatus(subscriber: Subscriber<GlobalStreamStatus>) {
       statusSubscribers.add(subscriber);

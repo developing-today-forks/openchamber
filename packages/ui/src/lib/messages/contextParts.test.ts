@@ -7,7 +7,6 @@ import {
     createContextPart,
     draftFromContextPayload,
     formatContextText,
-    hasContextParts,
     readContextPart,
     type ContextPartPayload,
 } from './contextParts';
@@ -330,11 +329,14 @@ describe('round-trip through part metadata', () => {
             metadata: { [CONTEXT_METADATA_KEY]: { kind: 'github-issue', number: 0, title: 't', url: 'u' } },
         })).toBeNull();
     });
+});
 
-    test('hasContextParts detects user-attached context in a message', () => {
-        const quote = asPart(contextPayloadFromDraft(draft({ source: 'chat-quote', fileLabel: 'msg_1' })));
-        expect(hasContextParts([quote])).toBe(true);
-        expect(hasContextParts([{ type: 'text' }])).toBe(false);
-        expect(hasContextParts([])).toBe(false);
+describe('lead-return context', () => {
+    test('carries the note for the lead as its text and reads back from the message it rode on', () => {
+        const payload: ContextPartPayload = { kind: 'lead-return', awayMinutes: 120, turns: 3, atLeast: false, questions: 0 };
+        const part = createContextPart(payload);
+        expect(part.text.startsWith('The user is back after about 2 hours. Since their last message this session ran 3 turns on its own.')).toBe(true);
+        expect(readContextPart({ type: 'text', metadata: JSON.parse(JSON.stringify(part.metadata)) })).toEqual(payload);
+        expect(draftFromContextPayload(payload)).toBeNull();
     });
 });

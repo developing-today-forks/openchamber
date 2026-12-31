@@ -14,8 +14,11 @@ import * as sessionActions from '@/sync/session-actions';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import type { Part } from '@/lib/opencode/model';
+import { useAgentMemoryStore } from '@/stores/useAgentMemoryStore';
+import { resetSessionKnowledge } from '@/stores/useSessionKnowledgeStore';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useGuestsStore } from '@/lib/guests/store';
 import { useGuestItemStore } from '@/lib/guests/item-store';
 import { connectMobileWorkspaceOpener, type MobileWorkspaceTab } from '@/lib/mobileWorkspaceTabs';
@@ -70,6 +73,8 @@ describe('agent-linked threads in the context section', () => {
     await act(async () => store.setState({ session: [sessionWith(linked)] }));
   };
   // The skills list answered for a `/api/config/skills` request URL.
+  let memories: string[] = [];
+  let deleteGate: Promise<void> = Promise.resolve();
   let skillsFor = (_url: string): Array<{ name: string; path: string; scope: string; source: string }> => [];
   const unlinkButtons = () => Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-label="Remove link"]'));
 
@@ -93,10 +98,21 @@ describe('agent-linked threads in the context section', () => {
       }
     };
     skillsFor = () => [];
-    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    memories = [];
+    resetSessionKnowledge();
+    useAgentMemoryStore.getState().reset();
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const target = String(input instanceof Request ? input.url : input);
       if (target.includes('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
-      if (target.includes('/session-knowledge/summary')) return Response.json({ notes: [], plans: [], memory: { global: 0, project: 0 } });
+      if (target.includes('/session-knowledge/summary')) return Response.json({ notes: [], plans: [], memory: { global: memories.length, project: 0 } });
+      if (target.includes('/agent-memory/')) {
+        if ((input instanceof Request ? input.method : init?.method) === 'DELETE') {
+          await deleteGate;
+          memories = memories.filter((id) => !target.includes(`/agent-memory/${id}?`));
+          return Response.json({ ok: true });
+        }
+        return Response.json({ global: memories.map((id) => ({ id, title: id, body: id })), project: [] });
+      }
       if (target.includes('/config/skills')) return Response.json({ skills: skillsFor(target) });
       if (target.includes('/frame-grant')) return Response.json({ grant: 'grant-test', expiresAt: Date.now() + 60_000 });
       if (target.includes('/auth/url-token')) return Response.json({ token: 'scoped-test', expiresAt: Date.now() + 60_000 });
@@ -134,6 +150,30 @@ describe('agent-linked threads in the context section', () => {
     unlink.mockRestore();
   });
 
+  test('counts a memory added or deleted while the panel is open, inside the minute an answer is reused for', async () => {
+    const memoryCount = () => [...container.querySelectorAll('div')]
+      .map((element) => element.textContent?.trim().match(/^(\d+) memor(?:y|ies)\b/)?.[1]).find(Boolean) ?? null;
+    const settle = async () => { for (let round = 0; round < 20; round += 1) await act(async () => { await Promise.resolve(); }); };
+    const memory = useAgentMemoryStore.getState();
+    memories = ['mem_1'];
+    await act(async () => memory.load(null));
+    memories = ['mem_1', 'mem_2'];
+    await act(async () => memory.load(null));
+    await settle();
+    expect(memoryCount()).toBe('2');
+
+    // The list drops the entry before the server has; the count read then must not stick.
+    let release = () => {};
+    deleteGate = new Promise((resolve) => { release = resolve; });
+    let deleting: Promise<boolean> | undefined;
+    await act(async () => { deleting = memory.deleteEntry('global', 'mem_2'); });
+    await settle();
+    release();
+    await act(async () => { await deleting; });
+    await settle();
+    expect(memoryCount()).toBe('1');
+  });
+
   test('names the repository of a link outside the project after its number', async () => {
     await render();
     outsideRepository = 'dotnet/runtime';
@@ -151,6 +191,34 @@ describe('agent-linked threads in the context section', () => {
     expect(reported.mock.calls[0]?.[0]).toBe('Could not remove the link');
     reported.mockRestore();
     unlink.mockRestore();
+  });
+
+  test('counts only runtime skills allowed in the session directory', async () => {
+    const store = getSyncChildStores().getChild(directory);
+    if (!store) throw new Error('Expected directory store');
+    const original = useSkillsStore.getState();
+    try {
+      await act(async () => {
+        useSkillsStore.setState({
+          modelSkillIdsByDirectory: { [directory]: ['demo', 'tools:a', 'tools:b', 'off'], '/other': ['other'] },
+          policiesByDirectory: { [directory]: [{ resource: 'skill:off', effect: 'deny', path: null }] },
+        });
+        store.setState({ session: [{ ...sessionWith([]), permissions: [
+          { action: 'skill', resource: 'tools:*', effect: 'deny' },
+          { action: 'skill', resource: 'tools:b', effect: 'ask' },
+          { action: 'skill', resource: 'DEMO', effect: 'deny' },
+        ] }] });
+      });
+      expect(container.textContent).toContain('2 skills');
+      await act(async () => { useSkillsStore.setState({ skillRulesIgnoreCase: true }); });
+      expect(container.textContent).toContain('1 skill');
+      await publish([]);
+      expect(container.textContent).toContain('3 skills');
+      await act(async () => { useSkillsStore.setState({ modelSkillIdsByDirectory: { [directory]: [] } }); });
+      expect(container.textContent).not.toContain('skills');
+    } finally {
+      await act(async () => { useSkillsStore.setState(original); });
+    }
   });
 
   test('lists the skills the session loaded and opens each where it lives', async () => {
@@ -207,6 +275,43 @@ describe('agent-linked threads in the context section', () => {
     useProjectsStore.setState(originalProjects, true);
   });
 
+  test('on the phone Work status opened before the folder is known fills in once it is', async () => {
+    const originalDirectory = useDirectoryStore.getState();
+    const originalSessionUI = useSessionUIStore.getState();
+    useDirectoryStore.setState({ currentDirectory: '' });
+    useSessionUIStore.setState({ currentSessionId: 'session-unplaced' });
+    const { MobileStatusPane } = await import('@/apps/MobileStatusPane');
+    const { ErrorBoundary } = await import('@/components/ui/ErrorBoundary');
+    const { createWebAPIs } = await import('../../../../../web/src/api/index');
+    const apis = createWebAPIs();
+    const renderPane = (syncDirectory: string) => act(async () => root.render(
+      <I18nProvider>
+        <RuntimeAPIContext.Provider value={apis}>
+          <SyncProvider sdk={sdk} directory={syncDirectory}>
+            <ErrorBoundary>
+              <MobileStatusPane visible onLeave={() => undefined} sectionsDialogOpen={false} onSectionsDialogOpenChange={() => undefined} />
+            </ErrorBoundary>
+          </SyncProvider>
+        </RuntimeAPIContext.Provider>
+      </I18nProvider>,
+    ));
+    try {
+      await renderPane('');
+      expect(container.querySelector('[data-theme-part="work-status"]')).not.toBeNull();
+      expect(container.querySelector('[data-work-status-section]')).toBeNull();
+
+      await act(async () => useDirectoryStore.setState({ currentDirectory: directory }));
+      await renderPane(directory);
+      const store = getSyncChildStores().getChild(directory);
+      await act(async () => store?.setState({ session: [{ ...sessionWith([linearIssue]), id: 'session-unplaced' }] }));
+      expect(container.querySelector('[data-theme-part="work-status"]')?.textContent).toContain('Broken login');
+    } finally {
+      await act(async () => root.render(null));
+      useDirectoryStore.setState(originalDirectory, true);
+      useSessionUIStore.setState(originalSessionUI, true);
+    }
+  });
+
   test('on the phone a link an extension opens in its workspace tab keeps the drawer open on that tab', async () => {
     const originalGuests = useGuestsStore.getState();
     const tasksUrl = 'https://tasks.example.com/tasks/DEMO-12';
@@ -234,7 +339,7 @@ describe('agent-linked threads in the context section', () => {
     const themeContext: ThemeContextValue = {
       currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
       reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-      isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+      themeMode: 'light', setThemeMode: () => {},
       lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
     };
     // The phone shell around the real drawer, wired the way MobileApp wires it.

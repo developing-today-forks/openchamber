@@ -1,5 +1,12 @@
 import { DirectoryActionIndicator } from './DirectoryActionIndicator';
-import { useSessionTurnActivity } from '@/sync/global-session-status';
+import { useSessionTurnActivityDetails } from '@/sync/global-session-status';
+import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
+import { operatorChildRemoteOwner } from '@/lib/sessionOperatorChild';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { useMachineBranch } from '@/hooks/useMachineBranch';
+import { MachineIcon } from '@/components/icon/MachineIcon';
+import { useRowPlaceMark } from './rowPlace';
+import { FolderGoneMark, HubOwnedMark } from './RowOriginMarks';
 import { SessionRunDuration } from './SessionRunDuration';
 import { SessionTimestamps } from './SessionTimestamps';
 import { getSessionActivityTime } from '@/sync/session-ordering';
@@ -20,7 +27,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { dropdownMenuItemClass, dropdownMenuPopupClass, dropdownMenuSeparatorClass, dropdownMenuSubTriggerClass } from '@/components/ui/dropdown-menu.styles';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { cn, formatDirectoryName } from '@/lib/utils';
+import { cn, formatDirectoryName, getRevealLabelKey } from '@/lib/utils';
 import { canUseElectronDesktopIPC, getMiniChatRuntimeArgs, invokeDesktop, isVSCodeRuntime } from '@/lib/desktop';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
@@ -29,7 +36,7 @@ import { ChangeSessionLocationDialog } from '@/components/session/ChangeSessionL
 import { isSessionPinned } from '@/lib/sessionPins';
 import { toggleSessionPin } from '@/sync/session-pins';
 import { Icon } from "@/components/icon/Icon";
-import { buildExportFilename, downloadAsMarkdown, formatSessionAsMarkdown, getExportRevealLabelKey, revealExportedMarkdown, saveAsMarkdownDesktop } from '@/lib/exportSession';
+import { buildExportFilename, downloadAsMarkdown, formatSessionAsMarkdown, revealExportedMarkdown, saveAsMarkdownDesktop } from '@/lib/exportSession';
 import type { ChildSessionExport } from '@/lib/exportSession';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { useGuestActions } from '@/hooks/useGuestSurfaces';
@@ -48,9 +55,9 @@ import { useSessionRowOrderRegistry } from './sessionRowOrder';
 import { canShowSessionWorktreeMenu, getSessionWorktreeMenuDisabled, nodeContainsSessionId, nodeHasPinnedMembershipChange, resolveTooltipBranchLabel, selectBlockingBadgeSessionScopes, type BlockingBadgeSessionScope } from './sessionNodeItemUtils';
 import { useSessionRowMenuState } from './useSessionRowMenuState';
 import { buildActiveSessionTreeFromCache, collectSessionMoveDescendants } from './sessionSubtreeActions';
-import type { SessionNode } from '../types';
+import type { RowPlace, SessionNode } from '../types';
 import { hasTreeSlotContext, isMixedZoneContext, isMultiLineTimelineContext, type SessionSidebarRenderContext } from '../sessionSidebarRowModel';
-import { SessionTimelineRowBody } from './SessionTimelineRowBody';
+import { SessionTimelineRowBody, TimelineProjectIcon } from './SessionTimelineRowBody';
 import { sessionTreeRowPaddingLeft } from './sessionTreeGeometry';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
 import { formatProjectLabel, formatSessionCompactDateLabel, formatSessionDateLabel, normalizePath, renderHighlightedText } from '../utils';
@@ -73,7 +80,7 @@ import { getCurrentSessionAssist } from '@/lib/sessionAssistMetadata';
 import { isDoneSuggested, isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { setSessionWorkState } from '@/sync/session-actions';
 import { useSessionWarmingStore, useSessionWarmUntil } from '@/stores/useSessionWarmingStore';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { traitsOf } from '@/lib/locations/traits';
 import { sessionGoalStatusColor, sessionGoalStatusLabelKey } from '@/lib/sessionGoalPresentation';
 import { getChatsRootFromDirectory, isChatDirectoryPath } from '@/lib/chatDirectories';
 import { getMultiRunIdentity, sameMultiRunIdentity } from '@/lib/multirun/identity';
@@ -100,8 +107,9 @@ import {
 type SecondaryMeta = {
   projectLabel?: string | null;
   branchLabel?: string | null;
-  /** The branch label is an isolated space's name; the row marks it with the space's container icon. */
-  inSpace?: boolean;
+  machineName?: string | null;
+  /** The session lives in an isolated space (the branch label is then the space's name) or on another machine. */
+  place?: RowPlace | null;
 };
 
 export type SessionNodeItemProps = {
@@ -270,7 +278,7 @@ const QuickSessionAction = React.memo(function QuickSessionAction({
         <button
           type="button"
           className={cn(
-            'inline-flex items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-opacity',
+            'inline-flex items-center justify-center rounded-md oc-control-focus outline-none transition-opacity',
             shiftHeld
               ? 'text-destructive hover:text-destructive'
               : 'text-muted-foreground hover:text-foreground',
@@ -427,12 +435,16 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   // project's own icon (a chat its chat mark); the row reads exactly that one
   // project record, and `find` keeps the reference stable between renders.
   const showsProjectMark = renderContext === 'timeline-mixed' || renderContext === 'mixed-flat' || hasProjectLine;
-  const timelineProject = useProjectsStore(
+  const registeredProject = useProjectsStore(
     React.useCallback((state) => {
       if (!showsProjectMark || !projectId) return null;
       return state.projects.find((entry) => entry.id === projectId) ?? null;
     }, [showsProjectMark, projectId]),
   );
+  // A project only another machine has is not registered here; the row's own label names it.
+  const machineProjectLabel = secondaryMeta?.place === 'machine' ? secondaryMeta.projectLabel : null;
+  const timelineProject = registeredProject
+    ?? (showsProjectMark && projectId && machineProjectLabel ? { id: projectId } : null);
   const showsChatMark = showsProjectMark && !projectId && isChatDirectoryPath(session.directory);
   const tooltipProjectLabel = secondaryMeta?.projectLabel
     ?? (projectLabelFromStore ? formatProjectLabel(projectLabelFromStore) : null);
@@ -442,7 +454,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   // worktree fallback.
   const tooltipBranchLabel = resolveTooltipBranchLabel(secondaryMeta, node.worktree?.branch ?? null);
   // A space's name stands where a branch would; the mark beside it is the space's, as on its group.
-  const branchInSpace = secondaryMeta?.inSpace === true;
+  const branchPlace = secondaryMeta?.place ?? null;
+  const machineName = branchPlace === 'machine' ? secondaryMeta?.machineName ?? null : null;
   // The branch's change request, the changes and issues linked to the session, with live state (upstream useSessionRefLines).
   const { refLines, branchPrIconColor } = useSessionRefLines(session, node.worktree, isVSCode);
   const primaryRef = refLines[0] ?? null;
@@ -454,6 +467,9 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const isActive = isCurrentSession && !chatCovered;
 
   const sessionDirectory = normalizePath(session.directory ?? null) ?? normalizePath(groupDirectory ?? null);
+  const machineBranch = useMachineBranch(branchPlace === 'machine' ? sessionDirectory : null);
+  const branchLabel = branchPlace === 'machine' ? machineBranch ?? tooltipBranchLabel : tooltipBranchLabel;
+  const placeMark = useRowPlaceMark(branchPlace, machineName, sessionDirectory);
   // Ref chips open their item in the Tracker through the row's project. The
   // project's root path resolves without the live worktree map, which a
   // session in a worktree outside the root does not until that map arrives.
@@ -520,11 +536,12 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const isZombie = useViewportStore(
     React.useCallback((state) => Boolean(state.sessionMemoryState.get(viewportSessionKey(session.id))?.isZombie), [session.id]),
   );
-  const turnActivity = useSessionTurnActivity(session.id);
+  const { activity: turnActivity, sourceSessionId } = useSessionTurnActivityDetails(session.id, getBtwSessionID(session));
   const isStreaming = turnActivity !== null;
+  const activitySessionId = sourceSessionId ?? session.id;
   // Read as a boolean, not as the value: the row must not re-render on every
   // tick of the counter it only decides to mount.
-  const hasActivityDuration = useHasSessionActivityDuration(session.id, isStreaming);
+  const hasActivityDuration = useHasSessionActivityDuration(activitySessionId, isStreaming);
   const isMovingToWorktree = useIsSessionWorktreeMovePending(session.id);
   const [changeLocationDialogOpen, setChangeLocationDialogOpen] = React.useState(false);
   const isAiRenaming = useIsSessionAiRenamePending(session.id, sessionDirectory);
@@ -546,11 +563,11 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     }
   };
   // Per-session warming is offered only while Settings chose it, for a root
-  // session the host's OpenCode runs (a space's sessions run on its own).
+  // session whose location can be warmed (a space's sessions run on its own).
   const perSessionWarming = useSessionWarmingStore((state) => state.enabled);
   const isWarmed = useSessionWarmUntil(session.id) !== undefined;
   const canKeepWarm = perSessionWarming && !archivedBucket && !node.session.parentID
-    && Boolean(sessionDirectory) && !isSpaceDirectory(sessionDirectory);
+    && Boolean(sessionDirectory) && traitsOf(sessionDirectory).warming;
   const toggleSessionWarm = async () => {
     if (!sessionDirectory) return;
     try {
@@ -581,7 +598,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const expansionKey = legacyContextKey;
   const isExpanded = hasSessionSearchQuery ? true : expandedParents.has(expansionKey);
   const blockingBadgeSessionScopes = React.useMemo(
-    () => timelineBadgeSessionScopes ?? selectBlockingBadgeSessionScopes(node, isExpanded, sessionDirectory),
+    () => timelineBadgeSessionScopes ?? selectBlockingBadgeSessionScopes(node, isExpanded, sessionDirectory, node.children),
     [isExpanded, node, sessionDirectory, timelineBadgeSessionScopes],
   );
   const {
@@ -687,7 +704,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     if (savedPath) {
       toast.success(t('sessions.sidebar.session.export.success'), {
         action: {
-          label: t(getExportRevealLabelKey()),
+          label: t(getRevealLabelKey()),
           onClick: () => {
             void revealExportedMarkdown(savedPath).then((revealed) => {
               if (!revealed) {
@@ -849,7 +866,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
           className={cn(
             'oc-ref-tint-scope group relative my-0.5 flex items-center rounded-md pe-2.5',
             isOneLineTimelineRow ? 'py-1' : 'py-1.5',
-            isActive && 'bg-interactive-selection/70 text-interactive-selection-foreground',
+            isActive && 'oc-selected session-row-raised text-interactive-selection-foreground',
           )}
         >
           <SessionTimelineRowBody
@@ -860,8 +877,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
             projectLine={hasProjectLine}
             title={renameForm}
             titleClassName="text-foreground"
-            branchLabel={tooltipBranchLabel}
-            spaceMark={branchInSpace ? t('sessions.sidebar.group.space') : null}
+            branchLabel={branchLabel}
+            placeMark={placeMark}
             statusDot={null}
             pinnedMarker={null}
             timeSlot={sessionCompactUpdatedLabel}
@@ -972,7 +989,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         }
       }}
       className={cn(
-        'inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none',
         stateInSlot && 'opacity-0 transition-opacity group-hover:opacity-100 group-has-[:focus-visible]:opacity-100',
       )}
       aria-label={isExpanded
@@ -1551,8 +1568,11 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     </RowMarkTooltip>
   ) : null);
   const permissionLabel = t('sessions.sidebar.session.status.permissionRequired');
-  const rowBadges = (hasPendingPermission || hasPendingForm) ? (
+  const remoteOwner = operatorChildRemoteOwner(session.metadata);
+  const rowBadges = (
     <>
+      {remoteOwner ? <HubOwnedMark hub={remoteOwner.hubLabel} /> : null}
+      {archivedBucket ? null : <FolderGoneMark directory={session.directory} />}
       {hasPendingPermission ? (
         <RowMarkTooltip label={permissionLabel}>
           <span className="inline-flex flex-shrink-0 items-center rounded bg-destructive/10 px-1 py-0.5 text-destructive" aria-label={permissionLabel}>
@@ -1568,7 +1588,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         </RowMarkTooltip>
       ) : null}
     </>
-  ) : null;
+  );
 
   // The PR (or issue) badge carries its own tooltip (status text) and opens
   // it: timeline rows have no whole-row tooltip, so this is where that lives.
@@ -1578,7 +1598,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         <button
           type="button"
           className={cn(
-            'inline-flex flex-shrink-0 items-center gap-1 rounded typography-micro hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:no-underline',
+            'inline-flex flex-shrink-0 items-center gap-1 rounded typography-micro hover:underline oc-control-focus outline-none disabled:cursor-default disabled:no-underline',
             primaryRef.color ? 'oc-ref-tint' : 'text-muted-foreground',
           )}
           style={primaryRef.color ? refTintStyle(primaryRef.color) : undefined}
@@ -1628,14 +1648,14 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         : showUnreadStatus || hasPendingPermission || hasPendingForm
           ? 'font-semibold text-foreground'
           : isStreaming ? 'text-foreground' : 'text-muted-foreground'}
-      branchLabel={tooltipBranchLabel}
-      spaceMark={branchInSpace ? t('sessions.sidebar.group.space') : null}
+      branchLabel={branchLabel}
+      placeMark={placeMark}
       statusDot={stateInSlot ? null : liveStateMark}
       pinnedMarker={isPinnedSession && !isSessionActionPending && !hidePinnedMarker ? pinnedMarkerContent : null}
       timeSlot={showActivityDuration
         ? (isStreaming && countFromInput
-          ? <SessionRunDuration sessionId={session.id} running fallback={<SessionActivityDuration sessionId={session.id} running className="typography-micro" />} />
-          : <SessionActivityDuration sessionId={session.id} running={isStreaming} className="typography-micro" />)
+          ? <SessionRunDuration sessionId={activitySessionId} running fallback={<SessionActivityDuration sessionId={activitySessionId} running className="typography-micro" />} />
+          : <SessionActivityDuration sessionId={activitySessionId} running={isStreaming} className="typography-micro" />)
         : lastRunWhenIdle && !isStreaming
           ? <SessionRunDuration sessionId={session.id} running={false} fallback={sessionCompactUpdatedLabel} />
           : sessionCompactUpdatedLabel}
@@ -1740,6 +1760,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                 data-session-row={session.id}
                 data-session-scope={selectionScopeKey ?? ''}
                 data-session-archived={archivedBucket ? '1' : '0'}
+                data-theme-part="session-row"
+                data-session-activity={hasPendingPermission || hasPendingForm ? 'waiting' : isStreaming ? 'busy' : session.outcome === 'failed' ? 'failed' : 'idle'}
                 aria-current={isActive ? 'page' : undefined}
                 onClick={handleRowBackgroundClick}
                 // List rows have no gutter: their content sits 10px in.
@@ -1752,7 +1774,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                   // Tree rows sit a little tighter than the timeline's.
                   isTimelineRow ? (isOneLineTimelineRow ? 'py-1' : 'py-1.5') : 'py-[3px]',
                   !(isActive || isRowSelected) && 'hover:bg-interactive-hover/60',
-                  (isActive || isRowSelected) && 'bg-interactive-selection/70 text-interactive-selection-foreground',
+                  (isActive || isRowSelected) && 'oc-selected text-interactive-selection-foreground',
+                  isActive && !isRowSelected && 'session-row-raised',
                   isRowSelected && 'ring-1 ring-inset ring-border',
                 )}
               />
@@ -1794,7 +1817,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                       handleSessionDoubleClick(session.id, sessionTitle);
                     }}
                     className={cn(
-                      'flex min-w-0 flex-1 cursor-pointer flex-col gap-0 overflow-hidden text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring text-foreground select-none',
+                      'flex min-w-0 flex-1 cursor-pointer flex-col gap-0 overflow-hidden text-start oc-control-focus outline-none text-foreground select-none',
 	                      isTouchPressed && 'bg-interactive-hover/70',
                       // Hover-revealed actions overlay the body, which keeps
                       // its width; only permanent actions take room.
@@ -1817,16 +1840,24 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                     </div>
                     {tooltipProjectLabel ? (
                       <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                        <Icon name="folder" className="h-3 w-3 flex-shrink-0" />
+                        {timelineProject
+                          ? <TimelineProjectIcon project={timelineProject} label={null} />
+                          : <Icon name="folder" className="h-3 w-3 flex-shrink-0" />}
                         <span className="min-w-0 truncate">{tooltipProjectLabel}</span>
                       </div>
                     ) : null}
-                    {tooltipBranchLabel ? (
+                    {branchLabel ? (
                       <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                        {branchInSpace
+                        {branchPlace === 'space'
                           ? <Icon name="box-3" className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
                           : <Icon name="git-branch" className={cn('h-3 w-3 flex-shrink-0', branchPrIconColor && 'oc-ref-tint')} style={branchPrIconColor ? refTintStyle(branchPrIconColor) : undefined} />}
-                        <span className="min-w-0 truncate">{tooltipBranchLabel}</span>
+                        <span className="min-w-0 truncate">{branchLabel}</span>
+                      </div>
+                    ) : null}
+                    {branchPlace === 'machine' && machineName ? (
+                      <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                        <MachineIcon nodeId={nodeIdOfLocation(sessionDirectory) ?? 'unknown'} className="h-3 w-3 flex-shrink-0" aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machine')} />
+                        <span dir="auto" className="min-w-0 truncate">{machineName}</span>
                       </div>
                     ) : null}
                     {refLines.length > 0 ? <SidebarRefLinks items={refLines} directory={trackerDirectory} /> : null}
@@ -1870,7 +1901,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                   <button
                     type="button"
                     className={cn(
-                      'inline-flex items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-opacity',
+                      'inline-flex items-center justify-center rounded-md oc-control-focus outline-none transition-opacity',
                       actionButtonSizeClass,
                       isInWork ? 'text-status-success' : 'text-muted-foreground hover:text-foreground',
                     )}
@@ -1908,7 +1939,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                   <button
                     type="button"
                     className={cn(
-                      'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-opacity',
+                      'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none transition-opacity',
                       actionButtonSizeClass,
                     )}
                     aria-label={t('sessions.sidebar.session.actions.openInEditor')}
@@ -1930,7 +1961,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                 <button
                   type="button"
                   className={cn(
-                    'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-opacity',
+                    'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none transition-opacity',
                     !alwaysShowActions
                       ? (isSessionMenuOpen
                           ? 'h-4 w-4 opacity-100'
@@ -2028,7 +2059,8 @@ const getNodeSessionDirectory = (node: SessionNode): string | null => {
 const isSecondaryMetaEqual = (prev?: SecondaryMeta | null, next?: SecondaryMeta | null): boolean => {
   return (prev?.projectLabel ?? null) === (next?.projectLabel ?? null)
     && (prev?.branchLabel ?? null) === (next?.branchLabel ?? null)
-    && (prev?.inSpace ?? false) === (next?.inSpace ?? false);
+    && (prev?.machineName ?? null) === (next?.machineName ?? null)
+    && (prev?.place ?? null) === (next?.place ?? null);
 };
 
 const getMenuSessionIdFromKey = (props: SessionNodeItemProps): string | null => {

@@ -1,52 +1,25 @@
 import type { JsonValue } from '@openchamber/sdk';
+import { z } from 'zod';
 import { compressP256PublicJwk, decompressP256PublicJwk } from './p256Point';
+import { normalizeHttpUrl, normalizePairingCandidate, normalizeWsUrl, type PairingDirectCandidate, type PairingEndpointCandidate, type PairingRelayCandidate } from './pairingCandidates';
+import { pairingHeaderOrigin, pairingHeadersSchema, type PairingHeaderRefusal } from './pairingHeaders';
+
+export { normalizePairingCandidate, type PairingEndpointCandidate };
 
 const MAX_PAIRING_PAYLOAD_LENGTH = 16_384;
 const MAX_DATE_MS = 8_640_000_000_000_000;
 const DEFAULT_RELAY_URL = 'wss://relay.openchamber.dev/ws';
-
-type PairingDirectCandidate = {
-  type: 'lan' | 'tunnel';
-  url: string;
-  priority?: number;
-};
-
-type PairingRelayCandidate = {
-  type: 'relay';
-  relayUrl: string;
-  serverId: string;
-  hostEncPubJwk: JsonWebKey;
-  grant?: string;
-  priority?: number;
-};
-
-export type PairingEndpointCandidate = PairingDirectCandidate | PairingRelayCandidate;
 
 export type PairingConnectionPayload = {
   v: 2;
   pairingId: string;
   secret: string;
   label?: string;
+  serverId?: string;
   fingerprint?: string;
   expiresAt?: string;
   candidates: PairingEndpointCandidate[];
-};
-
-type EcPublicJwkView = {
-  kty?: JsonValue;
-  crv?: JsonValue;
-  x?: JsonValue;
-  y?: JsonValue;
-};
-
-type PairingCandidateView = {
-  type?: JsonValue;
-  url?: JsonValue;
-  relayUrl?: JsonValue;
-  serverId?: JsonValue;
-  hostEncPubJwk?: JsonValue;
-  grant?: JsonValue;
-  priority?: JsonValue;
+  headers?: Record<string, string>;
 };
 
 type PairingPayloadView = {
@@ -54,10 +27,15 @@ type PairingPayloadView = {
   pairingId?: JsonValue;
   secret?: JsonValue;
   label?: JsonValue;
+  serverId?: JsonValue;
   fingerprint?: JsonValue;
   expiresAt?: JsonValue;
   candidates?: JsonValue;
+  headers?: JsonValue;
 };
+
+export const linkedServerId = ({ serverId, candidates }: PairingConnectionPayload): string | undefined =>
+  serverId ?? candidates.find((candidate): candidate is PairingRelayCandidate => candidate.type === 'relay')?.serverId;
 
 const globalWithBuffer = globalThis as typeof globalThis & {
   Buffer?: {
@@ -65,7 +43,7 @@ const globalWithBuffer = globalThis as typeof globalThis & {
   };
 };
 
-const base64UrlEncode = (value: string): string => {
+export const base64UrlEncode = (value: string): string => {
   if (globalWithBuffer.Buffer) {
     return globalWithBuffer.Buffer.from(value, 'utf8').toString('base64url');
   }
@@ -77,7 +55,7 @@ const base64UrlEncode = (value: string): string => {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 };
 
-const base64UrlDecode = (value: string): string | null => {
+export const base64UrlDecode = (value: string): string | null => {
   try {
     if (globalWithBuffer.Buffer) {
       return globalWithBuffer.Buffer.from(value, 'base64url').toString('utf8');
@@ -92,80 +70,16 @@ const base64UrlDecode = (value: string): string | null => {
   }
 };
 
-const normalizeHttpUrl = (value: JsonValue | undefined): string | null => {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    parsed.hash = '';
-    return parsed.toString().replace(/\/+$/g, '');
-  } catch {
-    return null;
-  }
-};
+const isPairingCandidate = (candidate: PairingEndpointCandidate | null): candidate is PairingEndpointCandidate => Boolean(candidate);
 
-const normalizeWsUrl = (value: JsonValue | undefined): string | null => {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') return null;
-    parsed.hash = '';
-    return parsed.toString();
-  } catch {
-    return null;
-  }
-};
-
-const isNonEmptyString = (value: JsonValue | undefined): value is string => typeof value === 'string' && value.length > 0;
-
-const normalizeEcPublicJwk = (value: JsonValue | undefined): JsonWebKey | null => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  // SAFETY: the view names only the JWK fields validated on the next lines before the key is rebuilt.
-  const jwk = value as EcPublicJwkView;
-  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256') return null;
-  if (!isNonEmptyString(jwk.x) || !isNonEmptyString(jwk.y)) return null;
-  return { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y };
-};
-
-const normalizePriority = (value: JsonValue | undefined): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-
-export const normalizePairingCandidate = (value: JsonValue | undefined): PairingEndpointCandidate | null => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  // SAFETY: the view names only the candidate fields this normalizer reads, and each is validated before use.
-  const record = value as PairingCandidateView;
-  const priority = normalizePriority(record.priority);
-
-  if (record.type === 'lan' || record.type === 'tunnel') {
-    const url = normalizeHttpUrl(record.url);
-    if (!url) return null;
-    return priority === undefined ? { type: record.type, url } : { type: record.type, url, priority };
-  }
-
-  if (record.type === 'relay') {
-    const relayUrl = normalizeWsUrl(record.relayUrl);
-    if (!relayUrl) return null;
-    const serverId = typeof record.serverId === 'string' ? record.serverId.trim() : '';
-    if (!serverId) return null;
-    const hostEncPubJwk = normalizeEcPublicJwk(record.hostEncPubJwk);
-    if (!hostEncPubJwk) return null;
-    const grant = typeof record.grant === 'string' && record.grant.trim() ? record.grant.trim() : undefined;
-    const candidate: PairingRelayCandidate = {
-      type: 'relay',
-      relayUrl,
-      serverId,
-      hostEncPubJwk,
-    };
-    if (grant) candidate.grant = grant;
-    if (priority !== undefined) candidate.priority = priority;
-    return candidate;
-  }
-
-  return null;
+const headerRefusalOf = (
+  read: ReturnType<typeof pairingHeadersSchema.safeParse>,
+  candidates: PairingEndpointCandidate[],
+): PairingHeaderRefusal | null => {
+  if (!read.success) return 'invalid-headers';
+  if (!read.data) return null;
+  const target = pairingHeaderOrigin(candidates);
+  return target.ok ? null : target.refusal;
 };
 
 const normalizePairingPayload = (value: JsonValue | PairingConnectionPayload | undefined): PairingConnectionPayload | null => {
@@ -177,40 +91,43 @@ const normalizePairingPayload = (value: JsonValue | PairingConnectionPayload | u
   const secret = typeof record.secret === 'string' ? record.secret.trim() : '';
   if (!pairingId || !secret) return null;
   const candidates = Array.isArray(record.candidates)
-    ? record.candidates.map(normalizePairingCandidate).filter((candidate): candidate is PairingEndpointCandidate => Boolean(candidate))
+    ? record.candidates.map(normalizePairingCandidate).filter(isPairingCandidate)
     : [];
   if (candidates.length === 0) return null;
-  const expiresAt = typeof record.expiresAt === 'string' && record.expiresAt.trim() ? record.expiresAt.trim() : undefined;
+  const headers = pairingHeadersSchema.safeParse(record.headers);
+  if (headerRefusalOf(headers, candidates)) return null;
+  const field = (key: 'expiresAt' | 'label' | 'fingerprint' | 'serverId') => {
+    const value = record[key];
+    return typeof value === 'string' ? value.trim() || undefined : undefined;
+  };
+  const expiresAt = field('expiresAt');
   if (expiresAt) {
     const expiresTime = Date.parse(expiresAt);
     if (!Number.isFinite(expiresTime) || expiresTime <= Date.now()) return null;
   }
-  const label = typeof record.label === 'string' && record.label.trim() ? record.label.trim() : undefined;
-  const fingerprint = typeof record.fingerprint === 'string' && record.fingerprint.trim() ? record.fingerprint.trim() : undefined;
-  const payload: Omit<PairingConnectionPayload, 'candidates'> = {
-    v: 2,
-    pairingId,
-    secret,
-  };
+  const payload: PairingConnectionPayload = { v: 2, pairingId, secret, candidates };
+  const label = field('label');
+  const serverId = field('serverId');
+  const fingerprint = field('fingerprint');
   if (label) payload.label = label;
+  if (serverId && /^[A-Za-z0-9_-]{43}$/.test(serverId)) payload.serverId = serverId;
   if (fingerprint) payload.fingerprint = fingerprint;
   if (expiresAt) payload.expiresAt = expiresAt;
-  return { ...payload, candidates };
+  if (headers.data) payload.headers = headers.data;
+  return payload;
 };
 
 export const buildPairingConnectionPayload = (input: Omit<PairingConnectionPayload, 'v'>): PairingConnectionPayload => {
-  const payload: Omit<PairingConnectionPayload, 'candidates'> = {
-    v: 2,
-    pairingId: input.pairingId.trim(),
-    secret: input.secret.trim(),
-  };
+  const payload: PairingConnectionPayload = { v: 2, pairingId: input.pairingId.trim(), secret: input.secret.trim(), candidates: input.candidates };
   const label = input.label?.trim();
-  if (label) payload.label = label;
   const fingerprint = input.fingerprint?.trim();
-  if (fingerprint) payload.fingerprint = fingerprint;
   const expiresAt = input.expiresAt?.trim();
+  if (label) payload.label = label;
+  if (input.serverId) payload.serverId = input.serverId;
+  if (fingerprint) payload.fingerprint = fingerprint;
   if (expiresAt) payload.expiresAt = expiresAt;
-  return { ...payload, candidates: input.candidates };
+  if (input.headers) payload.headers = input.headers;
+  return payload;
 };
 
 const encodeCompactValue = (value: string): string => (
@@ -248,6 +165,7 @@ export const encodePairingConnectionPayload = (payload: PairingConnectionPayload
 export const encodeCompactPairingConnectionPayload = (payload: PairingConnectionPayload): string => {
   const normalized = normalizePairingPayload(payload);
   if (!normalized) throw new Error('Invalid pairing connection payload');
+  if (normalized.serverId || normalized.headers) return encodePairingConnectionPayload(normalized);
   const entries: Array<[string, string]> = [
     ['v', '3'],
     ['i', normalized.pairingId],
@@ -255,10 +173,7 @@ export const encodeCompactPairingConnectionPayload = (payload: PairingConnection
   ];
   if (normalized.label) entries.push(['n', normalized.label]);
   if (normalized.fingerprint) entries.push(['f', normalized.fingerprint]);
-  if (normalized.expiresAt) {
-    const ms = Date.parse(normalized.expiresAt);
-    if (Number.isFinite(ms)) entries.push(['e', Math.floor(ms).toString(36)]);
-  }
+  if (normalized.expiresAt) entries.push(['e', Date.parse(normalized.expiresAt).toString(36)]);
   for (const candidate of normalized.candidates) {
     if (candidate.type === 'lan') entries.push(['l', encodeDirectCandidate(candidate.url, candidate.priority)]);
     else if (candidate.type === 'tunnel') entries.push(['t', encodeDirectCandidate(candidate.url, candidate.priority)]);
@@ -405,6 +320,25 @@ export const parsePairingConnectionPayloadString = (value: string): PairingConne
   if (!decoded || decoded.length > MAX_PAIRING_PAYLOAD_LENGTH) return null;
   try {
     return normalizePairingPayload(JSON.parse(decoded) as JsonValue);
+  } catch {
+    return null;
+  }
+};
+
+const linkHeaderPartsSchema = z.object({
+  headers: z.unknown(),
+  candidates: z.array(z.unknown()).catch([]),
+});
+
+export const pairingLinkHeaderRefusal = (value: string): PairingHeaderRefusal | null => {
+  const url = URL.parse(trimTransferNoise(value));
+  if (url?.protocol !== 'openchamber:' || url.hostname !== 'connect' || stripTransferNoise(url.searchParams.get('v') || '') !== '2') return null;
+  const decoded = base64UrlDecode(stripTransferNoise(url.searchParams.get('p') || ''));
+  try {
+    const parts = linkHeaderPartsSchema.safeParse(JSON.parse(decoded || 'null'));
+    if (!parts.success) return null;
+    const candidates = parts.data.candidates.map(normalizePairingCandidate).filter(isPairingCandidate);
+    return headerRefusalOf(pairingHeadersSchema.safeParse(parts.data.headers), candidates);
   } catch {
     return null;
   }

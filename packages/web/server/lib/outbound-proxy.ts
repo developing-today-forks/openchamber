@@ -3,18 +3,22 @@ import { z } from 'zod';
 import { isEnterpriseMode } from './enterprise-mode.js';
 import { isString } from './shared/object-guards.js';
 
-const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]'];
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '::1'];
+
+export const BRACKETED_IPV6_LOOPBACK = '[::1]';
+
+const nodeNoProxy = (noProxy: string) => noProxy === '*' ? noProxy : `${noProxy},${BRACKETED_IPV6_LOOPBACK}`;
 
 // An empty or whitespace-only value counts as unset, so a variable set to ''
 // in one case does not shadow a real value in the other.
 const readVariable = (env: NodeJS.ProcessEnv, name: string) =>
   String(env[name] ?? '').trim() || String(env[name.toLowerCase()] ?? '').trim();
 
-interface ProxyEnv {
+type ProxyEnv = {
   NO_PROXY: string;
   HTTP_PROXY?: string;
   HTTPS_PROXY?: string;
-}
+};
 
 type ProxyHttpModule = typeof http & { setGlobalProxyFromEnv?: (env: ProxyEnv) => (() => void) | undefined };
 
@@ -29,7 +33,7 @@ export const outboundProxyUrlSchema = z.string().trim().max(2048).transform((val
 });
 
 const bypassEntries = (env: NodeJS.ProcessEnv) => {
-  const entries = readVariable(env, 'NO_PROXY').split(',').map((entry) => entry.trim()).filter(Boolean);
+  const entries = readVariable(env, 'NO_PROXY').split(',').map((entry) => entry.trim()).filter((entry) => entry && entry !== BRACKETED_IPV6_LOOPBACK);
   if (entries.includes('*')) return ['*'];
   for (const host of LOOPBACK_HOSTS) {
     if (!entries.includes(host)) entries.push(host);
@@ -58,6 +62,12 @@ export const resolveOutboundProxyEnv = (env: NodeJS.ProcessEnv) => {
   return proxyEnv;
 };
 
+export const isProxiedByEnv = (target: URL, env = process.env) => {
+  const proxyEnv = resolveOutboundProxyEnv(env);
+  const proxy = target.protocol === 'https:' ? proxyEnv?.HTTPS_PROXY ?? proxyEnv?.HTTP_PROXY : proxyEnv?.HTTP_PROXY;
+  return Boolean(proxy) && !bypassesProxy(target.hostname, bypassEntries(env));
+};
+
 export const applyOutboundProxyFromEnv = ({ env = process.env, httpModule = http }: {
   env?: NodeJS.ProcessEnv;
   httpModule?: ProxyHttpModule;
@@ -67,12 +77,27 @@ export const applyOutboundProxyFromEnv = ({ env = process.env, httpModule = http
   env.NO_PROXY = proxyEnv.NO_PROXY;
   env.no_proxy = proxyEnv.NO_PROXY;
   try {
-    httpModule.setGlobalProxyFromEnv?.(proxyEnv);
+    httpModule.setGlobalProxyFromEnv?.({ ...proxyEnv, NO_PROXY: nodeNoProxy(proxyEnv.NO_PROXY) });
   } catch {
     console.warn('Could not apply the proxy from HTTP_PROXY/HTTPS_PROXY.');
     return false;
   }
   return true;
+};
+
+export const withOutboundProxyFromEnv = async <T>(run: () => Promise<T>) => {
+  const proxyEnv = resolveOutboundProxyEnv(process.env);
+  let restore: (() => void) | undefined;
+  try {
+    restore = proxyEnv ? proxyHttp.setGlobalProxyFromEnv?.({ ...proxyEnv, NO_PROXY: nodeNoProxy(proxyEnv.NO_PROXY) }) : undefined;
+  } catch {
+    console.warn('Could not apply the proxy from HTTP_PROXY/HTTPS_PROXY.');
+  }
+  try {
+    return await run();
+  } finally {
+    restore?.();
+  }
 };
 
 let configuredUrl = '';
@@ -139,7 +164,7 @@ const dispatcherFor = (proxy: string) => {
   const noProxy = bypassList({ NO_PROXY: readVariable(process.env, 'NO_PROXY') });
   const key = `${proxy}\n${noProxy}`;
   if (scopedDispatcher?.key === key) return scopedDispatcher;
-  const dispatcher = createScopedDispatcher({ HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY: noProxy });
+  const dispatcher = createScopedDispatcher({ HTTP_PROXY: proxy, HTTPS_PROXY: proxy, NO_PROXY: nodeNoProxy(noProxy) });
   const previous = scopedDispatcher;
   const entry: ScopedDispatcherEntry = { key, dispatcher, active: 0, retired: false };
   scopedDispatcher = entry;

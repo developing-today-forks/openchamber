@@ -46,8 +46,11 @@ const deps: Parameters<typeof handleFsBridgeMessage>[1] = {
   resolveDirectoryListPath: helpers.resolveDirectoryListPath,
   resolveDirectoryCreatePath: async () => ({ ok: false, status: 400, error: 'not used by fs:read/stat tests' }),
   resolveRevealPath: async () => ({ ok: false, status: 400, error: 'not used by fs:read/stat tests' }),
-  parseDroppedFileReference: () => {
-    throw new Error('not used by fs:read/stat tests');
+  getOpenCodeConnection: () => {
+    throw new Error('not used by fs:read tests');
+  },
+  listGitIgnored: async () => {
+    throw new Error('not used by fs:read tests');
   },
   readUriAsAttachment: async () => {
     throw new Error('not used by fs:read/stat tests');
@@ -205,7 +208,7 @@ describe('resolveFileReadPath canonical containment', () => {
 describe('local filesystem proxy inherits the read containment guard', () => {
   test('refuses to read a file escaping through a symlink', async () => {
     await setupTree();
-    const response = await tryHandleLocalFsProxy('GET', `/api/fs/read?path=${encodeURIComponent('escape-link/secret.txt')}`);
+    const response = await tryHandleLocalFsProxy('GET', `/api/fs/read?path=${encodeURIComponent('escape-link/secret.txt')}`, null);
     expect(response?.status).toBe(403);
     const body = decodeBody(response as { bodyBase64: string });
     expect(JSON.parse(body).error).toBe('Access to file denied');
@@ -214,18 +217,18 @@ describe('local filesystem proxy inherits the read containment guard', () => {
 
   test('refuses to stat a file escaping through a symlink', async () => {
     await setupTree();
-    const response = await tryHandleLocalFsProxy('GET', `/api/fs/stat?path=${encodeURIComponent('escape-file')}`);
+    const response = await tryHandleLocalFsProxy('GET', `/api/fs/stat?path=${encodeURIComponent('escape-file')}`, null);
     expect(response?.status).toBe(403);
     expect(JSON.parse(decodeBody(response as { bodyBase64: string })).error).toBe('Access to file denied');
   });
 
   test('reads and stats in-workspace files', async () => {
     await setupTree();
-    const readResponse = await tryHandleLocalFsProxy('GET', `/api/fs/read?path=${encodeURIComponent('plain.txt')}`);
+    const readResponse = await tryHandleLocalFsProxy('GET', `/api/fs/read?path=${encodeURIComponent('plain.txt')}`, null);
     expect(readResponse?.status).toBe(200);
     expect(decodeBody(readResponse as { bodyBase64: string })).toBe('plain-content');
 
-    const statResponse = await tryHandleLocalFsProxy('GET', `/api/fs/stat?path=${encodeURIComponent('alias-file')}`);
+    const statResponse = await tryHandleLocalFsProxy('GET', `/api/fs/stat?path=${encodeURIComponent('alias-file')}`, null);
     expect(statResponse?.status).toBe(200);
     expect(JSON.parse(decodeBody(statResponse as { bodyBase64: string })).size).toBe('inner-content'.length);
   });

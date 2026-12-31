@@ -18,8 +18,8 @@ the column-local quote-mark registry. The sync layer owns history retrieval,
 - Loading-state commits keep a pending prepend snapshot armed and refresh its
   geometry so the eventual height delta counts only newly prepended rows.
 - Bottom-pinned prepends return through `goToBottom`. Ordinary appends remain
-  owned by `useChatTimelineScroll` (the rest pin, and nothing while a turn
-  runs), because competing writes can produce viewport jiggle.
+  owned by `useChatTimelineScroll` (the pin to the end, with the follow stop while a
+  turn runs), because competing writes can produce viewport jiggle.
 - Virtualized history owns its keyed prepend and measurement corrections.
   Controller anchor restoration is allowed once when virtualization first turns
   on, because that commit has no previous virtualized key state. Additional
@@ -71,3 +71,9 @@ automatic batch makes progress while the load-older button covers further demand
 The composer publishes marks to a stable column-local store read by the highlight
 layer. Publishing marks, hovering chips and using their popovers therefore leave
 the chat column's render unchanged.
+
+### Why a history load checks what is drawn before it waits
+
+An older page is often on screen before its load settles, and then no further
+commit comes. `useRenderCommitWait` therefore looks at the last committed
+messages first and waits, for at most 250 ms, only when the page is not drawn yet.

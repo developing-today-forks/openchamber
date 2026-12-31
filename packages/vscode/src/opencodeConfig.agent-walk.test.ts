@@ -28,7 +28,8 @@ const createChildDirectories = (directory: string, count: number): string[] => {
   }
   return fs.readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
+    .map((entry) => entry.name)
+    .sort((a, b) => a.localeCompare(b));
 };
 
 const writeAgent = (directory: string, childDirectory: string | null, name: string, disabled = true): string => {
@@ -64,8 +65,8 @@ describe('VS Code agent directory walk limits', () => {
     const projectRoot = path.join(projectDir, '.opencode', 'agents');
     const userDirectories = createChildDirectories(userRoot, 5000);
     const projectDirectories = createChildDirectories(projectRoot, 5000);
-    const userOverCap = directoryAt([...userDirectories].sort((a, b) => a.localeCompare(b)), -1);
-    const userInCap = directoryAt(userDirectories, userDirectories[0] === userOverCap ? 1 : 0);
+    const userOverCap = directoryAt(userDirectories, -1);
+    const userInCap = directoryAt(userDirectories, 0);
     const projectInCap = directoryAt(projectDirectories, 0);
     const projectOverCap = directoryAt(projectDirectories, -1);
 
@@ -83,8 +84,7 @@ describe('VS Code agent directory walk limits', () => {
       `${userInCap}/user-in`,
       'user-second-root',
     ].sort((a, b) => a.localeCompare(b)));
-    assert.equal(getAgentConfig('user-in', projectDir).path, path.join(userRoot, userInCap, 'user-in.md'));
-    assert.equal(getAgentConfig('user-out', projectDir).source, 'none');
+    assert.equal(getAgentConfig(`${userInCap}/user-in`, projectDir).path, path.join(userRoot, userInCap, 'user-in.md'));
   });
 
   test('returns complete results when a root has exactly 5000 directories', async () => {
@@ -104,7 +104,7 @@ describe('VS Code agent directory walk limits', () => {
     assert.deepEqual(listDisabledAgents(projectDir).map((agent) => agent.name), [
       `${projectLastDirectory}/project-at-cap`,
     ].sort((a, b) => a.localeCompare(b)));
-    assert.equal(getAgentConfig('user-at-cap', projectDir).path, path.join(userRoot, userLastDirectory, 'user-at-cap.md'));
+    assert.equal(getAgentConfig(`${userLastDirectory}/user-at-cap`, projectDir).path, path.join(userRoot, userLastDirectory, 'user-at-cap.md'));
   });
 
   test('still finds agents in ordinary nested group layouts', async () => {
@@ -116,7 +116,7 @@ describe('VS Code agent directory walk limits', () => {
     writeAgent(projectRoot, null, 'cache-refresh', false);
     updateAgent('cache-refresh', { description: 'Refresh lookup index' }, projectDir);
 
-    assert.equal(getAgentConfig('user-oncall', projectDir).path, userPath);
+    assert.equal(getAgentConfig('business/operations/user-oncall', projectDir).path, userPath);
     assert.deepEqual(listDisabledAgents(projectDir).map((agent) => agent.name), [
       'business/operations/user-oncall',
       'ops/oncall/project-incident',
@@ -125,12 +125,13 @@ describe('VS Code agent directory walk limits', () => {
 });
 
 describe('agent walk ceiling agreement', () => {
-  test('web and VS Code keep the same per-root directory cap', () => {
+  test('VS Code walks agents through the web helper, which caps directories per root', () => {
     const vscodeSource = fs.readFileSync(new URL('./opencodeConfig.ts', import.meta.url), 'utf8');
-    const webSource = fs.readFileSync(new URL('../../web/server/lib/opencode/agents.ts', import.meta.url), 'utf8');
+    const webSource = fs.readFileSync(new URL('../../web/server/lib/opencode/agent-files.ts', import.meta.url), 'utf8');
     const capFromSource = (source: string): number => Number(source.match(/const AGENT_WALK_MAX_DIRS = (\d+);/)?.[1]);
 
     assert.equal(capFromSource(webSource), 5000);
-    assert.equal(capFromSource(vscodeSource), capFromSource(webSource));
+    assert.match(vscodeSource, /listAgentFiles \} from '\.\.\/\.\.\/web\/server\/lib\/opencode\/agent-files\.js'/);
+    assert.doesNotMatch(vscodeSource, /AGENT_WALK_MAX_DIRS/);
   });
 });

@@ -15,11 +15,11 @@ import { resolveRunMemberLocation, runSnapshotRef } from './keep';
 import { loadLaneFirstPrompt } from './laneData';
 import { readHistoryImage } from '@/lib/opencode/history-image';
 import { multiRunMembershipPatch, type MultiRunMembership } from './identity';
-import { multiRunVariantLabel, readMultiRunIdentity, type MultiRunSummary } from './runs';
+import { multiRunVariantLabel, readMultiRunIdentity, type MultiRunSummary, type SessionReader } from './runs';
 import { clampMultiRunTitle } from './title';
 import { generateUuid } from '@/lib/uuid';
 
-export async function renameRun(run: MultiRunSummary, title: string, sessionById: ReadonlyMap<string, Session>): Promise<string[]> {
+export async function renameRun(run: MultiRunSummary, title: string, sessionById: SessionReader): Promise<string[]> {
   const nextTitle = clampMultiRunTitle(title);
   if (!nextTitle) return [];
   const failed: string[] = [];
@@ -113,7 +113,7 @@ export async function addLaneToRun(input: {
   run: MultiRunSummary;
   runGroup: string | undefined;
   model: { providerID: string; modelID: string; variant?: string; displayName?: string };
-  sessionById: ReadonlyMap<string, Session>;
+  sessionById: SessionReader;
   isolateFromProjectRoot?: boolean;
 }): Promise<string> {
   const { run, model } = input;

@@ -8,9 +8,8 @@ class MemoryStorage {
   values = new Map<string, string>();
   failRead = false;
   failWrite = false;
-  writes = 0;
   getItem(key: string) { if (this.failRead) throw new Error('storage denied'); return this.values.get(key) ?? null; }
-  setItem(key: string, value: string) { this.writes += 1; if (this.failWrite) throw new Error('storage denied'); this.values.set(key, value); }
+  setItem(key: string, value: string) { if (this.failWrite) throw new Error('storage denied'); this.values.set(key, value); }
 }
 const endpoint = { displayUrl: 'https://example.com/private/repo.git', fingerprint: 'endpoint' };
 const request: GitNetworkOperationRequest = {
@@ -50,6 +49,22 @@ const withoutSubtle = async <T>(run: () => Promise<T>): Promise<T> => {
     else Reflect.deleteProperty(globalThis, 'crypto');
   }
 };
+
+describe('an operation on another machine', () => {
+  test('keeps the machine with its reference, so its status after a reload is asked of that machine', async () => {
+    const { owner, storage } = setup();
+    const machineRequest: GitNetworkOperationRequest = { ...request, directory: '/nodes/f0f00f5875a1/home/me/checkout' };
+    await owner.plan({ planNetworkOperation: async () => plan }, machineRequest, runtime, () => true);
+    const reloaded = createGitOperationRecoveryOwner(() => storage);
+    reloaded.hydrate();
+    const reference = reloaded.getSnapshot().references[0];
+    expect(reference?.route).toBe('/nodes/f0f00f5875a1');
+    const routes: Array<string | null | undefined> = [];
+    if (!reference) throw new Error('Expected a pending reference');
+    await reloaded.reconcile(reference, { getNetworkOperation: async (_id, directory) => { routes.push(directory); return { ...plan, state: 'succeeded' }; } }, runtime, () => true);
+    expect(routes).toEqual(['/nodes/f0f00f5875a1']);
+  });
+});
 
 describe('HTTP LAN recovery fingerprints', () => {
   test('fallback matches standard SHA-256 vectors, native WebCrypto and Node for UTF-8 and block boundaries', async () => {

@@ -1,4 +1,4 @@
-import { isPlainObject } from '../shared/guards.js';
+import { hasExactKeys, isPlainObject } from '../shared/guards.js';
 import { isGitArray as isArray, isGitString as isString } from './input-guards.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -7,7 +7,8 @@ import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-red
 import { normalizeSourceControlProviderInstance } from '../source-control/provider-instance.js';
 import { sourceControlProviderDescriptors } from '../source-control/provider-descriptors.js';
 import { createHttpsCredentialReference, endpointIsInstanceOrigin, normalizeGitRemoteEndpoint } from './credential-resolver.js';
-import { loopbackHttpPermitted } from './loopback-http.js';
+import { cloneAndFreeze } from './network-operation-registry.js';
+import { capture, isSafeTransferEndpoint, type EndpointRules } from './transfer-endpoint.js';
 import { inspectForHydrationPlan, withDerivedFromRemote } from './hydration-results.js';
 import type { CheckoutHydrationFailure } from './network-execution-contracts.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
@@ -16,17 +17,12 @@ import type {
   ExistingTarget, ForceWithLease, HydrationRequirement, HydrationTransfer, NetworkRemote,
   NetworkRuntimeIdentity, PlannerOptions, ReviewPush, TransportAuthority, TransportMode,
   UncheckedNetworkInput,
-  FrozenPlanJson, SyncInputTarget, SyncInternalTarget,
+  SyncInputTarget, SyncInternalTarget,
 } from './network-plan-contracts.js';
 
 const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
 const isAuxiliaryKind = (value: unknown): value is 'submodule' | 'lfs' => ['submodule', 'lfs'].some((kind) => kind === value);
-const capture = (match: RegExpMatchArray, index: number) => {
-  const value = match[index];
-  if (value === undefined) throw new TypeError('Matched Git endpoint capture is missing');
-  return value;
-};
 const hasSystemTransport = (value: unknown): value is { transportMode: 'system' } => value !== null
   && (typeof value === 'object' || typeof value === 'function') && 'transportMode' in value && value.transportMode === 'system';
 const occupied = <Value>(value: Value | undefined): Value => {
@@ -45,19 +41,6 @@ const SHA_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 const REF_COMPONENT_PATTERN = /^(?!\.)(?!.*(?:\.\.|\/\.|\.lock(?:\/|$)))(?!.*[~^:?*[\\\s])(?!.*\/$)(?!.*\/\/)[^\0-\x20\x7f]+$/;
 const isBoolean = (value: unknown): value is boolean => Object.prototype.toString.call(value) === '[object Boolean]'
   && (value === true || value === false);
-const hasExactKeys = (value: JsonObject, required: string[], optional: string[] = []) => {
-  const keys = Object.keys(value);
-  return required.every((key) => keys.includes(key))
-    && keys.every((key) => required.includes(key) || optional.includes(key));
-};
-function cloneAndFreeze<Value extends JsonValue | undefined>(value: Value): Value;
-function cloneAndFreeze(value: JsonValue | undefined): FrozenPlanJson | undefined {
-  if (Array.isArray(value)) return Object.freeze(value.map(cloneAndFreeze));
-  if (!isPlainObject(value)) return value;
-  return Object.freeze(Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [key, cloneAndFreeze(child)]),
-  ));
-}
 
 const planError = (message: string, status = 400, code = 'INVALID_GIT_NETWORK_OPERATION') => {
   return Object.assign(new Error(message), { code, status });
@@ -173,7 +156,7 @@ const parseCloneProviderAccount = (value: JsonValue | undefined, parsedEndpoint:
   const origin = descriptor.instance.origin(instance);
   if (origin.hostname !== parsedEndpoint.host) throw planError('Provider account does not match the clone endpoint');
   const accountId = requiredString(value.accountId, 'provider accountId');
-  if (accountId !== value.accountId || /[\0\r\n]/.test(accountId)) throw planError('Provider account is invalid');
+  if (accountId !== value.accountId) throw planError('Provider account is invalid');
   return { provider: value.provider, instance, accountId };
 };
 
@@ -215,42 +198,19 @@ const parseAuxiliaryGrants = (value: JsonValue | undefined) => {
   if (new Set(keys).size !== keys.length) throw planError('auxiliary grants must be unique');
   return grants;
 };
-const isSafeTransferEndpoint = (value: string, providers: typeof sourceControlProviderDescriptors | null = null, { httpsName = false } = {}) => {
-  if (value.length > 4096 || /[\0-\x20\x7f]/.test(value)) return false;
-  if (!value.includes('://')) {
-    const match = value.match(/^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?:([^\s:\\]+)$/);
-    return match !== null && !/[?#]/.test(value) && !capture(match, 1).startsWith('-')
-      && capture(match, 1).split('/').every((part) => part && part !== '.' && part !== '..');
-  }
-  let parsed;
-  let pathname;
-  try {
-    parsed = new URL(value);
-    pathname = decodeURIComponent(parsed.pathname);
-  } catch {
-    return false;
-  }
-  const loopbackHttp = parsed.protocol === 'http:' && loopbackHttpPermitted(parsed.hostname, providers);
-  return (['https:', 'ssh:'].includes(parsed.protocol) || loopbackHttp)
-    && (!parsed.username || ((parsed.protocol === 'ssh:' || httpsName) && /^[A-Za-z0-9._][A-Za-z0-9._-]*$/.test(parsed.username)))
-    && !parsed.password && !parsed.search && !parsed.hash
-    && Boolean(parsed.hostname) && Boolean(parsed.pathname) && parsed.pathname !== '/'
-    && /^[\x20-\x5b\x5d-\x7e\u0080-\uffff]*$/.test(pathname)
-    && pathname.split('/').slice(1).every((part) => part && part !== '.' && part !== '..');
-};
-const assertSafeExistingEndpoint = (endpoint: JsonValue | undefined, providers: typeof sourceControlProviderDescriptors | null = null, options: { httpsName: boolean } | undefined = undefined) => {
+const assertSafeExistingEndpoint = (endpoint: JsonValue | undefined, providers: typeof sourceControlProviderDescriptors | null = null, options: EndpointRules | undefined = undefined) => {
   if (!isSafeTransferEndpoint(requiredString(endpoint, 'Git endpoint'), providers, options)) throw planError('Git endpoint is invalid');
 };
-const assertSafeRemoteEndpoint = (endpoint: string, providers: typeof sourceControlProviderDescriptors, transportMode: TransportMode) => {
+const assertSafeRemoteEndpoint = (endpoint: string, providers: typeof sourceControlProviderDescriptors, transportMode: TransportMode, confirmedHttp: readonly string[]) => {
   try {
-    assertSafeExistingEndpoint(endpoint, providers, { httpsName: transportMode === 'system' });
+    assertSafeExistingEndpoint(endpoint, providers, { httpsName: transportMode === 'system', confirmedHttp });
   } catch (error) {
     let parsed = null;
     try { parsed = new URL(endpoint); } catch { parsed = null; }
     if (parsed && parsed.protocol !== 'ssh:' && (parsed.username || parsed.password)) {
       parsed.username = '';
       parsed.password = '';
-      if (isSafeTransferEndpoint(parsed.href, providers)) {
+      if (isSafeTransferEndpoint(parsed.href, providers, { confirmedHttp })) {
         throw planError('Git remote URL has a name before @', 400, 'INVALID_GIT_REMOTE_USERINFO');
       }
     }
@@ -333,9 +293,9 @@ const parseRemoteFetchMapping = (remoteName: string, output: string) => {
   }
   return { refspec: output.slice(0, -1), force: output.startsWith('+') };
 };
-const parseCloneEndpoint = (value: JsonValue | undefined, providers: typeof sourceControlProviderDescriptors, transportMode: TransportMode) => {
+const parseCloneEndpoint = (value: JsonValue | undefined, providers: typeof sourceControlProviderDescriptors, transportMode: TransportMode, confirmedHttp: readonly string[]) => {
   const endpoint = requiredString(value, 'remoteUrl');
-  if (!isSafeTransferEndpoint(endpoint, providers, { httpsName: transportMode === 'system' })) throw planError('remoteUrl is invalid');
+  if (!isSafeTransferEndpoint(endpoint, providers, { httpsName: transportMode === 'system', confirmedHttp })) throw planError('remoteUrl is invalid');
   return endpoint;
 };
 const dotGitCloneEndpoint = (endpoint: string, dotGitOrigins: URL[]) => {
@@ -375,6 +335,7 @@ export function createNetworkOperationPlanner({
   validateManagedSshCredential,
   resolveSourceControlAccount,
   sourceControlProviders = sourceControlProviderDescriptors,
+  listConfirmedHttpOrigins = async () => [],
   contributorProvenance,
   resolveRef,
   resolveSymbolicRef = async () => null,
@@ -504,9 +465,10 @@ export function createNetworkOperationPlanner({
     });
     const fetchAuthority = await validateGitTransportContext(authorityInput(fetchRemote, 'fetch'));
     const pushAuthority = await validateGitTransportContext(authorityInput(pushRemote, 'push'));
+    const confirmedHttp = await listConfirmedHttpOrigins();
     const validateAuthority = (authority: TransportAuthority, remote: NetworkRemote, transportMode: TransportMode) => {
       const transportRevision = parseDigest(authority.transportRevision, 'transportRevision');
-      assertSafeRemoteEndpoint(authority.endpoint, sourceControlProviders, authority.transportMode);
+      assertSafeRemoteEndpoint(authority.endpoint, sourceControlProviders, authority.transportMode, confirmedHttp);
       if (transportMode === 'anonymous' && (authority.credentialId !== undefined
         || normalizeGitRemoteEndpoint(redactRemoteUrl(authority.endpoint)).protocol !== 'https')) {
         throw planError('Anonymous Git transport requires credential-free HTTPS', 501, 'RUNTIME_UNSUPPORTED');
@@ -644,7 +606,7 @@ export function createNetworkOperationPlanner({
       throw planError('configureUpstream is invalid');
     }
     if (input.configureUpstream === true
-      && (operation !== 'push' || !occupied(sourceRef).startsWith('refs/heads/') || !occupied(destinationRef).startsWith('refs/heads/'))) {
+      && (!occupied(sourceRef).startsWith('refs/heads/') || !occupied(destinationRef).startsWith('refs/heads/'))) {
       throw planError('configureUpstream requires branch refs');
     }
     if (!isSafeInteger(input.bindingRevision) || input.bindingRevision < 0) {
@@ -652,8 +614,7 @@ export function createNetworkOperationPlanner({
     }
     let forceWithLease;
     if (input.forceWithLease !== undefined) {
-      if (operation !== 'push'
-        || !isPlainObject(input.forceWithLease)
+      if (!isPlainObject(input.forceWithLease)
         || !hasExactKeys(input.forceWithLease, ['expectedRemoteSha'])) {
         throw planError('forceWithLease is invalid');
       }
@@ -672,7 +633,7 @@ export function createNetworkOperationPlanner({
       endpointKind,
     });
     const transportRevision = parseDigest(authority.transportRevision, 'transportRevision');
-    assertSafeRemoteEndpoint(authority.endpoint, sourceControlProviders, authority.transportMode);
+    assertSafeRemoteEndpoint(authority.endpoint, sourceControlProviders, authority.transportMode, await listConfirmedHttpOrigins());
     if (transportMode === 'anonymous' && (authority.credentialId !== undefined
       || normalizeGitRemoteEndpoint(redactRemoteUrl(authority.endpoint)).protocol !== 'https')) {
       throw planError('Anonymous Git transport requires credential-free HTTPS', 501, 'RUNTIME_UNSUPPORTED');
@@ -787,7 +748,7 @@ export function createNetworkOperationPlanner({
       ['credentialAccount', 'providerAccount', 'sshCredentialId', 'unverifiedConfirmed', 'gitIdentityId', 'auxiliaryGrants'],
     )) throw planError('Git clone input is invalid');
     const transportMode = parseTransportMode(input.transportMode);
-    const endpoint = parseCloneEndpoint(input.remoteUrl, sourceControlProviders, transportMode);
+    const endpoint = parseCloneEndpoint(input.remoteUrl, sourceControlProviders, transportMode, await listConfirmedHttpOrigins());
     const dotGitOrigins: URL[] = [];
     const noteDotGitInstance = (provider: string, instance: string) => {
       const descriptor = sourceControlProviders.get(provider);
@@ -828,7 +789,7 @@ export function createNetworkOperationPlanner({
         }
         noteDotGitInstance(account.provider, instance);
         const accountId = requiredString(account.accountId, 'credential accountId');
-        if (accountId !== account.accountId || /[\0\r\n]/.test(accountId)) throw planError('Credential account is invalid');
+        if (accountId !== account.accountId) throw planError('Credential account is invalid');
         if (!(resolveSourceControlAccount instanceof Function)) {
           throw planError('Managed HTTPS credential inventory is unavailable', 501, 'RUNTIME_UNSUPPORTED');
         }
@@ -906,7 +867,7 @@ export function createNetworkOperationPlanner({
       remote: remote.name,
       endpointKind: 'fetch',
     });
-    assertSafeRemoteEndpoint(authority.endpoint, sourceControlProviders, authority.transportMode);
+    assertSafeRemoteEndpoint(authority.endpoint, sourceControlProviders, authority.transportMode, await listConfirmedHttpOrigins());
     if (authority.endpointFingerprint !== remote.endpoint.fingerprint
       || redactRemoteUrl(authority.endpoint) !== remote.endpoint.displayUrl) {
       throw planError('Git checkout hydration source changed', 409, 'GIT_NETWORK_OPERATION_AUTHORITY_CHANGED');

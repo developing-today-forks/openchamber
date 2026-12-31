@@ -1,5 +1,7 @@
 import React from 'react';
+import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
@@ -28,6 +30,7 @@ import {
 } from '@/components/sections/shared/SettingsSection';
 import { getWebSearchScopeKey, useWebSearchStore, type WebSearchSnapshot } from '@/stores/useWebSearchStore';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
+import { MachineCredentialLock } from '@/hooks/useMachineSettingsSupport';
 
 
 const sameSelection = (a: WebSearchSelection, b: WebSearchSelection): boolean =>
@@ -200,10 +203,11 @@ const ProviderKeyRow: React.FC<{ provider: WebSearchProvider; access: WebSearchP
     if (!ok) toast.error(t('settings.webSearch.toast.keyRemoveFailed'));
   };
 
+  const saveRef = React.useRef<HTMLButtonElement>(null);
   const submitOnEnter = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Enter') void handleSave();
+    if (event.key === 'Enter') saveRef.current?.click();
   };
-  const inputClassName = 'h-8 min-w-0 flex-1 rounded-md px-3 font-mono text-xs';
+  const inputClassName = 'min-w-0 flex-1 font-mono text-xs';
   const inputs: React.ReactNode[] = connect.fields.map((field) => (
     <Input
       key={field.key}
@@ -231,9 +235,9 @@ const ProviderKeyRow: React.FC<{ provider: WebSearchProvider; access: WebSearchP
     );
   }
   const saveButton = (
-    <Button size="xs" disabled={busy || !complete} onClick={() => void handleSave()}>
+    <BusyButton ref={saveRef} size="sm" busy={busy} disabled={!complete} onClick={() => void handleSave()}>
       {t('settings.webSearch.keys.save')}
-    </Button>
+    </BusyButton>
   );
 
   const status = access.key;
@@ -247,9 +251,9 @@ const ProviderKeyRow: React.FC<{ provider: WebSearchProvider; access: WebSearchP
           <span className="typography-meta text-muted-foreground">
             {takesKey ? t('settings.webSearch.keys.saved') : t('settings.webSearch.keys.connected')}
           </span>
-          <Button variant="outline" size="xs" disabled={busy} onClick={() => void handleRemove()}>
+          <BusyButton variant="outline" size="sm" busy={busy} onClick={() => void handleRemove()}>
             {t('settings.webSearch.keys.remove')}
-          </Button>
+          </BusyButton>
         </div>
       ) : status.kind === 'env' ? (
         <span className="typography-meta text-muted-foreground">
@@ -278,7 +282,9 @@ const ProviderKeyRow: React.FC<{ provider: WebSearchProvider; access: WebSearchP
 const ProviderDetail: React.FC<{ entry: ProviderEntry; snapshot: WebSearchSnapshot; onBack: () => void }> = ({ entry, snapshot, onBack }) => {
   const { t } = useI18n();
   const { choose, locked } = useChoose(snapshot);
-  const keysLocked = useEnterpriseMode();
+  const hubLocked = useEnterpriseMode();
+  const machineLock = React.useContext(MachineCredentialLock);
+  const keysLocked = hubLocked || Boolean(machineLock);
   const { provider, access, usable } = entry;
   const inUse = snapshot.selection.kind === 'provider' && snapshot.selection.id === provider.id;
   const connect = access?.connect ?? null;
@@ -314,7 +320,7 @@ const ProviderDetail: React.FC<{ entry: ProviderEntry; snapshot: WebSearchSnapsh
       </SettingsSection>
       <SettingsSection>
         <div className="space-y-4">
-          {keysLocked ? <p className={SETTINGS_HELPER_CLASS}>{t('settings.webSearch.keys.enterpriseMode')}</p> : null}
+          {keysLocked ? <p className={SETTINGS_HELPER_CLASS}>{machineLock && `${machineLock}: `}{t('settings.webSearch.keys.enterpriseMode')}</p> : null}
           {access === null ? (
             <p className={SETTINGS_HELPER_CLASS}>{t('settings.webSearch.state.keysUnavailable')}</p>
           ) : connect ? (
@@ -353,6 +359,7 @@ export const WebSearchPage: React.FC = () => {
       namedBySidebar
       showSaveStatus
     >
+      <SettingsProjectSelector className="ms-auto mb-4 w-56 max-w-full" />
       {snapshot ? (
         <>
           <ModeSection snapshot={snapshot} />
@@ -378,8 +385,8 @@ export const WebSearchPage: React.FC = () => {
       ) : state.kind === 'failed' ? (
         <SettingsSection>
           <div className="flex flex-wrap items-center gap-3">
-            <p className="typography-meta text-[var(--status-error)]">{t('settings.webSearch.state.loadFailed')}</p>
-            <Button variant="outline" size="xs" onClick={() => void load()}>
+            <p className="typography-meta text-[var(--status-error)]">{t(state.needsUpdate ? 'settings.machines.error.needs_update' : 'settings.webSearch.state.loadFailed')}</p>
+            <Button variant="outline" size="sm" onClick={() => void load()}>
               {t('settings.webSearch.actions.retry')}
             </Button>
           </div>

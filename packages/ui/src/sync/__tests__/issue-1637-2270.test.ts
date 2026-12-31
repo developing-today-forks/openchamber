@@ -40,8 +40,11 @@ mock.module("@/lib/opencode/client", () => ({
 }))
 
 mock.module("../session-ui-store", () => ({
+  getAdmissionNavigationRevision: () => 0,
+  materializeOpenDraftSession: () => {
+    throw new Error("This fixture does not materialize composer drafts")
+  },
   expandSlashCommandGoalObjective: (content: string) => content,
-  materializeOpenDraftSession: async () => null,
   resolveVariantToRecord: () => undefined,
   routeMessage: async () => undefined,
   useSessionUIStore: {

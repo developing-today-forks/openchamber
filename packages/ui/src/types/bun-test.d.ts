@@ -15,6 +15,9 @@ declare module "bun:test" {
     toBeDefined(): void;
     toBeUndefined(): void;
     toMatchObject<E>(expected: E): void;
+    resolves: {
+      toEqual<E>(expected: E): Promise<void>;
+    };
     rejects: {
       toThrow(expected?: string | RegExp | (new (...args: never[]) => Error)): Promise<void>;
       toBeInstanceOf(expected: new (...args: never[]) => object): Promise<void>;
@@ -39,6 +42,13 @@ declare module "bun:test" {
     };
   }
   export function expect<T>(value: T): ExpectResult<T>;
+  export interface AsymmetricMatcher {
+    readonly $$typeof: symbol;
+  }
+  export namespace expect {
+    function arrayContaining(expected: readonly unknown[]): AsymmetricMatcher;
+    function stringContaining(expected: string): AsymmetricMatcher;
+  }
   export function beforeAll(fn: () => void | Promise<void>): void;
   export function beforeEach(fn: () => void | Promise<void>): void;
   export function afterEach(fn: () => void | Promise<void>): void;
@@ -55,6 +65,7 @@ declare module "bun:test" {
     mock: { calls: Parameters<T>[] };
     mockImplementation(fn: T): Spy<T, R>;
     mockImplementationOnce(fn: T): Spy<T, R>;
+    mockReturnValue(value: R): Spy<T, R>;
     mockResolvedValue(value: Awaited<R>): Spy<T, R>;
     mockResolvedValueOnce(value: Awaited<R>): Spy<T, R>;
     mockRejectedValue(value: Error): Spy<T, R>;
@@ -72,6 +83,7 @@ declare module "bun:test" {
     function useRealTimers(): void;
     function advanceTimersByTime(ms: number): void;
     function runOnlyPendingTimers(): void;
+    function advanceTimersToNextTimer(): void;
   }
 }
 
@@ -80,10 +92,10 @@ declare module "bun" {
   export function plugin(options: {
     name: string;
     setup(build: {
-      onResolve(options: { filter: RegExp; namespace?: string }, callback: (args: { path: string }) => {
+      onResolve(options: { filter: RegExp; namespace?: string }, callback: (args: { path: string; importer: string }) => {
         path: string;
         namespace?: string;
-      }): void;
+      } | undefined): void;
       onLoad(options: { filter: RegExp; namespace?: string }, callback: (args: { path: string }) => {
         contents: string;
         loader: "js" | "ts";

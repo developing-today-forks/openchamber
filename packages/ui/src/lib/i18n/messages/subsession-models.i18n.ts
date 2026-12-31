@@ -120,4 +120,20 @@ export const subsessionModelsI18n = {
     'chat.subsessionModels.empty': 'אין מודלים זמינים',
     'chat.subsessionModels.saveFailed': 'עדכון מודלי תתי-ההפעלות נכשל',
   },
+  it: {
+    'chat.subsessionModels.button': 'Modelli delle sottosessioni',
+    'chat.subsessionModels.title': 'Modelli delle sottosessioni',
+    'chat.subsessionModels.hint': 'Modelli che le sottosessioni di questa sessione possono usare. Una modifica vale per le sottosessioni avviate dopo.',
+    'chat.subsessionModels.readOnly': 'Impostato da un criterio',
+    'chat.subsessionModels.empty': 'Nessun modello disponibile',
+    'chat.subsessionModels.saveFailed': 'Impossibile aggiornare i modelli delle sottosessioni',
+  },
+  gl: {
+    'chat.subsessionModels.button': 'Modelos das subsesións',
+    'chat.subsessionModels.title': 'Modelos das subsesións',
+    'chat.subsessionModels.hint': 'Modelos que poden executar as subsesións desta sesión. Un cambio aplícase ás subsesións iniciadas despois.',
+    'chat.subsessionModels.readOnly': 'Definido pola política',
+    'chat.subsessionModels.empty': 'Non hai modelos dispoñibles',
+    'chat.subsessionModels.saveFailed': 'Non se puideron actualizar os modelos das subsesións',
+  },
 };

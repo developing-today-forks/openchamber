@@ -3,6 +3,7 @@ import type nodeFsPromises from 'node:fs/promises';
 
 import { renameWithRetry } from '../shared/atomic-rename.js';
 import { decodeText, detectTextEncoding, encodeText, resolveWriteEncoding, type TextEncoding } from './text-encoding.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 type FsPromises = typeof nodeFsPromises;
 
@@ -62,6 +63,8 @@ const createFile = async (fsPromises: FsPromises, filePath: string, data: Buffer
   }
 };
 
+const BYTE_ORDER_MARK = '\uFEFF';
+
 // The existing file is read from one open handle (design #1254): the open
 // fixes the file, its fstat judges it, and at most one byte past its size is
 // read, so a file that is not regular, is over the cap or grows meanwhile is
@@ -120,8 +123,11 @@ const replaceWithFile = async (fsPromises: FsPromises, filePath: string, data: B
 const writeInPlace = async (fsPromises: FsPromises, options: TextFileWriterOptions, filePath: string, content: string, expectedEncoding?: TextEncoding) => {
   const existing = await readExisting(fsPromises, filePath, options);
   const existingBytes = existing.kind === 'file' ? existing.bytes : null;
-  if (existingBytes && decodeText(existingBytes, detectTextEncoding(existingBytes)) === content) return;
-  const data = encodeText(content, resolveWriteEncoding(existingBytes, expectedEncoding));
+  const onDisk = existingBytes ? decodeText(existingBytes, detectTextEncoding(existingBytes)) : null;
+  // external: https://encoding.spec.whatwg.org/#utf-8-decode A browser's UTF-8 decode drops a leading byte order mark, so its save comes without the file's mark.
+  const text = onDisk?.startsWith(BYTE_ORDER_MARK) && !content.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK + content : content;
+  if (onDisk === text) return;
+  const data = encodeText(text, resolveWriteEncoding(existingBytes, expectedEncoding));
   if (existing.kind === 'not-a-file') {
     await replaceWithFile(fsPromises, filePath, data);
     return;
@@ -144,21 +150,6 @@ const createNewFile = async (fsPromises: FsPromises, filePath: string) => {
     if (hasErrorCode(error) && error.code === 'EEXIST') throw new FileExistsError(filePath);
     throw error;
   }
-};
-
-export const createKeyedSerializer = () => {
-  const pending = new Map<string, Promise<void>>();
-
-  return <T>(key: string, task: () => Promise<T>): Promise<T> => {
-    const previous = pending.get(key) ?? Promise.resolve();
-    const run = previous.then(task);
-    const settled = run.then(() => {}, () => {});
-    pending.set(key, settled);
-    void settled.then(() => {
-      if (pending.get(key) === settled) pending.delete(key);
-    });
-    return run;
-  };
 };
 
 export const createTextFileWriter = (fsPromises: FsPromises, options: TextFileWriterOptions) => {

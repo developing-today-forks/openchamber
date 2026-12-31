@@ -110,7 +110,7 @@ test('rechecks support without remounting and edits every embedding runtime over
   expect(useMessagingStore.getState().support.kind).toBe('supported');
   expect(field('Search instruction prefix').disabled).toBe(true);
 
-  const toggle = container.querySelector<HTMLElement>('[data-settings-item="messaging.query"] [role="button"]');
+  const toggle = container.querySelector<HTMLElement>('[data-settings-item="messaging.query"] [role="switch"]');
   if (!toggle) throw new Error('Missing query-prefix override toggle');
   await act(async () => toggle.click());
   await act(async () => { await useMessagingSettingsStore.getState().load(null); });

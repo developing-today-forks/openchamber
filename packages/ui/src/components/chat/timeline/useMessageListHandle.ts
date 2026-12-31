@@ -8,6 +8,7 @@ import {
     type ViewportAnchorAlignment,
 } from '../lib/scroll/messageViewportAnchor';
 import type { MessageListHandle } from './types';
+import type { UnreadReplyRow } from '../lib/turns/unreadReply';
 import type { useTimelineRowIndexes } from './useTimelineRowIndexes';
 import { useNavigationSettle } from './useNavigationSettle';
 
@@ -19,12 +20,14 @@ export const useMessageListHandle = (
         rows,
         indexes,
         expandTurnActivity,
+        unreadReply,
     }: {
         sessionKey: string;
         listRef: React.RefObject<TimelineListHandle | null>;
         rows: readonly unknown[];
         indexes: ReturnType<typeof useTimelineRowIndexes>;
         expandTurnActivity: (turnId: string) => boolean;
+        unreadReply: UnreadReplyRow | null;
     },
 ) => {
     const { messageIndexMap, turnIndexMap, rowIndexByKey, foldKeysByMessageId, turnByAssistantMessageId } = indexes;
@@ -34,7 +37,8 @@ export const useMessageListHandle = (
     }, [listRef]);
 
     const anchorRowIndex = React.useCallback((anchor: MessageViewportAnchor): number | undefined => {
-        return (anchor.slice ? rowIndexByKey.get(`step:${anchor.messageId}:${anchor.slice}`) : undefined)
+        return (anchor.rowKey === undefined ? undefined : rowIndexByKey.get(anchor.rowKey))
+            ?? (anchor.slice ? rowIndexByKey.get(`step:${anchor.messageId}:${anchor.slice}`) : undefined)
             ?? messageIndexMap.get(anchor.messageId);
     }, [messageIndexMap, rowIndexByKey]);
 
@@ -56,10 +60,13 @@ export const useMessageListHandle = (
             const reasoning = container.querySelector<HTMLElement>(`[data-reasoning-message-id="${messageId}"]:has(> [aria-expanded])`);
             if (reasoning) return reasoning;
         }
-        return container.querySelector(`[data-message-id="${messageId}"]:not([data-message-slice])`);
+        return container.querySelector(`[data-message-id="${messageId}"]:not([data-message-slice])`)
+            ?? container.querySelector(`[data-folded-message-id="${messageId}"]`);
     }, [resolveScrollContainer]);
 
     const findAnchorElement = React.useCallback((anchor: MessageViewportAnchor): HTMLElement | null => {
+        const row = anchor.rowKey === undefined ? null : resolveScrollContainer()?.querySelector<HTMLElement>(`[data-list-row="${CSS.escape(anchor.rowKey)}"]`);
+        if (row) return row;
         return anchor.slice && rowIndexByKey.has(`step:${anchor.messageId}:${anchor.slice}`)
             ? resolveScrollContainer()?.querySelector<HTMLElement>(`[data-message-id="${anchor.messageId}"][data-message-slice="${anchor.slice}"]`) ?? null
             : findMessageElement(anchor.messageId);
@@ -79,7 +86,7 @@ export const useMessageListHandle = (
         return true;
     }, [listRef, rows.length]);
 
-    const { cancelNavigationRef, settleNavigationTarget } = useNavigationSettle(sessionKey, resolveScrollContainer);
+    const { cancelNavigationRef, settleNavigationTarget } = useNavigationSettle(sessionKey, listRef);
 
     const scrollMessageElementIntoView = React.useCallback((messageId: string, behavior: ScrollBehavior = 'auto') => {
         const container = resolveScrollContainer();
@@ -105,7 +112,7 @@ export const useMessageListHandle = (
         if (index === undefined || !container) {
             return 'missing';
         }
-        if (revealFoldedMessage(anchor.messageId)) {
+        if (anchor.rowKey === undefined && revealFoldedMessage(anchor.messageId)) {
             scrollHistoryIndexIntoView(index);
             return 'moved';
         }
@@ -118,19 +125,16 @@ export const useMessageListHandle = (
             - container.getBoundingClientRect().top
             - anchor.offsetTop;
         if (Math.abs(delta) <= 0.5) {
+            listRef.current?.anchorNode?.(element);
             return 'aligned';
         }
         const before = container.scrollTop;
         container.scrollTop += delta;
+        listRef.current?.anchorNode?.(element);
         return Math.abs(container.scrollTop - before) < 0.5 ? 'aligned' : 'moved';
-    }, [anchorRowIndex, findAnchorElement, resolveScrollContainer, revealFoldedMessage, scrollHistoryIndexIntoView]);
+    }, [anchorRowIndex, findAnchorElement, listRef, resolveScrollContainer, revealFoldedMessage, scrollHistoryIndexIntoView]);
 
-    React.useLayoutEffect(() => {
-        if (!ref) {
-            return;
-        }
-
-        const handle: MessageListHandle = {
+    const handle = React.useMemo((): MessageListHandle => ({
             scrollToTurnId: (turnId: string, options?: { behavior?: ScrollBehavior }) => {
                 cancelNavigationRef.current?.();
                 const behavior = options?.behavior ?? 'auto';
@@ -191,6 +195,11 @@ export const useMessageListHandle = (
 
             alignViewportAnchor,
 
+            unreadReplyStart: () => {
+                const index = unreadReply ? rowIndexByKey.get(unreadReply.rowKey) : undefined;
+                return unreadReply && index !== undefined ? { anchor: unreadReply, index } : null;
+            },
+
             hasMessageRow: (messageId) => messageIndexMap.has(messageId),
 
             scrollToBottom: () => {
@@ -203,8 +212,10 @@ export const useMessageListHandle = (
                 if (!container) return;
                 container.scrollTop = container.scrollHeight + 4096;
             },
-        };
+    }), [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, unreadReply]);
 
+    React.useLayoutEffect(() => {
+        if (!ref) return;
         if (typeof ref === 'function') {
             ref(handle);
             return () => {
@@ -217,5 +228,7 @@ export const useMessageListHandle = (
         return () => {
             if (objectRef.current === handle) objectRef.current = null;
         };
-    }, [alignViewportAnchor, cancelNavigationRef, findAnchorElement, findMessageElement, listRef, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, ref]);
+    }, [handle, ref]);
+
+    return handle;
 };

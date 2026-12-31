@@ -36,7 +36,7 @@ function props(events: string[], extra: Partial<RunLaneCardProps> = {}): RunLane
     },
     providerID: 'provider', modelLabel: 'Model A', variantLabel: null, isFusion: false,
     busy: false, status: 'finished', unread: false, summary: undefined,
-    fuseSource: null, hasWorktree: false, actionsDisabled: false,
+    fuseSource: null, hasWorktree: false, actionsDisabled: false, pendingAction: null,
     onToggleFuseSource: () => { events.push('select'); }, onDetach: () => { events.push('detach'); },
     onArchive: () => { events.push('archive'); }, onOpenChat: () => { events.push('view'); },
     onOpenDiff: () => { events.push('diff'); }, ...extra,

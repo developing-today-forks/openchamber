@@ -4,6 +4,13 @@ Generates a guided, ordered reading path through a diff: the small model groups
 related hunks into stops and chapters and explains each group, and the UI
 renders those stops interleaved with the code they describe.
 
+The single response starts with an independent Markdown article (`story`)
+and one diagram for the entire change. Inline links such as `[save](#h2,h7)`
+resolve through the digest alias map independently of Code stop allocation.
+Only Code uses chapters, stops and technical explanations (`prose`). The client owns
+the drawing syntax. Invalid diagrams are dropped as a unit so missing edges
+cannot imply a different outcome. Older entries retain their step notes.
+
 Generation is **always user-initiated**. Nothing here runs on a timer, on a file
 change, or as a side effect of opening a panel — it spends tokens, so a person
 has to ask for it.
@@ -42,7 +49,8 @@ five kinds: `decision` (a product or architecture call that could have gone
 another way), `cost` (code in another language, a dependency or pinned
 version, a second implementation), `limitation` (what users still cannot do),
 `asymmetry` (two paths of the same thing behaving differently for the user),
-and `unproven` (the main promise has no test). Each stop carries an
+and `unproven` (a supplied check falls short of the stated behavior). A diff
+alone cannot establish which tests exist elsewhere. Each stop carries an
 `observations` array, empty on most; the normalizer drops unknown kinds and
 empty notes and keeps at most two per stop and `MAX_OBSERVATIONS` in all.
 Entries written before observations existed have no array, and the client
@@ -52,6 +60,13 @@ The focus line says what changes for the people using the software, worked out
 from the code: strings, docs, tests and what the new code connects to.
 `critical` is meant for the stop or two the change rests on; the size guidance
 gives the model a ceiling for both critical stops and observations.
+
+Code follows each changed behavior from its entry point to the outcome.
+The number of behaviors determines the outline. The prompt places regression
+tests beside their implementation and asks for the specific input and
+assertion. Only a stop with prose can claim a hunk. Within that stop the
+first mention of each patch sets its place in the explanation. Its hunks
+stay together in diff order, including when the model interleaves files.
 
 The reader's own preferences come from the Walkthrough Magic Prompt
 (`walkthrough.instructions`), read on the server for the directory through
@@ -90,8 +105,16 @@ alongside the walkthrough and matches ids to ids. Two implementations of the
 same hash would have to agree byte-for-byte forever, and the first one to drift
 would silently mis-anchor every stop.
 
-An id is `<scope>:<path>:<sha1(header + body)[:8]>`, with a `-2`, `-3`, … suffix
-for byte-identical hunks repeated inside one file.
+An id is `<scope>:<key>:<sha1(header + body)[:8]>`, with a `-2`, `-3`, … suffix
+for byte-identical hunks repeated inside one file. The key is git's text for the
+file's name (`caf\303\251.ts` for `café.ts`, see `../git/DOCUMENTATION.md`).
+Each hunk also carries it as `fileKey`, and the panel groups a file's hunks and
+counts the files of a step by it, because two files can show the same name.
+
+The optional `legacyPath` records the earlier parser's exact spelling for
+migration. It is sent only for a readable file with a unique mapping across
+the diff, including files with no hunks. A rename, copy or conflicting
+spelling leaves the earlier record alone.
 
 The model never sees an id. The digest gives every hunk a request-local alias
 (`h1`, `h2`, …), which costs fewer tokens than an id and cannot be plausibly
@@ -129,8 +152,9 @@ API names refs literally, a bare name resolves to the bound remote's copy
 (`origin/main`, what the pull request compares against) and to the local branch
 only when the remote has none, an explicit `refs/heads/` choice stays local, and
 a base outside the bound remote is not a comparison this repository can make. A
-chosen base that no longer resolves, or a candidate naming the branch or its own
-remote copy, gives way to the next. The toolbars use
+chosen base that no longer resolves, or one naming the local branch itself,
+gives way to the next; a detected candidate naming the branch or its own remote
+copy also gives way, while an explicit choice of that remote copy is kept. The toolbars use
 `packages/ui/src/components/views/git/BranchComparisonSelector.tsx` to select or
 change the base directly; its Automatic item drops the choice. Walkthrough allows selecting Branch before a base is
 known and waits for a valid choice before loading or generating. Opening
@@ -198,7 +222,9 @@ for that one file as the provider has it: the base side at the PR's merge base, 
 head side at the PR head. This is how the comparison view expands collapsed
 context for a PR: its patch arrives at fixed context and its commits may not be
 on disk, so the working tree is never read. Files above 5 MB answer `413`
-(`code: 'file-too-large'`).
+(`code: 'file-too-large'`). With `binary=true` the sides are `data:` URLs, and
+`originalBlob` / `modifiedBlob` carry their Git blob ids (`null` for a side without
+one), which the client matches to the `index` line of the patch it shows.
 
 ## No truncation
 
@@ -276,12 +302,18 @@ blocked walkthrough writes this setting too, so recovering from a refusal never
 silently changes the model behind commit messages.
 
 A settings or `opencode.json` `small_model` override can still name a provider
-with no usable login (neither `auth.json` nor `provider.<id>.options.apiKey`).
+with no usable login (OpenCode's catalog reports the model as not enabled).
 `describeSmallModel` reports that as `hasLogin: false`, readiness refuses with
 `reason: 'no-provider-login'` and omits the unusable model so the panel cannot
 present it as selected, and generation maps the same code to HTTP 401. The UI
 disables Generate and keeps the picker on authenticated providers only — it does
 not surface a raw auth error or a special login blocker for this case.
+
+A folder trust refusal during model resolution is its own readiness
+(`reason: 'trust-required'`, with the refused directory) rather than `no-model`:
+the catalog answer never arrived, and the panel can offer the trust prompt for
+that folder instead of telling the user to sign in. A folder that loses trust
+after readiness refuses generation with the same code and directory (HTTP 403).
 
 ## Output language
 
@@ -484,7 +516,7 @@ files never reach the model and carry none.
 Opening the panel is a `GET` that runs the whole git pipeline, so it is kept as
 cheap as the data allows:
 
-- Untracked files come from `listUntrackedPaths` (a plain `ls-files`) rather
+- Untracked files come from `listUntrackedPaths` (`ls-files -z`) rather
   than `getStatus`, which also computes ahead/behind, diff stats, and merge
   state — roughly 180ms of work for an answer this module discards.
 - Their diffs go through `getUntrackedDiffs`, which resolves the repository once
@@ -521,7 +553,8 @@ The cost of this is that a job everyone abandoned keeps spending until it
 finishes; the generation timeout bounds it.
 
 That timeout is a hang guard, not a pace-setter, and it scales with the diff:
-120s plus 1s per hunk, capped at 15 minutes. A fixed number made a three-hunk
+120s plus 5s per hunk, capped at 15 minutes. Generating both Story and Code
+exceeded the former 148s limit on a 28-hunk diff. A fixed number made a three-hunk
 edit and a 500-hunk pull request wait the same, which guarded nothing in the
 small case and risked killing the big one just short of the finish line. It errs
 long on purpose — losing a nearly-complete generation costs real money, while an

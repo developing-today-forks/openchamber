@@ -3,21 +3,24 @@ import { describe, expect, spyOn, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { skillDeletionTarget } from '../../ui/src/components/sections/skills/skillLocations';
+import { skillRequest } from '../webview/skillRequest';
+import { deleteBridgeSkill } from './bridge-skill-deletion';
 
 import {
-  BUILT_IN_SKILL_LOCATION,
   createSkill,
+  deleteSkill,
   deleteSkillSupportingFile,
   discoverSkills,
   getSkillSources,
   listSnippets,
   MD_FILE_MAX_BYTES,
-  mergeDiscoveredSkills,
   parseMdFile,
   readSkillSupportingFile,
   updateSkill,
   writeSkillSupportingFile,
 } from './opencodeConfig';
+import { BUILT_IN_SKILL_LOCATION, mergeDiscoveredSkills } from './discovered-skills';
 
 // The skill walks state this value at their budget creation in
 // opencodeConfig.ts (design #1391); the cap tests below exercise the
@@ -25,6 +28,85 @@ import {
 const SKILL_WALK_MAX_DIRS = 5000;
 
 describe('VS Code skill discovery parity', () => {
+  test('deleting a home skill cannot remove the config copy, even on retry', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-home-'));
+    const homedir = spyOn(os, 'homedir').mockReturnValue(home);
+    const name = path.basename(home);
+    const selected = path.join(home, '.opencode', 'skills', name);
+    const config = path.join(process.env.XDG_CONFIG_HOME, 'opencode', 'skills', name);
+    try {
+      for (const folder of [selected, config]) {
+        fs.mkdirSync(folder, { recursive: true });
+        fs.writeFileSync(path.join(folder, 'SKILL.md'), `---\nname: ${name}\n---\n`);
+      }
+      const remove = (folder) => {
+        const skill = { name, path: path.join(folder, 'SKILL.md'), scope: 'user', source: 'opencode' };
+        const { location } = skillDeletionTarget(skill, null);
+        const url = new URL(`https://localhost/api/config/skills/${name}?${new URLSearchParams(location)}`);
+        return deleteBridgeSkill(skillRequest(url, 'DELETE'));
+      };
+      expect(remove(selected).success).toBe(true);
+      expect(fs.existsSync(selected)).toBe(false);
+      expect(() => remove(selected)).toThrow();
+      expect(fs.existsSync(config)).toBe(true);
+      expect(remove(config).success).toBe(true);
+      expect(fs.existsSync(config)).toBe(false);
+    } finally {
+      homedir.mockRestore();
+      fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(config, { recursive: true, force: true });
+    }
+  });
+
+  test('deletes only the selected project source and refuses invalid folder names', () => {
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-skill-delete-'));
+    const name = path.basename(project);
+    const user = path.join(process.env.XDG_CONFIG_HOME, 'opencode', 'skills', name);
+    const selected = path.join(project, '.opencode', 'skills', name);
+    const other = path.join(project, '.agents', 'skills', name);
+    const location = { scope: 'project', source: 'opencode' };
+    try {
+      for (const folder of [user, selected, other]) {
+        fs.mkdirSync(folder, { recursive: true });
+        fs.writeFileSync(path.join(folder, 'SKILL.md'), `---\nname: ${name}\n---\n`);
+      }
+      for (const invalid of ['', '.', '..', 'a/b', 'a\\b', '  ', 'a:b']) {
+        expect(() => deleteSkill(invalid, project, location)).toThrow('Invalid skill folder name');
+      }
+      deleteSkill(name, project, location);
+      expect(fs.existsSync(selected)).toBe(false);
+      expect(fs.existsSync(other)).toBe(true);
+      expect(fs.existsSync(user)).toBe(true);
+      expect(() => deleteSkill(name, project, location)).toThrow();
+      expect(fs.existsSync(user)).toBe(true);
+    } finally {
+      fs.rmSync(project, { recursive: true, force: true });
+      fs.rmSync(user, { recursive: true, force: true });
+    }
+  });
+
+  test('refuses linked skill roots and linked skill directories', () => {
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-skill-links-'));
+    const root = path.join(project, '.agents', 'skills');
+    const outside = path.join(project, 'other');
+    const skill = path.join(outside, 'one');
+    const remove = () => deleteSkill('one', project, { scope: 'project', source: 'agents' });
+    try {
+      fs.mkdirSync(skill, { recursive: true });
+      fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: one\n---\n');
+      fs.mkdirSync(path.dirname(root));
+      fs.symlinkSync(outside, root, 'junction');
+      expect(remove).toThrow('Invalid skill directory');
+      fs.unlinkSync(root);
+      fs.mkdirSync(root);
+      fs.symlinkSync(skill, path.join(root, 'one'), 'junction');
+      expect(remove).toThrow('Invalid skill directory');
+      expect(fs.existsSync(skill)).toBe(true);
+    } finally {
+      fs.rmSync(project, { recursive: true, force: true });
+    }
+  });
+
   test('lists one skill per directory and skips hidden, dependency and nested ones', () => {
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-vscode-skill-scan-')));
     const write = (relative, name) => {

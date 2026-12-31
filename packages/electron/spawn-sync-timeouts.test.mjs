@@ -19,8 +19,8 @@ test('every named spawnSync timeout is in the tree probe range (1.5-10s)', () =>
   }
 });
 
-test('every production spawnSync in early-startup.mjs and main.mjs passes a timeout', () => {
-  for (const file of ['early-startup.mjs', 'main.mjs']) {
+test('every production spawnSync in macos-titlebar.mjs and main.mjs passes a timeout', () => {
+  for (const file of ['macos-titlebar.mjs', 'main.mjs']) {
     const source = fs.readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
     const calls = [...source.matchAll(/spawnSync\(/g)];
     assert.ok(calls.length > 0, `${file}: expected spawnSync calls`);
@@ -32,9 +32,9 @@ test('every production spawnSync in early-startup.mjs and main.mjs passes a time
 });
 
 test('each #833 site passes its named timeout constant', () => {
-  const earlyStartup = fs.readFileSync(new URL('./early-startup.mjs', import.meta.url), 'utf8');
+  const titlebar = fs.readFileSync(new URL('./macos-titlebar.mjs', import.meta.url), 'utf8');
   const main = fs.readFileSync(new URL('./main.mjs', import.meta.url), 'utf8');
-  assert.match(earlyStartup, /timeout: SW_VERS_SPAWN_TIMEOUT_MS/);
+  assert.match(titlebar, /timeout: SW_VERS_SPAWN_TIMEOUT_MS/);
   assert.match(main, /timeout: OPEN_IN_APP_SPAWN_TIMEOUT_MS/);
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, test as it } from 'bun:test';
-import { buildWalkthroughView, groupHunksByFile, mergeRunPatch, summarizeHunkFiles } from './model';
+import { buildWalkthroughView, groupHunksByFile, mergeRunPatch, summarizeHunkFiles, walkthroughFileIdentity, walkthroughLegacyPaths } from './model';
 import type { WalkthroughHunk, WalkthroughResult } from './types';
+import { resolveCitation } from './story';
 
 const hunk = (id: string, path: string, overrides: Partial<WalkthroughHunk> = {}): WalkthroughHunk => ({
   id,
@@ -77,7 +78,49 @@ describe('buildWalkthroughView', () => {
   });
 });
 
+// Earlier versions named a file git quotes by git's text, which is now its key.
+describe('a routine note saved under git\'s text for a file', () => {
+  it('follows the file to its real name unless another file shows that text', () => {
+    const view = buildWalkthroughView(result({
+      source: { kind: 'commit', hash: 'a'.repeat(40) },
+      walkthrough: { title: 'Change', focus: 'why', chapters: [], routine: [{ path: String.raw`caf\303\251.ts`, note: 'one' }, { path: String.raw`bad\200.ts`, note: 'two' }] },
+      hunks: [
+        hunk('a', 'café.ts', { fileKey: String.raw`caf\303\251.ts`, legacyPath: String.raw`caf\303\251.ts` }),
+        hunk('b', String.raw`"bad\200.ts"`, { fileKey: String.raw`bad\200.ts` }),
+        hunk('c', String.raw`bad\200.ts`, { fileKey: String.raw`bad\\200.ts` }),
+      ],
+    }));
+
+    expect(view?.routineNotes).toEqual(new Map([['café.ts', 'one']]));
+    expect(view?.walkthrough.routine?.[0].path).toBe(String.raw`caf\303\251.ts`);
+  });
+
+  it('keeps the literal and decoded spellings separate and does not guess after refresh', () => {
+    const label = String.raw`caf\303\251.ts`;
+    const decoded = hunk('decoded', 'café.ts', { fileKey: label, legacyPath: label });
+    const literal = hunk('literal', label, { fileKey: String.raw`caf\\303\\251.ts` });
+    const walkthrough = { title: 'Change', focus: 'why', chapters: [], routine: [{ path: label, note: 'old note' }] };
+    expect(walkthroughLegacyPaths([decoded, literal]).has(label)).toBe(false);
+    expect([decoded, literal].map(walkthroughFileIdentity)).toEqual(['café.ts', label]);
+    for (const hunks of [[decoded, literal], [decoded], [literal]]) {
+      const view = buildWalkthroughView(result({ walkthrough, hunks }));
+      expect(view?.routineNotes?.size).toBe(0);
+      expect(view?.walkthrough.routine).toEqual(walkthrough.routine);
+    }
+  });
+});
+
 describe('groupHunksByFile', () => {
+  it('keeps citations in diff order when the review starts with the later edit', () => {
+    const item = result({ hunks: [hunk('a', 'color.ts'), hunk('b', 'color.ts', { newStart: 100 })] });
+    item.walkthrough!.chapters[0].stops[0].hunkIds = ['b', 'a'];
+    const view = buildWalkthroughView(item)!;
+    expect(resolveCitation(['h2', 'h1'], { h1: 'a', h2: 'b' }, view.hunksById)?.map(h => h.newStart)).toEqual([1, 100]);
+  });
+  it('keeps staged and working versions of the same line in separate runs', () => {
+    const runs = groupHunksByFile([hunk('a', 'color.ts', { scope: 'staged' }), hunk('b', 'color.ts', { scope: 'working' })]);
+    expect(runs.map(run => run.hunks.map(entry => entry.id))).toEqual([['a'], ['b']]);
+  });
   it('coalesces consecutive hunks from the same file only', () => {
     const runs = groupHunksByFile([
       hunk('a', 'src/a.ts'),
@@ -91,6 +134,19 @@ describe('groupHunksByFile', () => {
       ['src/b.ts', 1],
       ['src/a.ts', 1],
     ]);
+  });
+});
+
+// A name that is not UTF-8 shows in git's quotes, as a file literally named with them does.
+describe('two files shown under one name', () => {
+  it('stay two files', () => {
+    const shown = String.raw`"bad\200.ts"`;
+    const literal = { fileKey: String.raw`\"bad\\200.ts\"` };
+    const hunks = [hunk('a', shown, literal), hunk('b', shown, literal), hunk('c', shown, { fileKey: String.raw`bad\200.ts` })];
+
+    expect(groupHunksByFile(hunks).map((run) => [run.path, run.hunks.map((entry) => entry.id)])).toEqual([[shown, ['a', 'b']], [shown, ['c']]]);
+    expect(groupHunksByFile(hunks).map((run) => run.identity)).toEqual([shown, `raw\0${String.raw`bad\200.ts`}`]);
+    expect(summarizeHunkFiles(hunks)).toEqual([{ path: shown, added: 2, deleted: 0 }, { path: shown, added: 1, deleted: 0 }]);
   });
 });
 

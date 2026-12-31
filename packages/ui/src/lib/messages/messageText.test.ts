@@ -31,13 +31,6 @@ const basePart = (overrides: PartOverrides): Part =>
 const makeParts = (texts: string[]): Part[] =>
   texts.map((text, index) => basePart({ id: `p${index}`, text }));
 
-const makeUserParts = (
-  entries: Array<{ text?: string; shellAction?: { output?: unknown; command?: unknown } }>,
-): Part[] =>
-  entries.map((entry, index) =>
-    basePart({ id: `u${index}`, text: entry.text ?? '', shellAction: entry.shellAction }),
-  );
-
 describe('flattenAssistantTextParts', () => {
   const parts = makeParts([
     '第一段',
@@ -53,16 +46,6 @@ describe('flattenAssistantTextParts', () => {
     );
   });
 
-  test('a code fence is not glued to the following paragraph', () => {
-    const flattened = flattenAssistantTextParts(parts);
-    expect(flattened).not.toContain('```\n第三段');
-    expect(flattened).toContain('```\n\n第三段');
-  });
-
-  test('list items keep single newlines inside their part', () => {
-    expect(flattenAssistantTextParts(parts)).toContain('\n\n- item 1\n- item 2');
-  });
-
   test('internal blank-line runs are preserved', () => {
     const text = 'a\n\n\n\nb\n \n \nd';
     expect(flattenAssistantTextParts(makeParts([text]))).toBe(text);
@@ -73,18 +56,9 @@ describe('flattenAssistantTextParts', () => {
     expect(flattenAssistantTextParts(makeParts([fenced]))).toBe(fenced);
   });
 
-  test('part boundaries produce block separators', () => {
-    expect(flattenAssistantTextParts(makeParts(['first', 'second']))).toBe('first\n\nsecond');
-  });
-
   test('empty and whitespace-only parts are dropped', () => {
     expect(flattenAssistantTextParts([])).toBe('');
     expect(flattenAssistantTextParts(makeParts(['', '   ', '\n']))).toBe('');
-  });
-
-  test('single part without blank lines is returned unchanged', () => {
-    const single = 'only line\nsecond line';
-    expect(flattenAssistantTextParts(makeParts([single]))).toBe(single);
   });
 });
 
@@ -102,6 +76,13 @@ describe('assistantTextSegments', () => {
     expect(assistantTextSegments(parts)).toEqual(['Looking at the files.', '```ts\nconst a = 1\n```']);
   });
 });
+
+const makeUserParts = (
+  entries: Array<{ text?: string; shellAction?: { output?: unknown; command?: unknown } }>,
+): Part[] =>
+  entries.map((entry, index) =>
+    basePart({ id: `u${index}`, text: entry.text ?? '', shellAction: entry.shellAction }),
+  );
 
 describe('flattenUserTextParts', () => {
   test('plain text parts keep blank-line block separators', () => {

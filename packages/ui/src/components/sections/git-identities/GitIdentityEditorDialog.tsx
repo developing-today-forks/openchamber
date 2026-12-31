@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SettingsChipGroup, SettingsStackedField, SETTINGS_FIELD_LABEL_CLASS, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -84,10 +84,7 @@ export const GitIdentityEditorDialog: React.FC<GitIdentityEditorDialogProps> = (
   const updateProfile = useGitIdentitiesStore((s) => s.updateProfile);
   const deleteProfile = useGitIdentitiesStore((s) => s.deleteProfile);
 
-  const selectedProfile = React.useMemo(() =>
-    profileId && profileId !== 'new' ? getProfileById(profileId) : null,
-    [profileId, getProfileById]
-  );
+  const [selectedProfile, setSelectedProfile] = React.useState<GitIdentityProfile | null>(null);
   const isNewProfile = profileId === 'new';
   const isGlobalProfile = profileId === 'global';
 
@@ -129,6 +126,8 @@ export const GitIdentityEditorDialog: React.FC<GitIdentityEditorDialogProps> = (
 
   React.useEffect(() => {
     if (!open) return;
+    const profile = profileId && !isNewProfile ? getProfileById(profileId) ?? null : null;
+    setSelectedProfile(profile);
     if (isNewProfile) {
       setName('');
       setUserName('');
@@ -140,30 +139,19 @@ export const GitIdentityEditorDialog: React.FC<GitIdentityEditorDialogProps> = (
       setAccountKey(NO_ACCOUNT);
       setMethod('system');
       setSshCredentialId('');
-    } else if (selectedProfile) {
-      setName(selectedProfile.name);
-      setUserName(selectedProfile.userName);
-      setUserEmail(selectedProfile.userEmail);
-      setSignCommits(selectedProfile.signCommits === true);
-      setSigningKey(selectedProfile.signingKey || '');
-      setColor(selectedProfile.color || 'keyword');
-      setIcon(selectedProfile.icon || 'branch');
-      setAccountKey(selectedProfile.account ? accountOptionKey(selectedProfile.account) : NO_ACCOUNT);
-      setMethod(selectedProfile.transport ?? 'system');
-      setSshCredentialId(selectedProfile.sshCredentialId ?? '');
-    } else if (isGlobalProfile) {
-      const global = getProfileById('global');
-      if (global) {
-        setName(global.name);
-        setUserName(global.userName);
-        setUserEmail(global.userEmail);
-        setSignCommits(false);
-        setSigningKey('');
-        setColor(global.color || 'keyword');
-        setIcon(global.icon || 'branch');
-      }
+    } else if (profile) {
+      setName(profile.name);
+      setUserName(profile.userName);
+      setUserEmail(profile.userEmail);
+      setSignCommits(profile.signCommits === true);
+      setSigningKey(profile.signingKey || '');
+      setColor(profile.color || 'keyword');
+      setIcon(profile.icon || 'branch');
+      setAccountKey(profile.account ? accountOptionKey(profile.account) : NO_ACCOUNT);
+      setMethod(profile.transport ?? 'system');
+      setSshCredentialId(profile.sshCredentialId ?? '');
     }
-  }, [open, profileId, selectedProfile, isNewProfile, isGlobalProfile, getProfileById]);
+  }, [open, profileId, isNewProfile, getProfileById]);
 
   const handleSave = async () => {
     if (!userName.trim() || !userEmail.trim()) {
@@ -425,7 +413,7 @@ export const GitIdentityEditorDialog: React.FC<GitIdentityEditorDialogProps> = (
                     <div className="flex min-w-0 flex-1 flex-col gap-2">
                       <SettingsStackedField label={t('settings.sourceControl.ssh.passphrase')}
                         info={t('settings.sourceControl.ssh.passphraseHint')}>
-                        <Input type="password" value="" autoComplete="off" className="h-8 rounded-md px-3"
+                        <Input type="password" value="" autoComplete="off"
                           aria-label={t('settings.sourceControl.ssh.passphrase')} disabled />
                       </SettingsStackedField>
                       <div className="flex min-w-0 items-center gap-2">
@@ -447,17 +435,17 @@ export const GitIdentityEditorDialog: React.FC<GitIdentityEditorDialogProps> = (
 
           <DialogFooter className="sm:justify-between">
             {!isGlobalProfile && !isNewProfile ? (
-              <Button type="button" variant="ghost" size="sm" className="text-[var(--status-error)]" onClick={() => setIsDeleteDialogOpen(true)}>
+              <Button type="button" variant="destructive" onClick={() => setIsDeleteDialogOpen(true)}>
                 {t('settings.common.actions.delete')}
               </Button>
             ) : <span />}
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
-              <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
                 {isGlobalProfile ? t('settings.gitIdentities.editor.actions.close') : t('settings.common.actions.cancel')}
               </Button>
               {!isGlobalProfile && (
-                <Button type="button" size="sm" onClick={handleSave} disabled={isSaving}>
-                  {isSaving ? t('settings.common.actions.saving') : isNewProfile ? t('settings.gitIdentities.editor.actions.create') : t('settings.gitIdentities.editor.actions.save')}
+                <Button type="button" onClick={handleSave} disabled={isSaving} aria-busy={isSaving}>
+                  <ButtonFeedback state={isSaving ? 'pending' : null}>{isNewProfile ? t('settings.gitIdentities.editor.actions.create') : t('settings.gitIdentities.editor.actions.save')}</ButtonFeedback>
                 </Button>
               )}
             </div>
@@ -477,11 +465,11 @@ export const GitIdentityEditorDialog: React.FC<GitIdentityEditorDialogProps> = (
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button size="sm" variant="ghost" onClick={() => setIsDeleteDialogOpen(false)} disabled={isDeleting}>
+            <Button variant="ghost" onClick={() => setIsDeleteDialogOpen(false)} disabled={isDeleting}>
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" variant="destructive" onClick={() => void handleConfirmDelete()} disabled={isDeleting}>
-              {t('settings.common.actions.delete')}
+            <Button variant="destructive-confirm" onClick={() => void handleConfirmDelete()} aria-busy={isDeleting} disabled={isDeleting}>
+              <ButtonFeedback state={isDeleting ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>

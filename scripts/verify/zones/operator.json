@@ -13,10 +13,7 @@
     "packages/ui/src/components/session/sidebar/sessions/SessionNodeItem.tsx",
     "packages/ui/src/components/chat/column/ComposerSlot.tsx",
     "packages/ui/src/components/chat/column/useColumnPromptReadOnly.ts",
-    "packages/ui/src/components/chat/chatPromptReadOnly.ts",
-    "packages/ui/src/apps/mobileSidebar/MobileSessionRow.tsx",
-    "packages/ui/src/apps/mobileSidebar/MobileWorkRows.tsx",
-    "packages/ui/src/apps/mobileSidebar/mobileSessionActions.ts"
+    "packages/ui/src/components/chat/chatPromptReadOnly.ts"
   ],
   "features": [
     {

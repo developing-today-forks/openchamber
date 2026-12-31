@@ -10,7 +10,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getMultiRunIdentity } from './identity';
 import { createMultiRunSession } from './createSession';
 import { resolveRunMemberLocation, runSnapshotRef } from './keep';
-import type { MultiRunSummary } from './runs';
+import type { MultiRunSummary, SessionReader } from './runs';
 import type { FusionJudge } from './fusion';
 
 type ParentCreationEffects = {
@@ -33,7 +33,7 @@ const parentCreationEffects: ParentCreationEffects = {
 /** Creates a normal, editable parent chat on demand; creating it sends no prompt. */
 export async function createRunParent(input: {
   run: MultiRunSummary;
-  sessionById: ReadonlyMap<string, Session>;
+  sessionById: SessionReader;
   model: FusionJudge;
   title: string;
 }, io: ParentCreationEffects = parentCreationEffects): Promise<Session> {

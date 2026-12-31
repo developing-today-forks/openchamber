@@ -11,6 +11,7 @@ import type { useComposerMobilePanels } from './useComposerMobilePanels';
 import type { useComposerLanguage } from './useComposerLanguage';
 import type { useComposerFilePicker } from './useComposerFilePicker';
 import type { useComposerDraftTarget } from './useComposerDraftTarget';
+import type { useComposerEditorState } from './useComposerEditorState';
 import type { useComposerAttachmentPreview } from './useComposerAttachmentPreview';
 import type { useComposerGoalWriter } from './useComposerGoalWriter';
 import React from 'react';
@@ -21,41 +22,41 @@ import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow } from '@/components/ui/MobileSheetList';
 import { ReferencePickerDialog } from '@/components/references/ReferencePickerDialog';
-import { composerReferenceKey, withComposerReferences } from '../../composer/composerReferences';
+import { composerReferenceKey } from '../../composer/composerReferences';
 import { MobileDraftTargetSheets } from '../../composer/ui/DraftTargetSelectors';
 import { NewSpaceDialog } from '@/components/session/spaces/NewSpaceDialog';
 import { NewWorktreeDialog } from '@/components/session/NewWorktreeDialog';
-import { SharedPageCardDialog } from '../../sharePages/received/SharedPageCardDialog';
 import { SharedPageChip } from '../../sharePages/received/SharedPageChip';
 import { AttachmentPickerInput } from './ComposerAttachmentPickerInput';
 import { GuestAttachDialog, ToolOutputDialog } from './ComposerLazyDialogs';
 
 type Dependencies = {
+    editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef' | 'composerFormRef'>;
     referencePickerState: Pick<ReturnType<typeof useComposerReferencePickerState>, 'referencePicker' | 'setReferencePicker'>;
     mobileShell: Pick<ReturnType<typeof useComposerMobileShell>, 'mobileShell'>;
-    language: Pick<ReturnType<typeof useComposerLanguage>, 'referencePickerDirectory' | 'referenceScope' | 'linkedReferences' | 'openSharedPageKey' | 'setOpenSharedPageKey'>;
+    language: Pick<ReturnType<typeof useComposerLanguage>, 'referencePickerDirectory' | 'referenceScope' | 'linkedReferences' | 'chatDraftIdentityKey' | 'setOpenSharedPageKey'>;
     referencePicker: Pick<ReturnType<typeof useComposerReferencePicker>, 'attachReferences' | 'repositoryDescriptor' | 'openGitHubPicker'>;
     referenceDrafts: Pick<ReturnType<typeof useComposerReferenceDrafts>, 'attachDialogGuestId' | 'attachDialogItem' | 'setAttachDialogGuestId' | 'setAttachDialogItem' | 'updateLinkedReferences'>;
     sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'reviewDialogMounted' | 'reviewDialogOpen' | 'setReviewDialogOpen' | 'currentSessionDirectoryForSync' | 'currentDirectory'>;
     reviewFlow: Pick<ReturnType<typeof useComposerReviewFlow>, 'reviewFlowSubmitting' | 'handleStartReviewFlow'>;
-    attachmentPreview: Pick<ReturnType<typeof useComposerAttachmentPreview>, 'attachmentPreviewMounted' | 'attachmentPreview' | 'handleAttachmentPreviewOpenChange'>;
+    attachmentPreview: Pick<ReturnType<typeof useComposerAttachmentPreview>, 'attachmentPreviewMounted' | 'attachmentPreview' | 'handleAttachmentPreviewOpenChange' | 'handleAttachmentPreviewComplete'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'currentTheme'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'openSharedPage' | 'trackerPickers' | 'guestAttachItems' | 'openGuestAttach'>;
-    filePicker: Pick<ReturnType<typeof useComposerFilePicker>, 'fileInputRef' | 'handleLocalFileSelect' | 'handlePickLocalFiles'>;
+    filePicker: ReturnType<typeof useComposerFilePicker>;
     mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileAttachMenuOpen' | 'setMobileAttachMenuOpen' | 'mobileDraftPicker'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
     goalWriter: Pick<ReturnType<typeof useComposerGoalWriter>, 'goalWriterRequest' | 'cancelGoalWriter' | 'handleGoalWriterChoice' | 'handleGoalWriterBackground'>;
-    draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'newSpaceProject' | 'setNewSpaceProject' | 'newWorktreeProject' | 'setNewWorktreeProject' | 'handleCustomWorktreeCreated'>;
+    draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'newSpaceProject' | 'setNewSpaceProject' | 'newWorktreeProject' | 'setNewWorktreeProject' | 'handleCustomWorktreeCreated'>;
 };
 
 export function renderComposerDialogs({
     referencePickerState, mobileShell: mobile, language, referencePicker: pickerActions,
     referenceDrafts, sessionScope, reviewFlow, attachmentPreview: preview, preferences,
-    referenceActions, filePicker, mobilePanels, i18n, draftTarget, goalWriter,
+    referenceActions, filePicker, mobilePanels, i18n, draftTarget, goalWriter, editorState,
 }: Dependencies) {
     const { referencePicker, setReferencePicker } = referencePickerState;
     const { mobileShell } = mobile;
-    const { referencePickerDirectory, referenceScope, linkedReferences, openSharedPageKey, setOpenSharedPageKey } = language;
+    const { referencePickerDirectory, referenceScope, linkedReferences, chatDraftIdentityKey, setOpenSharedPageKey } = language;
     const { attachReferences, repositoryDescriptor, openGitHubPicker } = pickerActions;
     const {
         attachDialogGuestId, attachDialogItem, setAttachDialogGuestId, setAttachDialogItem,
@@ -69,15 +70,18 @@ export function renderComposerDialogs({
     const { attachmentPreviewMounted, attachmentPreview, handleAttachmentPreviewOpenChange } = preview;
     const { isMobile, currentTheme } = preferences;
     const { openSharedPage, trackerPickers, guestAttachItems, openGuestAttach } = referenceActions;
-    const { fileInputRef, handleLocalFileSelect, handlePickLocalFiles } = filePicker;
+    const {
+        fileInputRef, handleLocalFileSelect, handlePickLocalFiles,
+        cameraInputRef, handleCameraPhotoSelect, handlePickCameraPhoto,
+    } = filePicker;
     const { mobileAttachMenuOpen, setMobileAttachMenuOpen, mobileDraftPicker } = mobilePanels;
     const { t } = i18n;
     const { goalWriterRequest, cancelGoalWriter, handleGoalWriterChoice, handleGoalWriterBackground } = goalWriter;
     const {
-        showDraftTargetSelectors, selectedDraftProject, draftProjects, selectedDraftDirectory,
+        showDraftTargetSelectors, selectedDraftProject, draftProjects, selectedMachineId, machineOptions, handleDraftMachineChange, selectedDraftDirectory,
         selectedDraftBranchLabel, selectedDraftBranchIsKnown,
         selectedDraftDirectoryHasUncommittedChanges, projectRootBranchOption, worktreeBranchOptions,
-        spaceBranchOptions, draftBranchItems, shouldShowDraftBranchSelector, handleDraftProjectChange,
+        spaceBranchOptions, machineBranchOptions, machineWorktreeOptions, handleCreateMachineWorktree, draftBranchItems, shouldShowDraftBranchSelector, handleDraftProjectChange,
         handleDraftDirectoryChange, handleCreateSpace, handleCreateCustomWorktree,
         handleMobileDraftPickerChange, newSpaceProject, setNewSpaceProject, newWorktreeProject,
         setNewWorktreeProject, handleCustomWorktreeCreated,
@@ -123,34 +127,35 @@ export function renderComposerDialogs({
             onConfirm={handleStartReviewFlow}
         /> : null}
         <GoalSpecDialog request={goalWriterRequest} onCancel={cancelGoalWriter} onSubmit={handleGoalWriterChoice} onBackground={handleGoalWriterBackground} />
-        <div hidden>
-            {linkedReferences.flatMap((reference) => (
-                reference.kind === 'shared-page' && composerReferenceKey(reference) !== openSharedPageKey
-                    ? [<SharedPageChip
-                        key={composerReferenceKey(reference)}
-                        reference={reference}
-                        onChange={(next) => updateLinkedReferences((current) => withComposerReferences(current, [next]))}
-                    />]
-                    : []
-            ))}
-        </div>
-        <SharedPageCardDialog
-            reference={openSharedPage}
-            onChange={(next) => updateLinkedReferences((current) => withComposerReferences(current, [next]))}
-            onClose={() => setOpenSharedPageKey(null)}
-        />
+        {linkedReferences.map((reference) => reference.kind === 'shared-page' ? (
+            <SharedPageChip
+                key={`${chatDraftIdentityKey}:${composerReferenceKey(reference)}`}
+                reference={reference}
+                open={reference === openSharedPage}
+                formRef={editorState.composerFormRef}
+                onChange={(next) => updateLinkedReferences((current) => current.map((entry) => entry === reference ? next : entry))}
+                onClose={(restoreFocus) => {
+                    setOpenSharedPageKey(null);
+                    if (!restoreFocus) return;
+                    if (isMobile && !editorState.composerRef.current) mobileShell.expand();
+                    else editorState.composerRef.current?.focus({ preventScroll: true });
+                }}
+            />
+        ) : null)}
 
         {attachmentPreviewMounted ? (
             <React.Suspense fallback={null}>
                 <ToolOutputDialog
                     popup={attachmentPreview}
                     onOpenChange={handleAttachmentPreviewOpenChange}
+                    onOpenChangeComplete={preview.handleAttachmentPreviewComplete}
                     isMobile={isMobile}
                 />
             </React.Suspense>
         ) : null}
 
         <AttachmentPickerInput ref={fileInputRef} onChange={handleLocalFileSelect} />
+        {isMobile ? <AttachmentPickerInput camera ref={cameraInputRef} onChange={handleCameraPhotoSelect} /> : null}
 
         {isMobile ? (
             <MobileOverlayPanel
@@ -158,6 +163,16 @@ export function renderComposerDialogs({
                 title={t('chat.chatInput.actions.addAttachment')}
                 onClose={() => setMobileAttachMenuOpen(false)}
             >
+                <MobileSheetRow
+                    icon="camera"
+                    onClick={() => {
+                        mobileShell.cancelOverlayCloseRestore();
+                        setMobileAttachMenuOpen(false);
+                        handlePickCameraPhoto();
+                    }}
+                >
+                    {t('chat.chatInput.actions.takePhoto')}
+                </MobileSheetRow>
                 <MobileSheetRow
                     icon="attachment-2"
                     onClick={() => {
@@ -210,6 +225,9 @@ export function renderComposerDialogs({
         {isMobile && showDraftTargetSelectors && selectedDraftProject ? (
             <MobileDraftTargetSheets
                 projects={draftProjects}
+                selectedMachineId={selectedMachineId}
+                machineOptions={machineOptions}
+                onMachineChange={handleDraftMachineChange}
                 selectedProject={selectedDraftProject}
                 selectedDirectory={selectedDraftDirectory}
                 selectedBranchLabel={selectedDraftBranchLabel}
@@ -218,6 +236,9 @@ export function renderComposerDialogs({
                 projectRootBranchOption={projectRootBranchOption}
                 worktreeBranchOptions={worktreeBranchOptions}
                 spaceBranchOptions={spaceBranchOptions}
+                machineBranchOptions={machineBranchOptions}
+                machineWorktreeOptions={machineWorktreeOptions}
+                onCreateMachineWorktree={handleCreateMachineWorktree}
                 branchItems={draftBranchItems}
                 showBranchSelector={shouldShowDraftBranchSelector}
                 onProjectChange={handleDraftProjectChange}
@@ -230,7 +251,7 @@ export function renderComposerDialogs({
             />
         ) : null}
         {newSpaceProject ? (
-            <NewSpaceDialog open onOpenChange={(open) => { if (!open) setNewSpaceProject(null); }} project={newSpaceProject} />
+            <NewSpaceDialog onOpenChange={(open) => { if (!open) setNewSpaceProject(null); }} project={newSpaceProject} />
         ) : null}
         {newWorktreeProject ? (
             <NewWorktreeDialog

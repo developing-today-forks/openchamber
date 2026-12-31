@@ -10,7 +10,8 @@ import {
   toUsageWindow,
   toNumber,
   formatMoney,
-  asNonEmptyString
+  asNonEmptyString,
+  requestFailureMessage,
 } from '../utils/index.js';
 
 interface DeepInfraFields {
@@ -18,6 +19,7 @@ interface DeepInfraFields {
   token?: unknown;
   checklist?: unknown;
   stripe_balance?: unknown;
+  recent?: unknown;
 }
 
 const hasFields = (value: unknown): value is DeepInfraFields => value !== null && value !== undefined;
@@ -76,15 +78,18 @@ export const fetchQuota = async ({ readCredentials = readOpenCodeCredentials } =
       });
     }
 
-    const payload = await readQuotaJson(response);
+    const payload = asFields(await readQuotaJson(response));
     // Documented at https://docs.deepinfra.com/api-reference/account/me:
     // checklist.stripe_balance is negative when funds are ready to spend and
     // positive when money is owed, so the spendable credit is its negation.
-    const rawBalance = payload?.checklist?.stripe_balance;
+    const checklist = asFields(payload?.checklist);
+    const rawBalance = checklist?.stripe_balance;
     // A blank or absent balance is missing data, not a $0.00 balance.
     const stripeBalance = String(rawBalance ?? '').trim() === '' ? null : toNumber(rawBalance);
+    const rawRecent = checklist?.recent;
+    const recent = String(rawRecent ?? '').trim() === '' ? 0 : toNumber(rawRecent);
 
-    if (stripeBalance === null) {
+    if (stripeBalance === null || recent === null) {
       return buildResult({
         providerId,
         providerName,
@@ -94,7 +99,7 @@ export const fetchQuota = async ({ readCredentials = readOpenCodeCredentials } =
       });
     }
 
-    const availableCredits = -stripeBalance;
+    const availableCredits = Math.round(-(stripeBalance + recent) * 100) / 100;
     const symbol = availableCredits < 0 ? '-$' : '$';
     const valueLabel = `${symbol}${formatMoney(Math.abs(availableCredits))}`;
 
@@ -115,20 +120,12 @@ export const fetchQuota = async ({ readCredentials = readOpenCodeCredentials } =
       usage: { windows }
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && (
-      error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted)
-    );
-    const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId,
       providerName,
       ok: false,
       configured: true,
-      error: isTimeout
-        ? 'Request timed out'
-        : isParseError
-          ? 'Invalid response from provider'
-          : (error instanceof Error ? error.message : 'Request failed')
+      error: requestFailureMessage(error, timeoutSignal)
     });
   }
 };

@@ -12,6 +12,7 @@ import { readBranchTip } from './change-id.js';
 import { createChangeRequestStatusCache } from './status-cache.js';
 import { allowsTopLevelProjects } from './project-path.js';
 import { isProviderUserId, isProviderUsername } from './provider-id.js';
+import { insecureHttpGate, requestedInstance } from './request-instance.js';
 import { MUTATION_ROUTES } from './mutation-routes.js';
 import { assertMutationContextObject } from './binding-input.js';
 import { withStatusTimeout } from './status-timeout.js';
@@ -286,9 +287,7 @@ export function registerProviderRoutes(app: Router, {
     const { id, label } = descriptor;
     const base = `/api/source-control/${id}`;
     const statusCache = statusCacheFor(id);
-    const requestInstance = (req: QueryRequest) => descriptor.instance.normalize(
-      (isString(req.query?.instance) ? req.query.instance.trim() : '') || (descriptor.instances?.legacyFlow?.instance ?? ''),
-    );
+    const requestInstance = requestedInstance(descriptor);
 
     const aliases = descriptor.routeAliases ?? null;
     const extraNames = (suffix: string) => Object.entries(aliases?.extraAuthAliases ?? {})
@@ -372,11 +371,11 @@ export function registerProviderRoutes(app: Router, {
       const context = await validateReadContext?.({
         directory,
         repositoryId: req.query?.repositoryId,
-        provider: id,
-        instance,
+        provider: id, instance,
         accountId: req.query?.accountId,
         bindingRevision: requestNonNegativeInteger(req.query?.bindingRevision),
         primaryRemote: req.query?.primaryRemote,
+        linked: req.query?.linked === '1' || undefined,
       });
       return context && req.query?.linked === '1' ? { ...context, linked: true } : context;
     };
@@ -412,13 +411,14 @@ export function registerProviderRoutes(app: Router, {
       }
       return resource;
     };
+    target.use([`${base}/capabilities`, `${base}/auth`], insecureHttpGate({ label, requestInstance, implementation: () => loadImplementation(id) }));
 
     target.get(`${base}/capabilities`, async (req, res) => {
       let impl;
       try {
         impl = await loadImplementation(id);
         const instance = requestInstance(req);
-        const dynamic = await impl.auth.capabilities({ instance });
+        const dynamic = await impl.auth.capabilities({ instance, noDeviceGrant: req.query?.noDeviceGrant === '1' });
         const { capabilities } = descriptor;
         const published = {
           identity: { provider: id, instance },
@@ -591,8 +591,6 @@ export function registerProviderRoutes(app: Router, {
       } catch (error) {
         const lockResponse = sendAuthStorageError(res, error);
         if (lockResponse) return lockResponse;
-        const answered = sendProviderResponse(res, error);
-        if (answered) return answered;
         const kind = impl ? impl.classifyFailure(error) : 'provider-error';
         return res.status(errorStatus(kind)).json({ error: routeError(error)?.message || `Failed to save ${label} SSH URL` });
       }

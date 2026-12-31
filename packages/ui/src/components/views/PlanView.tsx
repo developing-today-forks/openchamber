@@ -5,6 +5,7 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { ActionToolbar, type ToolbarAction } from '@/components/ui/action-toolbar';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Icon } from '@/components/icon/Icon';
@@ -19,11 +20,11 @@ import { useDeviceInfo } from '@/lib/device';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { createFlexokiCodeMirrorTheme } from '@/lib/codemirror/flexokiTheme';
 import { languageByExtension } from '@/lib/codemirror/languageByExtension';
+import { proseEditing } from '@/lib/codemirror/proseEditing';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessions } from '@/sync/sync-context';
+import { useSession } from '@/sync/sync-context';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSelectionStore } from '@/sync/selection-store';
-import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useGitStore } from '@/stores/useGitStore';
@@ -41,14 +42,15 @@ import { useProjectContextStore } from '@/stores/useProjectContextStore';
 import { createWorktreeSessionForNewBranch } from '@/lib/worktreeSessionCreator';
 import { TodoSendDialog } from '@/components/session/TodoSendDialog';
 import { resolveExecutionForDirectory, type TodoSendExecution } from '@/components/session/todoSendExecution';
-import { useMessageTTS } from '@/hooks/useMessageTTS';
 import { toast } from '@/components/ui';
 import { loadMagicPrompts, type MagicPromptSnapshot } from '@/lib/magicPrompts';
+import { openPlanInParallelComposer, renderPlanSendPrompt, type PlanSendAction } from './planSendPrompt';
 import { useI18n } from '@/lib/i18n';
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
 import { cn } from '@/lib/utils';
 import { useMarkdownLocalAssets } from './files/previews/useMarkdownLocalAssets';
+import { useFileReadAloud } from './files/view/useFileReadAloud';
 import { watchFileOnScreen } from '@/lib/watchedFiles';
 
 const WATCHED_PLAN_POLL_MS = 30_000;
@@ -65,7 +67,6 @@ const NO_PROJECT = { id: '', path: '' };
 
 const LEADING_HEADING = /^\s*#\s+.+?(?:\n+|$)/;
 
-type PlanSendAction = 'improve' | 'implement';
 type PlanSendTarget = 'session' | 'worktree';
 
 type PendingPlanSend = {
@@ -131,10 +132,8 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const inPanelHeader = useInContextPanelHeader();
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const createSession = useSessionUIStore((state) => state.createSession);
-  const initializeNewOpenChamberSession = useSessionUIStore((state) => state.initializeNewOpenChamberSession);
   const sendMessage = useSessionUIStore((state) => state.sendMessage);
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
-  const sessions = useSessions();
   const projects = useProjectsStore((state) => state.projects);
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
   const gitDirectories = useGitStore((state) => state.directories);
@@ -142,12 +141,10 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const setSessionSwitcherOpen = useUIStore((state) => state.setSessionSwitcherOpen);
   const activeRuntimeKey = React.useSyncExternalStore(subscribeActiveRuntimeKey, getRuntimeKey, getRuntimeKey);
   const { isMobile } = useDeviceInfo();
+  const parallelRunOff = useUIStore((state) => state.isMobile);
   const { currentTheme } = useThemeSystem();
 
-  const session = React.useMemo(() => {
-    if (!currentSessionId) return null;
-    return sessions.find((s) => s.id === currentSessionId) ?? null;
-  }, [currentSessionId, sessions]);
+  const session = useSession(currentSessionId) ?? null;
 
   const sessionDirectory = React.useMemo(() => {
     const raw = typeof session?.directory === 'string' ? session.directory : '';
@@ -175,7 +172,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
     return state.entries[resolveProjectContextId(savedPlanProjectRef)]?.plans.find((plan) => plan.id === savedPlanId) ?? null;
   });
   const planActions = usePlanActions(savedPlanProjectRef ?? NO_PROJECT);
-  const { pinnedPlanIds, togglePin } = useSessionKnowledgePins();
+  const { pinnedPlanIds, togglePin, copyPin } = useSessionKnowledgePins(savedPlanProjectRef);
   const togglePlanPin = React.useCallback(async (planId: string, pinned: boolean) => {
     if (!await togglePin('plan', planId, pinned)) toast.error(t('rightSidebar.contextNotesTodo.toast.updatePlanFailed'));
   }, [t, togglePin]);
@@ -197,8 +194,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const [loadedProjectPlanPath, setLoadedProjectPlanPath] = React.useState<string | null>(null);
   const hasDocument = Boolean(loadedProjectPlanId);
   const [content, setContent] = React.useState<string>('');
-  const { isPlaying: isTTSPlaying, play: playTTS, stop: stopTTS } = useMessageTTS();
-  const showMessageTTSButtons = useConfigStore((state) => state.showMessageTTSButtons);
+  const { isTTSPlaying, showMessageTTSButtons, toggleTTS } = useFileReadAloud({ fileDocument: { fileContent: content } });
   const [saveError, setSaveError] = React.useState<string | null>(null);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const planFileLabel = t('planView.file.defaultName');
@@ -219,7 +215,6 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const [startsEmpty, setStartsEmpty] = React.useState(false);
   const viewMode = startsEmpty ? 'edit' : mdViewMode;
 
-  const [lineSelection, setLineSelection] = React.useState<SelectedLineRange | null>(null);
   const editorViewRef = React.useRef<EditorView | null>(null);
   const editorWrapperRef = React.useRef<HTMLDivElement | null>(null);
   const previewRef = React.useRef<HTMLDivElement | null>(null);
@@ -282,10 +277,12 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
 
   const {
     drafts: planFileDrafts,
+    selection: lineSelection,
+    setSelection: setLineSelection,
     commentText,
+    commentImages,
     setCommentText,
     editingDraftId,
-    setSelection: setCommentSelection,
     saveComment,
     cancel,
     reset,
@@ -301,27 +298,15 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   });
 
   React.useEffect(() => {
-    setLineSelection(null);
     reset();
   }, [content, reset]);
-
-  React.useEffect(() => {
-    setCommentSelection(lineSelection);
-  }, [lineSelection, setCommentSelection]);
-
-  const handleCancelComment = React.useCallback(() => {
-    setLineSelection(null);
-    cancel();
-  }, [cancel]);
 
   const handleSaveComment = React.useCallback((textToSave: string, rangeOverride?: { start: number; end: number }) => {
     if (rangeOverride) {
       setLineSelection(rangeOverride);
     }
-    const saved = saveComment(textToSave, rangeOverride ?? lineSelection ?? undefined);
-    if (saved) setLineSelection(null);
-    return saved;
-  }, [lineSelection, saveComment]);
+    return saveComment(textToSave, rangeOverride ?? lineSelection ?? undefined);
+  }, [lineSelection, saveComment, setLineSelection]);
 
   React.useEffect(() => {
     if (!lineSelection) return;
@@ -344,8 +329,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       if (target.closest('.cm-gutterElement')) return;
       if (target.closest('[data-sonner-toast]') || target.closest('[data-sonner-toaster]')) return;
 
-      if (!commentText.trim()) {
-        setLineSelection(null);
+      if (!editingDraftId && !commentText.trim()) {
         cancel();
       }
     };
@@ -365,12 +349,10 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const editorExtensions = React.useMemo(() => {
     const extensions = [createFlexokiCodeMirrorTheme(currentTheme, { fontSize: editorFontSize })];
     const language = languageByExtension('plan.md');
-    if (language) {
-      extensions.push(language);
-    }
-    extensions.push(EditorView.lineWrapping);
+    if (language) extensions.push(language);
+    extensions.push(proseEditing(isMobile));
     return extensions;
-  }, [currentTheme, editorFontSize]);
+  }, [currentTheme, editorFontSize, isMobile]);
 
   const docRef = React.useRef<{
     key: string | null;
@@ -597,28 +579,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
           toast.error(t('magicPrompts.toast.loadFailed'), { description: error instanceof Error ? error.message : undefined });
           return;
         }
-        const visiblePrompt = prompts.render(
-          pendingPlanSend.action === 'improve' ? 'plan.improve.visible' : 'plan.implement.visible',
-          {
-            plan_title: sendPromptTitle,
-          },
-        );
-        const instructionsText = prompts.render(
-          pendingPlanSend.action === 'improve' ? 'plan.improve.instructions' : 'plan.implement.instructions',
-          {
-            plan_title: sendPromptTitle,
-            plan_path: planFilePath ?? '',
-          },
-        );
-        const planSubstance = planFilePath
-          ? instructionsText
-          : [
-              instructionsText,
-              '',
-              'The plan is not stored as a file in the repository and has no file path. Its full current contents follow below this note and are the source of truth for the plan. Where the instructions above refer to the plan file, treat the plan as stored in OpenChamber project knowledge (it is edited through the OpenChamber UI): propose plan revisions as plan text in the chat rather than editing a file.',
-              '',
-              content,
-            ].join('\n');
+        const { visiblePrompt, planSubstance } = renderPlanSendPrompt(prompts, pendingPlanSend.action, { title: sendPromptTitle, path: planFilePath, content });
         const syntheticParts = [{ synthetic: true as const, text: planSubstance }];
 
         routeToChat();
@@ -648,7 +609,6 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
           }
           sessionId = sessionResult.id;
           directoryHint = sessionResult.directory ?? sendTargetProject.path;
-          initializeNewOpenChamberSession(sessionResult.id, useConfigStore.getState().agents ?? []);
         }
 
         if (!sessionId) {
@@ -701,7 +661,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
         setIsPlanSendSubmitting(false);
       }
     },
-    [canCreateWorktree, content, createSession, currentProjectRef, initializeNewOpenChamberSession, isManagedChatPlan, loadedProjectPlanPath, pendingPlanSend, routeToChat, savedPlanId, savedPlanProjectRef, sendMessage, sendPromptTitle, setCurrentSession, t]
+    [canCreateWorktree, content, createSession, currentProjectRef, isManagedChatPlan, loadedProjectPlanPath, pendingPlanSend, routeToChat, savedPlanId, savedPlanProjectRef, sendMessage, sendPromptTitle, setCurrentSession, t]
   );
 
   const blockWidgets = React.useMemo(() => {
@@ -709,6 +669,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       drafts: planFileDrafts,
       editingDraftId,
       commentText,
+      commentImages,
       onTextChange: setCommentText,
       selection: lineSelection,
       isDragging,
@@ -716,14 +677,24 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       newWidgetId: 'plan-new-comment-input',
       mapDraftToRange: (draft) => ({ start: draft.startLine, end: draft.endLine }),
       onSave: handleSaveComment,
-      onCancel: handleCancelComment,
-      onEdit: (draft) => {
-        startEdit(draft);
-        setLineSelection({ start: draft.startLine, end: draft.endLine });
-      },
+      onCancel: cancel,
+      onEdit: startEdit,
       onDelete: deleteDraft,
     });
-  }, [commentText, deleteDraft, editingDraftId, handleCancelComment, handleSaveComment, isDragging, lineSelection, planFileDrafts, planFileLabel, setCommentText, startEdit]);
+  }, [cancel, commentImages, commentText, deleteDraft, editingDraftId, handleSaveComment, isDragging, lineSelection, planFileDrafts, planFileLabel, setCommentText, startEdit]);
+
+  const handleRunOnSeveralModels = React.useCallback(async () => {
+    if (!savedPlanProjectRef || !savedPlanId || isManagedChatPlan) return;
+    let prompts: MagicPromptSnapshot;
+    try {
+      prompts = await loadMagicPrompts(savedPlanProjectRef.path);
+    } catch (error) {
+      toast.error(t('magicPrompts.toast.loadFailed'), { description: error instanceof Error ? error.message : undefined });
+      return;
+    }
+    routeToChat();
+    openPlanInParallelComposer(prompts, { title: sendPromptTitle, path: loadedProjectPlanPath, content }, { projectRef: savedPlanProjectRef, planId: savedPlanId });
+  }, [content, isManagedChatPlan, loadedProjectPlanPath, routeToChat, savedPlanId, savedPlanProjectRef, sendPromptTitle, t]);
 
   const sendMenu = (action: 'improve' | 'implement') => (
     <>
@@ -739,6 +710,11 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       >
         {t('planView.actions.sendToNewWorktreeSession')}
       </DropdownMenuItem>
+      {action === 'implement' && !parallelRunOff ? (
+        <DropdownMenuItem onClick={() => void handleRunOnSeveralModels()} disabled={isManagedChatPlan}>
+          {t('planView.actions.runOnSeveralModels')}
+        </DropdownMenuItem>
+      ) : null}
     </>
   );
 
@@ -752,7 +728,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
       id: 'pin',
       label: pinnedPlanIds.has(planLink.id)
         ? t('rightSidebar.contextNotesTodo.pin.detach')
-        : t('rightSidebar.contextNotesTodo.pin.attach'),
+        : t(copyPin ? 'rightSidebar.contextNotesTodo.pin.copy' : 'rightSidebar.contextNotesTodo.pin.attach'),
       icon: pinnedPlanIds.has(planLink.id) ? 'pushpin-2-fill' : 'pushpin-2',
       onSelect: () => void togglePlanPin(planLink.id, !pinnedPlanIds.has(planLink.id)),
     },
@@ -779,17 +755,13 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
               <div className="flex min-w-0 items-center gap-2">
                 <span className="min-w-0 truncate typography-ui-label font-medium" dir="auto">{parsedTitle}</span>
                 {planLink?.progress ? <PlanProgressLabel progress={planLink.progress} /> : null}
+                {loadError || saveError ? (
+                  <span role="alert" className="flex min-w-0 shrink-[2] items-center gap-1 typography-micro text-foreground" title={[loadError, saveError].filter(Boolean).join('\n')}>
+                    <Icon name="error-warning" className="size-3.5 shrink-0 text-[var(--status-error)]" />
+                    <span className="truncate">{t(saveError ? 'planView.error.saveFailed' : 'planView.error.loadFailed')}</span>
+                  </span>
+                ) : null}
               </div>
-              {loadError ? (
-                <div className="typography-micro text-[color:var(--status-error)] truncate" title={loadError}>
-                  {t('planView.error.loadFailed')}
-                </div>
-              ) : null}
-              {saveError ? (
-                <div className="typography-micro text-[color:var(--status-error)] truncate" title={saveError}>
-                  {t('planView.error.saveFailed')}
-                </div>
-              ) : null}
             </div>
           )}
           status={hasDocument ? (
@@ -828,13 +800,7 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
               label: isTTSPlaying ? t('planView.tts.stopSpeaking') : t('planView.tts.readAloud'),
               icon: 'volume-up',
               iconClassName: isTTSPlaying ? 'text-[var(--primary-text)]' : undefined,
-              onSelect: () => {
-                if (isTTSPlaying) {
-                  stopTTS();
-                } else if (content.trim()) {
-                  void playTTS(content);
-                }
-              },
+              onSelect: toggleTTS,
             },
             {
               id: 'copy-contents',
@@ -879,12 +845,9 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
                     />
                     <ErrorBoundary
                       fallback={
-                        <div className="rounded-md border border-destructive/20 bg-destructive/10 px-3 py-2">
-                          <div className="mb-1 font-medium text-destructive">{t('planView.error.previewUnavailable')}</div>
-                          <div className="text-sm text-muted-foreground">
-                            {t('planView.error.switchToEditMode')}
-                          </div>
-                        </div>
+                        <Banner tone="error" title={t('planView.error.previewUnavailable')}>
+                          {t('planView.error.switchToEditMode')}
+                        </Banner>
                       }
                     >
                       <SimpleMarkdownRenderer content={previewContent} documentAssets={markdownDocumentAssets} className="typography-markdown-body" frontmatter="properties" enableFileReferences={false} hostsDiagramPreview />

@@ -1,16 +1,19 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nProvider } from '@/lib/i18n';
 import type { ToolPart } from '@/lib/opencode/model';
 import { ChatColumnSessionContext, ChatColumnTakesPromptsContext } from '../../chatColumnSession';
-import { QuestionToolDetails } from './QuestionToolDetails';
 
 // Answer sends through the composer of the chat showing the call's session.
 // ChatContainer mounts no composer for a chat that takes no prompts (a
 // read-only surface, a deleted space's archived chat, a subagent's session),
 // so the row offers Answer only where its column says the chat takes them.
 // Static renders, as in QuestionToolDetailsView.test.tsx.
+
+// The Markdown renderer reads the sync runtime, which these static renders have none of.
+mock.module('../../FormMarkdown', () => ({ FormMarkdown: ({ content }: { content: string }) => <p>{content}</p> }));
+const { QuestionToolDetails } = await import('./QuestionToolDetails');
 
 const SESSION_ID = 'ses_question';
 

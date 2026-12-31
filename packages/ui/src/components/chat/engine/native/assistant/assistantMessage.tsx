@@ -1,5 +1,6 @@
 import { getProviderModelDisplayName } from '@/lib/modelDisplay';
 import { modelVariantNames } from '@/lib/modelVariants';
+import { shownEffortLabel } from '@/components/chat/mobileControlsUtils';
 import { assistantErrorNotice } from '@/lib/messages/assistantError';
 import { assistantTextSegments, flattenAssistantTextParts } from '@/lib/messages/messageText';
 import { findCatalogModel, type FilePart, type Part } from '@/lib/opencode/model';
@@ -16,6 +17,7 @@ import type { StreamPhase } from '../../../message/types';
 import { messageSelectionKey } from '@/stores/useMessageSelectionStore';
 import { el, syncAttribute, syncClass } from '../dom';
 import type { NativeContext, NativeView } from '../types';
+import type { IslandSink } from '../islandHub';
 import { createMessagePopup } from '../messagePopup';
 import { createAssistantActions } from './assistantActions';
 import { formatTimestampForDisplay } from '../../../message/timeFormat';
@@ -26,9 +28,11 @@ import { createAssistantFiles } from './assistantFiles';
 import { formatMinutesOrHours } from '@/lib/timeFormat';
 import { formatModelRef } from '@/lib/opencode/modelRef';
 import { createEntryTimes } from '../entryTimesDom';
+import { GROW_DURATION_S, HeightMotion, isUnseen, prefersReducedMotion } from '../../heightMotion';
 
 export type AssistantMessageInput = {
     slice?: MessageSlice | null;
+    rollingPreview?: boolean;
     message: ChatMessageEntry;
     nextMessage?: ChatMessageEntry;
     turnGroupingContext?: TurnGroupingContext;
@@ -40,10 +44,80 @@ export type AssistantMessageInput = {
 
 const emptyParts: Part[] = [];
 
+const finishedOnScreen = new WeakMap<IslandSink, Set<string>>();
+
+const markFinishedOnScreen = (list: IslandSink, messageId: string): void => {
+    const ids = finishedOnScreen.get(list) ?? new Set<string>();
+    finishedOnScreen.set(list, ids);
+    ids.add(messageId);
+    queueMicrotask(() => ids.delete(messageId));
+};
+
+function growIn(node: HTMLElement): HTMLElement | null {
+    if (!node.parentNode || prefersReducedMotion() || isUnseen(node)) return null;
+    const box = el('div', 'flow-root');
+    node.replaceWith(box);
+    box.append(node);
+    let marginSum: number | null = null;
+    new HeightMotion({
+        element: box,
+        from: 0,
+        open: true,
+        durationS: GROW_DURATION_S,
+        fold: false,
+        natural: () => {
+            if (node.parentNode !== box) return 0;
+            if (marginSum === null) {
+                const { marginTop, marginBottom } = getComputedStyle(node);
+                marginSum = (Number.parseFloat(marginTop) || 0) + (Number.parseFloat(marginBottom) || 0);
+            }
+            return node.offsetHeight + marginSum;
+        },
+        viewport: () => box.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
+        onRest: () => {
+            if (node.parentNode === box) box.replaceWith(node);
+            else box.remove();
+        },
+    });
+    return box;
+}
+
 function formatDuration(ms: number) {
     if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
     return formatMinutesOrHours(Math.round(ms / 1000));
 }
+
+const sameSlice = (a: MessageSlice | null | undefined, b: MessageSlice | null | undefined): boolean => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.index === b.index
+        && a.count === b.count
+        && a.from?.partId === b.from?.partId
+        && a.from?.offset === b.from?.offset
+        && a.to?.partId === b.to?.partId
+        && a.to?.offset === b.to?.offset;
+};
+
+const sameTurnGrouping = (a: TurnGroupingContext | undefined, b: TurnGroupingContext | undefined): boolean => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.turnId === b.turnId
+        && a.snapshotTurnId === b.snapshotTurnId
+        && a.isFirstAssistantInTurn === b.isFirstAssistantInTurn
+        && a.isLastAssistantInTurn === b.isLastAssistantInTurn
+        && a.footerMovesOn === b.footerMovesOn
+        && a.opensAnswerText === b.opensAnswerText
+        && a.earlierAssistantText === b.earlierAssistantText
+        && a.isLatestTurn === b.isLatestTurn
+        && a.summaryBody === b.summaryBody
+        && a.headerMessageId === b.headerMessageId
+        && a.hasTools === b.hasTools
+        && a.hasReasoning === b.hasReasoning
+        && a.changedFiles === b.changedFiles
+        && a.userMessageCreatedAt === b.userMessageCreatedAt
+        && a.assistantVariant === b.assistantVariant
+        && a.isWorking === b.isWorking;
+};
 
 export function createNativeAssistantMessage(initial: AssistantMessageInput, initialContext: NativeContext): NativeView<AssistantMessageInput> {
     const element = el('div');
@@ -72,6 +146,15 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     const actionGroup = el('div', 'flex items-center gap-1.5', { 'data-message-action-group': 'true' });
     actions.append(actionGroup);
     let footer: ReturnType<typeof createNativeAssistantFooter> | undefined;
+    let drawn = false;
+    let stopped = false;
+    let footerBox: HTMLElement | null = null;
+    const dropFooter = () => {
+        footer?.dispose();
+        footer = undefined;
+        footerBox?.remove();
+        footerBox = null;
+    };
 
     let rawParts: Part[] | undefined;
     let visibleParts: Part[] = emptyParts;
@@ -84,7 +167,10 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     let errorText: string | undefined;
     let errorView: ReturnType<typeof createAssistantError> | undefined;
     let filesView: ReturnType<typeof createAssistantFiles> | undefined;
-    const readText = () => errorText && errorText.trim().length > 0 ? errorText : flattenAssistantTextParts(visibleParts);
+    const readText = () => {
+        const text = flattenAssistantTextParts(visibleParts);
+        return text.length > 0 ? text : (errorText?.trim() ? errorText : '');
+    };
     const copyMessage = async () => (await copyAssistantText(readText())).ok;
     const copyTurn = async () => (await copyAssistantText(
         [...(current.turnGroupingContext?.earlierAssistantText ?? []), readText()].filter(Boolean).join('\n\n'),
@@ -104,6 +190,22 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     }
 
     function update(input: AssistantMessageInput, nextContext: NativeContext) {
+        if (
+            drawn
+            && context === nextContext
+            && input.message === current.message
+            && input.message.parts === rawParts
+            && input.nextMessage === current.nextMessage
+            && input.isInActiveTurn === current.isInActiveTurn
+            && input.activeStreamingPhase === current.activeStreamingPhase
+            && input.reviewTransferDirection === current.reviewTransferDirection
+            && input.rollingPreview === current.rollingPreview
+            && input.assistantHeaderMessageId === current.assistantHeaderMessageId
+            && sameSlice(input.slice, current.slice)
+            && sameTurnGrouping(input.turnGroupingContext, current.turnGroupingContext)
+        ) {
+            return;
+        }
         current = input;
         context = nextContext;
         const { message, nextMessage, slice, turnGroupingContext: turn } = input;
@@ -158,7 +260,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         errorText = error;
         const surface = context.assistant?.surface ?? 'default';
         const hasText = Boolean(error?.trim()) || ((completed || stop) && assistantTextSegments(visibleParts).length > 0);
-        const hasFooter = Boolean(turn?.isLastAssistantInTurn && hasText && (stop || error) && surface !== 'peek');
+        const hasFooter = Boolean(turn?.isLastAssistantInTurn && !turn.footerMovesOn && hasText && (stop || error) && surface !== 'peek');
         const showFooter = hasFooter && isSliceEnd;
         const showActions = Boolean(context.settings?.showSplitAssistantMessageActions && hasText && completed && surface !== 'peek' && !hasFooter);
         if (!showActions) actions.remove();
@@ -170,27 +272,31 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
 
         const { isMobile, isTablet, hasTouchInput } = context.device;
         const touchActions = isMobile || isTablet || hasTouchInput;
+        if (stop && !stopped && drawn) markFinishedOnScreen(context.islands, id);
+        stopped = stop;
+        const footerArrives = showFooter && !footer && (drawn || finishedOnScreen.get(context.islands)?.has(id));
         if (showFooter) {
             if (!footer || footer.touchActions !== touchActions) {
-                footer?.dispose();
+                dropFooter();
                 footer = createNativeAssistantFooter(touchActions);
             }
             footer.update(surface !== 'mini-chat' && stop, turn, context);
         } else if (footer) {
-            footer.dispose();
-            footer = undefined;
+            dropFooter();
         }
         updateFiles(isSliceEnd);
         const tail = [];
         if (filesView) tail.push(filesView.element);
         if (showActions && isSliceEnd && lastTextIndex < 0) tail.push(actions);
         else if (actions.parentNode === inner) actions.remove();
-        if (footer) tail.push(footer.element);
+        if (footerBox && footer?.element.parentNode !== footerBox) footerBox = null;
+        if (footer) tail.push(footerBox ?? footer.element);
         let after: ChildNode = content;
         for (const node of tail) {
             if (after.nextSibling !== node) after.after(node);
             after = node;
         }
+        if (footerArrives && footer) footerBox = growIn(footer.element);
 
         const environment = context.assistant;
         const agent = assistant?.agent.trim() || (input.isInActiveTurn ? environment?.currentAgent || environment?.savedAgent : undefined);
@@ -219,7 +325,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         const userCreatedAt = turn?.userMessageCreatedAt;
         const duration = stop && completedAt !== undefined && userCreatedAt !== undefined && completedAt > userCreatedAt
             ? formatDuration(completedAt - userCreatedAt) : undefined;
-        const effort = variant && !['default', 'none'].includes(variant.toLowerCase()) ? variant[0].toLowerCase() + variant.slice(1) : undefined;
+        const effort = variant ? shownEffortLabel(variant) : undefined;
         const modelRef = provider && model ? formatModelRef({ providerID: provider, modelID: model, variant: rawVariant }) : undefined;
         footer?.facts.update({ modelName: displayModel, provider: displayProvider, agentName: displayAgent, effort, duration, timestamp,
             modelRef, attribution: assistant ? context.routing?.attribution[id] : undefined }, context);
@@ -229,12 +335,13 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
     }
 
     update(initial, initialContext);
+    drawn = true;
     return {
         element,
         update,
         dispose() {
             parts.dispose();
-            footer?.dispose();
+            dropFooter();
             controls.dispose();
             popup.dispose();
             errorView?.dispose();

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { readChatsDefaults } from '../scheduled-tasks/chats-scope.js';
 import { asNonEmptyString } from '../shared/guards.js';
 import { readBoundedResponseText } from '../shared/response-body.js';
 import { isMemoryRecord as isRecord } from './contracts.js';
@@ -7,6 +8,8 @@ import type { MemoryChangedEvent, MemoryEntry, MemoryScope, MemoryTarget } from 
 import type { AgentMemoryRuntime, DreamState } from './runtime.js';
 import type { MemoryIndexMeasurement } from '../session-knowledge/contracts.js';
 import type { createHiddenSessionRegistry } from '../opencode/hidden-sessions.js';
+import type { createChatsScope } from '../scheduled-tasks/chats-scope.js';
+import type { NamespaceSyncState, SyncStatusSnapshot } from '../account-sync/status.js';
 
 interface DreamProject {
   id?: unknown;
@@ -26,6 +29,9 @@ interface DreamSettings {
   defaultModel?: unknown;
   defaultAgent?: unknown;
   defaultVariant?: unknown;
+  chatsDefaultModel?: unknown;
+  chatsDefaultAgent?: unknown;
+  chatsDefaultVariant?: unknown;
 }
 
 interface DreamModel {
@@ -60,6 +66,7 @@ interface DreamDependencies {
   resolveProjectId: (directory: string) => Promise<string>;
   measureIndex: (entries: { global: MemoryEntry[]; project: MemoryEntry[] }) => MemoryIndexMeasurement;
   hiddenSessions: Pick<ReturnType<typeof createHiddenSessionRegistry>, 'has' | 'add'>;
+  chatsScope?: Pick<ReturnType<typeof createChatsScope>, 'id' | 'root'> | null;
   buildOpenCodeUrl: (pathname: string, directory: string) => string | URL;
   getOpenCodeAuthHeaders: () => DreamRequestHeaders;
   emitMemoryChanged?: (event: MemoryChangedEvent) => void;
@@ -70,6 +77,7 @@ interface DreamDependencies {
     variant?: string | null;
   };
   isAutoModel?: (model: { providerID: string; modelID: string }) => boolean;
+  memorySyncReady?: () => boolean;
   fetchImpl?: typeof fetch;
   now?: () => number;
   setTimer?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -80,10 +88,11 @@ interface DreamDependencies {
   log?: (message: string) => void;
 }
 
-interface DreamSessionRequest {
+export interface DreamSessionRequest {
+  agent?: string;
   title: string;
   location: { directory: string };
-  metadata: { hidden: boolean; openchamber: { kind: string } };
+  metadata: { hidden: boolean; openchamber: { kind: string; expires?: number } };
   permissions: typeof DREAM_PERMISSIONS;
   model?: DreamModel;
 }
@@ -113,6 +122,28 @@ const REQUEST_TIMEOUT_MS = 60 * 1000;
 // 16 MiB matches the session-activity sibling cap (../shared/response-body.js).
 const DREAMING_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 const LEFTOVER_PAGES = 10;
+
+export const dreamRequest = ({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl = fetch, requestTimeoutMs = REQUEST_TIMEOUT_MS }:
+  Pick<DreamDependencies, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'fetchImpl' | 'requestTimeoutMs'>) =>
+  async (method: string, pathname: string, { directory, body, signal }: DreamRequestOptions = {}) => {
+    const timeout = AbortSignal.timeout(requestTimeoutMs);
+    const headers: DreamRequestHeaders = { ...getOpenCodeAuthHeaders() };
+    if (directory) headers['x-opencode-directory'] = encodeURIComponent(directory);
+    const init: RequestInit = { method, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
+    if (body) {
+      headers['content-type'] = 'application/json';
+      init.body = JSON.stringify(body);
+    }
+    const response = await fetchImpl(buildOpenCodeUrl(pathname, ''), init);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw Object.assign(new Error(`${method} ${pathname} answered ${response.status}`), { statusCode: response.status });
+    }
+    const bounded = await readBoundedResponseText(response, DREAMING_RESPONSE_MAX_BYTES);
+    if (bounded.tooLarge) throw new Error(`${method} ${pathname} answered a body over ${DREAMING_RESPONSE_MAX_BYTES} bytes`);
+    const answer: unknown = bounded.text ? JSON.parse(bounded.text) : null;
+    return answer;
+  };
 
 const DREAM_PERMISSIONS = [
   { action: '*', resource: '*', effect: 'deny' },
@@ -191,11 +222,11 @@ const messageSchema = z.discriminatedUnion('type', [
     error: z.object({ message: z.string() }).optional().catch(undefined),
   }),
 ]);
-const messagesSchema = z.object({ data: z.array(z.unknown()) }).transform(({ data }) => data
+export const messagesSchema = z.object({ data: z.array(z.unknown()) }).transform(({ data }) => data
   .map((message) => messageSchema.safeParse(message))
   .filter((parsed) => parsed.success)
   .map((parsed) => parsed.data));
-const createdSessionSchema = z.union([
+export const createdSessionSchema = z.union([
   z.object({ data: z.object({ id: z.string().min(1) }) }).transform(({ data }) => data.id),
   z.object({ id: z.string().min(1) }).transform(({ id }) => id),
 ]);
@@ -224,7 +255,7 @@ const readMergedCount = (messages: z.infer<typeof messagesSchema>): z.infer<type
   return { project: 0, global: 0, toDocs: [] };
 };
 
-const readTurnFailure = (messages: z.infer<typeof messagesSchema>) => {
+export const readTurnFailure = (messages: z.infer<typeof messagesSchema>) => {
   const newestIdle = messages.find((message) => message.type === 'idle');
   if (newestIdle?.outcome === 'failed') return newestIdle.error?.message || 'The model run failed';
   const lastAnswer = messages.find((message) => message.type === 'assistant');
@@ -245,6 +276,12 @@ export const diffDream = (before: MemoryEntry[], after: MemoryEntry[]) => {
   return { deleted, rewritten };
 };
 
+const inactiveSyncStates = new Set<NamespaceSyncState>(['disabled', 'blocked-by-policy', 'retired']);
+export const isMemorySyncReconciled = (status: SyncStatusSnapshot | null) => {
+  const memory = status?.namespaces.memory;
+  return !memory || inactiveSyncStates.has(memory.state) || memory.lastSyncedAt !== null;
+};
+
 export const createMemoryDreaming = (deps: DreamDependencies) => {
   const {
     agentMemoryRuntime,
@@ -252,12 +289,14 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
     resolveProjectId,
     measureIndex,
     hiddenSessions,
+    chatsScope = null,
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
     emitMemoryChanged = () => {},
     isDirectoryTrusted = () => true,
     resolveSessionDefaults,
     isAutoModel = () => false,
+    memorySyncReady = () => true,
     fetchImpl = fetch,
     now = () => Date.now(),
     setTimer = (callback, ms) => setTimeout(callback, ms),
@@ -273,25 +312,7 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
   let stopped = true;
   let leftoversRemoved = false;
 
-  const request = async (method: string, pathname: string, { directory, body, signal }: DreamRequestOptions = {}) => {
-    const timeout = AbortSignal.timeout(requestTimeoutMs);
-    const headers: DreamRequestHeaders = { ...getOpenCodeAuthHeaders() };
-    if (directory) headers['x-opencode-directory'] = encodeURIComponent(directory);
-    const init: RequestInit = { method, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout };
-    if (body) {
-      headers['content-type'] = 'application/json';
-      init.body = JSON.stringify(body);
-    }
-    const response = await fetchImpl(buildOpenCodeUrl(pathname, ''), init);
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error(`${method} ${pathname} answered ${response.status}`);
-    }
-    const bounded = await readBoundedResponseText(response, DREAMING_RESPONSE_MAX_BYTES);
-    if (bounded.tooLarge) throw new Error(`${method} ${pathname} answered a body over ${DREAMING_RESPONSE_MAX_BYTES} bytes`);
-    const answer: unknown = bounded.text ? JSON.parse(bounded.text) : null;
-    return answer;
-  };
+  const request = dreamRequest({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, requestTimeoutMs });
 
   const activeSessionIds = async () => {
     const answer = await request('GET', '/api/session/active');
@@ -309,7 +330,8 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
       for (const session of sessions) {
         if (!isRecord(session) || !isRecord(session.metadata) || !isRecord(session.metadata.openchamber)
           || session.metadata.openchamber.kind !== DREAM_SESSION_KIND || hiddenSessions.has(session.id)) continue;
-        hiddenSessions.add(session.id);
+      hiddenSessions.add(session.id);
+        await agentMemoryRuntime.endDreamPass(String(session.id));
         await request('DELETE', `/api/session/${encodeURIComponent(String(session.id))}`).catch(() => { complete = false; });
       }
       cursor = asNonEmptyString(isRecord(answer) && isRecord(answer.cursor) ? answer.cursor.next : undefined);
@@ -337,7 +359,11 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
   };
 
   const findDuePass = async (settings: DreamSettings | null): Promise<DreamPass | null> => {
-    const projects: unknown[] = Array.isArray(settings?.projects) ? settings.projects : [];
+    const configured: unknown[] = Array.isArray(settings?.projects) ? settings.projects : [];
+    const chats = chatsScope && !configured.some((project) => isRecord(project) && project.id === chatsScope.id)
+      ? { id: chatsScope.id, path: chatsScope.root }
+      : null;
+    const projects = chats ? [...configured, chats] : configured;
     const [globalEntries, globalState] = await Promise.all([
       readScopeEntries({ scope: 'global' }, 'global memory'),
       agentMemoryRuntime.readDreamState({ scope: 'global' }),
@@ -359,16 +385,20 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
     candidates.sort((left, right) => (left.state.lastRunAt ?? 0) - (right.state.lastRunAt ?? 0));
 
     const globalOverflows = measureIndex({ global, project: [] }).omitted > 0;
-    const globalDue = globalEntries !== null && scopeIsDue(globalState, global, globalOverflows);
+    const globalDue = globalEntries !== null && scopeIsDue(globalState, global, globalOverflows)
+      && Boolean(await agentMemoryRuntime.getDreamBinding({ scope: 'global' }));
     for (const candidate of candidates) {
       if (candidate.entries === null) continue;
       const overflows = measureIndex({ global, project: candidate.entries }).omitted > 0;
-      if (scopeIsDue(candidate.state, candidate.entries, overflows)) {
+      if (scopeIsDue(candidate.state, candidate.entries, overflows)
+        && await agentMemoryRuntime.getDreamBinding({ scope: 'project', projectId: candidate.projectId })) {
         return { ...candidate, entries: candidate.entries, includeProject: true, includeGlobal: globalDue, global };
       }
     }
     if (globalDue && candidates.length > 0) {
-      const active = candidates.find((candidate) => candidate.project?.id === settings?.activeProjectId) ?? candidates[candidates.length - 1];
+      const active = candidates.find((candidate) => candidate.project?.id === settings?.activeProjectId)
+        ?? candidates.findLast((candidate) => candidate.project !== chats)
+        ?? candidates[candidates.length - 1];
       if (!active) return null;
       return { ...active, entries: active.entries ?? [], includeProject: false, includeGlobal: true, global };
     }
@@ -382,7 +412,10 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
       if (variant) chosen.variant = variant;
       return chosen;
     }
-    const defaults = resolveSessionDefaults({ settings, project });
+    const defaults = resolveSessionDefaults({
+      settings,
+      project: chatsScope && project.id === chatsScope.id ? readChatsDefaults(settings) : project,
+    });
     if (!defaults.providerID || !defaults.modelID) return null;
     if (isAutoModel({ providerID: defaults.providerID, modelID: defaults.modelID })) return null;
     const model: DreamModel = { providerID: defaults.providerID, id: defaults.modelID };
@@ -396,10 +429,19 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
       ...(includeProject ? [{ key: 'project', target: { scope: 'project', projectId } }] satisfies DreamPassTarget[] : []),
       ...(includeGlobal ? [{ key: 'global', target: { scope: 'global' } }] satisfies DreamPassTarget[] : []),
     ];
-    const before: Partial<Record<MemoryScope, MemoryEntry[]>> = {};
-    for (const { key, target } of targets) before[key] = (await agentMemoryRuntime.read(target)).entries;
+    const snapshots = await Promise.all(targets.map(async (item) => {
+      const binding = await agentMemoryRuntime.getDreamBinding(item.target);
+      if (!binding) return null;
+      return { ...item, binding, entries: (await agentMemoryRuntime.read(item.target)).entries };
+    }));
+    const ready = snapshots.filter((item) => item !== null);
+    const unchanged = async () => (await Promise.all(ready.map(({ target, binding }) =>
+      agentMemoryRuntime.matchesDreamBinding(target, binding)))).every(Boolean);
+    if (ready.length !== targets.length || !await unchanged()) return;
+    const before = Object.fromEntries(ready.map(({ key, entries }) => [key, entries]));
 
     let sessionID: string | null = null;
+    let mutations: Awaited<ReturnType<AgentMemoryRuntime['endDreamPass']>> = null;
     const model = resolveModel(settings, pass.project);
     let error: string | null = null;
     let merged: z.infer<typeof mergedReportSchema> = { project: 0, global: 0, toDocs: [] };
@@ -417,6 +459,8 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
       if (!created.success) throw new Error('OpenCode did not say which session it created');
       sessionID = created.data;
       hiddenSessions.add(sessionID);
+      if (!await unchanged()) return;
+      agentMemoryRuntime.beginDreamPass(sessionID, ready);
       await request('POST', `/api/session/${sessionID}/prompt`, {
         directory,
         body: {
@@ -450,19 +494,30 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
     } finally {
       clearTimer(timeout);
       if (sessionID) {
+        mutations = await agentMemoryRuntime.endDreamPass(sessionID);
         await request('DELETE', `/api/session/${sessionID}`).catch(() => {
           leftoversRemoved = false;
         });
       }
     }
 
+    const outcomes = await Promise.all(ready.map(async (item) => ({
+      ...item, detached: !await agentMemoryRuntime.matchesDreamBinding(item.target, item.binding),
+    })));
+    if (mutations?.conflict || outcomes.some(({ detached }) => detached)) error = 'Memory target changed or is outside the dreaming pass';
     const finishedAt = now();
-    for (const { key, target } of targets) {
-      const after = (await agentMemoryRuntime.read(target)).entries;
-      const previous = before[key];
-      if (!previous) throw new Error('Missing memory snapshot');
+    for (const { key, target, binding, entries, detached } of outcomes) {
+      const changes = mutations?.stores.get(agentMemoryRuntime.resolveTarget(target).key)?.mutations;
+      if (detached && !changes?.size) continue;
+      const original = new Map(entries.map((entry) => [entry.id, entry]));
+      for (const [id, change] of changes ?? []) original.set(id, change.before);
+      const previous = [...original.values()];
+      const after = previous.flatMap((entry) => {
+        const change = changes?.get(entry.id);
+        return change ? change.after ?? [] : entry;
+      });
       const { deleted, rewritten } = diffDream(previous, after);
-      const mergedHere = Math.min(merged[key], deleted);
+      const mergedHere = error ? 0 : Math.min(merged[key], deleted);
       const changed = deleted + rewritten > 0;
       await agentMemoryRuntime.recordDream(target, {
         lastRunAt: finishedAt,
@@ -473,11 +528,11 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
           removed: deleted - mergedHere,
           rewritten,
           error,
-          toDocs: key === 'project' ? merged.toDocs.filter((id) => after.some((entry) => entry.id === id)) : [],
+          toDocs: !error && key === 'project' ? merged.toDocs.filter((id) => after.some((entry) => entry.id === id)) : [],
         },
         snapshot: changed ? previous : null,
         after: changed ? after.map((entry) => ({ id: entry.id, updatedAt: entry.updatedAt })) : null,
-      });
+      }, binding, detached);
       emitMemoryChanged(key === 'project' ? { scope: 'project', projectId } : { scope: 'global' });
     }
     log(error ? `pass in ${directory} failed: ${error}` : `pass in ${directory} done`);
@@ -503,6 +558,7 @@ export const createMemoryDreaming = (deps: DreamDependencies) => {
         const settings = await readSettings();
         if (settings?.agentMemoryToolEnabled !== true || settings?.agentMemoryDreamingEnabled !== true) return;
         if ((await activeSessionIds()).length > 0) return;
+        if (!memorySyncReady()) return;
         const pass = await findDuePass(settings);
         if (!pass) return;
         await runPass(settings, pass);

@@ -13,6 +13,8 @@ mock.module('vscode', () => ({
     fs: {
       createDirectory: ({ fsPath }) => fs.mkdir(fsPath, { recursive: true }),
       writeFile: async (uri, bytes) => { writtenFiles.push({ uri, bytes }); },
+      stat: ({ fsPath }) => fs.stat(fsPath),
+      readFile: ({ fsPath }) => fs.readFile(fsPath),
     },
   },
   Uri: {
@@ -29,7 +31,22 @@ mock.module('vscode', () => ({
 
 const { handleFsBridgeMessage } = await import('./bridge-fs-runtime');
 
+it('names a JPEG picture by its media type, whichever extension it has', async () => {
+  const { readUriAsAttachment } = await import('./bridge-fs-helpers-runtime');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vscode-attachment-'));
+  try {
+    for (const name of ['photo.jpg', 'photo.jpeg']) {
+      const fsPath = path.join(directory, name);
+      await fs.writeFile(fsPath, Buffer.from([0xff, 0xd8, 0xff, 0x00]));
+      expect((await readUriAsAttachment({ fsPath }, name)).file).toMatchObject({ mimeType: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,/9j/AA==' });
+    }
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 const deps = {
+  getOpenCodeConnection: () => ({ mode: 'managed', status: 'connected', serverUrl: 'http://127.0.0.1:4096' }),
   resolveUserPath: (value) => value,
   listDirectoryEntries: mock(),
   normalizeFsPath: (value) => value,
@@ -39,7 +56,6 @@ const deps = {
   resolveDirectoryListPath: async (target) => ({ ok: true, resolvedPath: target }),
   resolveDirectoryCreatePath: async (target) => ({ ok: true, resolvedPath: target }),
   resolveRevealPath: async (target) => ({ ok: true, resolvedPath: target }),
-  parseDroppedFileReference: mock(),
   readUriAsAttachment: mock(),
 };
 
@@ -136,27 +152,17 @@ describe('bridge fs read size cap', () => {
 describe('check-ignore deadline from OPENCHAMBER_GIT_CHECK_IGNORE_TIMEOUT_MS', () => {
   const name = 'OPENCHAMBER_GIT_CHECK_IGNORE_TIMEOUT_MS';
   let loads = 0;
-  // The value is read when the module loads, so each case loads a fresh copy
-  // and lists a directory with ignore checks; the deadline is the timer the
-  // check races, and an explicit 0 runs the check with none.
+  // The value is read when the module loads, so each case loads a fresh copy.
+  // An explicit 0 runs the ignore check with no deadline.
   const deadlineFor = async (value) => {
     const saved = process.env[name];
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
-    const delays = [];
-    const timer = spyOn(globalThis, 'setTimeout');
     try {
       loads += 1;
-      const fresh = await import(`./bridge-fs-runtime.ts?check-ignore-${loads}`);
-      timer.mockImplementation((callback, delay) => { delays.push(delay); return 0; });
-      await fresh.handleFsBridgeMessage({ id: 'list', type: 'api:fs:list', payload: { path: '/workspace', respectGitignore: true } }, {
-        ...deps,
-        listDirectoryEntries: async () => [{ name: 'a.ts' }],
-        execGit: async () => ({ stdout: '', stderr: '', exitCode: 1 }),
-      });
-      return delays.length === 0 ? 0 : delays[0];
+      const fresh = await import(`./bridge-fs-helpers-runtime.ts?check-ignore-${loads}`);
+      return fresh.GIT_CHECK_IGNORE_TIMEOUT_MS;
     } finally {
-      timer.mockRestore();
       if (saved === undefined) delete process.env[name];
       else process.env[name] = saved;
     }
@@ -262,5 +268,74 @@ describe('bridge files save size caps', () => {
     expect(response.success).toBe(true);
     expect(response.data).toEqual({ saved: false, canceled: true });
     expect(writtenFiles).toEqual([]);
+  });
+});
+
+describe('revert restore preflight', () => {
+  it('checks the managed workspace and refuses configured loopback endpoints', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'vscode-revert-'));
+    try {
+      await fs.mkdir(path.join(directory, '.git'));
+      await fs.mkdir(path.join(directory, 'exports'));
+      await fs.writeFile(path.join(directory, 'exports', 'report.csv'), 'keep');
+      const request = { id: 'check', type: 'api:fs:reverted-folders:check-restore', payload: { directory, files: ['exports'] } };
+
+      expect(await handleFsBridgeMessage(request, deps)).toMatchObject({ success: true, data: { collision: 'exports' } });
+      const forwarded = { ...deps.getOpenCodeConnection(), mode: 'external' };
+      expect(await handleFsBridgeMessage(request, { ...deps, getOpenCodeConnection: () => forwarded }))
+        .toMatchObject({ success: false, error: 'Cannot verify that OpenCode shares this filesystem' });
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('folder list with gitignored files hidden', () => {
+  it('leaves out ignored files whose names git reads as a pattern or quotes, also with pathspec settings inherited and without an SSH agent lookup', async () => {
+    const { execGit } = await import('./bridge-git-process-runtime');
+    const { listGitIgnored, normalizeFsPath } = await import('./bridge-fs-helpers-runtime');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vscode-fs-list-'));
+    try {
+      await execGit(['init', '-q'], root);
+      await fs.writeFile(path.join(root, '.gitignore'), 'page*.ts\n*.log\n');
+      for (const name of ['page1.ts', 'page[1].ts', 'é.log', 'visible.txt']) await fs.writeFile(path.join(root, name), '');
+      await execGit(['add', '-f', '.gitignore', 'page1.ts'], root);
+      const listDirectoryEntries = async (directory) => (await fs.readdir(directory, { withFileTypes: true }))
+        .map((entry) => ({ name: entry.name, path: path.join(directory, entry.name), isDirectory: entry.isDirectory() }));
+      const list = async (directory) => (await handleFsBridgeMessage({ id: 'list', type: 'api:fs:list', payload: { path: directory, respectGitignore: true } }, { ...deps, listGitIgnored, listDirectoryEntries, normalizeFsPath }))
+        .data.entries.map((entry) => entry.name).sort();
+      expect(await list(root)).toEqual(['.git', '.gitignore', 'page1.ts', 'visible.txt']);
+      await fs.mkdir(path.join(root, 'out/hidden'), { recursive: true });
+      await fs.writeFile(path.join(root, 'out/.gitignore'), 'hidden/\n');
+      await fs.writeFile(path.join(root, 'out/hidden/file1.env'), '');
+      await execGit(['add', '-f', 'out'], root);
+      await execGit(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Init'], root);
+      await execGit(['sparse-checkout', 'set', '--no-cone', '/*', '!/out/'], root);
+      await fs.mkdir(path.join(root, 'out/hidden'), { recursive: true });
+      for (const name of ['file1.env', 'file[1].env']) await fs.writeFile(path.join(root, 'out/hidden', name), '');
+      expect(await list(path.join(root, 'out/hidden'))).toEqual(['file1.env']);
+      const saved = { PATH: process.env.PATH, HOME: process.env.HOME, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK };
+      const tools = await fs.mkdtemp(path.join(os.tmpdir(), 'vscode-fs-list-tools-'));
+      const askedAgent = path.join(tools, 'gpgconf-ran');
+      try {
+        await fs.writeFile(path.join(tools, 'gpgconf'), `#!/bin/sh\n: > "${askedAgent}"\n`, { mode: 0o755 });
+        Object.assign(process.env, { PATH: `${tools}${path.delimiter}${process.env.PATH}`, HOME: tools, GIT_LITERAL_PATHSPECS: '1', Git_Icase_Pathspecs: '1' });
+        delete process.env.SSH_AUTH_SOCK;
+        expect(await list(root)).toEqual(['.git', '.gitignore', 'out', 'page1.ts', 'visible.txt']);
+        expect(await list(path.join(root, 'out/hidden'))).toEqual(['file1.env']);
+        expect(await fs.stat(askedAgent).then(() => true, () => false)).toBe(false);
+      } finally {
+        for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+        delete process.env.GIT_LITERAL_PATHSPECS;
+        delete process.env.Git_Icase_Pathspecs;
+        await fs.rm(tools, { recursive: true, force: true });
+      }
+      if (process.platform === 'win32') return;
+      await fs.mkdir(path.join(root, 'a\\b'));
+      for (const name of ['nested.log', 'visible.txt']) await fs.writeFile(path.join(root, 'a\\b', name), '');
+      expect(await list(path.join(root, 'a\\b'))).toEqual(['visible.txt']);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 });

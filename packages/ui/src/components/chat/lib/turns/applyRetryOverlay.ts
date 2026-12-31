@@ -1,4 +1,4 @@
-import { getLastConversationRecord, type AssistantMessage, type Message, type StructuredError } from '@/lib/opencode/model';
+import { getLastConversationRecord, type AssistantMessage, type StructuredError } from '@/lib/opencode/model';
 
 import { scheduledRetryOf } from '../../sessionErrorNoticeState';
 import type { RetryOverlay } from '../../timeline/types';
@@ -63,8 +63,7 @@ export const applyRetryOverlay = (
         return messages;
     }
 
-    const existingInfo = existing?.info as { error?: unknown } | undefined;
-    if (!notice || existingInfo?.error) {
+    if (!notice) {
         return messages;
     }
 
@@ -72,16 +71,11 @@ export const applyRetryOverlay = (
     const retryError: StructuredError = { type: 'SessionRetry', message };
     const next = messages.slice();
     if (existing) {
-        // An entry can read as assistant through its clientRole while its
-        // recorded role is another Message variant; that entry keeps its own
-        // fields and only gains the error the notice reader parses.
-        const info: Message = existing.info.role === 'assistant'
-            ? { ...existing.info, error: retryError }
-            // SAFETY: spread keeps every field of the existing entry; the
-            // only addition is the StructuredError above, which
-            // assistantErrorNotice reads through its payload schema.
-            : { ...existing.info, error: retryError } as Message;
-        next[targetAssistantIndex] = { ...existing, info };
+        if (existing.info.role !== 'assistant' || existing.info.error) return messages;
+        next[targetAssistantIndex] = {
+            ...existing,
+            info: { ...existing.info, error: retryError },
+        };
         return next;
     }
 
@@ -91,10 +85,10 @@ export const applyRetryOverlay = (
             id: `synthetic_retry_notice_${sessionId}`,
             sessionID: sessionId,
             role: 'assistant',
-            time: { created: eventTime, completed: eventTime },
             agent: '',
             providerID: '',
             modelID: '',
+            time: { created: eventTime, completed: eventTime },
             finish: 'stop',
             error: retryError,
         } satisfies AssistantMessage,

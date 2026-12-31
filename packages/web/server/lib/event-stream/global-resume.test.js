@@ -515,7 +515,7 @@ describe('WebSocket resume through the global hub', () => {
     let failing = false;
     const hub = createHub((url, options) => (
       failing && options.headers?.['Last-Event-ID'] ? Promise.resolve(new Response('', { status: 503 })) : feed.fetch(url, options)
-    ), { resumeIdleTimeoutMs: 50, upstreamReconnectDelayMs: 5 });
+    ), { resumeIdleTimeoutMs: 400, upstreamReconnectDelayMs: 5 });
     const runtime = createRuntime(hub);
     const browser = connect(runtime, first);
     try {

@@ -6,7 +6,7 @@ import type { AttachedFile } from '@/stores/types/sessionTypes';
 import type { SendMessageOptions } from '@/sync/session-ui-store';
 import type { StartBtwInput } from './btw';
 import { normalizePath } from '@/lib/pathNormalization';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { getRuntimeKey, initializeRuntimeEndpoint } from '@/lib/runtime-switch';
 
 type ForkOptions = { before?: string; directory?: string | null };
 // Stands in for the 404 OpenCode answers when a fork's `before` names a record it does not hold.
@@ -71,22 +71,28 @@ mock.module('@/sync/session-ui-store', () => ({
 }));
 mock.module('@/stores/useGlobalSessionsStore', () => ({
   useGlobalSessionsStore: { getState: () => ({ upsertSession: (session: Session) => { upsertedSessions.push(session); } }) },
+  resolveGlobalSessionDirectory: () => null,
 }));
+const childStore = {
+  getState: () => ({ session: childStoreSessions }),
+  setState: (patch: { session: Session[] }) => { childStoreSessions.length = 0; childStoreSessions.push(...patch.session); },
+};
+// Mirrors ChildStoreManager.getChild: keys are normalized paths.
+const childStores = {
+  getChild: (directory: string) => (normalizePath(directory) === '/project' || normalizePath(directory) === 'C:/project' ? childStore : undefined),
+  children: [],
+};
 mock.module('@/sync/sync-refs', () => ({
   registerSessionDirectory: (sessionId: string, directory: string) => { registeredDirectories.push(`${sessionId}:${directory}`); },
   getAllSyncSessionMap: () => new Map(),
-  getSyncChildStores: () => ({
-    // Mirrors ChildStoreManager.getChild: keys are normalized paths.
-    getChild: (directory: string) => (normalizePath(directory) === '/project' || normalizePath(directory) === 'C:/project' ? {
-      getState: () => ({ session: childStoreSessions }),
-      setState: (patch: { session: Session[] }) => { childStoreSessions.length = 0; childStoreSessions.push(...patch.session); },
-    } : undefined),
-  }),
+  getSyncSessionDirectory: () => null,
 }));
 
 const { preparePendingBtwSend, btwSessionTitle, startBtwSession, destroyBtwSession, promoteBtwSession, filterBtwTailMessages, buildBtwInFlightNote, BTW_BOUNDARY_INSTRUCTION, BTW_PROMOTION_NOTICE, buildBtwSyntheticTexts } =
   await import('@/lib/btw');
 const { useBtwStore } = await import('@/stores/useBtwStore');
+const { setLiveSessionStores } = await import('@/sync/live-session-writes');
+setLiveSessionStores(childStores);
 const { useSelectionStore } = await import('@/sync/selection-store');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { usePermissionStore } = await import('@/stores/permissionStore');
@@ -544,7 +550,6 @@ describe('buildBtwSyntheticTexts', () => {
 
 describe('pending BTW preparation', () => {
   test('cancelling and reopening during snippet expansion cannot revive the old send', async () => {
-    const { getRuntimeKey } = await import('@/lib/runtime-switch');
     const panels = useBtwStore.getState();
     panels.setPanelState('parent-1', { pending: true });
     let finish = () => {};
@@ -558,7 +563,6 @@ describe('pending BTW preparation', () => {
   });
 
   test('preparation belongs to its parent and rejects duplicate sends', async () => {
-    const { getRuntimeKey } = await import('@/lib/runtime-switch');
     const panels = useBtwStore.getState();
     panels.setPanelState('parent-1', { pending: true });
     panels.setPanelState('parent-2', { pending: true });
@@ -581,7 +585,6 @@ describe('pending BTW preparation', () => {
 
 
 test('switching runtime during snippet expansion invalidates preparation', async () => {
-  const { getRuntimeKey, initializeRuntimeEndpoint } = await import('@/lib/runtime-switch');
   const panels = useBtwStore.getState();
   panels.setPanelState('parent-1', { pending: true });
   let finish = () => {};

@@ -1,5 +1,6 @@
 import React from 'react';
 import { MessageFilesDisplay } from '../../FileAttachment';
+import { shownEffortLabel } from '@/components/chat/mobileControlsUtils';
 import type { StreamPhase } from '../types';
 import { cn } from '@/lib/utils';
 import { isEmptyTextPart } from '../partUtils';
@@ -272,9 +273,7 @@ export const AssistantMessageBody = React.memo(({
         return formatted.length > 0 ? formatted : null;
     }, [messageCompletedAt, messageCreatedAt, timeFormatPreference, locale]);
 
-    const footerEffortLabel = footerVariant && !['default', 'none'].includes(footerVariant.toLowerCase())
-        ? footerVariant[0].toLowerCase() + footerVariant.slice(1)
-        : null;
+    const footerEffortLabel = footerVariant ? shownEffortLabel(footerVariant) : null;
 
     const [actionSheetOpen, setActionSheetOpen] = React.useState(false);
     const footerFactsRef = React.useRef<HTMLDivElement>(null);
@@ -351,7 +350,6 @@ export const AssistantMessageBody = React.memo(({
              ) : null}
              {isForkDialogOpen ? (
                  <ForkSessionDialog
-                     open={isForkDialogOpen}
                      onOpenChange={setIsForkDialogOpen}
                      projectDirectory={effectiveDirectory ?? null}
                      sourceSessionId={sessionId ?? null}

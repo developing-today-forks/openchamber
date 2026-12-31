@@ -11,6 +11,7 @@ import {
   type AgentMemoryEntry,
   type AgentMemoryScope,
 } from '@/lib/agentMemoryApi';
+import { forgetSessionKnowledgeSummaries } from '@/lib/sessionKnowledgeApi';
 
 interface AgentMemoryState {
   global: AgentMemoryEntry[];
@@ -24,6 +25,7 @@ interface AgentMemoryState {
   projectFailed: boolean;
   dream: AgentMemoryDreams;
   error: string | null;
+  storedRevision: number;
 
   load: (projectPath: string | null, options?: { maxAgeMs?: number }) => Promise<void>;
   refresh: () => Promise<void>;
@@ -31,6 +33,7 @@ interface AgentMemoryState {
     scope: AgentMemoryScope,
     memoryId: string,
     patch: { title?: string; body?: string },
+    projectPath?: string | null,
   ) => Promise<boolean>;
   deleteEntry: (scope: AgentMemoryScope, memoryId: string, projectPath?: string | null) => Promise<boolean>;
   undoDream: (scope: AgentMemoryScope, projectPath: string | null) => Promise<boolean>;
@@ -83,12 +86,22 @@ const withList = (
   scope === 'global' ? { global: entries } : { project: entries }
 );
 
+const sameEntries = (left: AgentMemoryEntry[], right: AgentMemoryEntry[]): boolean => (
+  left.length === right.length && left.every((entry, index) => entry.id === right[index]?.id)
+);
+
+const nextStoredRevision = (state: AgentMemoryState): number => {
+  forgetSessionKnowledgeSummaries();
+  return state.storedRevision + 1;
+};
+
 const errorMessage = (cause: unknown, fallback: string): string => (
   cause instanceof Error && cause.message ? cause.message : fallback
 );
 
 export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
   ...EMPTY_STATE,
+  storedRevision: 0,
 
   load: async (projectPath, options) => {
     const previous = get();
@@ -112,9 +125,14 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
       const snapshot = await fetchAgentMemory(projectPath);
       if (requestId !== loadSequence) return;
       const current = get();
+      const global = snapshot.globalFailed ? current.global : snapshot.global;
+      const project = snapshot.projectFailed ? current.project : snapshot.project;
+      const changed = current.loaded && !ownerChanged
+        && !(sameEntries(current.global, global) && sameEntries(current.project, project));
       set({
-        global: snapshot.globalFailed ? current.global : snapshot.global,
-        project: snapshot.projectFailed ? current.project : snapshot.project,
+        storedRevision: changed ? nextStoredRevision(current) : current.storedRevision,
+        global,
+        project,
         projectPath,
         globalFailed: snapshot.globalFailed,
         projectFailed: snapshot.projectFailed,
@@ -128,7 +146,8 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
     } catch (error) {
       if (requestId !== loadSequence) return;
       if (error instanceof AgentMemoryDisabledError) {
-        set({ ...EMPTY_STATE, projectPath, disabled: true, loaded: true });
+        const current = get();
+        set({ ...EMPTY_STATE, projectPath, disabled: true, loaded: true, storedRevision: current.disabled ? current.storedRevision : nextStoredRevision(current) });
         return;
       }
       set({
@@ -144,9 +163,8 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
     await get().load(get().projectPath);
   },
 
-  saveEntry: async (scope, memoryId, patch) => {
+  saveEntry: async (scope, memoryId, patch, projectPath = get().projectPath) => {
     // Capture ownership before serialized work can outlive its context.
-    const projectPath = get().projectPath;
     const ownerGeneration = loadSequence;
     const ownerRuntime = runtimeGeneration;
     return enqueueWrite(async () => {
@@ -175,6 +193,7 @@ export const useAgentMemoryStore = create<AgentMemoryState>((set, get) => ({
 
     try {
       await deleteAgentMemory(scope, projectPath, memoryId);
+      set({ storedRevision: nextStoredRevision(get()) });
       return true;
     } catch (error) {
       if (ownsList()) set(withList(scope, previous));

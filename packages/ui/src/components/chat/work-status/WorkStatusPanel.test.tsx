@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
@@ -10,6 +10,9 @@ import { SyncProvider } from '@/sync/sync-context';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { createWebAPIs } from '../../../../../web/src/api/index';
 import { WORK_STATUS_SECTION_IDS } from './sections';
+
+// The session section renders only with something to show; a goal gives it that.
+mock.module('./goalObjective', () => ({ useWorkStatusGoalObjective: () => 'Ship it' }));
 
 // Imported once a DOM exists: the tooltip's layout effects check for one when
 // their module loads.
@@ -35,12 +38,12 @@ describe('work status panel sections button', () => {
   const previousHidden = useUIStore.getState().workStatusHiddenSections;
   const previousExplicit = useUIStore.getState().workStatusHiddenSectionsExplicit;
 
-  const render = async () => {
+  const render = async (reserved = false) => {
     await act(async () => root.render(
       <SyncProvider sdk={sdk} directory="/repo">
         <I18nProvider>
           <RuntimeAPIContext.Provider value={createWebAPIs()}>
-            <WorkStatusPanel sessionId={null} directory={null} repositoryEnabled={false} visible />
+            <WorkStatusPanel sessionId={null} directory={null} repositoryEnabled={false} visible reserved={reserved} />
           </RuntimeAPIContext.Provider>
         </I18nProvider>
       </SyncProvider>,
@@ -91,15 +94,16 @@ describe('work status panel sections button', () => {
     restoreGlobals();
   });
 
-  test('sits in the scrolled content, over the space the first heading leaves for it', async () => {
+  test('sits in the scrolled content, over the space the first section leaves for it', async () => {
     showOnly(['session']);
     await render();
 
-    const heading = scroller()?.firstElementChild?.querySelector('[data-work-status-heading]');
-    // Positive control: a section rendered in the scroller.
-    expect(heading?.textContent).toBe('Session');
-    // The first heading keeps room at its end for the button.
-    expect(/\[&>section:first-child>\[data-work-status-heading\]\]:pe-\d/.test(scroller()?.className ?? '')).toBe(true);
+    const first = scroller()?.firstElementChild;
+    // Positive control: a section rendered in the scroller. The session tile
+    // has no heading of its own, so its first row is what leaves the space.
+    expect(first?.getAttribute('aria-label')).toBe('Session');
+    // The first child of the first section keeps room at its end for the button.
+    expect(/\[&>section:first-child>:first-child\]:pe-\d/.test(scroller()?.className ?? '')).toBe(true);
 
     const button = sectionsButton();
     // The scroller is the button's containing block, so the button scrolls with
@@ -128,12 +132,13 @@ describe('work status panel sections button', () => {
     showOnly(['session']);
     try {
       const width = () => container.querySelector<HTMLElement>('aside')?.style.width;
-      await render();
-      expect(width()).toBe('300px');
+      await render(true);
+      // Docked, the panel is its column: the card and its margins.
+      expect(width()).toBe('310px');
       await act(async () => useUIStore.setState({ fontSize: 125 }));
-      expect(width()).toBe('375px');
+      expect(width()).toBe('387.5px');
       await act(async () => useUIStore.setState({ fontSize: 200 }));
-      expect(width()).toBe('450px');
+      expect(width()).toBe('470px');
     } finally {
       await act(async () => useUIStore.setState({ fontSize: previousSize }));
     }

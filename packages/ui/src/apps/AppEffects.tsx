@@ -1,5 +1,6 @@
 import React from 'react';
 import { FieldDictationHost } from '@/components/dictation/FieldDictationHost';
+import { ThemeStateAttributes } from '@/lib/theme/ThemeStateAttributes';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useMouseHistoryButtons } from '@/hooks/useMouseHistoryButtons';
 import { usePwaManifestSync } from '@/hooks/usePwaManifestSync';
@@ -8,6 +9,7 @@ import { useSessionAutoCleanup } from '@/hooks/useSessionAutoCleanup';
 import { useSettingsFileSync } from '@/hooks/useSettingsFileSync';
 import { useMergedWorktreeCleanup } from '@/hooks/useMergedWorktreeCleanup';
 import { useWindowControlsOverlayLayout } from '@/hooks/useWindowControlsOverlayLayout';
+import { usePartLoadFailedNotice } from '@/hooks/usePartLoadFailedNotice';
 import { setOptimisticRefs } from '@/sync/session-actions';
 import { markSessionViewed } from '@/sync/notification-store';
 import { setExternallyViewedSession } from '@/sync/sync-context';
@@ -16,6 +18,7 @@ import { isServerOwnedMessageQueue } from '@/stores/messageQueueStore';
 import { useQuestionTimeouts } from '@/sync/question-timeouts';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
+import { useAccountStoreConnection } from '@/hooks/useAccountStoreConnection';
 
 const MINI_CHAT_PRESENCE_CHANNEL = 'openchamber:mini-chat-presence';
 
@@ -101,12 +104,15 @@ export function SyncAppEffects({ backgroundWorkEnabled }: {
   useKeyboardShortcuts();
   useMouseHistoryButtons();
   useMergedWorktreeCleanup({ enabled: backgroundWorkEnabled });
+  useAccountStoreConnection();
+  usePartLoadFailedNotice();
 
   return (
     <>
       <SyncRuntimeEffects backgroundWorkEnabled={backgroundWorkEnabled} />
       <MiniChatPresenceBridge />
       <FieldDictationHost />
+      <ThemeStateAttributes />
     </>
   );
 }

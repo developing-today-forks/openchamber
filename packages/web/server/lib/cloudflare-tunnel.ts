@@ -5,8 +5,8 @@ import os from 'os';
 import path from 'path';
 import { StringDecoder } from 'string_decoder';
 import yaml from 'yaml';
-import type { TunnelAvailability, TunnelReachabilityOptions } from './tunnel-process-contracts.js';
-import { interruptTunnelProcess } from './tunnel-process-contracts.js';
+import type { TunnelAvailability } from './tunnel-process-contracts.js';
+import { checkTunnelApiReachability, interruptTunnelProcess } from './tunnel-process-contracts.js';
 import {
   createExecutableSearchEnv,
   resolveExecutableLaunchTarget,
@@ -43,7 +43,6 @@ const hasIngress = (value: unknown): value is { ingress?: unknown } =>
   value !== null && typeof value === 'object';
 const hasHostname = (value: unknown): value is { hostname?: unknown } =>
   value !== null && typeof value === 'object';
-const isFetch = (value: unknown): value is typeof fetch => typeof value === 'function';
 
 export async function checkCloudflaredAvailable({ timeoutMs = AVAILABILITY_CHECK_TIMEOUT_MS }: { timeoutMs?: number } = {}): Promise<TunnelAvailability> {
   const target = resolveExecutableLaunchTarget('cloudflared');
@@ -100,7 +99,7 @@ const spawnCloudflared = (args: string[], envOverrides: NodeJS.ProcessEnv = {}, 
   });
 };
 
-const normalizeHostname = (value: string | null | undefined) => {
+export const normalizeCloudflareTunnelHostname = (value: string | null | undefined) => {
   if (!isText(value)) {
     return null;
   }
@@ -120,42 +119,7 @@ const normalizeHostname = (value: string | null | undefined) => {
   }
 };
 
-export function normalizeCloudflareTunnelHostname(value: string | null | undefined) {
-  return normalizeHostname(value);
-}
-
-export async function checkCloudflareApiReachability({ fetchImpl = globalThis.fetch, timeoutMs = 5000 }: TunnelReachabilityOptions = {}) {
-  if (!isFetch(fetchImpl)) {
-    return {
-      reachable: false,
-      status: null,
-      error: 'Fetch API is unavailable in this runtime.',
-    };
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl('https://api.trycloudflare.com/', {
-      method: 'GET',
-      signal: controller.signal,
-    });
-    return {
-      reachable: true,
-      status: response.status,
-      error: null,
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      reachable: false,
-      status: null,
-      error: message,
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
+export const checkCloudflareApiReachability = () => checkTunnelApiReachability('https://api.trycloudflare.com/');
 
 const READY_LOG_PATTERNS = [
   /registered tunnel connection/i,
@@ -177,16 +141,10 @@ const FATAL_LOG_PATTERNS = [
 ];
 
 function isCloudflaredReadyLogLine(line: string) {
-  if (!line) {
-    return false;
-  }
   return READY_LOG_PATTERNS.some((pattern) => pattern.test(line));
 }
 
 function isCloudflaredFatalLogLine(line: string) {
-  if (!line) {
-    return false;
-  }
   return FATAL_LOG_PATTERNS.some((pattern) => pattern.test(line));
 }
 
@@ -272,7 +230,7 @@ export function extractHostnameFromCloudflaredConfigDetailed(configPath: string,
 
   const ingress: unknown[] = hasIngress(parsed) && Array.isArray(parsed.ingress) ? parsed.ingress : [];
   for (const rule of ingress) {
-    const hostname = normalizeHostname(hasHostname(rule) && isText(rule.hostname) ? rule.hostname : undefined);
+    const hostname = normalizeCloudflareTunnelHostname(hasHostname(rule) && isText(rule.hostname) ? rule.hostname : undefined);
     if (hostname) {
       return { hostname, parseError: null };
     }
@@ -312,7 +270,7 @@ export function inspectManagedLocalCloudflareConfig({ configPath, hostname }: Lo
     };
   }
 
-  const resolvedHostname = normalizeHostname(hostname) || configHostnameResult.hostname;
+  const resolvedHostname = normalizeCloudflareTunnelHostname(hostname) || configHostnameResult.hostname;
   if (!resolvedHostname) {
     return {
       ok: false,
@@ -684,7 +642,7 @@ export async function startCloudflareManagedLocalTunnel({ configPath, hostname }
     throw configHostnameResult.parseError;
   }
 
-  const resolvedHost = normalizeHostname(hostname) || configHostnameResult.hostname;
+  const resolvedHost = normalizeCloudflareTunnelHostname(hostname) || configHostnameResult.hostname;
 
   if (!resolvedHost) {
     throw new Error('Managed local tunnel hostname is required (use --tunnel-hostname or add an ingress hostname to the cloudflared config)');

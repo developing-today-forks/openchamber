@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { waitArgsSchema } from '@openchamber/sdk/schemas';
+import { ALARM, createAlarmCheck, prepareAlarm, type AlarmSources } from './alarm.js';
 
 import {
   SCRIPT,
@@ -16,8 +17,10 @@ import {
   scriptsUnsupported,
   supportsScripts,
 } from './script-wait.js';
+import { scriptHistoryOf } from './script-history.js';
 import type { ScriptAutomationRequest } from './script-wait.js';
-import type { StartWaitInput, Wait } from './runtime.js';
+import type { StartWaitInput } from './runtime.js';
+import type { Wait } from './wait-file.js';
 import type { WaitArgs } from './wake-message.js';
 
 export const TIMER_SOURCE = 'timer';
@@ -32,7 +35,7 @@ export const TIMER = {
   extension: BUILT_IN_EXTENSION,
   title: 'Timer',
   description: 'Wakes the session once the given number of minutes has passed',
-  params: { minutes: { type: 'number', description: `Whole minutes, 1 to ${TIMER_MINUTES_MAX}`, required: true } },
+  params: { minutes: { type: 'number', description: `Whole minutes, 1 to ${TIMER_MINUTES_MAX}`, required: true }, note: { type: 'string', description: 'What to do when it fires, repeated in the wake' } },
 } as const;
 
 export const isBuiltIn = (wait: Pick<Wait, 'guestId'>) => wait.guestId === null;
@@ -64,6 +67,7 @@ type StartInput = { sessionID: string; directory: StartWaitInput['directory']; r
 type CollectTimer = ReturnType<typeof setTimeout>;
 
 interface BuiltInWaitsOptions {
+  alarmSources: AlarmSources | undefined;
   request: ScriptAutomationRequest;
   owner: string;
   storedWaits: () => Wait[];
@@ -79,7 +83,7 @@ interface BuiltInWaitsOptions {
   warn: (...args: Parameters<typeof console.warn>) => void;
 }
 
-export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchived, dropWait, timers, now, createId, isCurrent, endWait, failingReason, failureLimitMs, warn }: BuiltInWaitsOptions) {
+export function createBuiltInWaits({ alarmSources, request, owner, storedWaits, isSessionArchived, dropWait, timers, now, createId, isCurrent, endWait, failingReason, failureLimitMs, warn }: BuiltInWaitsOptions) {
   let version: { value: string | null; at: number } | null = null;
   let collectTimer: CollectTimer | null = null;
   let collecting = false;
@@ -92,7 +96,7 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
   };
 
   const sources = async () => {
-    const builtIns: Array<typeof TIMER | typeof SCRIPT> = [TIMER];
+    const builtIns: Array<typeof ALARM | typeof TIMER | typeof SCRIPT> = alarmSources ? [ALARM, TIMER] : [TIMER];
     if (supportsScripts(await openCodeVersion())) builtIns.push(SCRIPT);
     return builtIns.map((source) => ({ ...source, params: { ...source.params } }));
   };
@@ -122,9 +126,10 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     const checked = timerMinutesSchema.safeParse(parsed.data.minutes);
     if (!checked.success) throw httpError(`minutes must be a whole number from 1 to ${TIMER_MINUTES_MAX}`, 400);
     const minutes = checked.data;
+    const record = recordOf(input, { type: TIMER_SOURCE, title: TIMER.title, label: `${minutes} min`, args: parsed.data, state: null, firstCheckInMs: minutes * 60_000 });
     return {
-      record: recordOf(input, { type: TIMER_SOURCE, title: TIMER.title, label: `${minutes} min`, args: parsed.data, state: null, firstCheckInMs: minutes * 60_000 }),
-      next: `A message arrives in this session in ${minutesText(minutes)}. One wake ends the wait: call wait.start again to keep waiting. End your turn now if you have nothing else to do; never wait with a sleep loop.`,
+      record,
+      next: `A message arrives in this session in ${minutesText(minutes)}. One wake ends the wait: call wait.start again only for something still pending that will not wake you itself. If a wake is already arranged, stop this timer with wait.stop and waitId "${record.id}". End your turn now if you have nothing else to do.`,
     };
   };
 
@@ -133,10 +138,10 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     if (!parsed.ok) throw httpError(parsed.error, 400);
     const { args } = parsed;
     const current = await openCodeVersion();
-    if (!supportsScripts(current)) throw httpError(scriptsUnsupported(current), 400);
+    if (current === null || !supportsScripts(current)) throw httpError(scriptsUnsupported(current), 400);
     let automationID;
     try {
-      automationID = await createScriptAutomation(request, { sessionID: input.sessionID, args, owner });
+      automationID = await createScriptAutomation(request, { sessionID: input.sessionID, args, owner, version: current });
     } catch (error) {
       throw httpError(`OpenCode refused the script: ${openCodeRefusal(error)}`, failureStatusOf(error) === 403 ? 403 : 400);
     }
@@ -151,6 +156,10 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
   };
 
   const prepare = (name: string, input: StartInput) => {
+    if (name === ALARM.source && alarmSources) return async () => ({
+      record: recordOf(input, prepareAlarm(readArgs(input.rawArgs), now(), input.sessionID, alarmSources)),
+      next: 'The first matching condition wakes you once with your note. End your turn when you have nothing else to do.',
+    });
     if (name === TIMER_SOURCE) return () => prepareTimer(input);
     if (name === SCRIPT_SOURCE) return () => prepareScript(input);
     return undefined;
@@ -173,7 +182,10 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     if (!isCurrent(wait) || wait.wake) return;
     if (check.kind === 'fired') wait.wake = { outcome: 'fired', summary: check.summary, messageID: null };
     else if (check.kind === 'ended') endWait(wait, check.reason);
-    else wait.nextCheckAt = now() + scriptPollMs(wait);
+    else {
+      wait.nextCheckAt = now() + scriptPollMs(wait);
+      wait.state = { automationID, ...scriptHistoryOf(wait.state), ...scriptHistoryOf(check) };
+    }
   };
 
   const markTimers = (due: Wait[]) => {
@@ -182,10 +194,19 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     }
   };
 
-  const checkScripts = async (due: Wait[]) => {
-    const scripts = due.filter(isScript);
-    const archived = await Promise.all(scripts.map((wait) => Promise.resolve(isSessionArchived(wait.sessionID)).catch(() => false)));
-    await Promise.all(scripts.map((wait, index) => (archived[index] === true ? dropWait(wait).catch(() => undefined) : checkScript(wait))));
+  const checkPending = async (due: Wait[]) => {
+    const checkAlarm = alarmSources && createAlarmCheck(alarmSources, now);
+    await Promise.all(due.filter(isBuiltIn).map(async wait => {
+      const archived = await Promise.resolve(isSessionArchived(wait.sessionID)).catch(() => false);
+      if (!isCurrent(wait)) return;
+      if (archived) return dropWait(wait).catch(() => undefined);
+      if (isScript(wait)) return checkScript(wait);
+      if (wait.type === ALARM.source && checkAlarm) {
+        if (await checkAlarm(wait) === 'silent' && isCurrent(wait)) await dropWait(wait);
+        return;
+      }
+      endWait(wait, 'This server cannot check the saved condition');
+    }));
   };
 
   const release = (ended: Wait[]) => {
@@ -232,10 +253,17 @@ export function createBuiltInWaits({ request, owner, storedWaits, isSessionArchi
     }
   }
 
+  const onConnected = () => {
+    for (const wait of storedWaits()) {
+      if (isScript(wait) && !wait.wake && wait.failingSince !== null) wait.nextCheckAt = Math.min(wait.nextCheckAt, now());
+    }
+    void collectOrphans();
+  };
+
   const stop = () => {
     if (collectTimer) timers.clearTimeout(collectTimer);
     collectTimer = null;
   };
 
-  return { sources, prepare, markTimers, checkScripts, release, collectOrphans, stop };
+  return { sources, prepare, markTimers, checkPending, release, collectOrphans, onConnected, stop };
 }

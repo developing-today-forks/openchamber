@@ -22,16 +22,22 @@ Kontrol aracı projeleri ve model tercihlerini listeler, model kataloğunda aram
 
 ## Akılda tutun
 
-- Yeni oturum istemleri varsayılan olarak hemen döner. Oturumu OpenChamber'da takip edin ya da agent'tan sonra kontrol etmesini isteyin.
+- Oturum hemen başlar. Oturumla kendiniz mi konuşacaksınız yoksa oturum ajana mı rapor verecek, belirtin. Ortak hedefli birkaç oturum için [lider oluşturun](/tr/leads/).
 - Bir Git projesindeki yeni oturum, klasörün kendisinde çalışmasını istemediğiniz sürece yeni bir worktree'de çalışır; Git deposu olmayan bir klasör olduğu gibi kullanılır ve çatallanan bir oturum geldiği oturumun klasöründe kalır. Mevcut worktree'nizdeki commit edilmemiş değişiklikler yeni bir worktree'ye kopyalanmaz. Bir pull request için açılan oturum her zaman kendi worktree'sini alır.
 - Checkout meşgul göründüğünde, örneğin başka bir oturum aynı branch üzerinde çalışıyorsa, agent kendi oturumunu yeni bir worktree'ye taşımayı önerebilir. Onay verdikten sonra taşır ve yanına yalnızca kendi değiştirdiği dosyaları alır.
 - Araçlar oturumları ya da worktree'leri silemez, keyfi shell komutları çalıştıramaz ve keyfi URL'leri çağıramaz. Bir klasörü proje olarak ekleyebilir ve bir projeyi listeden çıkarabilirler; dosyaları olduğu gibi kalır.
 
+## Başka bir makinede oturum başlatma
+
+[Makineyi ekleyin](/tr/remote-instances/), satır menüsünden **Ajanlar bu makineyi kullanabilir** seçeneğini açın ve [projeyi orada hazırlayın](/tr/projects-on-machines/). Ajandan `studio` gibi bir makine adı vererek oturum başlatmasını isteyin. Dosya yollarını projeye göre belirtin.
+
+`session.create` → `target: { kind: 'node', node: 'studio' }` · [İş akışları](/tr/workflows/#ajanları-başka-makinelerde-çalıştırma)
+
 ## Araçları açma ve kapatma
 
-**Ayarlar → Genel → OpenChamber Araçları** bölümünü açın ve **Agent kontrol aracı** ya da **Agent zamanlama aracı** ayarını değiştirin; her biri ayrı açılıp kapanır. Zamanlama ayrı bir araç olmadan önce kontrol aracını kapatmışsanız zamanlama aracı da kapalı başlar. Değişiklik çalışan oturumlara bir sonraki turda, yeniden başlatmadan ulaşır. Kendi ortamınız zaten `OPENCODE_CONFIG` ayarlıyorsa, yönetilen OpenCode sunucusu yeniden başladığında geçerli olur.
+**Ayarlar → Genel → OpenChamber Araçları** bölümünü açın ve **Agent kontrol aracı** ya da **Agent zamanlama aracı** ayarını değiştirin; her biri ayrı açılıp kapanır. Zamanlama ayrı bir araç olmadan önce kontrol aracını kapatmışsanız zamanlama aracı da kapalı başlar. Değişiklik çalışan oturumlara bir sonraki turda, yeniden başlatmadan ulaşır.
 
-OpenChamber'ın yönetilen OpenCode sunucusunu kullanan masaüstü ve web kurulumları bu araçları otomatik olarak destekler. Yerel bir harici veya paylaşılan OpenCode sunucusuna bağlıyken, OpenChamber eklentisini **Ayarlar → Genel → OpenCode Sunucusu** bölümünden genel OpenCode yapılandırmanıza kaydedin (bkz. [OpenCode Sunucusu](/tr/opencode-server/#harici-yerel-bir-sunucuda-openchamber-araçlarını-etkinleştirin)). Araçlar uzak bir OpenCode sunucusunda ya da VS Code eklentisi içinde kullanılamaz.
+OpenChamber'ın yönetilen OpenCode sunucusunu kullanan masaüstü ve web kurulumları bu araçları otomatik olarak destekler. Yerel bir harici veya paylaşılan OpenCode sunucusuna bağlıyken, OpenChamber eklentisini **Ayarlar → Genel → OpenCode Sunucusu** bölümünden genel OpenCode yapılandırmanıza kaydedin (bkz. [OpenCode Sunucusu](/tr/opencode-server/#openchamber-sunucuyu-nasıl-bulur)). Araçlar uzak bir OpenCode sunucusunda ya da VS Code eklentisi içinde kullanılamaz.
 
 ## İlgili
 

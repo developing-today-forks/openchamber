@@ -4,14 +4,22 @@
 
 The index holds one compact entry for every session OpenCode has, archived and
 hidden ones included: id, parent, link kind (`metadata.openchamber.kind`),
-directory, title, the creation, update, idle and archive times, and whether the
-session is pinned, in work or hidden. Eligible leads also have their directory
+directory, title, the creation, update, idle and archive times, the pin (time and
+list), whether the session is in work or hidden, its model
+(`provider/model#variant`) and its own permission mode
+(`metadata.permissions.mode`). Eligible leads also have their directory
 in a lead-only lookup. The index never
 holds a session record. It owns the answers that need the complete set and
 nothing else: every child's parent today, and what the main process used to
 walk the whole list for (the hidden-session registry, message search's root
-sessions, the chat-folder cleanup's inventory and the lead sleep scheduler
-on connect).
+sessions, the chat-folder cleanup's inventory, the lead sleep scheduler
+on connect and the permission modes an app older than the server reads,
+`../permission-auto-accept/legacy-clients.ts`).
+
+Publish the lead lookup before notifying listeners: the first lead after an
+empty snapshot starts live recovery inside that notification. The index
+passes hidden review candidates to the lead service as each page arrives;
+the service checks the current record again before cleanup.
 
 `index.ts` keeps the entries; `runtime.ts` connects it to OpenCode and the global
 event stream and hands its answers to the consumers; `routes.ts` serves them to
@@ -57,6 +65,10 @@ the directory to resolve only the active children in its own scope (`packages/ui
   the pagination cursor. Marked sessions
   are read again by id (`GET /api/session/:id`), at most six at a time, 250 ms
   after the first mark; a reconnect stops an older generation before its next read.
+- Local `ownWork` creation puts OpenCode's returned record in the index before
+  the first prompt. A board read in the same script can see the assignment
+  without waiting for the event batch. A newer entry or deletion wins. The
+  stream still refreshes the row, including during a list rebuild.
 - `session.deleted` removes the entry and leaves a tombstone until the next walk,
   so neither the walk's page nor a by-id read already in flight brings it back; a
   `session.created` for the same id (an import keeps the id) lifts it. Creation and
@@ -74,8 +86,22 @@ the directory to resolve only the active children in its own scope (`packages/ui
   registry knows, which covers a session hidden after the walk.
 - The activity time is `idle || updated || created`, the sidebar's ordering
   baseline (`getSessionActivityTime` in `packages/ui/src/sync/session-ordering.ts`).
+- `subscribe` tells listeners that the listed fields of a ready index changed:
+  the title, directory, archive time, hidden flag or the pin (`pin`: its time
+  and list). It fires once when a walk completes and then for each entry a
+  by-id read changed or removed; a walk in progress fires nothing per entry. The
+  account-sync folders adapter listens, so a renamed, pinned or unpinned session
+  reaches the other machines of the account (`../session-folders/DOCUMENTATION.md`,
+  `machineSessions`).
 
 ## Decisions
+
+### Why usage has a separate listener
+
+Overview needs a worker's latest usage, idle boundary and squad membership
+even when none of the listed fields changed. `onUsage` invalidates only
+those projections. Publishing a general list change on every step would
+wake unrelated consumers such as folder sync.
 
 ### Why the sleep scheduler uses the index
 
@@ -101,6 +127,13 @@ Event payloads carry partial fields and their own clock (`created` of the event)
 while the client orders by the record's `time.idle`/`time.updated`. Reading the
 record by id keeps the index equal to what a client would list, at the cost of one
 primary-key read per changed session.
+
+### Why `currentWalkLink` can answer nothing
+
+Activity checks walk parent links to decide whether a session's work is over, so
+a stale link could end a wait early. The index answers only while it is ready
+and the session's record has no pending or running re-read. Otherwise the caller
+reads the record from OpenCode.
 
 ### Why the chat-folder cleanup uses the index only to seed
 

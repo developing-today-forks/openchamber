@@ -9,9 +9,12 @@ import {
   DEFAULT_PRESERVE_CACHE,
   DEFAULT_SAFETY_THRESHOLD,
   DEFAULT_STICKINESS,
+  GEMINI_DECISION_MODELS,
+  GEMINI_DECISIONS_MODEL,
   THINKING_LEVELS,
   isAutoModel,
 } from './defaults.js';
+import type { GeminiDecisionModel } from './defaults.js';
 import { CLASSIFIER_SOURCES, parseCustomEndpointUrl } from './classifier.js';
 import { renameWithRetry, renameSyncWithRetry } from '../shared/atomic-rename.js';
 import { readBoundedFile, readBoundedFileSync } from '../shared/bounded-file-read.js';
@@ -52,6 +55,7 @@ export const CUSTOM_ENDPOINT_MAX_BYTES = 64 * 1024; // 64 KiB
  * directory <= 4,000 chars, and timestamp. At four bytes per character, a pathological worst
  * case is under 17 MiB. 32 MiB leaves ~2x headroom while keeping synchronous startup bounded.
  */
+export const GEMINI_MODEL_MAX_BYTES = 64 * 1024; // 64 KiB
 export const AUTO_SESSIONS_MAX_BYTES = 32 * 1024 * 1024; // 32 MiB
 import type { JsonValue } from '../shared/json-values.js';
 
@@ -138,6 +142,9 @@ type UserCategory = z.infer<typeof userCategorySchema>;
 const authSchema = z.object({ token: z.string().min(1).max(4000) }).strict();
 const geminiKeySchema = z.object({ key: z.string().min(1).max(4000) }).strict();
 
+export const geminiModelSchema = z.enum(GEMINI_DECISION_MODELS);
+const geminiModelFileSchema = z.object({ model: geminiModelSchema }).strict();
+
 const classifierSchema = z.object({ version: z.literal(FILE_VERSION), source: z.enum(CLASSIFIER_SOURCES) }).strict();
 
 const isParsedEndpointUrl = (url: string) => {
@@ -152,6 +159,7 @@ const customEndpointSchema = z.object({
   url: z.string().max(2000).refine(isParsedEndpointUrl, { message: 'Invalid endpoint URL' }),
   model: z.string().trim().min(1).max(200),
   key: z.string().min(1).max(4000).optional(),
+  format: z.literal('decisions').optional(),
 }).strict();
 
 const customEndpointFileSchema = z.object({ version: z.literal(FILE_VERSION), endpoint: customEndpointSchema }).strict();
@@ -403,6 +411,7 @@ export const createRoutingStore = ({ dataDir }: { dataDir: string }) => {
   const customEndpointFile = customEndpointPath(dataDir);
   const autoSessionsFile = autoSessionsPath(dataDir);
   const geminiKeyFile = geminiKeyPath(dataDir);
+  const geminiModelFile = path.join(dataDir, 'classifier-gemini-model.json');
   let writeChain: Promise<RoutingConfig | void> = Promise.resolve();
   const serialize = <T extends RoutingConfig | void>(run: () => Promise<T>) => {
     const next = writeChain.catch(() => undefined).then(run);
@@ -450,6 +459,15 @@ export const createRoutingStore = ({ dataDir }: { dataDir: string }) => {
     clearCustomEndpoint: () => serialize(async () => {
       await fs.rm(customEndpointFile, { force: true });
     }),
+    readGeminiModel: async () => {
+      try {
+        return (await readJsonFile(geminiModelFile, geminiModelFileSchema, GEMINI_MODEL_MAX_BYTES))?.model ?? GEMINI_DECISIONS_MODEL;
+      } catch {
+        console.warn('[routing] classifier-gemini-model.json is unreadable, using the default model');
+        return GEMINI_DECISIONS_MODEL;
+      }
+    },
+    writeGeminiModel: (model: GeminiDecisionModel) => serialize(() => writeJsonFile(geminiModelFile, { model })),
     readGeminiKey: async () => {
       try {
         return (await readJsonFile(geminiKeyFile, geminiKeySchema, ROUTING_AUTH_MAX_BYTES))?.key ?? null;

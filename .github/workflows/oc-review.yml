@@ -35,12 +35,12 @@ concurrency:
 permissions:
   contents: read
 
-# Four independent jobs on their own Blacksmith runners (same image as
-# ubuntu-24.04, faster CPUs, colocated cache; the Blacksmith GitHub App is
-# installed on the openchamber org). None of them reads another's output: the
+# Independent jobs on their own runners (the fork uses ubuntu-24.04; upstream's
+# Blacksmith labels are kept disabled). None of them reads another's output: the
 # tests and type-check need only what `bun install` prepares (postinstall
 # builds the SDK and the built-in extensions), so the wall time is the slowest
-# job, not the sum.
+# job, not the sum. A runner starts in about 6 seconds and is ready to work in
+# 20, which is why the long jobs are split into parts of two to three minutes.
 jobs:
   type-check:
     name: "basic: type-check"
@@ -49,7 +49,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Install dependencies
@@ -64,9 +64,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
+      - name: Check dependency pins
+        run: bun scripts/check-dependency-pins.mjs
       - name: Validate docs source
         run: bun run docs:validate
       - name: Install dependencies
@@ -83,7 +85,8 @@ jobs:
   # The part of `bun run check:changed` the other jobs do not run: dead code,
   # the ratchet over the files the pull request touches, and the file size
   # limit. A pull request is checked out as its merge commit, whose first parent
-  # is the base; a run started by hand compares the branch with origin/main.
+  # is the base. Manual triage verification checks only the candidate's delta
+  # from the merge base; other manual runs compare directly with origin/main.
   changed-gate:
     # blacksmith (kept, disabled 2026-12-28): runs-on: blacksmith-4vcpu-ubuntu-2404
     runs-on: ubuntu-24.04
@@ -92,29 +95,38 @@ jobs:
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Dead code
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
         run: bun run dead-code
       - name: Ratchet and file size
-        run: node scripts/check-changed.mjs --base ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'origin/main' }} --ratchet-only
+        run: |
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            pull_request:*) set -- --base HEAD^1 ;;
+            workflow_dispatch:refs/heads/triage/verify-*) set -- ;;
+            *) set -- --base origin/main ;;
+          esac
+          node scripts/check-changed.mjs "$@" --ratchet-only
 
   # The scenarios of the behavior net that the pull request's files can break
-  # (scripts/verify/DOCUMENTATION.md), in four parts so a wide change still
-  # finishes in minutes. A change that selects nothing starts no stand. Not a
+  # (scripts/verify/DOCUMENTATION.md), in up to 24 parts so a wide change still
+  # finishes in minutes. A narrow change fills only the first parts, and the
+  # others end without starting a stand. Not a
   # required check: a scenario that fails and then passes is reported as flaky.
   behavior-net:
-    name: behavior-net (${{ matrix.part }}/4)
+    name: behavior-net (${{ matrix.part }}/24)
     # blacksmith (kept, disabled 2026-12-28): runs-on: blacksmith-8vcpu-ubuntu-2404
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     steps:
       # A pull request is checked out as its merge commit, whose first parent
       # is the base. A run started by hand plays the whole net: on main, or a
@@ -123,13 +135,24 @@ jobs:
         with:
           fetch-depth: 2
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Install dependencies
         run: bun install --frozen-lockfile
+      # Compiled React modules, keyed by their content, from the last nightly
+      # run of behavior-net.yml on main. Without them a stand spends most of
+      # its first minute compiling.
+      - name: Restore compiled modules
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/openchamber-verify
+          key: verify-modules-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: verify-modules-${{ runner.os }}-
       - name: Play the scenarios
-        run: bun run verify -- ${{ github.event_name == 'pull_request' && '--changed --base HEAD^1' || '' }} --retry-failed --shard ${{ matrix.part }}/4
+        run: |
+          export OPENCHAMBER_VERIFY_SNAPSHOT_DIR="$HOME/.cache/openchamber-verify"
+          bun run verify -- ${{ github.event_name == 'pull_request' && '--changed --base HEAD^1' || '' }} --retry-failed --shard ${{ matrix.part }}/24
       - name: Keep the failures, also of a scenario that passed when played again
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -142,85 +165,55 @@ jobs:
             tmp/verify/**/logs/**
           retention-days: 7
 
-  # The test legs run as separate jobs on separate runners so the wall
-  # time is the slowest leg, not the serial sum a single job pays. The ui
-  # leg alone (1,600+ files, each in its own process by design of
-  # scripts/run-isolated-tests.mjs) grew past the single job's 20-minute
-  # timeout; GitHub then cancels the job, and a cancelled job can never
-  # conclude success, which is what the main gate requires. The ui and web
-  # legs are additionally dealt across two runners each (the isolated
-  # runner's --shard flag, vitest's --shard); every ui file still runs in
-  # its own process, only fewer of them per job.
-  # Each leg runs exactly the commands the root `test` script chains, so
-  # what is tested does not change.
-  tests-core:
-    name: "full (main tier): tests (core)"
-    timeout-minutes: 20
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '26'
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Tests (scripts and sdk)
-        run: node scripts/run-isolated-tests.mjs scripts && bun run --cwd packages/sdk test
-      - name: Tests (vscode and electron)
-        run: bun run --cwd packages/vscode test && bun run --cwd packages/electron test
-      - name: Electron Linux packaging unit tests
-        working-directory: packages/electron
-        run: |
-          bun run test:architecture
-          bun run test:updater
-          bun run test:linux-desktop
-
-  tests-ui:
-    name: "full (main tier): tests (ui ${{ matrix.shard }}/2)"
+  # Every suite of `bun run test` in the root package.json, spread over
+  # machines; scripts/pr-checks-workflow.test.mjs fails when one is missing.
+  # The legs run as separate jobs on separate runners so the wall time is the
+  # slowest leg, not the serial sum a single job pays: the ui leg alone
+  # (1,600+ files, each in its own process by design of
+  # scripts/run-isolated-tests.mjs) grew past one job's 20-minute timeout, and
+  # a cancelled job can never conclude success, which the main gate requires.
+  tests:
+    name: "full (main tier): tests (${{ matrix.name }})"
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        include:
+          - name: core
+            run: |
+              node scripts/run-isolated-tests.mjs scripts
+              bun run --cwd packages/sdk test
+              bun run --cwd packages/account-core test
+              bun run --cwd packages/vscode test
+              bun run --cwd packages/electron test
+              bun run --cwd packages/electron test:architecture
+              bun run --cwd packages/electron test:updater
+              bun run --cwd packages/electron test:linux-desktop
+              cd packages/web && node server/native/no-replace-rename/build.mjs
+              node --test opencode-server/*.test.mjs
+          - name: ui 1/2
+            run: bun run --cwd packages/ui test --shard 1/2
+          - name: ui 2/2
+            run: bun run --cwd packages/ui test --shard 2/2
+          - name: web 1/2
+            run: |
+              cd packages/web && node server/native/no-replace-rename/build.mjs
+              bunx vitest run --shard=1/2
+          - name: web 2/2
+            run: |
+              cd packages/web && node server/native/no-replace-rename/build.mjs
+              bunx vitest run --shard=2/2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Tests (ui)
-        working-directory: packages/ui
-        run: node ../../scripts/run-isolated-tests.mjs src --shard ${{ matrix.shard }}/2
-
-  tests-web:
-    name: "full (main tier): tests (web ${{ matrix.shard }}/2)"
-    timeout-minutes: 20
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '26'
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      # The package `test` script's three commands, with the vitest run
-      # dealt across the two shards; the native build and the
-      # opencode-server node tests are cheap and run in both.
-      - name: Tests (web)
-        working-directory: packages/web
-        run: |
-          node server/native/no-replace-rename/build.mjs
-          ./node_modules/.bin/vitest run --shard ${{ matrix.shard }}/2
-          node --test opencode-server/*.test.mjs
+      - name: Tests
+        run: ${{ matrix.run }}
 
   # Runs on the nightly schedule and on manual dispatch -- the
   # workflow's only triggers.
@@ -234,7 +227,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
       - name: Install dependencies
@@ -289,7 +282,7 @@ jobs:
   # best-effort only: continue-on-error keeps a dispatch problem from
   # masking the real CI result.
   ci-fix:
-    needs: [type-check, lint, tests-core, tests-ui, tests-web, build, flake-eval]
+    needs: [type-check, lint, tests, build, flake-eval]
     if: failure()
     permissions:
       id-token: write

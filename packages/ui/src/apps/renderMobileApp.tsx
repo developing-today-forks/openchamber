@@ -1,6 +1,5 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@/styles/fonts';
 import '@/styles/katex-css';
 import '@/index.css';
 import '@/lib/debug';
@@ -19,19 +18,26 @@ import { preloadMarkdownRenderer } from '@/components/chat/markdownRendererLoade
 import { SessionAuthGate } from '@/components/auth/SessionAuthGate';
 import { MobileApp } from './MobileApp';
 import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
-import { startServerAvailabilityWatch } from '@/lib/serverAvailability';
+import { startConnectionRecoveryWatch } from '@/components/connection/watchConnectionRecovery';
+import { installPenDragRelay } from '@/lib/penDragRelay';
+import { installPointerFocus } from '@/lib/pointerFocus';
+import { provideSideRelay } from '@/lib/relay/side-relay';
+import { mobileSideRelay } from './mobileSideRelay';
 import { OpenCodeDatabaseBanner } from '@/components/connection/OpenCodeDatabaseBanner';
 import { startOpenCodeDatabaseWatch } from '@/lib/openCodeDatabaseHealth';
 
 export function renderMobileApp(apis: RuntimeAPIs) {
   window.__OPENCHAMBER_SURFACE__ = 'mobile';
-  preloadMarkdownRenderer();
+  void preloadMarkdownRenderer();
   initializeSharedPreferences({
     logLabel: '[mobile-main]',
     onAppearanceSettled: markAppBootReady,
   });
 
   installMobileWidgetSnapshotBridge();
+  installPenDragRelay();
+  installPointerFocus();
+  provideSideRelay(mobileSideRelay);
   seedHostStatusWhenSessionListLoads();
 
   getDeviceInfo();
@@ -48,7 +54,7 @@ export function renderMobileApp(apis: RuntimeAPIs) {
     : apis;
 
   const app = <FireworksProvider><MobileApp apis={resolvedApis} /></FireworksProvider>;
-  startServerAvailabilityWatch();
+  startConnectionRecoveryWatch();
   startOpenCodeDatabaseWatch();
 
   createRoot(rootElement).render(
@@ -58,7 +64,7 @@ export function renderMobileApp(apis: RuntimeAPIs) {
           <ThemeProvider>
             <DiffWorkerProvider>
               {isNativeShell ? app : <SessionAuthGate>{app}</SessionAuthGate>}
-              <ServerUnavailableScreen apis={resolvedApis} />
+              {isNativeShell ? null : <ServerUnavailableScreen apis={resolvedApis} />}
               <OpenCodeDatabaseBanner />
             </DiffWorkerProvider>
           </ThemeProvider>

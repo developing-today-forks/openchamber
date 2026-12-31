@@ -18,7 +18,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
-import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
+import { redispatchDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSearch } from '@/components/ui/MobileSheetList';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
@@ -78,7 +78,7 @@ export const SourceBoardProjectPicker: React.FC<{
                     aria-label={ariaLabel}
                     aria-haspopup="dialog"
                     onClick={() => setOpen(true)}
-                    className={cn('min-w-0 w-fit shrink-0 justify-start gap-1 normal-case', TRIGGER_CLASS[size])}
+                    className={cn('min-w-0 w-fit shrink-0 justify-start gap-1', TRIGGER_CLASS[size])}
                 >
                     <span className="flex min-w-0 items-center gap-1.5">
                         <ProjectLabel project={selected} theme={currentTheme} />
@@ -116,7 +116,7 @@ export const SourceBoardProjectPicker: React.FC<{
                         size="sm"
                         aria-label={ariaLabel}
                         aria-haspopup="dialog"
-                        className={cn('min-w-0 w-fit shrink-0 justify-start gap-1 normal-case data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS[size])}
+                        className={cn('min-w-0 w-fit shrink-0 justify-start gap-1 data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS[size])}
                     />
                 }
             >
@@ -145,9 +145,7 @@ export const SourceBoardProjectPicker: React.FC<{
                                         event.stopPropagation();
                                         return;
                                     }
-                                    handleDropdownNavigationKey(event, (navigationKey) => {
-                                        event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', { key: navigationKey, bubbles: true, cancelable: true }));
-                                    });
+                                    redispatchDropdownNavigationKey(event);
                                 }}
                             />
                             <CommandList label={ariaLabel}>
@@ -202,7 +200,7 @@ export const SourceBoardRepositoryPicker: React.FC<{
         setOpen(false);
         setQuery('');
     };
-    const triggerClass = cn('min-w-0 w-fit justify-start gap-1 normal-case data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS.toolbar);
+    const triggerClass = cn('min-w-0 w-fit justify-start gap-1 data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS.toolbar);
     const triggerContent = (
         <span className="flex min-w-0 items-center gap-1.5">
             <Icon name="folder-3" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -263,9 +261,7 @@ export const SourceBoardRepositoryPicker: React.FC<{
                                         event.stopPropagation();
                                         return;
                                     }
-                                    handleDropdownNavigationKey(event, (navigationKey) => {
-                                        event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', { key: navigationKey, bubbles: true, cancelable: true }));
-                                    });
+                                    redispatchDropdownNavigationKey(event);
                                 }}
                             />
                             <CommandList label={ariaLabel}>
@@ -305,6 +301,12 @@ export const SourceBoardContainerPicker: React.FC<{
     const current = accounts.find((account) => account.current) ?? null;
     const [switching, setSwitching] = React.useState(false);
     const accountName = (account: (typeof accounts)[number]) => account.name?.trim() || account.id;
+    const sites = new Set(accounts.map((account) => account.instance).filter((instance): instance is string => Boolean(instance)));
+    const accountLabel = (account: (typeof accounts)[number]) => {
+        if (sites.size < 2 || !account.instance) return accountName(account);
+        const host = URL.canParse(account.instance) ? new URL(account.instance).host : account.instance;
+        return `${accountName(account)} · ${host}`;
+    };
     const canSwitch = descriptor.capabilities.multipleAccounts && accounts.length > 1 && Boolean(current) && Boolean(trackers);
     const containerName = containers.find((container) => container.id === selectedContainerId)?.name ?? t(copy.containerAll);
 
@@ -332,11 +334,11 @@ export const SourceBoardContainerPicker: React.FC<{
                     size="sm"
                     aria-label={t(copy.containerLabel)}
                     disabled={switching}
-                    className={cn('min-w-0 w-fit shrink-0 justify-start gap-1 normal-case data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS.toolbar)}
+                    className={cn('min-w-0 w-fit shrink-0 justify-start gap-1 data-[popup-open]:bg-interactive-hover', TRIGGER_CLASS.toolbar)}
                 >
                     <span className="flex min-w-0 items-center gap-1.5">
                         <Icon name={icon} className="size-3.5 shrink-0" />
-                        {canSwitch && current ? <span className="truncate text-muted-foreground">{accountName(current)} /</span> : null}
+                        {canSwitch && current ? <span className="truncate text-muted-foreground">{accountLabel(current)} /</span> : null}
                         <span className="truncate">{containerName}</span>
                         <Icon name="arrow-down-s" className="size-4 shrink-0 opacity-50" />
                     </span>
@@ -357,7 +359,7 @@ export const SourceBoardContainerPicker: React.FC<{
                         <DropdownMenuSeparator />
                         <DropdownMenuLabel>{t(copy.accountLabel)}</DropdownMenuLabel>
                         <DropdownMenuRadioGroup value={current.id} onValueChange={(value) => void activate(String(value))}>
-                            {accounts.map((account) => <DropdownMenuRadioItem key={account.id} value={account.id}>{accountName(account)}</DropdownMenuRadioItem>)}
+                            {accounts.map((account) => <DropdownMenuRadioItem key={account.id} value={account.id}>{accountLabel(account)}</DropdownMenuRadioItem>)}
                         </DropdownMenuRadioGroup>
                     </>
                 ) : null}

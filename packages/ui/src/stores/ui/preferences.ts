@@ -40,8 +40,6 @@ export const documentAttachBehaviorSchema = z.enum(['ask', 'save', 'convert']).c
 
 export const fileEditorKeymapSchema = z.enum(['default', 'vim']).catch('default') satisfies z.ZodType<FileEditorKeymap>;
 
-export const DEFAULT_SELECTION_APPROVAL_TEXT = 'Sounds good';
-
 export const DEFAULT_EDITOR_FONT_SIZE = 12;
 
 export const DEFAULT_CONTEXT_EDITOR_TREE_WIDTH = 208;

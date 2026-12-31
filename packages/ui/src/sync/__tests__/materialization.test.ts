@@ -228,6 +228,66 @@ describe("materializeSessionSnapshots", () => {
     expect((result.part.msg_1[0] as { text?: string })?.text).toBe("First chunk ")
   })
 
+  test("preserves a finalized text or reasoning part when a snapshot of an open message omits time.end", () => {
+    const sealedText: Part = {
+      id: "msg_1:text:0",
+      messageID: "msg_1",
+      sessionID: "ses_1",
+      type: "text",
+      text: "Waiting for the test suite to finish.",
+      time: { start: 1000, end: 1100 },
+    }
+    const sealedReasoning: Part = {
+      id: "msg_1:reasoning:0",
+      messageID: "msg_1",
+      sessionID: "ses_1",
+      type: "reasoning",
+      text: "Checking the output",
+      time: { start: 900, end: 950 },
+    }
+    const openTextSnapshot: Part = {
+      id: "msg_1:text:0",
+      messageID: "msg_1",
+      sessionID: "ses_1",
+      type: "text",
+      text: "Waiting for the test suite to finish.",
+      time: { start: 800 },
+    }
+    const staleReasoningSnapshot: Part = {
+      id: "msg_1:reasoning:0",
+      messageID: "msg_1",
+      sessionID: "ses_1",
+      type: "reasoning",
+      text: "",
+      time: { start: 900 },
+    }
+    const state = {
+      message: { ses_1: [message("msg_1")] },
+      part: { msg_1: [sealedReasoning, sealedText] },
+    }
+
+    const result = materializeSessionSnapshots(
+      state,
+      "ses_1",
+      [{ info: message("msg_1"), parts: [staleReasoningSnapshot, openTextSnapshot] }],
+    )
+
+    expect(result.part).toBe(state.part)
+    expect(result.part.msg_1[0]).toBe(sealedReasoning)
+    expect(result.part.msg_1[1]).toBe(sealedText)
+
+    const completedTextSnapshot: Part = {
+      ...openTextSnapshot,
+      time: { start: 800, end: 4000 },
+    }
+    const settled = materializeSessionSnapshots(
+      state,
+      "ses_1",
+      [{ info: completedAssistantMessage("msg_1"), parts: [sealedReasoning, completedTextSnapshot] }],
+    )
+    expect(settled.part.msg_1[1]).toEqual(completedTextSnapshot)
+  })
+
   test("preserves live streaming parts omitted by a stale snapshot", () => {
     const livePart = part("prt_1", "msg_1", "text", "First chunk ")
     const state = {
@@ -318,6 +378,55 @@ describe("materializeSessionSnapshots", () => {
     )
 
     expect(result.message.ses_1.map((message) => message.id)).toEqual(["msg_c1", "msg_a", "msg_c2"])
+  })
+
+  const failedCompaction = (id: string, created: number): Message => ({
+    id, sessionID: "ses_1", role: "compaction", time: { created }, status: "failed", reason: "auto", summary: "",
+    error: { type: "aborted", message: "Compaction was aborted" },
+  })
+  const promptAt = (id: string, created: number): Message => ({ id, sessionID: "ses_1", role: "user", time: { created } })
+
+  test("a compaction settled by its failed event alone takes the page's record id without a second card", () => {
+    const earlier = failedCompaction("msg_c1", 2)
+    const live = failedCompaction("msg_evt_9", 9)
+    const stored = failedCompaction("msg_c2", 8)
+    const page = [earlier, promptAt("msg_u", 5), stored]
+
+    const result = materializeSessionSnapshots(
+      { message: { ses_1: [earlier, promptAt("msg_u", 5), live] }, part: {} },
+      "ses_1",
+      page.map((info) => ({ info, parts: [] })),
+    )
+
+    expect(result.message.ses_1).toEqual(page)
+  })
+
+  test("an older page keeps a newer failed compaction that failed the same way", () => {
+    const newer = failedCompaction("msg_evt_9", 9)
+    const older = failedCompaction("msg_c1", 2)
+
+    const result = materializeSessionSnapshots(
+      { message: { ses_1: [promptAt("msg_u", 5), newer] }, part: {} },
+      "ses_1",
+      [{ info: older, parts: [] }],
+      { mode: "prepend" },
+    )
+
+    expect(result.message.ses_1.map((message) => message.id)).toEqual(["msg_c1", "msg_u", "msg_evt_9"])
+  })
+
+  test("an older page holding only the previous attempt keeps the failed attempt that ran right after it", () => {
+    const newer = failedCompaction("msg_c2", 9)
+    const older = failedCompaction("msg_c1", 2)
+
+    const result = materializeSessionSnapshots(
+      { message: { ses_1: [newer, promptAt("msg_u", 12)] }, part: {} },
+      "ses_1",
+      [{ info: older, parts: [] }],
+      { mode: "prepend" },
+    )
+
+    expect(result.message.ses_1.map((message) => message.id)).toEqual(["msg_c1", "msg_c2", "msg_u"])
   })
 
   test("replaces a locally aborted assistant message with the authoritative completed snapshot", () => {

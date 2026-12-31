@@ -12,7 +12,7 @@ import type {
 
 import { Icon } from '@/components/icon/Icon';
 import { BusyDots } from '@/components/ui/busy-dots';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,9 +22,10 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui/toast';
+import { useShowTrackerItem } from '@/components/sourceBoard/openTrackerItem';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { isGuestIconName } from '@/lib/guests/icon';
-import { openGuestUrl } from '@/lib/guests/open-url';
+import { openGuestLink } from '@/lib/guests/open-url';
 import {
   createGuestStatusViewReader,
   postGuestStatusAction,
@@ -83,27 +84,39 @@ const formatPoint = (value: number, unit: GuestStatusChartUnit | undefined): str
 
 
 type ViewState = { view: GuestStatusView | null; failure: GuestStatusViewFailure | null };
+type SummaryListener = (summary: GuestStatusView['summary']) => void;
 
 const EMPTY_STATE: ViewState = { view: null, failure: null };
 
-const useGuestStatusView = (guestId: string, path: string, interval: number, directory: string | null, sessionId: string | null, locale: string) => {
+const useGuestStatusView = (
+  guestId: string,
+  path: string,
+  interval: number,
+  directory: string | null,
+  sessionId: string | null,
+  locale: string,
+  onSummary?: SummaryListener,
+) => {
   const [state, setState] = React.useState<ViewState>(EMPTY_STATE);
   const pollerRef = React.useRef<StatusViewPoller | null>(null);
   React.useEffect(() => {
     const poller = startStatusViewPolling({
       read: createGuestStatusViewReader(guestId, path, { directory, sessionId, locale }),
       interval,
-      onRead: (result) => setState((current) => {
-        if (result.ok) return current.view === result.view && current.failure === null ? current : { view: result.view, failure: null };
-        return current.failure === result.failure ? current : { view: current.view, failure: result.failure };
-      }),
+      onRead: (result) => {
+        if (result.ok) onSummary?.(result.view.summary);
+        setState((current) => {
+          if (result.ok) return current.view === result.view && current.failure === null ? current : { view: result.view, failure: null };
+          return current.failure === result.failure ? current : { view: current.view, failure: result.failure };
+        });
+      },
     });
     pollerRef.current = poller;
     return () => {
       poller.stop();
       pollerRef.current = null;
     };
-  }, [directory, guestId, interval, locale, path, sessionId]);
+  }, [directory, guestId, interval, locale, onSummary, path, sessionId]);
   const refresh = React.useCallback(() => pollerRef.current?.refresh() ?? Promise.resolve(), []);
   return { ...state, refresh };
 };
@@ -201,8 +214,8 @@ const Chip: React.FC<{ chip: GuestStatusChip }> = ({ chip }) => {
           type="button"
           onClick={() => openUrl(url)}
           dir="auto"
-          className={cn(className, 'transition-opacity hover:opacity-80', fallback && 'bg-[var(--interactive-hover)] text-muted-foreground hover:text-foreground')}
-          style={pillStyle(chip.tone)}
+          className={cn(className, 'oc-control-focus bg-[color-mix(in_srgb,currentColor_12%,transparent)] transition-colors hover:bg-[color-mix(in_srgb,currentColor_18%,transparent)]', fallback && 'text-muted-foreground hover:text-foreground')}
+          style={fallback ? undefined : toneStyle(chip.tone)}
         >
           {chip.label}
         </button>
@@ -268,7 +281,7 @@ const ActionButton: React.FC<Extract<GuestStatusAction, { kind: 'button' }>> = (
       <TooltipTrigger asChild>
         <span className="inline-flex">
           <Button
-            variant={variant === 'outline' ? 'outline' : variant === 'destructive' ? 'destructive' : 'ghost'}
+            variant={variant === 'outline' ? 'outline' : variant === 'destructive' ? (armed ? 'destructive-confirm' : 'destructive') : 'ghost'}
             size="xs"
             disabled={disabled || busy.has(id)}
             aria-busy={busy.has(id) || undefined}
@@ -282,7 +295,15 @@ const ActionButton: React.FC<Extract<GuestStatusAction, { kind: 'button' }>> = (
             }}
             className={cn('max-w-[8rem]', touch && TOUCH_CONTROL_CLASS)}
           >
-            <span dir="auto" className="truncate">{armed && confirm ? confirm : label}</span>
+            <ButtonFeedback state={busy.has(id) ? 'pending' : null}>
+              <span
+                dir="auto"
+                data-other-label={confirm ? (armed ? label : confirm) : undefined}
+                className={cn('min-w-0', confirm && 'grid after:invisible after:h-0 after:overflow-hidden after:content-[attr(data-other-label)]')}
+              >
+                <span className="truncate">{armed && confirm ? confirm : label}</span>
+              </span>
+            </ButtonFeedback>
           </Button>
         </span>
       </TooltipTrigger>
@@ -388,9 +409,9 @@ const Line: React.FC<{ row: Extract<GuestStatusRow, { kind: 'line' }> }> = ({ ro
     <span dir="auto" tabIndex={labelTooltip ? 0 : undefined} className={cn('min-w-0 truncate', row.content ? 'w-24 shrink-0' : 'flex-1')}>{row.label}</span>
   );
   const body = (
-    <div className={cn('flex w-full items-center gap-2 rounded-md text-start text-[0.8125rem] text-muted-foreground', touch ? 'min-h-7 px-2.5' : 'h-7 px-1')} tabIndex={rowTooltip ? 0 : undefined}>
+    <div className={cn('flex min-h-7 w-full items-center gap-2 rounded-md text-start text-[0.8125rem] text-muted-foreground', touch ? 'px-2.5' : 'px-1')} tabIndex={rowTooltip ? 0 : undefined}>
       {row.dot ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: strokeColor(row.dot) }} /> : null}
-      {icon ? <Icon name={icon} className="size-[13px] shrink-0 text-muted-foreground" /> : null}
+      {icon ? <Icon name={icon} className="size-[0.8125rem] shrink-0 text-muted-foreground" /> : null}
       {labelTooltip ? <RowTooltip text={labelTooltip}>{label}</RowTooltip> : label}
       {row.content ? <Content content={row.content} /> : null}
       {row.badge ? <WorkStatusPill {...pillStyle(row.badge.tone)}>{row.badge.label}</WorkStatusPill> : null}
@@ -416,9 +437,11 @@ export const GuestStatusViewBody: React.FC<{
   directory: string | null;
   sessionId: string | null;
   onStatusControls: (binding: GuestStatusControlBinding | null) => void;
-}> = ({ guestId, source, directory, sessionId, onStatusControls }) => {
+  onSummary?: SummaryListener;
+}> = ({ guestId, source, directory, sessionId, onStatusControls, onSummary }) => {
   const { t, locale } = useI18n();
-  const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, directory, sessionId, locale);
+  const showTrackerItem = useShowTrackerItem();
+  const { view, failure, refresh } = useGuestStatusView(guestId, source.path, source.interval, directory, sessionId, locale, onSummary);
   const [busy, setBusy] = React.useState<ReadonlySet<string>>(EMPTY_SET);
   const [chosen, setChosen] = React.useState<ReadonlyMap<string, string>>(EMPTY_CHOICES);
 
@@ -452,8 +475,8 @@ export const GuestStatusViewBody: React.FC<{
   }, [directory, guestId, locale, refresh, sessionId, source.path, t]);
 
   const openUrl = React.useCallback((url: string) => {
-    void openGuestUrl(url, directory, true);
-  }, [directory]);
+    void openGuestLink(url, directory, true, showTrackerItem);
+  }, [directory, showTrackerItem]);
 
   const viewControls = view?.controls;
   const controls = React.useMemo(() => viewControls?.map((control) => {

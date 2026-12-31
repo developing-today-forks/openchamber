@@ -15,7 +15,7 @@ declare global {
 
 const MAX_STARTUP_TRACE_EVENTS = 500;
 
-const enabled = () => {
+export const startupTraceEnabled = () => {
   if (typeof window === 'undefined') return false;
   try {
     const params = new URLSearchParams(window.location.search);
@@ -25,10 +25,8 @@ const enabled = () => {
   }
 };
 
-export const startupTraceEnabled = () => enabled();
-
 export const markStartupTrace = (name: string, data?: Record<string, JsonValue | undefined>) => {
-  if (!enabled()) return;
+  if (!startupTraceEnabled()) return;
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
   window.__OPENCHAMBER_STARTUP_TRACE_START__ ??= now;
   window.__OPENCHAMBER_STARTUP_TRACE__ ??= [];

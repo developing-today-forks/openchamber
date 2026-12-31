@@ -17,7 +17,8 @@ mock.module('@/hooks/useDictation', () => ({
             status, partialTranscript: '', duration: 0, error: null, errorReason: null,
             subscribeLevel: () => () => {},
             startDictation: async () => { starts.push(id); setStatus('recording'); },
-            confirmDictation: async () => {
+            confirmDictation: async (onAccepted?: () => void) => {
+                onAccepted?.();
                 setStatus('uploading');
                 completions.push(() => { setStatus('idle'); options.onTranscript?.('transcript'); });
                 return null;
@@ -33,11 +34,11 @@ mock.module('@/stores/useConfigStore', () => ({ useConfigStore: <T,>(select: (st
 mock.module('@/stores/useUIStore', () => ({ useUIStore: <T,>(select: (state: { shortcutOverrides: object }) => T): T => select({ shortcutOverrides: {} }) }));
 mock.module('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }), isRightToLeft: () => false }));
 mock.module('@/contexts/useThemeSystem', () => ({ useThemeSystem: () => ({ currentTheme: { colors: { surface: {}, status: {} } } }) }));
-mock.module('@/lib/utils', () => ({ cn: (...values: unknown[]) => values.filter(Boolean).join(' ') }));
+mock.module('@/components/chat/column/BackgroundConversation', () => ({ VoiceDestination: () => null }));
 mock.module('@/lib/runtime-fetch', () => ({ runtimeFetch: async () => Response.json({}) }));
 mock.module('@/lib/desktop', () => ({ isVSCodeRuntime: () => false }));
 mock.module('@/lib/dictation/use-dictation-audio-source', () => ({ isDictationCaptureSupported: () => true }));
-mock.module('@/hooks/useDurationTicker', () => ({ useWaitingBlink: () => '' }));
+mock.module('@/hooks/useDurationTicker', () => ({ useWaitingBlink: () => '', useSpinnerPhase: () => 0 }));
 mock.module('@/components/dictation/DictationWaveform', () => ({ DictationWaveform: () => null }));
 mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 mock.module('@/lib/shortcuts', () => ({ formatShortcutForDisplay: () => '', getEffectiveShortcutCombo: () => '' }));

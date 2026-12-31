@@ -26,6 +26,11 @@ const asked = {
 }
 
 describe("question tool", () => {
+  test("reads questions a model sent as JSON text", () => {
+    expect(questionPrompts({ questions: JSON.stringify(asked.questions) })).toEqual(questionPrompts(asked))
+    expect(questionPrompts(asked)).toHaveLength(2)
+  })
+
   test("form fields match the ones OpenCode builds for the same questions", () => {
     // Field for field what `toField` in OpenCode's question tool returns
     // (packages/core/src/tool/plugin/question.ts), so a question answered

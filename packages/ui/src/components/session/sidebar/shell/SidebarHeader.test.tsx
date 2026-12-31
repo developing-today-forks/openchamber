@@ -1,11 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { I18nProvider } from '@/lib/i18n';
-import { TooltipProvider } from '@/components/ui/tooltip';
 import { useUIStore } from '@/stores/useUIStore';
-import { SidebarHeader } from './SidebarHeader';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
+import { applyNodeMarks, parseNodeMarks, useNodesStore } from '@/lib/locations/nodes-store';
+
+// Base UI reads the DOM globals when its modules load, so React and the header are imported once one exists.
+const loadWindow = new Window({ url: 'http://localhost' });
+const loadGlobals = { window: loadWindow, document: loadWindow.document, navigator: loadWindow.navigator, Element: loadWindow.Element, HTMLElement: loadWindow.HTMLElement, Node: loadWindow.Node, localStorage: loadWindow.localStorage };
+Object.assign(globalThis, loadGlobals);
+const { createRoot } = await import('react-dom/client');
+const { SidebarHeader } = await import('./SidebarHeader');
+const { TooltipProvider } = await import('@/components/ui/tooltip');
+for (const name of Object.keys(loadGlobals)) Reflect.deleteProperty(globalThis, name);
 
 const baseProps = {
   hideDirectoryControls: false,
@@ -56,6 +65,18 @@ beforeEach(() => {
     HTMLElement: browser.HTMLElement,
     InputEvent: browser.InputEvent,
     KeyboardEvent: browser.KeyboardEvent,
+    Node: browser.Node,
+    PointerEvent: browser.PointerEvent,
+    FocusEvent: browser.FocusEvent,
+    localStorage: browser.localStorage,
+    Event: browser.Event,
+    CustomEvent: browser.CustomEvent,
+    MouseEvent: browser.MouseEvent,
+    ResizeObserver: browser.ResizeObserver,
+    MutationObserver: browser.MutationObserver,
+    getComputedStyle: browser.getComputedStyle.bind(browser),
+    requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
+    cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -76,6 +97,27 @@ afterEach(async () => {
 });
 
 describe('SidebarHeader', () => {
+  test('When a hidden machine is offline then the display menu should still offer to show it', async () => {
+    const showOtherMachines = useSessionDisplayStore.getState().showOtherMachines;
+    try {
+      applyNodeMarks(parseNodeMarks([{ id: 'a1b2c3d4e5f6', state: 'stale', reach: 'unreachable' }]));
+      useSessionDisplayStore.setState({ showOtherMachines: false });
+      await act(async () => root.render(
+        <I18nProvider>
+          <TooltipProvider>
+            <SidebarHeader {...baseProps} />
+          </TooltipProvider>
+        </I18nProvider>,
+      ));
+      await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Display mode"]')?.click());
+      const items = [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].map((item) => item.textContent?.trim());
+      expect(items).toContain('Show other machines');
+    } finally {
+      useNodesStore.getState().resetForRuntimeSwitch();
+      useSessionDisplayStore.setState({ showOtherMachines });
+    }
+  });
+
   test('compact variant renders a persistent search input and no directory controls', async () => {
     await act(async () => root.render(
       <I18nProvider>

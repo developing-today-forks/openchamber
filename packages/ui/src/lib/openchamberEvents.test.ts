@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { adoptRelayTunnel, deactivateRelayTunnel } from './relay/runtime-tunnel';
 import type { RelayTunnelClient } from './relay/tunnel-client';
 import { setRuntimeBearerToken, setRuntimeExtraHeaders } from './runtime-auth';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 class MockEventSource {
   static CLOSED = 2;
@@ -159,7 +164,7 @@ describe('openchamber events', () => {
       // A native EventSource cannot reach this tunnel: its mock has no forwarding path.
       expect(MockEventSource.instances).toHaveLength(0);
       expect(requests).toHaveLength(1);
-      expect(requests[0].path).toBe('/api/openchamber/events?browser=1&heartbeat=25000');
+      expect(requests[0].path).toBe('/api/openchamber/events?browser=1&heartbeat=30000');
       expect(requests[0].authorization).toBe('Bearer fixture-token');
       streamController?.enqueue(encoder.encode('data: {"type":"openchamber:event-stream-ready"}\n\n'));
       streamController?.enqueue(encoder.encode('data: {"type":"openchamber:browser-control-'));
@@ -563,4 +568,27 @@ describe('openchamber events', () => {
     ]);
     unsubscribe();
   });
+
+  test("a machine's control reconnect re-reads that machine's queue, and nothing else", async () => {
+    const { useMessageQueueStore } = await import('@/stores/messageQueueStore');
+    const { subscribeMessageQueueSync } = await import('@/sync/message-queue-sync');
+    const { getRuntimeKey } = await import('./runtime-switch');
+    const store = useMessageQueueStore.getState();
+    const refreshed: string[] = [];
+    useMessageQueueStore.setState({ refreshUpstreamQueue: async (owner) => { refreshed.push(owner); }, resync: async () => undefined });
+    const unsubscribe = subscribeMessageQueueSync(getRuntimeKey());
+    try {
+      const source = MockEventSource.instances[0];
+      for (const properties of [
+        { nodeId: 'f0f00f5875a1', status: 'connected' },
+        { nodeId: 'not-a-machine', status: 'connected' },
+        { nodeId: '0f0f0f0f0f0f', status: 'disconnected' },
+      ]) source.onmessage?.({ data: JSON.stringify({ type: 'openchamber:node-queue-stream', properties }) });
+      expect(refreshed).toEqual(['node:f0f00f5875a1']);
+    } finally {
+      unsubscribe();
+      useMessageQueueStore.setState(store, true);
+    }
+  });
 });
+

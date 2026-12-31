@@ -24,7 +24,9 @@ import {
   TRACKER_PROVIDER_LIST_MAX,
   TRACKER_PROVIDER_LIVE_SUMMARIES_MAX,
   TRACKER_PROVIDER_METHODS,
+  TRACKER_PROVIDER_SAVED_FILTERS_MAX,
   type TrackerProviderAccountData,
+  type TrackerProviderStatusData,
   type TrackerProviderContainersData,
   type TrackerProviderItem,
   type TrackerProviderItemData,
@@ -32,11 +34,14 @@ import {
   type TrackerProviderListData,
   type TrackerProviderLiveSummariesData,
   type TrackerProviderMethod,
+  type TrackerProviderSavedFiltersData,
   type TrackerProviderStatesData,
 } from './service-providers.ts';
+import { TRACKER_PROVIDER_HEALTH_REASON_MAX } from './tracker-provider-health.ts';
 import { TRACKER_PROVIDER_FIELD_LABEL_MAX, TRACKER_PROVIDER_FIELD_VALUE_MAX, TRACKER_PROVIDER_FIELDS_MAX } from './tracker-provider-items.ts';
 import { SESSION_EVENT_ERROR_MAX, type GuestSessionEventResult } from './session-events.ts';
 import { SOURCE_CONTROL_REVIEW_STATES } from './source-control-reviews.ts';
+import { httpUrlSchema } from './wire-schemas.ts';
 
 export const browserProviderResultSchema = z.union([
   z.object({ ok: z.literal(true), data: z.object({}).passthrough() }),
@@ -173,7 +178,7 @@ const liveIssueSummarySchema = z.object({
   repo: text,
   number: positiveInteger,
   title: z.string().max(4_096),
-  state: z.enum(['open', 'completed', 'not_planned']),
+  state: z.enum(['open', 'completed', 'not_planned', 'duplicate']),
 });
 
 const liveSummariesSchema = z.object({
@@ -240,10 +245,6 @@ const reviewerStateSchema = z.object({
   state: z.enum(['pending', 'approved', 'changes_requested', 'commented', 'dismissed']),
 }).passthrough();
 
-const referenceUrlSchema = z.string().min(1).max(2_048).refine(
-  (value) => /^https?:\/\//i.test(value) && URL.canParse(value), { message: 'must be an http(s) URL' },
-);
-
 const referenceAuthorSchema = z.object({
   login: z.string().min(1).max(256),
   avatarUrl: z.string().max(2_048).optional(),
@@ -252,7 +253,7 @@ const referenceAuthorSchema = z.object({
 const referenceLinkSchema = z.object({
   kind: z.enum(['issue', 'pull']),
   number: positiveInteger,
-  url: referenceUrlSchema,
+  url: httpUrlSchema,
   createdAt: z.string().max(64).nullable(),
   title: z.string().max(4_096).optional(),
   repo: z.string().min(1).max(1_024).optional(),
@@ -450,7 +451,6 @@ export const notificationsProviderMethodSchema = z.enum(NOTIFICATIONS_PROVIDER_M
 
 const trackerText = z.string().min(1).max(1_024);
 const trackerTitle = z.string().max(4_096);
-const trackerUrl = z.string().min(1).max(2_048).refine((value) => /^https?:\/\//i.test(value) && URL.canParse(value), { message: 'must be an http(s) URL' });
 const trackerCategory = z.enum(['triage', 'backlog', 'todo', 'in-progress', 'done', 'canceled']);
 const trackerPriority = z.enum(['none', 'urgent', 'high', 'medium', 'low']);
 const trackerPerson = z.object({ name: z.string().max(256).nullable(), avatarUrl: z.string().max(2_048).nullable() }).strict();
@@ -465,7 +465,7 @@ const trackerItemFields = {
   id: trackerText,
   identifier: z.string().min(1).max(128),
   title: trackerTitle,
-  url: trackerUrl,
+  url: httpUrlSchema,
   state: trackerState.nullable(),
   priority: trackerPriority.nullable().optional(),
   labels: z.array(z.object({ id: trackerText, name: z.string().min(1).max(256), color: z.string().max(32).nullable() }).strict()).max(TRACKER_PROVIDER_LIST_MAX).optional(),
@@ -501,13 +501,16 @@ const trackerItemSchema = trackerItemSummarySchema.extend({
   commentsMore: z.boolean().optional(),
 }).strict();
 
-const trackerAccountSchema = z.object({
-  account: z.object({
-    id: z.string().min(1).max(256),
-    login: z.string().min(1).max(256).nullable(),
-    name: optionalText,
-    avatarUrl: z.string().max(2_048).optional(),
-  }).strict(),
+const trackerUserSchema = z.object({
+  id: z.string().min(1).max(256),
+  login: z.string().min(1).max(256).nullable(),
+  name: optionalText,
+  avatarUrl: z.string().max(2_048).optional(),
+}).strict();
+const trackerAccountSchema = z.object({ account: trackerUserSchema }).strict();
+const trackerStatusSchema = z.object({
+  account: trackerUserSchema.nullable(),
+  instance: z.string().min(1).max(2_048).optional(),
 }).strict();
 const trackerListSchema = z.object({
   items: z.array(trackerItemSummarySchema).max(TRACKER_PROVIDER_LIST_MAX),
@@ -526,35 +529,51 @@ const trackerLiveSummariesSchema = z.object({
   }).strict()).max(TRACKER_PROVIDER_LIVE_SUMMARIES_MAX),
 }).strict();
 const trackerContainersSchema = z.object({ containers: z.array(trackerContainer).max(TRACKER_PROVIDER_CONTAINERS_MAX) }).strict();
+const trackerSavedFilterSchema = z.object({ id: trackerText, name: z.string().min(1).max(256) }).strict();
+const trackerSavedFiltersSchema = z.object({ filters: z.array(trackerSavedFilterSchema).max(TRACKER_PROVIDER_SAVED_FILTERS_MAX) }).strict();
 const trackerCommentDataSchema = z.object({ comment: z.object({ id: trackerText }).strict().nullable() }).strict();
+
+const trackerHealthSchema = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('ok') }).strict(),
+  z.object({ state: z.literal('needs-attention'), reason: z.string().trim().min(1).max(TRACKER_PROVIDER_HEALTH_REASON_MAX) }).strict(),
+]);
+const trackerEnvelopeSchema = z.union([
+  z.object({ ok: z.literal(true), data: z.json(), health: trackerHealthSchema.optional() }).strict(),
+  z.object({ ok: z.literal(false), error: errorSchema }).strict(),
+]);
 
 type Parsed<T extends z.ZodType> = z.output<T>;
 const assertTrackerSummary: (value: Parsed<typeof trackerItemSummarySchema>) => TrackerProviderItemSummary = (value) => value;
 const assertTrackerItem: (value: Parsed<typeof trackerItemSchema>) => TrackerProviderItem = (value) => value;
 const assertTrackerAccount: (value: Parsed<typeof trackerAccountSchema>) => TrackerProviderAccountData = (value) => value;
+const assertTrackerStatus: (value: Parsed<typeof trackerStatusSchema>) => TrackerProviderStatusData = (value) => value;
 const assertTrackerList: (value: Parsed<typeof trackerListSchema>) => TrackerProviderListData = (value) => value;
 const assertTrackerItemData: (value: Parsed<typeof trackerItemDataSchema>) => TrackerProviderItemData = (value) => value;
 const assertTrackerStates: (value: Parsed<typeof trackerStatesSchema>) => TrackerProviderStatesData = (value) => value;
 const assertTrackerLive: (value: Parsed<typeof trackerLiveSummariesSchema>) => TrackerProviderLiveSummariesData = (value) => value;
 const assertTrackerContainers: (value: Parsed<typeof trackerContainersSchema>) => TrackerProviderContainersData = (value) => value;
-void assertTrackerSummary; void assertTrackerItem; void assertTrackerAccount; void assertTrackerList;
-void assertTrackerItemData; void assertTrackerStates; void assertTrackerLive; void assertTrackerContainers;
+const assertTrackerSavedFilters: (value: Parsed<typeof trackerSavedFiltersSchema>) => TrackerProviderSavedFiltersData = (value) => value;
+void assertTrackerSummary; void assertTrackerItem; void assertTrackerAccount; void assertTrackerStatus; void assertTrackerList;
+void assertTrackerItemData; void assertTrackerStates; void assertTrackerLive; void assertTrackerContainers; void assertTrackerSavedFilters;
 
 const trackerDataSchemas = {
   'auth.probe': probeSchema,
   'auth.verify': trackerAccountSchema,
+  'auth.status': trackerStatusSchema,
   'items.list': trackerListSchema,
   'items.get': trackerItemDataSchema,
   'items.updateState': trackerItemDataSchema,
   'items.liveSummaries': trackerLiveSummariesSchema,
   'states.list': trackerStatesSchema,
   'containers.list': trackerContainersSchema,
+  'filters.list': trackerSavedFiltersSchema,
   'comments.create': trackerCommentDataSchema,
 } satisfies Record<TrackerProviderMethod, z.ZodType>;
 
 export const trackerProviderSchemasV1 = {
-  envelope: envelopeSchema,
+  envelope: trackerEnvelopeSchema,
   error: errorSchema,
+  health: trackerHealthSchema,
   account: trackerAccountSchema,
   probe: probeSchema,
   itemSummary: trackerItemSummarySchema,
@@ -563,6 +582,7 @@ export const trackerProviderSchemasV1 = {
   states: trackerStatesSchema,
   liveSummaries: trackerLiveSummariesSchema,
   containers: trackerContainersSchema,
+  savedFilters: trackerSavedFiltersSchema,
   comment: trackerCommentDataSchema,
   outboundRequest: outboundRequestSchema,
   data: trackerDataSchemas,

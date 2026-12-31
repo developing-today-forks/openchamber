@@ -13,6 +13,7 @@ export type SpaceModelProviderOption = {
   name: string;
   key: { upstream: string | null; envName: string } | null;
   storedKey: boolean;
+  storedLogin: boolean;
   custom: { hasKey: boolean; loopback: boolean; blocked: 'unsupported' | null } | null;
 };
 
@@ -21,6 +22,7 @@ const customOptionOf = (provider: SpaceCustomProvider): SpaceModelProviderOption
   name: provider.name,
   key: null,
   storedKey: false,
+  storedLogin: false,
   custom: { hasKey: provider.hasKey, loopback: provider.loopback, blocked: provider.supported ? null : 'unsupported' },
 });
 
@@ -42,14 +44,14 @@ export const useSpaceModelProviders = (directory: string | null | undefined, log
     };
     const customIds = new Set((custom ?? []).map((provider) => provider.id));
     const keyed: SpaceModelProviderOption[] = hostCatalog
-      ? hostCatalog.filter((provider) => provider.supported && !customIds.has(provider.id) && !SPACE_LOGIN_ONLY_PROVIDERS.includes(provider.id)).map((provider) => ({ id: provider.id, name: provider.name, key: keyOf(provider.id), storedKey: provider.storedKey, custom: null }))
+      ? hostCatalog.filter((provider) => provider.supported && !customIds.has(provider.id) && !SPACE_LOGIN_ONLY_PROVIDERS.includes(provider.id)).map((provider) => ({ id: provider.id, name: provider.name, key: keyOf(provider.id), storedKey: provider.storedKey, storedLogin: provider.storedLogin, custom: null }))
       : SPACE_MODEL_PROVIDERS.flatMap(({ id }) => {
         const entry = activeCatalog.find((provider) => provider.id === id);
-        return entry ? [{ id, name: entry.name, key: keyOf(id), storedKey: false, custom: null }] : [];
+        return entry ? [{ id, name: entry.name, key: keyOf(id), storedKey: false, storedLogin: false, custom: null }] : [];
       });
     const loginOnlyOptions: SpaceModelProviderOption[] = loginOnlyKey.split(' ').filter(Boolean).flatMap((id) => {
       const name = SPACE_LOGIN_NAMES.get(id);
-      return name ? [{ id, name, key: null, storedKey: false, custom: null }] : [];
+      return name ? [{ id, name, key: null, storedKey: false, storedLogin: false, custom: null }] : [];
     });
     const customOptions = (custom ?? []).map(customOptionOf);
     return [...keyed, ...loginOnlyOptions, ...customOptions].sort((a, b) => Number(b.id === currentProviderId) - Number(a.id === currentProviderId));
@@ -80,11 +82,10 @@ export const modelGrantOf = (provider: SpaceModelProviderOption, choice: KeySour
 
 export type HostLoginOffer = { name: string; state: SpaceHostLogin['state']; expires: string | null };
 
-export const useSpaceHostLogins = (open: boolean) => {
+export const useSpaceHostLogins = () => {
   const [logins, setLogins] = React.useState<ReadonlyMap<string, HostLoginOffer> | null>(null);
   const [generation, setGeneration] = React.useState(0);
   React.useEffect(() => {
-    if (!open) return;
     const controller = new AbortController();
     readSpaceHostLogins(controller.signal).then(
       (answer) => setLogins(new Map(answer.flatMap((login) => {
@@ -94,7 +95,7 @@ export const useSpaceHostLogins = (open: boolean) => {
       () => { if (!controller.signal.aborted) setLogins(null); },
     );
     return () => controller.abort();
-  }, [generation, open]);
+  }, [generation]);
   return { logins, refresh: React.useCallback(() => setGeneration((value) => value + 1), []) };
 };
 

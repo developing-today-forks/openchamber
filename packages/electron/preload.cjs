@@ -21,6 +21,7 @@ const macosMajorRaw = readArgValue('--openchamber-macos-major');
 const macosMajor = Number.parseInt(macosMajorRaw, 10);
 const trayEnabled = process.platform !== 'darwin' || readArgValue('--openchamber-tray-enabled') !== '0';
 const nativeFrame = readArgValue('--openchamber-native-frame') === '1';
+const transparentWindow = readArgValue('--openchamber-transparent-window') === '1';
 
 const currentOrigin = (() => {
   try {
@@ -46,13 +47,18 @@ if (clientToken && isLocalPage) {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_CLIENT_TOKEN__', clientToken);
 }
 
-if (currentOrigin === 'openchamber-ui://app') {
+if (isLocalPage) {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_READ_RUNTIME_CONFIG__', () => ipcRenderer.sendSync('openchamber:read-runtime-config'));
+}
+
+if (currentOrigin === 'openchamber-ui://app') {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_TAKE_BOOT_SESSION_STATUS__', () => ipcRenderer.sendSync('openchamber:take-boot-session-status'));
   contextBridge.exposeInMainWorld('__OPENCHAMBER_STARTUP_CONTENT_READY__', () => ipcRenderer.send('openchamber:startup-content-ready'));
 }
 
 const relayHostId = readArgValue('--openchamber-relay-host-id');
+const runtimeKey = readArgValue('--openchamber-runtime-key');
+if (runtimeKey) contextBridge.exposeInMainWorld('__OPENCHAMBER_RUNTIME_KEY__', runtimeKey);
 if (relayHostId && isLocalPage) {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_RELAY_HOST_ID__', relayHostId);
 }
@@ -79,14 +85,121 @@ if (Number.isFinite(macosMajor) && macosMajor > 0) {
   contextBridge.exposeInMainWorld('__OPENCHAMBER_MACOS_MAJOR__', macosMajor);
 }
 
+const acrylicWorkspace = readArgValue('--openchamber-acrylic') === '1';
+const initialTransparency = readArgValue('--openchamber-window-transparency');
+const transparencyChannel = 'openchamber:window-transparency';
+let transparentWorkspace = initialTransparency !== '0';
+const hasBackdrop = process.isMainFrame && !!initialTransparency && location.protocol !== 'data:' && location.pathname !== '/__splash';
+if (hasBackdrop) {
+  const apply = (enabled) => {
+    if ((typeof enabled !== 'boolean' && enabled !== 'after-restart') || transparentWorkspace === enabled) return;
+    transparentWorkspace = enabled;
+    window.dispatchEvent(new Event(transparencyChannel));
+  };
+  ipcRenderer.on(transparencyChannel, (_, enabled) => apply(enabled));
+  // Launch arguments survive reloads, including changes made in another window.
+  ipcRenderer.invoke(transparencyChannel).then(apply).catch(() => {});
+}
 contextBridge.exposeInMainWorld('__OPENCHAMBER_ELECTRON__', {
   runtime: 'electron',
   arch: process.arch,
   trayEnabled,
   nativeFrame,
+  transparentWindow,
+  acrylic: acrylicWorkspace,
+  ...(hasBackdrop && {
+    windowTransparency: () => transparentWorkspace === true,
+    windowTransparencyAfterRestart: () => transparentWorkspace === 'after-restart',
+  }),
+  ...(hasBackdrop && isLocalPage && { setWindowTransparency: enabled => ipcRenderer.invoke(transparencyChannel, enabled) }),
+  ...(process.platform === 'linux' && process.isMainFrame && isLocalPage && { takeWindowTransparencyFailure: () => ipcRenderer.invoke('openchamber:take-window-transparency-failure') }),
 });
 
 contextBridge.exposeInMainWorld('__OPENCHAMBER_PLATFORM__', process.platform);
+
+if (process.platform === 'darwin' && process.isMainFrame && isLocalPage) {
+  window.addEventListener('DOMContentLoaded', () => {
+    const root = document.documentElement;
+    const reduced = matchMedia('(prefers-reduced-transparency: reduce)');
+    const selector = '.oc-chat-frame, [data-context-zone] > [data-zone-card]';
+    let sent = null;
+    let timer;
+    let cards = [];
+    const send = layout => {
+      sent = layout;
+      ipcRenderer.send('openchamber:backdrop-layout', layout);
+    };
+    const read = () => {
+      if (reduced.matches || !root.classList.contains('oc-glass-workspace')) return null;
+      const layout = [innerWidth, innerHeight];
+      for (const card of cards) {
+        if (!card.isConnected || card.parentElement.dataset.contextPanelOpen === 'false') continue;
+        const style = getComputedStyle(card);
+        if (style.opacity !== '1' || getComputedStyle(card.parentElement).opacity !== '1' || style.visibility !== 'visible' ||
+            !/^rgb\([^)]+\)$/.test(style.backgroundColor)) continue;
+        const rect = card.getBoundingClientRect();
+        if (!rect.width || !rect.height) continue;
+        const radius = Math.max(...[style.borderTopLeftRadius, style.borderTopRightRadius,
+          style.borderBottomLeftRadius, style.borderBottomRightRadius].map(value => parseFloat(value)));
+        layout.push(rect.left, rect.top, rect.right, rect.bottom, radius);
+      }
+      return layout.length > 2 ? layout : null;
+    };
+    const isSent = layout => (layout === null || sent === null
+      ? layout === sent
+      : layout.length === sent.length && layout.every((value, index) => value === sent[index]));
+    const measure = () => {
+      const layout = read();
+      if (!isSent(layout)) send(layout);
+    };
+    const measureSoon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(measure, 100);
+    };
+    const changed = () => {
+      if (sent) send(null);
+      measureSoon();
+    };
+    const sizes = new ResizeObserver(() => {
+      if (!sent || !isSent(read())) changed();
+    });
+    const slots = new MutationObserver(changed);
+    const bind = () => {
+      sizes.disconnect();
+      slots.disconnect();
+      structure.disconnect();
+      cards = [];
+      if (root.classList.contains('oc-glass-workspace') && !reduced.matches) {
+        const workspace = document.querySelector('.oc-workspace');
+        if (workspace) {
+          cards = [...workspace.querySelectorAll(selector)];
+          for (const card of cards) {
+            sizes.observe(card);
+            sizes.observe(card.parentElement);
+            slots.observe(card.parentElement, { attributes: true, attributeFilter: ['data-context-panel-open'] });
+            for (let node = card.parentElement; node && node !== workspace; node = node.parentElement) {
+              structure.observe(node, { childList: true });
+            }
+          }
+          structure.observe(workspace, { childList: true });
+        }
+      }
+      if (cards.length) measureSoon();
+      else changed();
+    };
+    const structure = new MutationObserver(bind);
+    new MutationObserver(bind).observe(root, { attributes: true, attributeFilter: ['class', 'dir', 'data-theme'] });
+    const cardFade = event => {
+      if (event.propertyName === 'opacity' && cards.includes(event.target)) changed();
+    };
+    for (const event of ['transitionrun', 'transitionend', 'transitioncancel']) {
+      document.addEventListener(event, cardFade, true);
+    }
+    reduced.addEventListener('change', bind);
+    window.addEventListener('resize', changed);
+    bind();
+  }, { once: true });
+}
 
 const isStartupSplash = (() => {
   try {
@@ -158,15 +271,15 @@ ipcRenderer.on('openchamber:relay-dev-tunnel-connect', (event, payload) => {
   if (!isLocalPage || !payload || typeof payload.connectionId !== 'string' || !event.ports?.[0]) return;
   const port = event.ports[0];
   relayDevTunnelPorts.set(payload.connectionId, port);
-  const spaceId = payload.spaceId ?? null;
+  const upstream = typeof payload.upstream === 'string' ? payload.upstream : 'host';
   port.onmessage = (messageEvent) => relayDevTunnelHandler?.({
     connectionId: payload.connectionId,
     remotePort: payload.remotePort,
-    spaceId,
+    upstream,
     message: messageEvent.data,
   });
   port.start();
-  relayDevTunnelHandler?.({ connectionId: payload.connectionId, remotePort: payload.remotePort, spaceId, message: { type: 'connect' } });
+  relayDevTunnelHandler?.({ connectionId: payload.connectionId, remotePort: payload.remotePort, upstream, message: { type: 'connect' } });
 });
 
 const desktopBridge = {
@@ -180,6 +293,13 @@ const desktopBridge = {
 if (isLocalPage) {
   desktopBridge.openExternal = (url) => ipcRenderer.invoke('openchamber:invoke', 'desktop_open_external_url', { url });
   desktopBridge.pickThemeFile = () => ipcRenderer.invoke('openchamber:invoke', 'desktop_pick_theme_file', {});
+  desktopBridge.fileDownload = {
+    open: (suggestedName) => ipcRenderer.invoke('openchamber:invoke', 'desktop_file_download_open', { suggestedName }),
+    write: (id, chunk) => ipcRenderer.invoke('openchamber:invoke', 'desktop_file_download_write', { id, chunk }),
+    finish: (id) => ipcRenderer.invoke('openchamber:invoke', 'desktop_file_download_finish', { id }),
+    abort: (id) => ipcRenderer.invoke('openchamber:invoke', 'desktop_file_download_abort', { id }),
+    reveal: (filePath) => ipcRenderer.invoke('openchamber:invoke', 'desktop_reveal_path', { path: filePath }),
+  };
   if (process.platform === 'linux') {
     desktopBridge.clipboard = {
       readSelection: () => ipcRenderer.invoke('openchamber:invoke', 'desktop_clipboard_read_selection', {}),

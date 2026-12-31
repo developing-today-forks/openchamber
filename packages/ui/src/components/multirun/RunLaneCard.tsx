@@ -2,6 +2,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
+import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useI18n } from '@/lib/i18n';
@@ -12,6 +13,7 @@ import type { LaneStatus } from '@/lib/multirun/laneStatus';
 import { getSessionGoal, type SessionGoalStatus } from '@/lib/sessionGoalMetadata';
 import { sessionGoalMarkLabelKey, sessionGoalStatusColor } from '@/lib/sessionGoalPresentation';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
+import { readableReplyText } from '@/components/chat/uiBlocks/replyBlocks';
 import { LaneStatusIcon } from './LaneStatusIcon';
 import { FusionGuidance } from './FusionGuidance';
 import { DiffCount } from '@/components/ui/diff-count';
@@ -37,7 +39,7 @@ function LaneDuration({ session, busy }: { session: Session; busy: boolean }): R
   }, [busy]);
   const end = busy ? now : session.time.idle;
   if (!end) return null;
-  return <span className="inline-flex items-center gap-1"><Icon name="time" className="size-3" />{formatDuration(end - session.time.created)}</span>;
+  return <span className="inline-flex items-center gap-1 tabular-nums"><Icon name="time" className="size-3" />{formatDuration(end - session.time.created)}</span>;
 }
 
 function LaneGoalMark({ status }: { status: SessionGoalStatus }): React.ReactNode {
@@ -72,6 +74,7 @@ export type RunLaneCardProps = {
   onDetach: () => void;
   onArchive: () => void;
   actionsDisabled: boolean;
+  pendingAction: 'detach' | 'archive' | null;
   onOpenChat: () => void;
   onOpenDiff: () => void;
   guidance?: { saved: string; disabled: boolean; onSave: (text: string) => Promise<void> };
@@ -94,6 +97,7 @@ export function RunLaneCard({
   onDetach,
   onArchive,
   actionsDisabled,
+  pendingAction,
   onOpenChat,
   onOpenDiff,
   guidance,
@@ -105,6 +109,7 @@ export function RunLaneCard({
   const excluded = fuseSource !== null && !fuseSource.checked;
   const goal = getSessionGoal(session);
   const replyText = reply?.state === 'ready' ? reply.text : '';
+  const replyPreview = React.useMemo(() => readableReplyText(replyText) || replyText, [replyText]);
 
   let body: React.ReactNode;
   if (status === 'permission') body = <span className="text-foreground">{t('multirun.overview.card.body.permission')}</span>;
@@ -112,13 +117,13 @@ export function RunLaneCard({
   else if (busy) body = <span className="text-muted-foreground italic">{t('multirun.overview.card.working')}</span>;
   else if (status === 'failed') {
     const error = reply?.state === 'ready' ? reply.error : null;
-    body = <span className="text-[var(--status-error)]">{error ?? t('multirun.overview.card.body.failed')}</span>;
+    body = <span className="text-[var(--status-error-text)]">{error ?? t('multirun.overview.card.body.failed')}</span>;
   } else if (status === 'notStarted') body = <span className="text-muted-foreground">{t('multirun.overview.card.body.notStarted')}</span>;
   else if (!reply || reply.state === 'loading') body = <span className="text-muted-foreground">…</span>;
   else if (reply.state === 'error') body = <span className="text-muted-foreground">{t('multirun.overview.card.replyUnavailable')}</span>;
   else if (!replyText) {
     body = <span className="text-muted-foreground">{status === 'stopped' ? t('multirun.overview.card.body.stopped') : t('multirun.overview.card.noReply')}</span>;
-  } else body = replyText;
+  } else body = replyPreview;
 
   let changes: React.ReactNode = null;
   if (diff?.state === 'ready') {
@@ -139,7 +144,7 @@ export function RunLaneCard({
   return (
     <div
       className={cn(
-        'oc-tile relative flex min-h-[184px] flex-col gap-2 rounded-xl p-3 text-start',
+        'oc-tile relative flex min-h-[184px] flex-col gap-2 rounded-[var(--oc-radius-tile)] p-3 text-start transition-colors',
         isFusion && 'col-span-full min-h-0',
         fuseSource?.checked && 'bg-interactive-selection',
         excluded && 'opacity-50',
@@ -147,9 +152,9 @@ export function RunLaneCard({
     >
       <div className="flex min-w-0 items-center gap-2">
         <ProviderLogo providerId={providerID} className="h-4 w-4 shrink-0" />
-        <span className="min-w-0 truncate typography-ui-label font-semibold text-foreground">{modelLabel}</span>
+        <span className="min-w-0 truncate typography-ui-label font-medium text-foreground">{modelLabel}</span>
         {variantLabel ? (
-          <span className="shrink-0 rounded border border-border px-1 typography-micro text-muted-foreground">{variantLabel}</span>
+          <span className="oc-tile-inset shrink-0 rounded-[calc(5px*var(--oc-corners,1))] px-1.5 typography-micro text-muted-foreground">{variantLabel}</span>
         ) : null}
         {goal ? <LaneGoalMark status={goal.status} /> : null}
         <span className="ms-auto inline-flex shrink-0 items-center">
@@ -221,12 +226,13 @@ export function RunLaneCard({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-6 text-muted-foreground hover:text-foreground"
+                  className="size-6"
                   disabled={actionsDisabled}
                   aria-label={t('multirun.membership.remove')}
+                  aria-busy={pendingAction === 'detach'}
                   onClick={() => setConfirmation('detach')}
                 >
-                  <Icon name="close" className="size-3.5" />
+                  {pendingAction === 'detach' ? <Spinner className="size-3.5" aria-hidden /> : <Icon name="close" className="size-3.5" />}
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">{t('multirun.membership.remove')}</TooltipContent>
@@ -236,12 +242,13 @@ export function RunLaneCard({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-6 text-muted-foreground hover:text-foreground"
+                  className="size-6"
                   disabled={actionsDisabled}
                   aria-label={t('multirun.overview.card.archive')}
+                  aria-busy={pendingAction === 'archive'}
                   onClick={() => setConfirmation('archive')}
                 >
-                  <Icon name="inbox-archive" className="size-3.5" />
+                  {pendingAction === 'archive' ? <Spinner className="size-3.5" aria-hidden /> : <Icon name="inbox-archive" className="size-3.5" />}
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">{t('multirun.overview.card.archive')}</TooltipContent>

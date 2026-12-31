@@ -1,5 +1,6 @@
+import { endProcess } from './end-process.js';
 import fs from 'fs';
-import path from 'path';
+import path from 'node:path';
 import { pathToFileURL } from 'url';
 import { spawn } from 'child_process';
 import { EXIT_CODE, TunnelCliError } from './cli-errors.js';
@@ -21,6 +22,7 @@ import {
   takeHandoffPredecessor,
   waitUntilServing,
 } from '../../server/lib/opencode/self-handoff.js';
+import type { ServerReadyMessage } from '../../server/lib/server-frame/server-startup-runtime.js';
 import { assignInjectedEnv, injectedEnvKeys, withoutInjectedEnv } from '../../server/lib/injected-env.js';
 import {
   intro as clackIntro,
@@ -38,6 +40,16 @@ import { captureLaunchEnv } from './cli-launch-env.js';
 import { isString } from '../../server/lib/shared/object-guards.js';
 import { HandoffProbeAbort } from '../../server/lib/opencode/handoff-probe.js';
 
+const NODE_YOUNG_GENERATION_MB = 16;
+
+const serverMemoryArgs = (runtimeBin: string, nodeOptions = process.env.NODE_OPTIONS ?? '') => (
+  /^node(\.exe)?$/i.test(path.basename(runtimeBin)) && !/semi[-_]space/.test(nodeOptions)
+    ? [`--max-semi-space-size=${NODE_YOUNG_GENERATION_MB}`]
+    : []
+);
+
+export type ServeMessage = { level: string; code: string | undefined; message: string };
+
 export interface ServeOptions extends Partial<Omit<CliOptions, 'port' | 'host' | 'uiPassword' | 'apiOnly'>> {
   port?: unknown;
   host?: unknown;
@@ -47,6 +59,7 @@ export interface ServeOptions extends Partial<Omit<CliOptions, 'port' | 'host' |
   suppressUiPasswordWarning?: boolean;
   suppressStartupSummary?: boolean;
   suppressQuietOutput?: boolean;
+  jsonMessages?: ServeMessage[];
 }
 
 interface GeneratedPasswordResult {
@@ -55,26 +68,22 @@ interface GeneratedPasswordResult {
 
 export interface ServeDependencies {
   serverPath: string;
+  spawnDaemon?: typeof spawn;
   checkOpenCodeCLI: (onNotice: (notice: CliNotice) => void) => Promise<string | undefined>;
   getServerRuntimeBinary: () => string;
   setForegroundServerActive: (active: boolean) => void;
   setForegroundShutdown: (handler: ((signal?: string) => Promise<void>) | null) => void;
 }
 
-function hasReadyMessageFields(value: unknown): value is { type?: unknown; port?: unknown } {
+function hasReadyMessageFields(value: unknown): value is Partial<Record<keyof ServerReadyMessage, unknown>> {
   return Boolean(value);
 }
 
-function isReadyMessage(value: unknown): value is { type: 'openchamber:ready'; port: number } {
-  return hasReadyMessageFields(value) && value.type === 'openchamber:ready' && typeof value.port === 'number';
-}
-
-function isNoticeObject(value: unknown): value is { message?: unknown } {
-  return Boolean(value) && typeof value === 'object';
-}
-
-function isCliNotice(value: unknown): value is { message: string } {
-  return isNoticeObject(value) && typeof value.message === 'string';
+function isReadyMessage(value: unknown): value is ServerReadyMessage {
+  return hasReadyMessageFields(value)
+    && value.type === 'openchamber:ready'
+    && typeof value.port === 'number'
+    && typeof value.unauthenticatedLan === 'boolean';
 }
 
 function isServePort(value: unknown): value is number {
@@ -124,6 +133,7 @@ const readOwnInstallInfo = () => {
 
 function createServeCommand({
   serverPath,
+  spawnDaemon = spawn,
   checkOpenCodeCLI,
   getServerRuntimeBinary,
   setForegroundServerActive,
@@ -137,9 +147,8 @@ async function serveCommand(options: ServeOptions) {
       ? { version: ownInstall.version, entry: ownInstall.entry, handoffProtocol: HANDOFF_PROTOCOL_VERSION }
       : {};
     const showOutput = shouldRenderHumanOutput(options);
-    const jsonMessages: { level: string; code: string | undefined; message: string }[] = [];
+    const jsonMessages = options.jsonMessages ?? [];
     const emitNotice = (notice: CliNotice) => {
-      if (!isCliNotice(notice)) return;
       const level = notice.level === 'error' ? 'error' : (notice.level === 'warning' ? 'warning' : 'info');
 
       if (isJsonMode(options)) {
@@ -156,15 +165,6 @@ async function serveCommand(options: ServeOptions) {
         return;
       }
 
-      if (!isQuietMode(options)) {
-        const prefix = level === 'warning' ? 'Warning' : level === 'error' ? 'Error' : 'Info';
-        const line = `${prefix}: ${notice.message}`;
-        if (level === 'error') {
-          console.error(line);
-        } else {
-          console.warn(line);
-        }
-      }
     };
     // Under socket activation the unit's listening socket is already bound to the port and this
     // process inherits it. Probing the port would find it busy, and refuse to start, so the probes
@@ -179,7 +179,7 @@ async function serveCommand(options: ServeOptions) {
     }
 
     if (targetPort !== 0 && !inheritsListener) {
-      const existingInstance = await discoverOpenChamberInstanceOnPort(targetPort, { host: effectiveHost });
+      const existingInstance = await discoverOpenChamberInstanceOnPort(targetPort, { host: effectiveHost, readOnly: options.dryRun });
       if (existingInstance?.runtime === 'desktop') {
         throw new Error(
           `Port ${targetPort} is used by OpenChamber Desktop app. Choose another port or stop the desktop app.`
@@ -208,8 +208,19 @@ async function serveCommand(options: ServeOptions) {
       }
     }
 
+    const configuredPasswordFile = process.env.OPENCHAMBER_UI_PASSWORD_FILE;
+    const uiPasswordFile = configuredPasswordFile?.trim() ? path.resolve(configuredPasswordFile) : configuredPasswordFile;
+    const hasUiPasswordFile = uiPasswordFile !== undefined;
     const opencodeBinary = await checkOpenCodeCLI(emitNotice);
     const runtimeBin = getServerRuntimeBinary();
+
+    const resolvedUiPassword = resolveServeUiPassword(hasUiPasswordFile ? {} : options);
+    const effectiveUiPassword = resolvedUiPassword.password;
+    const autoGeneratedUiPassword = resolvedUiPassword.generated === true;
+    if (!hasUiPasswordFile) {
+      assertAuthenticatedNetworkExposure({ host: effectiveHost, uiPassword: effectiveUiPassword });
+    }
+    if (options.dryRun) return targetPort;
 
     ensureLogsDir();
     const initialLogPort = targetPort === 0 ? 'auto' : String(targetPort);
@@ -217,21 +228,10 @@ async function serveCommand(options: ServeOptions) {
     rotateLogFile(initialLogPath);
     const logFd = fs.openSync(initialLogPath, 'a');
 
-    const resolvedUiPassword = resolveServeUiPassword(options);
-    const effectiveUiPassword = resolvedUiPassword.password;
-    const autoGeneratedUiPassword = resolvedUiPassword.generated === true;
-    assertAuthenticatedNetworkExposure({
-      host: effectiveHost,
-      uiPassword: effectiveUiPassword,
-    });
-    if (!effectiveUiPassword && !options.suppressUiPasswordWarning) {
-      const bindHost = effectiveHost;
-      const networkExposed = isNetworkExposedBindHost(bindHost);
+    const shouldWarnMissingUiPassword = !hasUiPasswordFile && !effectiveUiPassword && !options.suppressUiPasswordWarning;
+    const networkExposed = isNetworkExposedBindHost(effectiveHost);
+    const emitUiPasswordWarning = (warningDetail: string) => {
       const warningLine = 'OPENCHAMBER_UI_PASSWORD is not set';
-      const warningDetail = networkExposed
-        ? `server is bound to ${bindHost} and reachable on your network with no UI auth. `
-          + 'Set --ui-password or OPENCHAMBER_UI_PASSWORD before exposing it over LAN.'
-        : 'browser UI is unsecured. Use --ui-password or OPENCHAMBER_UI_PASSWORD.';
       if (showOutput) {
         logStatus('warning', warningLine, warningDetail);
       } else if (isJsonMode(options)) {
@@ -240,9 +240,10 @@ async function serveCommand(options: ServeOptions) {
           code: 'UI_PASSWORD_MISSING',
           message: `${warningLine}; ${warningDetail}`,
         });
-      } else if (!isQuietMode(options)) {
-        console.warn(`Warning: ${warningLine}; ${warningDetail}`);
       }
+    };
+    if (shouldWarnMissingUiPassword && !networkExposed) {
+      emitUiPasswordWarning('browser UI is unsecured. Use --ui-password or OPENCHAMBER_UI_PASSWORD.');
     }
     if (options.foreground) {
       if (isJsonMode(options)) {
@@ -294,6 +295,7 @@ async function serveCommand(options: ServeOptions) {
           port: targetPort,
           host: effectiveHost,
           uiPassword: effectiveUiPassword,
+          uiPasswordFile,
           apiOnly: options.apiOnly === true,
           attachSignals: false,
           exitOnShutdown: false,
@@ -329,6 +331,7 @@ async function serveCommand(options: ServeOptions) {
         host: effectiveHost,
         launchMode: 'foreground',
         uiPassword: effectiveUiPassword,
+        hasUiPassword: hasUiPasswordFile,
         apiOnly: options.apiOnly === true,
         ...instanceIdentity,
       }, emitNotice);
@@ -391,7 +394,7 @@ async function serveCommand(options: ServeOptions) {
         setForegroundServerActive(false);
         setForegroundShutdown(null);
         const exitCode = signal === 'SIGINT' ? 130 : signal === 'SIGQUIT' ? 131 : 143;
-        process.exit(exitCode);
+        endProcess(exitCode, signal);
       };
 
       setForegroundShutdown(shutdownForegroundServer);
@@ -407,7 +410,7 @@ async function serveCommand(options: ServeOptions) {
       await new Promise(() => {});
     }
 
-    const serverArgs = [serverPath, '--port', String(targetPort)];
+    const serverArgs = [...serverMemoryArgs(runtimeBin), serverPath, '--port', String(targetPort)];
     serverArgs.push('--host', effectiveHost);
     if (options.apiOnly === true) {
       serverArgs.push('--api-only');
@@ -416,6 +419,8 @@ async function serveCommand(options: ServeOptions) {
     const serveSpin = showOutput ? createSpinner(options) : null;
 
     const childBaseEnv = withoutInjectedEnv(process.env);
+    delete childBaseEnv.OPENCHAMBER_UI_PASSWORD_FILE;
+    if (uiPasswordFile !== undefined) childBaseEnv.OPENCHAMBER_UI_PASSWORD_FILE = uiPasswordFile;
     if (opencodeBinary) {
       childBaseEnv.OPENCODE_BINARY = opencodeBinary;
     }
@@ -430,7 +435,7 @@ async function serveCommand(options: ServeOptions) {
     if (options.apiOnly === true) daemonInjectedEnv.OPENCHAMBER_API_ONLY = 'true';
     if (process.env.OPENCODE_SKIP_START) daemonInjectedEnv.OPENCHAMBER_SKIP_OPENCODE_START = process.env.OPENCODE_SKIP_START;
 
-    const child = spawn(runtimeBin, serverArgs, {
+    const child = spawnDaemon(runtimeBin, serverArgs, {
       detached: true,
       windowsHide: true,
       stdio: ['ignore', logFd, logFd, 'ipc'],
@@ -440,9 +445,9 @@ async function serveCommand(options: ServeOptions) {
     child.unref();
     serveSpin?.start(`Starting OpenChamber on port ${targetPort === 0 ? 'auto' : targetPort}...`);
 
-    let resolvedPort;
+    let ready;
     try {
-      resolvedPort = await new Promise<number>((resolve, reject) => {
+      ready = await new Promise<ServerReadyMessage>((resolve, reject) => {
         let settled = false;
         const timeout = setTimeout(() => {
           if (settled) return;
@@ -455,7 +460,7 @@ async function serveCommand(options: ServeOptions) {
           if (isReadyMessage(msg)) {
             settled = true;
             clearTimeout(timeout);
-            resolve(msg.port);
+            resolve(msg);
           }
         });
 
@@ -470,24 +475,26 @@ async function serveCommand(options: ServeOptions) {
           if (settled) return;
           settled = true;
           clearTimeout(timeout);
-          reject(new Error(`OpenChamber daemon exited before reporting ready${signal ? ` (${signal})` : ` (code ${code ?? 'unknown'})`}`));
+          const logHint = hasUiPasswordFile ? `; see ${initialLogPath} for the startup error.` : '';
+          reject(new Error(`OpenChamber daemon exited before reporting ready${signal ? ` (${signal})` : ` (code ${code ?? 'unknown'})`}${logHint}`));
         });
       });
     } catch (error) {
       await terminateProcessTree(child.pid, { gracefulTimeoutMs: 1500, forceTimeoutMs: 1500 });
       throw error;
+    } finally {
+      try {
+        fs.closeSync(logFd);
+      } catch {
+        void 0;
+      }
     }
 
+    const { port: resolvedPort, unauthenticatedLan } = ready;
     try {
       if (child.connected) {
         child.disconnect();
       }
-    } catch {
-      void 0;
-    }
-
-    try {
-      fs.closeSync(logFd);
     } catch {
       void 0;
     }
@@ -514,6 +521,7 @@ async function serveCommand(options: ServeOptions) {
       host: effectiveHost,
       launchMode: 'daemon',
       uiPassword: effectiveUiPassword,
+      hasUiPassword: hasUiPasswordFile,
       apiOnly: options.apiOnly === true,
       ...instanceIdentity,
       launchEnv: captureLaunchEnv(childBaseEnv),
@@ -527,7 +535,16 @@ async function serveCommand(options: ServeOptions) {
       launchMode: 'daemon',
     };
 
+    serveSpin?.clear();
+    if (unauthenticatedLan && !options.suppressUiPasswordWarning) {
+      emitUiPasswordWarning(
+        `server is bound to ${effectiveHost} and reachable on your network with no UI auth. `
+        + 'Set --ui-password or OPENCHAMBER_UI_PASSWORD before exposing it over LAN.',
+      );
+    }
+
     if (isJsonMode(options)) {
+      if (options.jsonMessages) return resolvedPort;
       const output = {
         ...serveResult,
         messages: jsonMessages,
@@ -549,8 +566,6 @@ async function serveCommand(options: ServeOptions) {
       );
       return resolvedPort;
     }
-
-    serveSpin?.clear();
 
     if (!options.suppressStartupSummary && showOutput) {
       clackIntro('OpenChamber Started');

@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -7,6 +6,7 @@ import {
   readDurableJsonFileSync,
   writeDurableJsonFileSync,
 } from '../shared/durable-json-store.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 type VoiceKeyKind = 'openai' | 'openaiCompatible' | 'stt';
 
@@ -42,11 +42,7 @@ export const voiceKeysPatchSchema = z.object({
 
 export type VoiceKeysPatch = z.input<typeof voiceKeysPatchSchema>;
 
-const resolveDataDir = () => (process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber'));
-
-const voiceKeysPath = () => path.join(resolveDataDir(), 'voice-keys.json');
+const voiceKeysPath = () => path.join(openChamberDataDir(), 'voice-keys.json');
 
 // This store rides the shared durable-store primitive (design #976): the
 // strict three-state reader judges the file, the preserve helper moves a

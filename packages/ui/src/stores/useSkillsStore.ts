@@ -1,3 +1,4 @@
+import { captureSettingsTarget } from '@/lib/settings/machine-target';
 import { create } from "zustand";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { devtools, persist } from "zustand/middleware";
@@ -10,13 +11,16 @@ import {
 import { waitForOpenCodeConnection } from "@/stores/waitForOpenCodeConnection";
 import { createDeferredSafeJSONStorage } from "./utils/safeStorage";
 import { runtimeFetch } from "@/lib/runtime-fetch";
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { runBackgroundNetworkTask } from "@/lib/background-network";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 
 import { opencodeClient } from '@/lib/opencode/client';
 import type { IntegrationPolicy } from '@/lib/opencode/projection';
 import { filterSkillsByRuntimeFlags } from './skillVisibility';
-import { supportingFileResponseSchema } from './skillSupportingFile';
+import { mergePartialSkills } from './skillsPartialRead';
+import { parseSkillGroup, readListedSkills } from './skillListResponse';
+import { readSkillFile, skillDirectoryQuery } from './skillSupportingFile';
 import {
   applySkillSwitch,
   filterAvailableSkills,
@@ -96,30 +100,7 @@ export interface DiscoveredSkill {
   renamable?: boolean;
 }
 
-function parseSkillGroup(path: string): string | undefined {
-  const normalizedPath = path.replace(/\\/g, '/');
-  const idx = normalizedPath.lastIndexOf('/skills/');
-  if (idx === -1) return undefined;
-  const relative = normalizedPath.substring(idx + '/skills/'.length);
-  const parts = relative.split('/');
-  return parts.length >= 3 ? parts[0] : undefined;
-}
-
-interface RawSkillResponse {
-  id?: string;
-  name: string;
-  path: string;
-  scope?: SkillScope;
-  source?: SkillSource;
-  renamable?: boolean;
-  sources?: {
-    md?: {
-      description?: string;
-    };
-  };
-}
-
-export interface SkillConfig {
+interface SkillConfig {
   name: string;
   description: string;
   instructions?: string;
@@ -141,7 +122,6 @@ interface SkillDraft {
   source?: SkillSource;
   description: string;
   instructions?: string;
-  pendingFiles?: PendingFile[];
 }
 
 interface SkillDetail {
@@ -155,19 +135,22 @@ interface SkillsStore {
   selectedSkillName: string | null;
   skills: DiscoveredSkill[];
   skillsByDirectory: Record<string, DiscoveredSkill[]>;
+  modelSkillIdsByDirectory: Record<string, string[]>;
+  skillRulesIgnoreCase: boolean;
   policiesByDirectory: Record<string, IntegrationPolicy[]>;
+  skillsCompleteByDirectory: Record<string, boolean>;
   isLoading: boolean;
   skillDraft: SkillDraft | null;
 
   setSelectedSkill: (name: string | null) => void;
   setSkillDraft: (draft: SkillDraft | null) => void;
-  loadSkills: (directory?: string | null) => Promise<boolean>;
+  loadSkills: (directory?: string | null, options?: { interactive?: boolean }) => Promise<boolean>;
   setSkillEnabled: (skill: DiscoveredSkill, enabled: boolean, directory?: string | null) => Promise<boolean>;
   getSkillDetail: (name: string, directory?: string | null) => Promise<SkillDetail | null>;
   createSkill: (config: SkillConfig, directory?: string | null) => Promise<boolean>;
   updateSkill: (name: string, config: Partial<SkillConfig>, directory?: string | null) => Promise<boolean>;
   renameSkill: (name: string, newName: string, directory?: string | null) => Promise<boolean>;
-  deleteSkill: (name: string, directory?: string | null, location?: { scope: SkillScope; source: SkillSource }) => Promise<boolean>;
+  deleteSkill: (name: string, directory?: string | null, location?: { scope: SkillScope; source: SkillSource; installationId?: string }) => Promise<boolean>;
   getSkillByName: (name: string, directory?: string | null) => DiscoveredSkill | undefined;
   resetForRuntimeSwitch: () => void;
 
@@ -192,15 +175,6 @@ let skillsGeneration = 0;
 const skillSwitchWrites = new Map<string, number>();
 const SKILL_SWITCH_RECHECK_MS = [300, 1000, 2000];
 const EMPTY_POLICIES: IntegrationPolicy[] = [];
-
-const mergePartialSkills = (
-  partial: DiscoveredSkill[],
-  previous: DiscoveredSkill[],
-): DiscoveredSkill[] => {
-  const partialNames = new Set(partial.map((skill) => skill.name));
-  const carried = previous.filter((skill) => !partialNames.has(skill.name) && skill.renamable !== true);
-  return carried.length > 0 ? [...partial, ...carried] : partial;
-};
 
 const switchedOffSkillFromId = (id: string): DiscoveredSkill => ({
   id,
@@ -268,6 +242,9 @@ const removeSkillLocal = (
 };
 
 const EMPTY_SKILLS: DiscoveredSkill[] = [];
+const EMPTY_MODEL_SKILL_IDS: string[] = [];
+export const selectModelSkillIds = (state: SkillsStore, directory: string | null): string[] =>
+  state.modelSkillIdsByDirectory[getSkillsCacheKey(resolveDirectory(directory))] ?? EMPTY_MODEL_SKILL_IDS;
 
 export const selectSkillsForDirectory = (
   state: Pick<SkillsStore, 'skillsByDirectory'>,
@@ -281,6 +258,11 @@ export const selectSkillsLoadedForDirectory = (
   state: Pick<SkillsStore, 'skillsByDirectory'>,
   directory?: string | null,
 ): boolean => Object.hasOwn(state.skillsByDirectory, getSkillsCacheKey(resolveDirectory(directory)));
+
+export const selectSkillsCatalogCompleteForDirectory = (
+  state: Pick<SkillsStore, 'skillsCompleteByDirectory'>,
+  directory?: string | null,
+): boolean => state.skillsCompleteByDirectory[getSkillsCacheKey(resolveDirectory(directory))] === true;
 
 export const selectSkillPoliciesForDirectory = (
   state: Pick<SkillsStore, 'policiesByDirectory'>,
@@ -336,7 +318,7 @@ const writeSkillSwitch = async (
   enabled: boolean,
   directory: string | null,
 ): Promise<string[]> => {
-  const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+  const queryParams = skillDirectoryQuery(directory);
   const response = await runtimeFetch(`/api/config/skill-switch${queryParams}`, {
     method: 'PUT',
     // external: https://webidl.spec.whatwg.org/#es-ByteString Headers.set rejects non-Latin-1 directories before runtimeFetch can encode them.
@@ -387,7 +369,10 @@ export const useSkillsStore = create<SkillsStore>()(
         selectedSkillName: null,
         skills: [],
         skillsByDirectory: {},
+        modelSkillIdsByDirectory: {},
+        skillRulesIgnoreCase: false,
         policiesByDirectory: {},
+        skillsCompleteByDirectory: {},
         isLoading: false,
         skillDraft: null,
 
@@ -395,7 +380,7 @@ export const useSkillsStore = create<SkillsStore>()(
           skillsGeneration += 1;
           skillsLastLoadedAt.clear();
           skillsLoadInFlight.clear();
-          set({ skills: [], skillsByDirectory: {}, policiesByDirectory: {}, isLoading: false });
+          set({ skills: [], skillsByDirectory: {}, modelSkillIdsByDirectory: {}, policiesByDirectory: {}, skillsCompleteByDirectory: {}, isLoading: false });
         },
 
         setSelectedSkill: (name: string | null) => {
@@ -406,7 +391,7 @@ export const useSkillsStore = create<SkillsStore>()(
           set({ skillDraft: draft });
         },
 
-        loadSkills: async (requestedDirectory?: string | null) => {
+        loadSkills: async (requestedDirectory?: string | null, options?: { interactive?: boolean }) => {
           const directory = resolveDirectory(requestedDirectory);
           const cacheKey = getSkillsCacheKey(directory);
           const isAmbient = cacheKey === getSkillsCacheKey(getRequestDirectory());
@@ -416,6 +401,10 @@ export const useSkillsStore = create<SkillsStore>()(
 
           if (hasCachedSkills && now - loadedAt < SKILLS_LOAD_CACHE_TTL_MS) {
             return true;
+          }
+
+          if (!options?.interactive) {
+            return (await runBackgroundNetworkTask(() => get().loadSkills(directory, { interactive: true }))) ?? false;
           }
 
           const inFlight = skillsLoadInFlight.get(cacheKey);
@@ -442,29 +431,15 @@ export const useSkillsStore = create<SkillsStore>()(
             for (let attempt = 0; attempt < 3; attempt++) {
               if (generation !== skillsGeneration) return false;
               try {
-                const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
-
-                const response = await runBackgroundNetworkTask(() => runtimeFetch(`/api/config/skills${queryParams}`, {
-                  priority: 'low',
-                  headers: directory ? { 'x-opencode-directory': directory } : undefined,
-                }));
-                if (response === undefined) return false;
+                const queryParams = skillDirectoryQuery(directory);
+                const headers = directory ? { 'x-opencode-directory': directory } : undefined;
+                const response = await runtimeFetch(`/api/config/skills${queryParams}`, { headers });
                 if (!response.ok) {
                   throw new Error(`Failed to list skills: ${response.status}`);
                 }
 
                 const data = await response.json();
-                const rawSkills: RawSkillResponse[] = data.skills || [];
-                const configSkills: DiscoveredSkill[] = rawSkills.map((s) => ({
-                  id: s.id ?? skillIdFromPath(s.path, s.name),
-                  name: s.name,
-                  path: s.path,
-                  scope: s.scope ?? 'user',
-                  source: s.source ?? 'opencode',
-                  description: s.sources?.md?.description || '',
-                  group: parseSkillGroup(s.path),
-                  renamable: s.renamable === true,
-                }));
+                const configSkills = readListedSkills(data.skills || []);
 
                 const scannedSkills = filterSkillsByRuntimeFlags(
                   configSkills,
@@ -487,8 +462,13 @@ export const useSkillsStore = create<SkillsStore>()(
                   );
                   const next: Partial<SkillsStore> = {
                     skillsByDirectory: { ...state.skillsByDirectory, [cacheKey]: directorySkills },
+                    skillsCompleteByDirectory: { ...state.skillsCompleteByDirectory, [cacheKey]: !isPartial },
                     isLoading: false,
                   };
+                  if (Array.isArray(data.modelSkillIds)) {
+                    next.skillRulesIgnoreCase = data.skillRulesIgnoreCase === true;
+                    next.modelSkillIdsByDirectory = { ...state.modelSkillIdsByDirectory, [cacheKey]: data.modelSkillIds };
+                  }
                   if (freshPolicies) {
                     next.policiesByDirectory = { ...state.policiesByDirectory, [cacheKey]: freshPolicies };
                   }
@@ -570,7 +550,7 @@ export const useSkillsStore = create<SkillsStore>()(
         getSkillDetail: async (name: string, requestedDirectory?: string | null) => {
           try {
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
             
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(name)}${queryParams}`, {
               headers: directory ? { 'x-opencode-directory': directory } : undefined,
@@ -586,6 +566,7 @@ export const useSkillsStore = create<SkillsStore>()(
         },
 
         createSkill: async (config: SkillConfig, requestedDirectory?: string | null) => {
+          const runtimeActive = captureRuntimeInstance();
           try {
             const skillConfig: SkillConfig = {
               name: config.name,
@@ -599,7 +580,7 @@ export const useSkillsStore = create<SkillsStore>()(
             if (config.disableModelInvocation) skillConfig.disableModelInvocation = true;
 
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
 
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(config.name)}${queryParams}`, {
               method: 'POST',
@@ -614,7 +595,7 @@ export const useSkillsStore = create<SkillsStore>()(
               const message = payload?.error || 'Failed to create skill';
               throw new Error(message);
             }
-
+            if (!runtimeActive()) return false;
             invalidateSkillsLoadCache(directory);
 
             if (payload?.requiresManualRestart) {
@@ -632,7 +613,7 @@ export const useSkillsStore = create<SkillsStore>()(
             }
 
             const loaded = await get().loadSkills(directory);
-            if (loaded) {
+            if (loaded && runtimeActive()) {
               emitConfigChange("skills", { source: CONFIG_EVENT_SOURCE });
             }
             return loaded;
@@ -652,7 +633,7 @@ export const useSkillsStore = create<SkillsStore>()(
             if (config.disableModelInvocation !== undefined) skillConfig.disableModelInvocation = config.disableModelInvocation;
 
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
 
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(name)}${queryParams}`, {
               method: 'PATCH',
@@ -697,7 +678,7 @@ export const useSkillsStore = create<SkillsStore>()(
         renameSkill: async (name: string, newName: string, requestedDirectory?: string | null) => {
           try {
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
             const switchedOff = switchedOffSkillNamed(get(), name, directory);
 
             const response = await runtimeFetch(`/api/config/skills/${encodeURIComponent(name)}${queryParams}`, {
@@ -739,14 +720,17 @@ export const useSkillsStore = create<SkillsStore>()(
           }
         },
 
-        deleteSkill: async (name: string, requestedDirectory?: string | null, location?: { scope: SkillScope; source: SkillSource }) => {
+        deleteSkill: async (name: string, requestedDirectory?: string | null, location?: { scope: SkillScope; source: SkillSource; installationId?: string }) => {
+          const targetActive = captureSettingsTarget('library');
           try {
             const directory = resolveDirectory(requestedDirectory);
             const params = new URLSearchParams();
             if (directory) params.set('directory', directory);
+            else params.set('machineOnly', '1');
             if (location) {
               params.set('scope', location.scope);
               params.set('source', location.source);
+              if (location.installationId) params.set('installationId', location.installationId);
             }
             const query = params.toString();
             const queryParams = query ? `?${query}` : '';
@@ -766,7 +750,7 @@ export const useSkillsStore = create<SkillsStore>()(
             invalidateSkillsLoadCache(directory);
 
             if (payload?.requiresManualRestart) {
-              removeSkillLocal(set, get, name);
+              if (targetActive()) removeSkillLocal(set, get, name);
               return true;
             }
 
@@ -788,7 +772,7 @@ export const useSkillsStore = create<SkillsStore>()(
               emitConfigChange("skills", { source: CONFIG_EVENT_SOURCE });
             }
 
-            if (get().selectedSkillName === name) {
+            if (targetActive() && get().selectedSkillName === name) {
               set({ selectedSkillName: null });
             }
 
@@ -803,28 +787,13 @@ export const useSkillsStore = create<SkillsStore>()(
         },
 
         readSupportingFile: async (skillName: string, filePath: string, requestedDirectory?: string | null) => {
-          const directory = resolveDirectory(requestedDirectory);
-          const queryParams = directory ? `&directory=${encodeURIComponent(directory)}` : '';
-
-          const response = await runtimeFetch(
-            `/api/config/skills/${encodeURIComponent(skillName)}/files/${encodeURIComponent(filePath)}?${queryParams.slice(1)}`,
-            { headers: directory ? { 'x-opencode-directory': directory } : undefined },
-          );
-          if (!response.ok) {
-            throw new Error(`Reading the skill file failed with status ${response.status}`);
-          }
-
-          const parsed = supportingFileResponseSchema.safeParse(await response.json());
-          if (!parsed.success) {
-            throw new Error('The skill file response has no content');
-          }
-          return parsed.data.content;
+          return readSkillFile(skillName, filePath, resolveDirectory(requestedDirectory));
         },
 
         writeSupportingFile: async (skillName: string, filePath: string, content: string, requestedDirectory?: string | null) => {
           try {
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
             
             const response = await runtimeFetch(
               `/api/config/skills/${encodeURIComponent(skillName)}/files/${encodeURIComponent(filePath)}${queryParams}`,
@@ -846,7 +815,7 @@ export const useSkillsStore = create<SkillsStore>()(
         deleteSupportingFile: async (skillName: string, filePath: string, requestedDirectory?: string | null) => {
           try {
             const directory = resolveDirectory(requestedDirectory);
-            const queryParams = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+            const queryParams = skillDirectoryQuery(directory);
             
             const response = await runtimeFetch(
               `/api/config/skills/${encodeURIComponent(skillName)}/files/${encodeURIComponent(filePath)}${queryParams}`,

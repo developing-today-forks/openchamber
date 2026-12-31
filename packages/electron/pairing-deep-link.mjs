@@ -1,4 +1,6 @@
-
+import { connectLinkHeadersI18n } from '../ui/src/lib/i18n/messages/connect-link-headers.i18n.ts';
+import { normalizePairingCandidate, pairingConnectOrder } from '../ui/src/lib/pairingCandidates.ts';
+import { maskedPairingHeaderLines, pairingHeaderOrigin, pairingHeadersSchema } from '../ui/src/lib/pairingHeaders.ts';
 const decodePayload = (value) => {
   if (!value) return null;
   try {
@@ -11,46 +13,22 @@ const decodePayload = (value) => {
 
 const readText = (value) => (typeof value === 'string' ? value.trim() : '');
 
-const directCandidateUrl = (candidate) => {
-  try {
-    const url = new URL(readText(candidate.url));
-    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString().replace(/\/+$/, '') : null;
-  } catch {
-    return null;
-  }
-};
+const MAX_ADDRESSES = 16;
+const MAX_ADDRESS_LENGTH = 256;
+const MAX_LINE_LENGTH = 120;
 
-const relayCandidateServerId = (candidate) => {
-  const serverId = readText(candidate.serverId);
-  const jwk = candidate.hostEncPubJwk;
-  if (!serverId || !jwk || typeof jwk !== 'object' || Array.isArray(jwk)) return null;
-  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' || typeof jwk.x !== 'string' || typeof jwk.y !== 'string') return null;
-  try {
-    const url = new URL(readText(candidate.relayUrl));
-    return url.protocol === 'ws:' || url.protocol === 'wss:' ? serverId : null;
-  } catch {
-    return null;
-  }
-};
+const readLine = (value) => readText(value).replace(/[\s\p{C}]+/gu, ' ').trim().slice(0, MAX_LINE_LENGTH);
 
-const candidatePreview = (candidate) => {
-  if (!candidate || typeof candidate !== 'object') return null;
-  const priority = Number.isFinite(candidate.priority) ? candidate.priority : 100;
-  if (candidate.type === 'lan' || candidate.type === 'tunnel') {
-    const url = directCandidateUrl(candidate);
-    return url ? { direct: true, target: url, priority } : null;
-  }
-  if (candidate.type === 'relay') {
-    const serverId = relayCandidateServerId(candidate);
-    return serverId ? { direct: false, target: `relay://${serverId}`, priority } : null;
-  }
-  return null;
-};
+const linkOf = (payload) => `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
+
+const addressOf = (candidate) => (candidate.type === 'relay'
+  ? `relay://${encodeURIComponent(candidate.serverId)} (${candidate.relayUrl})`
+  : candidate.url);
 
 /**
- * @returns {{ label: string, fingerprint: string, target: string } | null}
- * `target` is the first direct address by priority, else the relay display
- * address (`relay://<serverId>`, the form stored for relay-only hosts).
+ * @returns {{ label: string, fingerprint: string, addresses: string[], headerNames: string[], link: string } | null}
+ * `addresses` holds every address the renderer may connect to, in the order it tries them. `link` is
+ * rebuilt from what was read here, because the renderer may decode the original text differently.
  */
 export const parsePairingDeepLink = (raw, { protocol = 'openchamber', now = Date.now() } = {}) => {
   let url;
@@ -68,15 +46,58 @@ export const parsePairingDeepLink = (raw, { protocol = 'openchamber', now = Date
     const expiresTime = Date.parse(expiresAt);
     if (!Number.isFinite(expiresTime) || expiresTime <= now) return null;
   }
-  const candidates = (Array.isArray(payload.candidates) ? payload.candidates : [])
-    .map(candidatePreview)
-    .filter(Boolean)
-    .sort((left, right) => left.priority - right.priority);
-  if (candidates.length === 0) return null;
-  const preferred = candidates.find((candidate) => candidate.direct) || candidates[0];
+  const routes = (Array.isArray(payload.candidates) ? payload.candidates : [])
+    .map(normalizePairingCandidate)
+    .filter((candidate) => candidate !== null);
+  const headers = pairingHeadersSchema.safeParse(payload.headers);
+  const origin = headers.data ? pairingHeaderOrigin(routes) : null;
+  if (!headers.success || origin?.ok === false) return null;
+  const addresses = origin ? [origin.origin] : [...new Set(pairingConnectOrder(routes).map(addressOf))];
+  if (addresses.length === 0 || addresses.length > MAX_ADDRESSES) return null;
+  if (addresses.some((address) => address.length > MAX_ADDRESS_LENGTH)) return null;
   return {
-    label: readText(payload.label) || 'OpenChamber',
-    fingerprint: readText(payload.fingerprint),
-    target: preferred.target,
+    label: readLine(payload.label) || 'OpenChamber',
+    fingerprint: readLine(payload.fingerprint),
+    addresses,
+    headerNames: Object.keys(headers.data ?? {}),
+    link: linkOf({
+      v: 2,
+      pairingId: readText(payload.pairingId),
+      secret: readText(payload.secret),
+      label: readText(payload.label),
+      serverId: readText(payload.serverId),
+      fingerprint: readText(payload.fingerprint),
+      expiresAt,
+      candidates: routes,
+      headers: headers.data,
+    }),
+  };
+};
+
+const routeDetail = (addresses) => (addresses.length === 1
+  ? `This will add ${addresses[0]} as a remote instance and route this app's activity `
+    + 'through it. Only continue if you trust this server and started the connection yourself.'
+  : "This will add a remote instance and route this app's activity through one of these addresses, "
+    + `tried in this order:\n\n${addresses.map((address, index) => `${index + 1}. ${address}`).join('\n')}\n\n`
+    + 'Only continue if you trust all of them and started the connection yourself.');
+
+export const connectDeepLinkPrompt = (locale, pairing) => {
+  const label = pairing.fingerprint ? `${pairing.label} (${pairing.fingerprint})` : pairing.label;
+  if (pairing.headerNames.length === 0) {
+    return {
+      title: 'Connect to OpenChamber server?',
+      message: `Connect to "${label}"?`,
+      detail: routeDetail(pairing.addresses),
+      buttons: ['Connect', 'Cancel'],
+    };
+  }
+  const messages = Object.hasOwn(connectLinkHeadersI18n, locale) ? connectLinkHeadersI18n[locale] : connectLinkHeadersI18n.en;
+  return {
+    title: messages['connectLink.headers.confirmTitle'],
+    message: messages['connectLink.headers.confirmTitle'],
+    detail: messages['connectLink.headers.confirmMessage']
+      .replace('{origin}', () => pairing.addresses[0])
+      .replace('{headers}', () => maskedPairingHeaderLines(pairing.headerNames)),
+    buttons: [messages['connectLink.headers.confirmAction'], messages['connectLink.headers.cancel']],
   };
 };

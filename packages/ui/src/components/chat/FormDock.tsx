@@ -1,15 +1,15 @@
+import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import React from 'react';
 import { AnimatePresence } from 'motion/react';
 import type { FormField } from '@/lib/opencode/model';
 import { ComposerFloatingPanel } from './composer/ui/ComposerFloatingPanel';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
-import { copyTextToClipboard } from '@/lib/clipboard';
 import type { FormRequest } from '@/lib/opencode/model';
 import type { RecoveredQuestion } from '@/sync/recoverable-questions';
 import { readWebSearchConsent } from '@/lib/opencode/websearch';
@@ -19,16 +19,19 @@ import { revealWaitingPage, useRequestReveal } from '@/sync/request-reveal';
 import { closeQuestionUnanswered, useQuestionDeadline } from '@/sync/question-timeouts';
 import { useDurationTickerNow } from '@/hooks/useDurationTicker';
 import { minutesUntil } from '@/lib/questionTimeout';
+import { ActivityItem } from './composer/ui/SessionActivity';
+import { ActivityDisclosure, useSessionActivity } from './composer/ui/activityDisclosure';
 import { useIsRequestFromSubagent } from './requestSource';
 import * as sessionActions from '@/sync/session-actions';
 import { agentUnavailableFrom, connectionLostMessage, isFormRequestNotFoundError } from '@/sync/form-request-error';
 import { useMobileAutocompleteMaxHeight } from './useMobileAutocompleteMaxHeight';
 import { FormDockModeContext, formWaitingBlockId } from './formsInChat';
+import { FormCopyButtons } from './FormCopyButtons';
 import { FormFieldControl } from './FormFieldControl';
 import { WebSearchConsentDock } from './WebSearchConsent';
 import { FormMarkdown } from './FormMarkdown';
-import { serializeFormAnswerAsMarkdown, serializeFormAsJson, serializeFormAsMarkdown } from './formSerializers';
-import { formDraftScope, loadFormDraft, saveFormDraft, dropFormDraft } from './formDrafts';
+import { serializeFormAnswerAsMarkdown } from './formSerializers';
+import { formDraftScope, formSignatureOf, loadFormDraft, saveFormDraft, dropFormDraft, subscribeFormDraft } from './formDrafts';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { noteLocalFormCancelled } from '@/sync/recoverable-questions';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -64,24 +67,32 @@ const FormDockView: React.FC<FormDockProps> = ({ sessionId, directory, hidden })
     const recovered = useRecoveredQuestions(sessionId, directory);
     const recoveredFirst = form ? undefined : recovered[0];
     const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
+    const { t } = useI18n();
+    const activity = useSessionActivity();
+    const firstRequest = form ?? recoveredFirst?.form;
+    const present = (content: React.ReactNode) => {
+        if (!activity) return <AnimatePresence initial={false}>{content}</AnimatePresence>;
+        if (hidden || !firstRequest) return null;
+        return (
+            <ActivityItem kind="question" icon="question" label={t('chat.activity.question')}
+                requestKeys={[...forms, ...recovered.map(item => item.form)].map(request => dockKey(request, directory, runtimeKey))}
+                attention={readingHistory || inChat ? undefined : dockKey(firstRequest, directory, runtimeKey)} color="var(--status-warning)">
+                {content}
+            </ActivityItem>
+        );
+    };
     if (inChat) {
         const first = form ?? recoveredFirst?.form;
-        return (
-            <AnimatePresence>
-                {hidden || !first ? null : (
+        return present(hidden || !first ? null : (
                     <FormDockPointer
                         key="in-chat"
                         sessionId={sessionId}
                         form={first}
                         waitingForms={[...forms, ...recovered.map((item) => item.form)]}
                     />
-                )}
-            </AnimatePresence>
-        );
+        ));
     }
-    return (
-        <AnimatePresence>
-            {hidden ? null : form ? (
+    return present(hidden ? null : form ? (
                 webSearchConsent
                     ? <WebSearchConsentDock key={dockKey(form, directory, runtimeKey)} form={form} consent={webSearchConsent} />
                     : <FormDockPanel key={dockKey(form, directory, runtimeKey)} form={form} forms={forms} directory={directory} runtimeKey={runtimeKey} readingHistory={readingHistory} />
@@ -95,9 +106,7 @@ const FormDockView: React.FC<FormDockProps> = ({ sessionId, directory, hidden })
                     readingHistory={readingHistory}
                     recovered={recoveredFirst}
                 />
-            ) : null}
-        </AnimatePresence>
-    );
+            ) : null);
 };
 
 const FormDockPointer: React.FC<{
@@ -171,7 +180,7 @@ const FormDockPanel: React.FC<{
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
 
     const fields = form.fields;
-    const fieldsSignature = fields.map((field) => `${field.key}:${field.type}`).join('|');
+    const fieldsSignature = formSignatureOf(form);
     const draftScope = React.useMemo(
         () => formDraftScope({ id: form.id, sessionID: form.sessionID }, recovered?.directory ?? directory, runtimeKey),
         [directory, form.id, form.sessionID, recovered?.directory, runtimeKey],
@@ -190,28 +199,36 @@ const FormDockPanel: React.FC<{
         if (readingHistory && collapse === 'open' && !answerField?.isConnected) setCollapse('reading');
         if (!readingHistory && collapse === 'reading') setCollapse('open');
     }
-    const collapsed = collapse !== 'open';
+    const disclosure = React.useContext(ActivityDisclosure);
+    const collapsed = disclosure ? !disclosure.expanded : collapse !== 'open';
     const toggleCollapsed = () => {
+        if (disclosure) return disclosure.toggle();
         if (collapsed) setCollapse('open');
         else setCollapse(readingHistory ? 'reading' : 'user');
     };
     const trackAnswerFocus = (event: React.FocusEvent<HTMLDivElement>) => {
         setAnswerField(event.type === 'focus' && event.target.matches('textarea, input') ? event.target : null);
     };
-    const [isResponding, setIsResponding] = React.useState(false);
+    const [responding, setResponding] = React.useState<'submit' | 'cancel' | 'later' | null>(null);
+    const isResponding = responding !== null;
     const respondingRef = React.useRef(false);
     const [showErrors, setShowErrors] = React.useState(false);
     const waiting = forms.length - 1;
     const deadline = useQuestionDeadline(form.id);
     const formIds = React.useMemo(() => forms.map((item) => item.id), [forms]);
-    useRequestReveal(formIds, React.useCallback(() => setCollapse('open'), []));
+    useRequestReveal(formIds, React.useCallback(() => {
+        setCollapse('open');
+        disclosure?.reveal();
+    }, [disclosure]));
 
     const appliedSignatureRef = React.useRef(fieldsSignature);
     React.useEffect(() => {
         if (appliedSignatureRef.current === fieldsSignature) return;
         appliedSignatureRef.current = fieldsSignature;
-        setValues(initialFormValues(fields));
-        setStep(0);
+        const stored = loadFormDraft(draftScope);
+        const draft = stored?.fieldsSignature === fieldsSignature ? stored : null;
+        setValues(draft?.values ?? initialFormValues(fields));
+        setStep(draft?.step ?? 0);
         setShowErrors(false);
         // oxlint-disable-next-line react-hooks/exhaustive-deps
     }, [fieldsSignature]);
@@ -219,6 +236,10 @@ const FormDockPanel: React.FC<{
     React.useEffect(() => {
         if (appliedSignatureRef.current !== fieldsSignature) return;
         saveFormDraft(draftScope, { fieldsSignature, values, step });
+        return subscribeFormDraft(draftScope, () => {
+            const draft = loadFormDraft(draftScope);
+            if (draft?.fieldsSignature === fieldsSignature) setValues(draft.values);
+        });
     }, [draftScope, fieldsSignature, step, values]);
 
     // The draft above goes once the form is answered or dismissed; the
@@ -240,7 +261,8 @@ const FormDockPanel: React.FC<{
     const currentField = shown[currentStep];
     const answered = React.useMemo(() => shown.map((field) => isFieldAnswered(field, values)), [shown, values]);
     const allAnswered = answered.every(Boolean);
-    const submitEnabled = !isResponding && allAnswered;
+    const offline = useChatActionUnavailable();
+    const submitEnabled = !offline && !isResponding && allAnswered;
 
     const availableMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, !collapsed, 320);
 
@@ -265,27 +287,27 @@ const FormDockPanel: React.FC<{
         });
     }, [currentFieldIsExternal, currentFieldKey]);
 
-    const handleSubmit = React.useCallback(async () => {
-        if (respondingRef.current) return;
-        if (!canSubmit) {
+    const handleSubmit = React.useCallback(async (nextValues = values) => {
+        if (respondingRef.current || isChatActionUnavailable()) return;
+        if (nextValues === values ? !canSubmit : missingRequiredKeys(fields, nextValues).length > 0) {
             setShowErrors(true);
             const firstMissing = shown.findIndex((field) => missing.includes(field.key));
             if (firstMissing >= 0) setStep(firstMissing);
             return;
         }
         respondingRef.current = true;
-        setIsResponding(true);
+        setResponding('submit');
         try {
-            const answer = buildFormAnswer(fields, values);
+            const answer = buildFormAnswer(fields, nextValues);
             if (recovered) {
                 await sessionActions.sendRecoveredFormAnswer(recovered, serializeFormAnswerAsMarkdown(form, answer));
             } else {
                 await sessionActions.replyToForm(form.sessionID, form.id, answer);
             }
-            dropFormDraft(draftScope);
+            dropFormDraft(draftScope, fieldsSignature);
         } catch (error) {
             if (!recovered && isFormRequestNotFoundError(error)) {
-                dropFormDraft(draftScope);
+                dropFormDraft(draftScope, fieldsSignature);
                 return;
             }
             const unavailableAgent = agentUnavailableFrom(error instanceof Error ? error : null);
@@ -301,24 +323,24 @@ const FormDockPanel: React.FC<{
             toast.error(t('chat.formCard.submitFailed'), { description: t('chat.formCard.tryAgain') });
         } finally {
             respondingRef.current = false;
-            setIsResponding(false);
+            setResponding(null);
         }
-    }, [canSubmit, draftScope, fields, form, missing, recovered, shown, t, values]);
+    }, [canSubmit, draftScope, fields, fieldsSignature, form, missing, recovered, shown, t, values]);
 
     const handleDismiss = React.useCallback(async () => {
-        if (respondingRef.current) return;
+        if (respondingRef.current || (!recovered && isChatActionUnavailable())) return;
         respondingRef.current = true;
-        setIsResponding(true);
+        setResponding('cancel');
         try {
             if (recovered) {
                 noteLocalFormCancelled(recovered.sessionID, recovered.form.id);
             } else {
                 await sessionActions.cancelForm(form.sessionID, form.id);
             }
-            dropFormDraft(draftScope);
+            dropFormDraft(draftScope, fieldsSignature);
         } catch (error) {
             if (!recovered && isFormRequestNotFoundError(error)) {
-                dropFormDraft(draftScope);
+                dropFormDraft(draftScope, fieldsSignature);
                 return;
             }
             const connectionLost = connectionLostMessage(error instanceof Error ? error : null, t);
@@ -329,27 +351,29 @@ const FormDockPanel: React.FC<{
             toast.error(t('chat.formCard.cancelFailed'), { description: t('chat.formCard.tryAgain') });
         } finally {
             respondingRef.current = false;
-            setIsResponding(false);
+            setResponding(null);
         }
-    }, [draftScope, form.id, form.sessionID, recovered, t]);
+    }, [draftScope, fieldsSignature, form.id, form.sessionID, recovered, t]);
 
     // Answer later: the agent reads that the user will answer in a message
     // and goes on; the question stays answerable from its transcript row.
     const handleAnswerLater = React.useCallback(async () => {
-        if (!questionCall) return;
-        setIsResponding(true);
+        if (!questionCall || respondingRef.current || isChatActionUnavailable()) return;
+        respondingRef.current = true;
+        setResponding('later');
         try {
             const closed = await closeQuestionUnanswered(
                 { id: form.id, sessionId: form.sessionID, call: questionCallKey(questionCall) },
                 'later',
                 t('chat.questionTimeout.agentMessage.later'),
             );
-            if (closed) dropFormDraft(draftScope);
+            if (closed) dropFormDraft(draftScope, fieldsSignature);
             else toast.error(t('chat.formCard.cancelFailed'), { description: t('chat.formCard.tryAgain') });
         } finally {
-            setIsResponding(false);
+            respondingRef.current = false;
+            setResponding(null);
         }
-    }, [draftScope, form.id, form.sessionID, questionCall, t]);
+    }, [draftScope, fieldsSignature, form.id, form.sessionID, questionCall, t]);
 
     const goNext = React.useCallback(() => {
         setStep(Math.min(currentStep + 1, lastStep));
@@ -379,19 +403,15 @@ const FormDockPanel: React.FC<{
         }
     }, [handleSubmit]);
 
-    const handleCopy = React.useCallback(async (format: 'markdown' | 'json') => {
-        const text = format === 'markdown' ? serializeFormAsMarkdown(form) : serializeFormAsJson(form);
-        const result = await copyTextToClipboard(text);
-        if (result.ok) {
-            toast.success(t(format === 'markdown' ? 'chat.questionCard.copiedMarkdown' : 'chat.questionCard.copiedJson'));
-            return;
-        }
-        toast.error(t('chat.questionCard.copyFailed'));
-    }, [form, t]);
-
     const title = form.title?.trim() || t('chat.formCard.inputNeeded');
     const stepLabel = (field: FormField, index: number) => field.title?.trim() || t('chat.questionCard.questionFallback', { index: String(index + 1) });
-    const iconButtonClass = 'rounded p-1 text-muted-foreground transition-colors hover:bg-interactive-hover/30 hover:text-foreground';
+    const singleChoice = disclosure && !recovered && fields.length === 1 && currentField?.type === 'string' && currentField.options?.length;
+    const choose = (key: string, patch: Partial<FormValues[string]>) => {
+        updateValue(key, patch);
+        if (singleChoice && patch.selected?.length === 1 && !patch.custom) {
+            void handleSubmit({ ...values, [key]: { ...valueOf(values, key), ...patch } });
+        }
+    };
 
     return (
         <ComposerFloatingPanel
@@ -417,14 +437,14 @@ const FormDockPanel: React.FC<{
                             {t('chat.formCard.fromSubagent')}
                         </span>
                     ) : null}
-                    <span className="typography-micro shrink-0 tabular-nums text-muted-foreground">
+                    {(!disclosure || shown.length > 1) && <span className="typography-micro shrink-0 tabular-nums text-muted-foreground">
                         {t('chat.formDock.progress', { current: String(currentStep + 1), total: String(shown.length) })}
-                    </span>
+                    </span>}
                 </button>
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6}>{collapsed ? t('chat.formDock.expandAria') : t('chat.formDock.collapseAria')}</TooltipContent>
                 </Tooltip>
-                {!collapsed ? (
+                {!collapsed && (!disclosure || shown.length > 1) ? (
                     <div className="flex shrink-0 items-center gap-1" role="tablist">
                         {shown.map((field, index) => (
                             <Tooltip key={field.key}>
@@ -441,9 +461,9 @@ const FormDockPanel: React.FC<{
                                             className={cn(
                                                 'block size-1.5 rounded-full transition-colors',
                                                 index === currentStep
-                                                    ? 'bg-primary'
+                                                    ? 'bg-foreground'
                                                     : answered[index]
-                                                        ? 'bg-primary/40'
+                                                        ? 'bg-foreground/40'
                                                         : 'bg-foreground/15',
                                             )}
                                         />
@@ -460,26 +480,11 @@ const FormDockPanel: React.FC<{
                     </span>
                 ) : null}
                 {deadline !== null ? <QuestionDeadlineLabel deadline={deadline} /> : null}
-                <Tooltip>
-                    <TooltipTrigger asChild>
-                        <button type="button" onClick={() => void handleCopy('markdown')} aria-label={t('chat.questionCard.copyMarkdown')} className={iconButtonClass}>
-                    <Icon name="file-text" className="size-3" />
-                </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top" sideOffset={6}>{t('chat.questionCard.copyMarkdown')}</TooltipContent>
-                </Tooltip>
-                <Tooltip>
-                    <TooltipTrigger asChild>
-                        <button type="button" onClick={() => void handleCopy('json')} aria-label={t('chat.questionCard.copyJson')} className={iconButtonClass}>
-                    <Icon name="code" className="size-3" />
-                </button>
+                <FormCopyButtons form={form} />
                 {/* Closes it the way Dismiss does: the agent gets no answer and goes on. */}
-                <button type="button" disabled={isResponding} onClick={() => void handleDismiss()} title={t('chat.questionTimeout.close')} aria-label={t('chat.questionTimeout.close')} className={iconButtonClass}>
-                    <Icon name="close" className="size-3" />
-                </button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top" sideOffset={6}>{t('chat.questionCard.copyJson')}</TooltipContent>
-                </Tooltip>
+                <Button variant="ghost" size="xs" className="w-6 shrink-0 px-0 has-[>svg]:px-0" disabled={isResponding || (offline && !recovered)} onClick={() => void handleDismiss()} title={t('chat.questionTimeout.close')} aria-label={t('chat.questionTimeout.close')}>
+                    <Icon name="close" className="size-3.5" />
+                </Button>
             </>}
         >
             {!collapsed ? (
@@ -522,22 +527,23 @@ const FormDockPanel: React.FC<{
                                     missing={missing}
                                     showErrors={showErrors}
                                     isResponding={isResponding}
-                                    updateValue={updateValue}
+                                    updateValue={choose}
                                     onTextKeyDown={handleTextKeyDown}
                                 />
                             )
                         ) : null}
                     </ScrollableOverlay>
 
-                    <div className="flex items-center gap-1.5 px-3 pb-2 pt-1">
-                        <Button variant="ghost" size="xs" disabled={isResponding} onClick={() => void handleDismiss()}>
-                            {t('chat.questionCard.dismiss')}
+                    <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2 pt-1">
+                        <Button variant="ghost" size="xs" disabled={isResponding || (offline && !recovered)} aria-busy={responding === 'cancel'} onClick={() => void handleDismiss()}>
+                            <ButtonFeedback state={responding === 'cancel' ? 'pending' : null}>{t('chat.questionCard.dismiss')}</ButtonFeedback>
                         </Button>
                         {questionCall ? (
-                            <Button variant="ghost" size="xs" disabled={isResponding} onClick={() => void handleAnswerLater()} title={t('chat.questionTimeout.answerLaterHint')}>
+                            <Button variant="ghost" size="xs" aria-busy={responding === 'later'} disabled={isResponding || offline} onClick={() => void handleAnswerLater()} title={t('chat.questionTimeout.answerLaterHint')}>
                                 {t('chat.questionTimeout.answerLater')}
                             </Button>
                         ) : null}
+                        {offline ? <span className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</span> : null}
                         {showErrors && !canSubmit ? (
                             <span className="typography-micro min-w-0 truncate text-[var(--status-error)]">{t('chat.formCard.missingRequired')}</span>
                         ) : null}
@@ -552,9 +558,11 @@ const FormDockPanel: React.FC<{
                                 {t('chat.questionCard.next')}
                             </Button>
                         ) : (
-                            <Button size="xs" disabled={!submitEnabled} onClick={() => void handleSubmit()}>
-                                {isResponding ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : <Icon name="check" className="size-3.5" />}
-                                {t('chat.formCard.submit')}
+                            <Button size="xs" disabled={!submitEnabled} aria-busy={responding === 'submit'} onClick={() => void handleSubmit()}>
+                                <ButtonFeedback state={responding === 'submit' ? 'pending' : null}>
+                                    <Icon name="check" className="size-3.5" />
+                                    {t('chat.formCard.submit')}
+                                </ButtonFeedback>
                             </Button>
                         )}
                     </div>

@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 
-const disabledProvidersSchema = z.object({ providers: z.array(z.string()) });
+const disabledProvidersSchema = z.object({ providers: z.array(z.string()), enterpriseMode: z.boolean().optional() });
 const errorSchema = z.object({ error: z.string().min(1) });
 
 /** Why a provider is effectively off (#218): the toggleable list, or a source Settings cannot change. */
@@ -53,10 +54,22 @@ const offStateAfterToggle = (providers: string[], previous: ProviderOffState | n
   return { offProviders: Object.keys(offReasons), offReasons };
 };
 
-const fetchDisabledProviders = async (): Promise<{ providers: string[]; offState: ProviderOffState; catalogReady: boolean } | null> => {
-  const response = await runtimeFetch('/api/provider/disabled');
+const requestDisabledProviders = async (directory?: string | null, signal?: AbortSignal): Promise<Response | null> => {
+  const response = await runtimeFetch('/api/provider/disabled', { directory, signal });
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Could not read disabled providers (${response.status})`);
+  return response;
+};
+
+/** One location's answer, not kept: Settings reads another machine's list through here. */
+export const fetchDisabledProviderState = async (directory?: string | null, signal?: AbortSignal) => {
+  const response = await requestDisabledProviders(directory, signal);
+  return response ? disabledProvidersSchema.parse(await response.json()) : null;
+};
+
+const fetchDisabledProviders = async (): Promise<{ providers: string[]; offState: ProviderOffState; catalogReady: boolean } | null> => {
+  const response = await requestDisabledProviders();
+  if (!response) return null;
   const payload = providerOffStateSchema.parse(await response.json());
   // Older servers answer without the flag and awaited the catalog inline,
   // so their reads are never catalog-incomplete.
@@ -207,8 +220,9 @@ export const prefetchDisabledProviders = (): void => {
   void ensureDisabledProviders();
 };
 
-export const setProviderDisabled = async (providerId: string, disabled: boolean): Promise<string[]> => {
+export const setProviderDisabled = async (providerId: string, disabled: boolean, directory?: string | null): Promise<string[]> => {
   const response = await runtimeFetch(`/api/provider/${encodeURIComponent(providerId)}/disabled`, {
+    directory,
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ disabled }),
@@ -219,6 +233,7 @@ export const setProviderDisabled = async (providerId: string, disabled: boolean)
     throw new Error(failure.success ? failure.data.error : `Could not update the provider (${response.status})`);
   }
   const providers = disabledProvidersSchema.parse(payload).providers;
-  rememberDisabledProviders(providers);
+  // The kept list filters this machine's pickers; another machine's answer must not replace it.
+  if (!nodeIdOfLocation(directory)) rememberDisabledProviders(providers);
   return providers;
 };

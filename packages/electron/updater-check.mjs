@@ -1,13 +1,4 @@
 import { z } from 'zod';
-
-const MISSING_UPDATE_FEED_RE =
-  /404|ENOTFOUND|Cannot find (?:channel|latest)|latest-linux(?:-arm64)?\.yml|HttpError:\s*404|status code 404/i;
-
-const isMissingUpdateFeedError = (error) => {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return MISSING_UPDATE_FEED_RE.test(message);
-};
-
 const NETWORK_ERROR_RE = /net::(ERR_[A-Z_]+)|\b(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH)\b/;
 
 export const describeCheckFailure = (error) => {
@@ -36,11 +27,10 @@ export const checkForDesktopUpdate = async ({ autoUpdater, currentVersion, pendi
   try {
     updateResult = await autoUpdater.checkForUpdates();
   } catch (error) {
-    if (isMissingUpdateFeedError(error) && !pendingUpdate && !missingFeedIsError) {
+    if (error?.code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' && !pendingUpdate && !missingFeedIsError) {
       return {
         available: false,
         updateInfo: null,
-        updateResult: null,
         nextVersion: currentVersion,
         pendingUpdate: null,
       };
@@ -66,7 +56,6 @@ export const checkForDesktopUpdate = async ({ autoUpdater, currentVersion, pendi
   return {
     available,
     updateInfo,
-    updateResult,
     nextVersion,
     pendingUpdate: resolvedPendingUpdate,
   };

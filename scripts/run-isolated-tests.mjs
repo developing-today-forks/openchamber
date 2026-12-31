@@ -13,16 +13,22 @@
 //   instead of being listed here, so adding a test never requires editing a
 //   list that then rots.
 //
-// Usage: node scripts/run-isolated-tests.mjs <root> [...roots] [--shard k/n]
+// Usage: node scripts/run-isolated-tests.mjs <root> [...roots] [--shard <k>/<n>] [-- <only> ...]
+//
+// A package's `test` script ends in `--`, so `bun run test <only>` runs a part of
+// it: a file, a folder, or a piece of a path. Without `<only>` every file runs.
+//
+// `--shard` runs the k-th of n parts, so CI can spread one suite over machines.
 
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import os from 'node:os';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import os, { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 import { assertSafeTestEnvironment, provisionIsolatedTestEnv } from './lib/test-env-guard.mjs';
+import { parseShard, splitByWeight } from './lib/shard.mjs';
 
 // Earliest test-runner check: abort before collecting or spawning if live
 // OpenCode/OpenChamber DB or data roots were inherited.
@@ -34,13 +40,16 @@ const GUARD_PRELOAD = fileURLToPath(new URL('./lib/test-env-guard-preload.mjs', 
 // and must report an explicit skip when that precondition is absent, so
 // collecting it never turns a missing sibling into a failure here.
 const TEST_FILE = /\.(test|spec|integration)\.(js|cjs|mjs|jsx|ts|tsx)$/;
-const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-bundle', 'build', 'out', '.git', 'ios', 'android']);
-const MAX_PARALLEL = 4;
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-bundle', 'build', 'out', 'ios', 'android']);
+// Tests that time real processes need some room, so a larger machine keeps two cores free.
+const MAX_PARALLEL = Math.max(4, availableParallelism() - 2);
+// The first case of a file also pays for importing the app: 1-2 s on an idle machine, over Bun's default 5 s on a busy one.
+const CASE_TIMEOUT_MS = 30_000;
 const bunExecutable = resolveBunExecutable();
 
 const collect = (root, found = []) => {
   for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (entry.name.startsWith('.') && entry.name !== '.') continue;
+    if (entry.name.startsWith('.')) continue;
     const full = path.join(root, entry.name);
     if (entry.isDirectory()) {
       if (!SKIP_DIRS.has(entry.name)) collect(full, found);
@@ -60,13 +69,15 @@ const EXTENSION_HOST_SUITE = /(?:from\s+|require\(\s*)['"]vscode['"]/;
 const resolveCommand = (file) => {
   const source = readFileSync(file, 'utf8');
   const isTypeScript = /\.tsx?$/.test(file);
+  // A TypeScript integration suite for the extension host would otherwise go to Bun below.
+  if (/\.integration\./.test(file) && EXTENSION_HOST_SUITE.test(source)) return { skip: 'runs in the VS Code extension host' };
   // TypeScript goes to Bun even when the file imports `node:test`, which Bun
   // implements. Node's ESM loader cannot resolve the extensionless local
   // specifiers these files use (`./sseProxy`), so it never ran them at all.
   // `@openchamber/web` exports its emitted build by default; tests run on its
   // sources, which CI's test job never builds.
   if (isTypeScript || /(?:from\s+|require\(\s*)['"]bun:test['"]/.test(source)) {
-    return { label: 'bun', command: bunExecutable, args: ['test', '--preload', GUARD_PRELOAD, '--conditions=openchamber-source', file] };
+    return { label: 'bun', command: bunExecutable, args: ['test', '--preload', GUARD_PRELOAD, '--conditions=openchamber-source', `--timeout=${CASE_TIMEOUT_MS}`, file] };
   }
   // --test-force-exit: a browser suite that fails while Vite is still
   // transforming leaves the dev server's native work alive after close, so
@@ -139,34 +150,25 @@ const run = ({ command, args }) => new Promise((resolve) => {
     cleanupTemp();
     resolve({ code: 1, output: `${report()}${error.message}`, dropped, timedOut });
   });
-  child.on('close', (code) => {
+  child.on('close', (code, signal) => {
     clearTimeout(timer);
     cleanupTemp();
-    resolve({ code: code ?? 1, output: report(), dropped, timedOut });
+    resolve({ code: code ?? 1, output: `${report()}\n[exited with ${signal ?? `code ${code}`}]`, dropped, timedOut });
   });
 });
 
-const args = process.argv.slice(2);
-// `--shard k/n` runs only slice k of n of the collected files, so a large
-// suite can be split across parallel CI jobs without changing what any file
-// runs in: every file still gets its own process, only fewer of them run
-// here. Slices are dealt round-robin over the sorted list so files that sit
-// next to each other (and tend to cost alike) land in different slices.
-let shard = null;
-const roots = [];
-for (let i = 0; i < args.length; i += 1) {
-  if (args[i] === '--shard') {
-    const spec = /^([1-9]\d*)\/([1-9]\d*)$/.exec(args[i + 1] ?? '');
-    if (!spec || Number(spec[1]) > Number(spec[2])) {
-      console.error(`run-isolated-tests: --shard expects k/n with 1 <= k <= n, got ${args[i + 1] ?? '(missing)'}`);
-      process.exit(1);
-    }
-    shard = { index: Number(spec[1]) - 1, count: Number(spec[2]) };
-    i += 1;
-    continue;
-  }
-  roots.push(args[i]);
+const argv = process.argv.slice(2);
+const separator = argv.indexOf('--');
+const roots = separator === -1 ? argv : argv.slice(0, separator);
+const only = separator === -1 ? [] : argv.slice(separator + 1).filter((value) => value !== '--');
+if (only[0] === '--shard') roots.push(...only.splice(0, 2));
+const option = only.find((value) => value.startsWith('-'));
+if (option) {
+  console.error(`run-isolated-tests: ${option} is not supported here; for a runner's own options use \`bun test <file> ${option}\``);
+  process.exit(1);
 }
+const shardAt = roots.indexOf('--shard');
+const shard = shardAt === -1 ? { part: 1, parts: 1 } : parseShard(roots.splice(shardAt, 2)[1]);
 if (roots.length === 0) {
   console.error('run-isolated-tests: expected at least one root directory');
   process.exit(1);
@@ -182,12 +184,22 @@ for (const root of roots) {
   collected.push(...collect(resolved));
 }
 collected.sort();
-const files = shard
-  ? collected.filter((_, position) => position % shard.count === shard.index)
-  : collected;
-if (shard) {
-  console.log(`run-isolated-tests: shard ${shard.index + 1}/${shard.count} runs ${files.length} of ${collected.length} test files`);
+const slashes = (file) => file.split(path.sep).join('/');
+/** An existing path names itself and what is under it; anything else is a piece of a path. */
+const picks = (value) => {
+  const from = [process.cwd(), process.env.INIT_CWD, path.resolve(process.cwd(), '../..')].filter(Boolean)
+    .map((base) => path.resolve(base, value)).find((candidate) => existsSync(candidate));
+  return from ? (file) => file === from || file.startsWith(from + path.sep) : (file) => slashes(file).includes(slashes(value));
+};
+for (const value of only) {
+  if (!collected.some(picks(value))) {
+    console.error(`run-isolated-tests: no test file matches ${value}`);
+    process.exit(1);
+  }
 }
+const wanted = only.length ? collected.filter((file) => only.some((value) => picks(value)(file))) : collected;
+const files = splitByWeight(wanted, shard.parts)[shard.part - 1];
+if (shard.parts > 1) console.log(`part ${shard.part}/${shard.parts}: ${files.length} of ${wanted.length} test files`);
 
 const failures = [];
 const unknown = [];

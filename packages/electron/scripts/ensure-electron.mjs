@@ -86,9 +86,7 @@ export function detectExecutableArch(executablePath) {
   } catch {
     return null;
   } finally {
-    if (fd !== undefined) {
-      fs.closeSync(fd);
-    }
+    fs.closeSync(fd);
   }
 }
 
@@ -138,14 +136,14 @@ function readJson(filePath) {
   }
 }
 
-export function resolveElectronPackageDir(baseDir = repoElectronDir) {
+export function resolveElectronPackageDir() {
   try {
-    const pkgJson = require.resolve('electron/package.json', { paths: [baseDir] });
+    const pkgJson = require.resolve('electron/package.json', { paths: [repoElectronDir] });
     return path.dirname(pkgJson);
   } catch {
     const candidates = [
-      path.resolve(baseDir, 'node_modules/electron'),
-      path.resolve(baseDir, '../../node_modules/electron'),
+      path.resolve(repoElectronDir, 'node_modules/electron'),
+      path.resolve(repoElectronDir, '../../node_modules/electron'),
     ];
     for (const candidate of candidates) {
       if (fs.existsSync(path.join(candidate, 'package.json'))) {
@@ -223,7 +221,7 @@ export function repair(electronDir, options = {}) {
     const label = `${bin} ${args.join(' ')}`;
     const result = runner(bin, args, {
       cwd: electronDir,
-      stdio: options.stdio ?? 'inherit',
+      stdio: 'inherit',
       env: { ...env, ELECTRON_SKIP_BINARY_DOWNLOAD: undefined },
       windowsHide: true,
     });

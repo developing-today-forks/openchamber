@@ -9,21 +9,25 @@ import { messagingCreatedEvent } from "@/lib/opencode/messaging"
 import { createTurnBoundaryOrder, wireEventSchema, type StaleWireEventCheck } from "@/lib/opencode/wire-admission"
 import type { Metadata } from "@/lib/opencode/model"
 import { getRuntimeUrlResolver } from "@/lib/runtime-url"
-import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken } from "@/lib/runtime-auth"
+import { clearRuntimeUrlAuthToken } from "@/lib/runtime-auth"
 import { describeStreamFailure, extractStatus, isAbortError, type StreamFailureDetails } from "./event-pipeline-errors"
 import { useAuthSessionStore, waitForAuthSession } from "@/lib/runtime-auth-expiry"
 import { type RelayTunnelWebSocket } from "@/lib/relay/tunnel-client"
 import { openRuntimeWebSocket } from "@/lib/relay/runtime-socket"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { isServerOffline } from "@/lib/server-offline"
-import { spaceCreationStepSchema, spaceTaskTitleSchema, type SpaceTaskTitle } from "@/lib/spaces/spaces-api"
+import { openchamberSpaceProgressSchema, openchamberSpaceSetupSchema, openchamberSpaceTaskTitleSchema, type SpaceProgress, type SpaceTaskTitle } from "@/lib/spaces/spaces-api"
 import { workflowRunSchema } from "@/lib/workflows/model"
 import { syncDebug } from "./debug"
+import { readUpstreamStream, type UpstreamStream } from "./upstream-stream"
 import { countSyncPerformance } from "./performance-diagnostics"
+import { createEventFlushClock } from "./event-flush-clock"
+import { publishTextOnceShown, urgencyOf } from "./text-urgency"
+import { wsFrameSchema } from "./ws-frame-schema"
+import { coalesceKey, mergeCoalesced } from "./event-coalescing"
 import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
+import { acquireEventStreamWsAuthToken } from "./ws-auth-token"
 
-const FLUSH_FRAME_MS = 100
-const BACKPRESSURE_FLUSH_FRAME_MS = 200
 const BACKPRESSURE_MODE_MS = 10_000
 const STREAM_YIELD_MS = 8
 const DEFAULT_RECONNECT_DELAY_MS = 250
@@ -46,13 +50,14 @@ type EventPipelineDelivery = {
 export type EventPipelineInput = {
   sdk: OpenCodeClient
   routeDirectory?: (directory: string, payload: SyncEvent) => string
+  isTextShown?: (directory: string, sessionID: string) => boolean
   /** Called after stream reconnects (visibility restore or heartbeat timeout). */
   // `resumed`: the stream replayed from the client's cursor, so nothing was missed and no refetch is due.
   onReconnect?: (details: { replayReset: boolean; resumed: boolean }) => void
   /** Called when the stream disconnects (heartbeat timeout, network error, or transport failure). */
   onDisconnect?: (reason: string) => void
   onTransportSwitch?: () => void
-  onSpaceStream?: (details: { spaceId: string; status: "connected" | "disconnected"; wasReady: boolean }) => void
+  onUpstreamStream?: (stream: UpstreamStream) => void
   onSpaceProgress?: (details: SpaceProgress) => void
   onSpaceTaskTitle?: (spaceId: string, taskTitle: SpaceTaskTitle | null) => void
   onSpaceSetup?: (spaceId: string) => void
@@ -67,22 +72,6 @@ export type EventPipeline = {
   cleanup: () => void
   reconnect: (reason?: string) => void
 }
-
-const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
-  z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)]),
-)
-
-const wsFrameSchema = z.object({
-  type: z.enum(["ready", "event", "error", "backpressure", "upstream-unavailable"]),
-  replayReset: z.boolean().optional(),
-  resumed: z.boolean().optional(),
-  // The newest OpenCode id the server has seen, on a ready frame. A client with no cursor adopts it.
-  headEventId: z.string().optional(),
-  payload: jsonValueSchema.optional(),
-  eventId: z.string().optional(),
-  directory: z.string().optional(),
-  message: z.string().optional(),
-})
 
 const openchamberStatusSchema = z.object({
   type: z.literal("openchamber:session-status"),
@@ -137,36 +126,6 @@ const openchamberWorkflowRunSchema = z.object({
 const openchamberWorkflowRunRemovedSchema = z.object({
   type: z.literal("openchamber:workflow-run-removed"),
   properties: z.object({ runId: z.string().min(1), parentSessionId: z.string().min(1).nullable() }),
-})
-
-const openchamberSpaceStreamSchema = z.object({
-  type: z.literal("openchamber:space-stream"),
-  properties: z.object({
-    spaceId: z.string().regex(/^[0-9a-f]{12}$/),
-    status: z.enum(["connected", "disconnected"]),
-    wasReady: z.boolean(),
-  }),
-})
-
-const openchamberSpaceProgressSchema = z.object({
-  type: z.literal("openchamber:space-progress"),
-  properties: z.object({
-    spaceId: z.string().regex(/^[0-9a-f]{12}$/),
-    step: z.union([spaceCreationStepSchema, z.literal("failed"), z.literal("removed")]),
-    failure: z.object({ code: z.string(), message: z.string() }).nullable(),
-  }),
-})
-
-const openchamberSpaceTaskTitleSchema = z.object({
-  type: z.literal("openchamber:space-task-title.updated"),
-  properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/), taskTitle: spaceTaskTitleSchema.nullable() }),
-})
-
-export type SpaceProgress = z.infer<typeof openchamberSpaceProgressSchema>["properties"]
-
-const openchamberSpaceSetupSchema = z.object({
-  type: z.literal("openchamber:space-setup"),
-  properties: z.object({ spaceId: z.string().regex(/^[0-9a-f]{12}$/) }),
 })
 
 const payloadTypeSchema = z.object({ type: z.string() })
@@ -252,7 +211,7 @@ function translateWirePayload(payload: JsonValue, frameDirectory: string | undef
 }
 
 type ClassifiedStreamPayload =
-  | { kind: "space-stream"; properties: z.infer<typeof openchamberSpaceStreamSchema>["properties"] }
+  | { kind: "upstream-stream"; stream: UpstreamStream }
   | { kind: "space-progress"; properties: SpaceProgress }
   | { kind: "space-task-title"; properties: z.infer<typeof openchamberSpaceTaskTitleSchema>["properties"] }
   | { kind: "space-setup"; spaceId: string }
@@ -275,9 +234,10 @@ export function classifyStreamPayload(payload: JsonValue, frameDirectory: string
   if (!type.startsWith(OPENCHAMBER_TYPE_PREFIX)) return { kind: "events", events: translateWirePayload(payload, frameDirectory, isStale) }
 
   switch (type) {
-    case "openchamber:space-stream": {
-      const parsed = openchamberSpaceStreamSchema.safeParse(payload)
-      return parsed.success ? { kind: "space-stream", properties: parsed.data.properties } : NO_EVENTS
+    case "openchamber:space-stream":
+    case "openchamber:node-stream": {
+      const stream = readUpstreamStream(payload)
+      return stream ? { kind: "upstream-stream", stream } : NO_EVENTS
     }
     case "openchamber:space-progress": {
       const parsed = openchamberSpaceProgressSchema.safeParse(payload)
@@ -319,56 +279,14 @@ type DirectoryQueue = {
   frames: number[][]
   buffer: SyncEvent[]
   coalesced: Map<string, number>
-  timer: ReturnType<typeof setTimeout> | undefined
-  last: number
+  deltaKeys: Map<string, Set<string>>
+  clock: ReturnType<typeof createEventFlushClock>
 }
 
 type AttemptAbortReason =
   | "pipeline_stopped"
   | `${"ws" | "sse"}_${string}`
   | null
-
-function coalesceKey(event: SyncEvent): string | undefined {
-  switch (event.type) {
-    case "session.status":
-      return `session.status:${event.properties.sessionID}`
-    case "session.patched":
-      return `session.patched:${event.properties.sessionID}`
-    case "message.patched":
-      return `message.patched:${event.properties.sessionID}:${event.properties.messageID}`
-    case "message.part.delta":
-      return `message.part.delta:${event.properties.messageID}:${event.properties.partID}:${event.properties.field}`
-    case "vcs.branch.updated":
-      return "vcs.branch.updated"
-    default:
-      return undefined
-  }
-}
-
-function mergeCoalesced(previous: SyncEvent, next: SyncEvent): SyncEvent {
-  if (previous.type === "session.status" && next.type === "session.status") {
-    const turnStart = next.properties.turnStart ?? previous.properties.turnStart
-    return turnStart && next.properties.status.type !== "idle"
-      ? { ...next, properties: { ...next.properties, turnStart } }
-      : next
-  }
-  if (previous.type === "message.part.delta" && next.type === "message.part.delta") {
-    return { ...next, properties: { ...next.properties, delta: previous.properties.delta + next.properties.delta } }
-  }
-  if (previous.type === "session.patched" && next.type === "session.patched") {
-    const time = previous.properties.patch.time || next.properties.patch.time
-      ? { time: { ...previous.properties.patch.time, ...next.properties.patch.time } }
-      : {}
-    return { ...next, properties: { ...next.properties, patch: { ...previous.properties.patch, ...next.properties.patch, ...time } } }
-  }
-  if (previous.type === "message.patched" && next.type === "message.patched") {
-    const time = previous.properties.patch.time || next.properties.patch.time
-      ? { time: { ...previous.properties.patch.time, ...next.properties.patch.time } }
-      : {}
-    return { ...next, properties: { ...next.properties, patch: { ...previous.properties.patch, ...next.properties.patch, ...time } } }
-  }
-  return next
-}
 
 export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   const {
@@ -378,14 +296,14 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     onReconnect,
     onDisconnect,
     onTransportSwitch,
-    onSpaceStream,
+    onUpstreamStream,
     onSpaceProgress,
     onSpaceTaskTitle,
     onSpaceSetup,
     onStreamActivity,
     routeDirectory,
+    isTextShown = () => true,
     transport = "auto",
-    heartbeatTimeoutMs = 2 * messageStreamHeartbeatIntervalMs(),
     reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS,
     wsReadyTimeoutMs = DEFAULT_WS_READY_TIMEOUT_MS,
   } = input
@@ -414,6 +332,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   let wsOpenFailuresSinceReady = 0
 
   const directories = new Map<string, DirectoryQueue>()
+  const stopShownText = publishTextOnceShown(directories, isTextShown)
   const isStaleTurnBoundary = createTurnBoundaryOrder(syncDebug.pipeline.staleTurnBoundary)
 
   const getOrCreateDir = (directory: string): DirectoryQueue => {
@@ -424,8 +343,8 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       frames: [],
       buffer: [],
       coalesced: new Map(),
-      timer: undefined,
-      last: 0,
+      deltaKeys: new Map(),
+      clock: createEventFlushClock(() => flushDir(directory)),
     }
     directories.set(directory, d)
     return d
@@ -434,10 +353,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   const flushDir = (directory: string) => {
     const d = directories.get(directory)
     if (!d) return
-    if (d.timer) {
-      clearTimeout(d.timer)
-      d.timer = undefined
-    }
     if (d.queue.length === 0) return
 
     const events = d.queue
@@ -447,8 +362,9 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     d.queue.length = 0
     d.frames = []
     d.coalesced.clear()
+    d.deltaKeys.clear()
 
-    d.last = Date.now()
+    d.clock.flushed()
     syncDebug.pipeline.flush(events.length)
     for (let index = 0; index < events.length; index += 1) {
       countSyncPerformance("pipelineDeliveredEvents")
@@ -480,14 +396,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     }
   }
 
-  const scheduleDir = (directory: string) => {
-    const d = getOrCreateDir(directory)
-    if (d.timer) return
-    const elapsed = Date.now() - d.last
-    const flushFrameMs = Date.now() < backpressureUntil ? BACKPRESSURE_FLUSH_FRAME_MS : FLUSH_FRAME_MS
-    d.timer = setTimeout(() => flushDir(directory), Math.max(0, flushFrameMs - elapsed))
-  }
-
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
   const isHidden = (): boolean =>
@@ -511,7 +419,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         timer = undefined
       }
       if (typeof globalThis.window !== "undefined") {
-        globalThis.window.removeEventListener("online", onInterrupt)
+        for (const event of ["online", "openchamber:system-resume"]) globalThis.window.removeEventListener(event, onInterrupt)
       }
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityInterrupt)
@@ -531,7 +439,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
 
     let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(onInterrupt, ms)
     if (typeof globalThis.window !== "undefined") {
-      globalThis.window.addEventListener("online", onInterrupt, { once: true })
+      for (const event of ["online", "openchamber:system-resume"]) globalThis.window.addEventListener(event, onInterrupt, { once: true })
     }
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisibilityInterrupt)
@@ -553,6 +461,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   let streamErrorLogged = false
   let attempt: AbortController | undefined
   let lastEventAt = Date.now()
+  const silenceLimitMs = () => input.heartbeatTimeoutMs ?? 2 * messageStreamHeartbeatIntervalMs()
   let heartbeat: ReturnType<typeof setTimeout> | undefined
   let activeTransport: "ws" | "sse" = transport === "ws" ? "ws" : "sse"
   let attemptAbortReason: AttemptAbortReason = null
@@ -584,9 +493,9 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
 
     if (event.type === "message.part.updated") {
       const deltaPrefix = `message.part.delta:${event.properties.part.messageID}:${event.properties.part.id}:`
-      for (const key of d.coalesced.keys()) {
-        if (key.startsWith(deltaPrefix)) d.coalesced.delete(key)
-      }
+      const keys = d.deltaKeys.get(deltaPrefix)
+      if (keys) for (const key of keys) d.coalesced.delete(key)
+      d.deltaKeys.delete(deltaPrefix)
     }
 
     if (
@@ -604,6 +513,10 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       }
     }
 
+    if (event.type === "session.revert.committed") {
+      d.coalesced.delete(`session.patched:${event.properties.sessionID}`)
+    }
+
     const key = coalesceKey(event)
     if (key) {
       const index = d.coalesced.get(key)
@@ -612,21 +525,28 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         if (frame !== undefined) d.frames[index].push(frame)
         countSyncPerformance("pipelineCoalescedEvents")
         syncDebug.pipeline.coalesced(event.type, key)
+        if (event.type === "message.part.delta") d.clock.schedule(urgencyOf(isTextShown, routedDirectory, event), Date.now() < backpressureUntil)
         return
       }
       d.coalesced.set(key, d.queue.length)
+      if (event.type === "message.part.delta") {
+        const prefix = `message.part.delta:${event.properties.messageID}:${event.properties.partID}:`
+        const keys = d.deltaKeys.get(prefix)
+        if (keys) keys.add(key)
+        else d.deltaKeys.set(prefix, new Set([key]))
+      }
     }
 
     d.queue.push(event)
     d.frames.push(frame === undefined ? [] : [frame])
-    scheduleDir(routedDirectory)
+    d.clock.schedule(urgencyOf(isTextShown, routedDirectory, event), Date.now() < backpressureUntil)
   }
 
   const enqueuePayload = (payload: JsonValue | undefined, frameDirectory: string | undefined, frame?: number) => {
     if (payload === undefined) return
     const classified = classifyStreamPayload(payload, frameDirectory, isStaleTurnBoundary)
-    if (classified.kind === "space-stream") {
-      onSpaceStream?.(classified.properties)
+    if (classified.kind === "upstream-stream") {
+      onUpstreamStream?.(classified.stream)
       return
     }
     if (classified.kind === "space-progress") {
@@ -652,7 +572,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     heartbeat = setTimeout(() => {
       attemptAbortReason = `${activeTransport}_heartbeat_timeout`
       attempt?.abort()
-    }, heartbeatTimeoutMs)
+    }, silenceLimitMs())
   }
 
   const clearHeartbeat = () => {
@@ -697,22 +617,12 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   }
 
   const runWsAttempt = async (signal: AbortSignal) => {
-    try {
-      await refreshRuntimeUrlAuthToken()
-    } catch (error) {
-      const wrapped = error instanceof Error ? error : new Error("Message stream WebSocket auth token unavailable")
-      const shouldFallback = transport === "auto" && wsOpenFailureFallsBack()
-      // SAFETY: wrapped is an Error by construction above, and `code` and `reason` are the module's own marker properties, read by the fallback branch and the reconnect logging below.
-      const tagged = Object.assign(wrapped, { reason: "ws_auth_token_unavailable" }) as Error & { code?: string; reason?: string }
-      if (shouldFallback) {
-        tagged.code = "WS_FALLBACK"
-        wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS
-      }
-      throw tagged
-    }
-    if (signal.aborted) {
-      throw new DOMException("Aborted", "AbortError")
-    }
+    await acquireEventStreamWsAuthToken({
+      signal,
+      shouldFallbackToSse: () => transport === "auto" && wsOpenFailureFallsBack(),
+      onFallbackToSse: () => { wsFallbackUntil = Date.now() + WS_FALLBACK_WINDOW_MS },
+      extractStatus,
+    })
     await new Promise<void>((resolve, reject) => {
       let settled = false
       let opened = false
@@ -958,7 +868,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   const onVisibility = () => {
     if (typeof document === "undefined") return
     if (document.visibilityState !== "visible") return
-    if (Date.now() - lastEventAt < heartbeatTimeoutMs) return
+    if (Date.now() - lastEventAt < silenceLimitMs()) return
     attempt?.abort()
   }
 
@@ -1007,6 +917,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       globalThis.window.removeEventListener("online", onOnline)
       globalThis.window.removeEventListener("offline", onOffline)
     }
+    stopShownText()
     abort.abort()
     flushAll()
   }

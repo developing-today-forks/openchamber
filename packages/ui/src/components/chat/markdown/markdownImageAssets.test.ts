@@ -108,6 +108,13 @@ describe('Markdown image asset preparation', () => {
     expect(url).not.toContain('outsideFileGrant');
   });
 
+  test('sends the grant with a granted outside file', () => {
+    const url = getPreparedMarkdownImageUrl({ status: 'ready', path: '/tmp/opencode/image.png', outsideFileGrant: 'grant-1' }, '/repo');
+
+    expect(url).toContain('allowOutsideWorkspace=true');
+    expect(url).toContain('outsideFileGrant=grant-1');
+  });
+
   test('loads a workspace image through the local filesystem bridge', async () => {
     requestPaths = [];
 

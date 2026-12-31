@@ -1,5 +1,4 @@
 import { useUIStore } from '@/stores/useUIStore';
-import type { JsonValue } from '@/lib/opencode/model';
 
 interface AppearancePreferences {
   showReasoningTraces?: boolean;
@@ -29,19 +28,6 @@ const sanitizePreferences = (payload?: RawAppearancePayload | null): AppearanceP
   return Object.keys(result).length > 0 ? result : null;
 };
 
-const extractRawAppearance = (data: JsonValue): RawAppearancePayload | null => {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    return null;
-  }
-
-  const payload: RawAppearancePayload = {
-    showReasoningTraces: data.showReasoningTraces,
-    collapsibleThinkingBlocks: data.collapsibleThinkingBlocks,
-  };
-
-  return payload;
-};
-
 export const applyAppearancePreferences = (preferences: AppearancePreferences): void => {
   const store = useUIStore.getState();
 
@@ -65,9 +51,8 @@ export const loadAppearancePreferences = async (): Promise<AppearancePreferences
   }
 
   try {
-    const data: JsonValue = JSON.parse(stored);
-    const payload = extractRawAppearance(data);
-    return sanitizePreferences(payload);
+    // SAFETY: sanitizePreferences checks the value and every field it reads.
+    return sanitizePreferences(JSON.parse(stored) as RawAppearancePayload | null);
   } catch (error) {
     console.warn('Failed to parse stored appearance preferences:', error);
     return null;

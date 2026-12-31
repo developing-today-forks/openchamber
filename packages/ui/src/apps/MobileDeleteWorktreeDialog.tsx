@@ -1,19 +1,19 @@
 import React from 'react';
 import type { Session } from '@/lib/opencode/model';
 
-import { Button } from '@/components/ui/button';
+import { CheckboxLabel } from '@/components/session/CheckboxLabel';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
-import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 import { canDeleteWorktreeBranch, checkUncommittedChanges, type UncommittedChangesCheck } from '@/lib/worktrees/worktreeStatus';
 import { getWorktreeDisplayName, removeProjectWorktree, type ProjectRef } from '@/lib/worktrees/worktreeManager';
 import { deleteWithoutTeardownToast } from '@/lib/worktrees/worktreeRemovalFlow';
 import { describeWorktreeKeepError, moveWorktreeSessionsThenRemove } from '@/lib/worktrees/sessionWorktreeMove';
 import { checkoutHoldsDirectory } from '@/lib/worktrees/worktreePaths';
-import { clearWorktreeRemoval, markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
+import { markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
 import { archiveWorktreeSessionsThenRemove, readSessionsInWorktree, withSessionsNowInWorktree } from '@/lib/worktrees/worktreeUse';
 import { useHeldChildren } from '@/sync/session-children-window';
 import { BoundGitNetworkOperationError, GitOperationResultError } from '@/lib/boundGitNetworkOperation';
@@ -59,6 +59,7 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
   const [deleteRemoteBranch, setDeleteRemoteBranch] = React.useState(false);
   const [keepSessions, setKeepSessions] = React.useState(false);
   const [uncommittedCheck, setUncommittedCheck] = React.useState<UncommittedChangesCheck['outcome'] | 'checking'>('checking');
+  const [unpushedSubmodules, setUnpushedSubmodules] = React.useState<string[]>([]);
   const [remoteName, setRemoteName] = React.useState<string | null>(null);
   const [isProcessing, setIsProcessing] = React.useState(false);
 
@@ -104,9 +105,10 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
     if (!path) return;
     let cancelled = false;
     setUncommittedCheck('checking');
-    void checkUncommittedChanges([path]).then(({ outcome, statusByPath }) => {
+    void checkUncommittedChanges([path]).then(({ outcome, unpushedSubmodules: unpushed, statusByPath }) => {
       if (cancelled) return;
       setUncommittedCheck(outcome);
+      setUnpushedSubmodules(unpushed);
       setRemoteName(statusByPath.get(path)?.upstream?.split('/')[0]?.trim() || null);
     });
     return () => {
@@ -115,7 +117,8 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
   }, [open, worktree?.path]);
 
   const removeWorktree = React.useCallback(async (target: WorktreeMetadata, skipTeardown: boolean): Promise<boolean> => {
-    await removeProjectWorktree(project, target, {
+    const removedHere = await removeProjectWorktree(project, target, {
+      discardChanges: uncommittedCheck !== 'clean' || unpushedSubmodules.length > 0,
       deleteRemoteBranch: canDeleteBranch && deleteRemoteBranch,
       deleteLocalBranch: canDeleteBranch && deleteLocalBranch,
       remoteName: remoteName ?? undefined,
@@ -126,16 +129,16 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
       skipTeardown,
     });
 
-    if (normalizePath(useDirectoryStore.getState().currentDirectory) === worktreePath && normalizePath(project.path)) {
+    if (removedHere && normalizePath(useDirectoryStore.getState().currentDirectory) === worktreePath && normalizePath(project.path)) {
       useDirectoryStore.getState().setDirectory(normalizePath(project.path), { showOverlay: false });
     }
     return true;
-  }, [deleteLocalBranch, deleteRemoteBranch, git, canDeleteBranch, project, remoteName, sourceControl, worktreePath]);
+  }, [deleteLocalBranch, deleteRemoteBranch, git, canDeleteBranch, project, remoteName, sourceControl, uncommittedCheck, unpushedSubmodules, worktreePath]);
   const removeWorktreeInBackground = React.useCallback((target: WorktreeMetadata, sessionIds: string[], keepInProject: boolean) => {
     const name = getWorktreeDisplayName(target);
     const run = async (skipTeardown: boolean, attemptSessionIds: string[]): Promise<void> => {
       const toastId = toast.loading(t('sessions.sidebar.sessionDialogs.worktree.removingTitle', { name }));
-      markWorktreeRemoving(target.path);
+      const removal = markWorktreeRemoving(target.path);
       try {
         if (keepInProject) {
           const kept = await moveWorktreeSessionsThenRemove({
@@ -191,11 +194,11 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
           ...(error instanceof Error
             ? deleteWithoutTeardownToast(error, t('sessions.sidebar.sessionDialogs.worktree.deleteWithoutTeardown'), () => {
               void run(true, withSessionsNowInWorktree(attemptSessionIds, target.path));
-            })
+            }, removal.isCurrent)
             : undefined),
         });
       } finally {
-        clearWorktreeRemoval(target.path);
+        removal.clear();
       }
     };
     void run(false, sessionIds);
@@ -212,10 +215,9 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
   const worktreeName = worktree.branch || worktree.label || worktree.path;
 
   const toggle = (checked: boolean, onChange: (value: boolean) => void, label: string, disabled?: boolean) => (
-    <label className={cn('oc-tile flex min-h-11 items-center justify-between gap-3 rounded-lg px-3', disabled && 'opacity-50')}>
-      <span className="typography-meta font-medium text-foreground">{label}</span>
-      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} />
-    </label>
+    <CheckboxLabel checked={checked} onChange={onChange} disabled={disabled} className="oc-tile flex min-h-11 gap-3 rounded-lg px-3 typography-meta font-medium text-foreground">
+      {label}
+    </CheckboxLabel>
   );
 
   return (
@@ -224,19 +226,21 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
       onClose={onClose}
       title={t('mobile.projectEdit.deleteWorktreeTitle')}
       footer={
-        <div className="flex gap-2">
-          <Button variant="ghost" className="flex-1" onClick={onClose} disabled={isProcessing}>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={onClose} disabled={isProcessing}>
             {t('projectEditDialog.actions.cancel')}
           </Button>
           <Button
-            variant="destructive"
-            className="flex-1"
+            variant="destructive-confirm"
             onClick={() => void handleConfirm()}
             disabled={isProcessing || uncommittedCheck === 'checking'}
+            aria-busy={uncommittedCheck === 'checking'}
           >
-            {uncommittedCheck === 'failed'
-              ? t('sessions.sidebar.sessionDialogs.actions.deleteAnyway')
-              : t('mobile.projectEdit.deleteWorktreeConfirmButton')}
+            <ButtonFeedback state={uncommittedCheck === 'checking' ? 'pending' : null}>
+              {uncommittedCheck === 'failed'
+                ? t('sessions.sidebar.sessionDialogs.actions.deleteAnyway')
+                : t('mobile.projectEdit.deleteWorktreeConfirmButton')}
+            </ButtonFeedback>
           </Button>
         </div>
       }
@@ -247,11 +251,17 @@ export const MobileDeleteWorktreeDialog: React.FC<MobileDeleteWorktreeDialogProp
         </p>
 
         {uncommittedCheck === 'dirty' || uncommittedCheck === 'failed' ? (
-          <p className="rounded-lg bg-[var(--status-warning-background)] px-3 py-2.5 typography-meta text-foreground">
+          <Banner tone="warning">
             {uncommittedCheck === 'dirty'
               ? t('mobile.projectEdit.deleteWorktreeDirty')
               : t('sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning')}
-          </p>
+          </Banner>
+        ) : null}
+
+        {uncommittedCheck !== 'checking' && unpushedSubmodules.length > 0 ? (
+          <Banner tone="warning">
+            {t('sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning', { paths: unpushedSubmodules.join(', ') })}
+          </Banner>
         ) : null}
 
         {linkedSessions.length > 0 ? (

@@ -218,3 +218,28 @@ describe('useSessionDisplayStore session row display', () => {
     });
   });
 });
+
+test('a reload restores hidden machines synchronously from local storage', async () => {
+  const initialState = useSessionDisplayStore.getState();
+  const originalStorage = useSessionDisplayStore.persist.getOptions().storage;
+  let stored: string | null = null;
+  const storage = createJSONStorage<Partial<typeof initialState>>(() => ({
+    getItem: () => stored,
+    setItem: (_name, value) => { stored = value; },
+    removeItem: () => { stored = null; },
+  }));
+  useSessionDisplayStore.persist.setOptions({ storage });
+  try {
+    expect(useSessionDisplayStore.getInitialState().showOtherMachines).toBe(true);
+    useSessionDisplayStore.getState().setShowOtherMachines(false);
+    const saved = stored;
+    useSessionDisplayStore.setState(useSessionDisplayStore.getInitialState());
+    stored = saved;
+    const hydration = useSessionDisplayStore.persist.rehydrate();
+    expect(useSessionDisplayStore.getState().showOtherMachines).toBe(false);
+    await hydration;
+  } finally {
+    useSessionDisplayStore.persist.setOptions({ storage: originalStorage });
+    useSessionDisplayStore.setState(initialState);
+  }
+});

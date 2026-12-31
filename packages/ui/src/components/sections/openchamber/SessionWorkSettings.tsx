@@ -18,6 +18,7 @@ import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
 import { selectSafetyNetAvailable, useRoutingStore } from '@/stores/useRoutingStore';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useUIStore, type SessionWorkEntry } from '@/stores/useUIStore';
+import { doneHintSwitchState } from './doneHintSwitch';
 import { resetSessionWorkAutoDoneCooldown, SESSION_WORK_AUTO_DONE_DAY_OPTIONS } from '@/sync/session-work-auto-done';
 
 /**
@@ -73,12 +74,14 @@ export const SessionWorkSettings: React.FC = () => {
   const isVSCode = isVSCodeRuntime();
   const enabled = useUIStore((state) => state.sessionWorkEnabled);
   const setEnabled = useUIStore((state) => state.setSessionWorkEnabled);
+  const doneHintEnabled = useUIStore((state) => state.sessionDoneHintEnabled);
+  const setDoneHintEnabled = useUIStore((state) => state.setSessionDoneHintEnabled);
+  const jevAvailable = useRoutingStore(selectSafetyNetAvailable);
+  const doneHintSwitch = doneHintSwitchState({ saved: doneHintEnabled, workEnabled: enabled, jevAvailable });
   const autoDoneDays = useUIStore((state) => state.sessionWorkAutoDoneDays);
   const setAutoDoneDays = useUIStore((state) => state.setSessionWorkAutoDoneDays);
   const showChatsSection = useSessionDisplayStore((state) => state.showChatsSection);
   const setShowChatsSection = useSessionDisplayStore((state) => state.setShowChatsSection);
-  const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
-  const setShowSubagentSessions = useSessionDisplayStore((state) => state.setShowSubagentSessions);
 
   const dayOptions = React.useMemo(() => {
     const values = new Set<number>(SESSION_WORK_AUTO_DONE_DAY_OPTIONS);
@@ -106,23 +109,22 @@ export const SessionWorkSettings: React.FC = () => {
           />
         )}
         <SettingsCheckboxRow
-          settingsItem="sessions.show-subagents"
-          checked={showSubagentSessions}
-          onChange={(checked) => {
-            setShowSubagentSessions(checked);
-            void updateDesktopSettings({ sidebarShowSubagentSessions: checked });
-          }}
-          label={t('settings.openchamber.defaults.field.showSubagents')}
-          ariaLabel={t('settings.openchamber.defaults.field.showSubagents')}
-          info={t('settings.openchamber.defaults.field.showSubagentsInfo')}
-        />
-        <SettingsCheckboxRow
           settingsItem="sessions.work-enabled"
           checked={enabled}
           onChange={setEnabled}
           label={t('settings.openchamber.sessionWork.field.enabled')}
           ariaLabel={t('settings.openchamber.sessionWork.field.enabled')}
           info={t('settings.openchamber.sessionWork.info')}
+        />
+        <SettingsCheckboxRow
+          settingsItem="sessions.work-done-hint"
+          checked={doneHintSwitch.checked}
+          onChange={setDoneHintEnabled}
+          disabled={doneHintSwitch.disabled}
+          label={t('settings.openchamber.sessionWork.field.doneHint')}
+          ariaLabel={t('settings.openchamber.sessionWork.field.doneHint')}
+          info={t('settings.openchamber.sessionWork.field.doneHintInfo')}
+          footer={doneHintSwitch.showAccessNote ? <JevAccessNote /> : undefined}
         />
         {isVSCode ? null : <SessionWorkEntryField disabled={!enabled} />}
       </div>

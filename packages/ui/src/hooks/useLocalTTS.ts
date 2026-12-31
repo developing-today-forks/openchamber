@@ -1,13 +1,20 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { languageVoiceRequest } from '@/lib/voice/languageVoices';
 import type { ReadingPlayback } from '@/lib/voice/readingAudioFocus';
+
+export function localSpeechControls(config: { speechRate: number; speechPitch: number; speechVolume: number }) {
+    return { speed: config.speechRate, pitch: config.speechPitch, volume: config.speechVolume };
+}
 
 export interface LocalTTSSpeakOptions {
     beforePlayback?: (playback: ReadingPlayback) => Promise<void>;
     model?: string;
     speakerId?: number;
     speed?: number;
+    pitch?: number;
+    volume?: number;
     language?: 'auto';
     onStart?: () => void;
     onEnd?: () => void;
@@ -19,6 +26,7 @@ interface TtsSpeakRequestBody {
     model?: string;
     speakerId?: number;
     speed?: number;
+    pitch?: number;
     language?: 'auto';
     languageSample?: string;
 }
@@ -28,7 +36,7 @@ export interface UseLocalTTSReturn {
     error: string | null;
     speak: (text: string, options?: LocalTTSSpeakOptions) => Promise<void>;
     stop: () => void;
-    unlockAudio: () => Promise<void>;
+    unlockAudio: () => void;
 }
 
 const MIN_CHUNK_CHARS = 60;
@@ -113,12 +121,11 @@ export function useLocalTTS(): UseLocalTTSReturn {
     const audioSourceRef = useRef<AudioBufferSourceNode | null>(null);
     const sessionRef = useRef<PlaybackSession | null>(null);
 
-    const unlockAudio = useCallback(async (): Promise<void> => {
+    const unlockAudio = useCallback(() => {
         try {
             const ctx = getAudioContext();
-            if (ctx.state === 'suspended') {
-                await ctx.resume();
-            }
+            if (ctx.state === 'running') return;
+            void ctx.resume().catch(() => {});
             const buffer = ctx.createBuffer(1, 1, 22050);
             const source = ctx.createBufferSource();
             source.buffer = buffer;
@@ -172,7 +179,9 @@ export function useLocalTTS(): UseLocalTTSReturn {
             if (typeof options?.speakerId === 'number') speakBody.speakerId = options.speakerId;
             if (typeof options?.speed === 'number') speakBody.speed = options.speed;
             speakBody.language = options?.language;
+            speakBody.pitch = options?.pitch;
             speakBody.languageSample = languageSample;
+            Object.assign(speakBody, languageVoiceRequest('local', options?.language));
             const response = await runtimeFetch('/api/dictation/tts/speak', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -200,7 +209,10 @@ export function useLocalTTS(): UseLocalTTSReturn {
             await new Promise<void>((resolve) => {
                 const source = ctx.createBufferSource();
                 source.buffer = audioBuffer;
-                source.connect(ctx.destination);
+                const gain = ctx.createGain();
+                gain.gain.value = options?.volume ?? 1;
+                source.connect(gain);
+                gain.connect(ctx.destination);
                 audioSourceRef.current = source;
                 source.onended = () => {
                     if (audioSourceRef.current === source) {

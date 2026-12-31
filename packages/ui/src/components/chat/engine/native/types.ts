@@ -1,14 +1,17 @@
 import type { DeviceInfo } from '@/lib/device';
+import type { Agent } from '@/lib/opencode/model';
 import type { UIStore } from '@/stores/ui/types';
 import type { useI18n } from '@/lib/i18n';
 import type { IslandSink, OverlaySink } from './islandHub';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import type { MobileAppActions } from '@/apps/mobileAppContext';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
+import type { ToolPart } from '@/lib/opencode/model';
 import type { NativeUserEnvironment } from './user/userEnvironment';
 import type { NativeAssistantEnvironment } from './assistant/assistantEnvironment';
 import type { NoticeEnvironment } from './rows/noticeEnvironment';
 import type { MessageModelAttributionMap } from '../../hooks/useMessageModelAttribution';
+import type { ToolSkill } from '../../message/parts/staticToolDetails';
 
 export type I18nValue = ReturnType<typeof useI18n>;
 
@@ -19,6 +22,8 @@ export type NativeContext = {
     readonly device: DeviceInfo;
     readonly directory: string | undefined;
     readonly sessionId: string;
+    readonly agents: readonly Pick<Agent, 'name' | 'displayName' | 'native'>[];
+    readonly conversationOnlyRewind?: boolean;
     readonly settings?: {
         readonly showToolFileIcons?: boolean;
         readonly showReasoningTraces?: boolean;
@@ -41,10 +46,12 @@ export type NativeContext = {
         readonly mobileActions: MobileAppActions | null;
         readonly openChatLink: (url: string) => void;
         readonly openSubtask?: (sessionId: string, label: string, isMobile: boolean) => void;
-        readonly skillsByName: ReadonlyMap<string, { path?: string }>;
+        readonly skills: readonly ToolSkill[];
         readonly themeVariant: 'light' | 'dark';
         readonly resolvePresentation: (name: string) => GuestToolRule | null;
+        readonly resolveAccent?: (part: ToolPart) => string | undefined;
         readonly clockPaused?: boolean;
+        readonly callsAwaitingPermission?: ReadonlySet<string>;
     };
 };
 

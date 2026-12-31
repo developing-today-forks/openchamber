@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { sanitizeStarterRefs, type DraftStarterRef } from './draftStarters';
 import { createProjectIdFromPath } from './projectId';
+import { traitsOf } from './locations/traits';
 import { runtimeFetch } from './runtime-fetch';
 
 type ProjectRef = { id: string; path: string };
@@ -22,11 +23,6 @@ export interface OpenChamberProjectAction {
   openUrl?: string;
   desktopOpenSshForward?: string;
   source?: ProjectSetupSource;
-}
-
-export interface OpenChamberProjectActionsState {
-  actions: OpenChamberProjectAction[];
-  primaryActionId: string | null;
 }
 
 export type ProjectDraftStarter = DraftStarterRef & { source: ProjectSetupSource };
@@ -146,7 +142,7 @@ const EMPTY_PROJECT_SETUP: ProjectSetup = {
 
 const resolveProjectSetupId = (project: ProjectRef): string => {
   const projectPath = typeof project?.path === 'string' ? project.path.trim() : '';
-  return projectPath ? createProjectIdFromPath(projectPath) : '';
+  return projectPath && !traitsOf(projectPath).foreignDisk ? createProjectIdFromPath(projectPath) : '';
 };
 
 const endpointFor = (projectId: string): string => `/api/projects/${encodeURIComponent(projectId)}/config`;
@@ -233,10 +229,6 @@ export async function updateSharedProjectSetup(project: ProjectRef, patch: Share
   }
 }
 
-export async function getWorktreeSetupCommands(project: ProjectRef): Promise<string[]> {
-  return (await getProjectSetup(project)).setupWorktree;
-}
-
 export async function getWorktreeCreateCommand(project: ProjectRef): Promise<string> {
   return (await getProjectSetup(project)).personal.createWorktreeCommand;
 }
@@ -259,21 +251,6 @@ export async function getProjectDraftStarters(project: ProjectRef): Promise<Proj
 
 export async function saveProjectDraftStarters(project: ProjectRef, starters: DraftStarterRef[]): Promise<boolean> {
   return updateProjectSetup(project, { draftStarters: sanitizeStarterRefs(starters) });
-}
-
-export async function getProjectActionsState(project: ProjectRef): Promise<OpenChamberProjectActionsState> {
-  const setup = await getProjectSetup(project);
-  return { actions: setup.projectActions, primaryActionId: setup.projectActionsPrimaryId };
-}
-
-export async function saveProjectActionsState(
-  project: ProjectRef,
-  value: OpenChamberProjectActionsState,
-): Promise<boolean> {
-  return updateProjectSetup(project, {
-    projectActions: value.actions.map(withoutSource),
-    projectActionsPrimaryId: value.primaryActionId,
-  });
 }
 
 const withoutSource = (action: OpenChamberProjectAction): OpenChamberProjectAction => {

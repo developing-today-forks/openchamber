@@ -1,9 +1,9 @@
-import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { BUILT_IN_SKILL_LOCATION, readCappedFileSync, type DiscoveredSkill, type SkillScope, type SkillSource } from './opencodeConfig';
+import { BUILT_IN_SKILL_LOCATION, type DiscoveredSkill } from './discovered-skills';
+import { readCappedFileSync, type SkillScope, type SkillSource } from './opencodeConfig';
 import { checkOpenCodeDirectoryTrust, openCodeTrust, type OpenCodeTrustGuard } from './opencodeTrust';
 import type { BridgeContext } from './bridge';
 import type { JsonValue } from './project-setup';
@@ -16,6 +16,7 @@ import { execGit } from './bridge-git-process-runtime';
 import { createMagicPromptService, repositoryOfGitResult, workspaceProjectsOf } from './magic-prompts';
 import { createWorktreeRegistry } from '../../web/server/lib/git/worktree-registry.js';
 import { withSettingsFileLock } from '../../web/server/lib/settings/settings-lock.js';
+import { resetUnmarkedChangesView } from '../../web/server/lib/settings/settings-changes-view.js';
 import { publishSettingsFile } from '../../web/server/lib/settings/settings-publication.js';
 import { resolveWorkspaceFolders } from './workspaceResolver';
 import { dropUnorderedSessionCostChanges } from './settings-session-cost';
@@ -149,19 +150,6 @@ const inferSkillScopeAndSourceFromLocation = (location: string, workingDirectory
     return { scope: 'project', source };
   }
 
-  const home = os.homedir();
-  const userRoots = [
-    OPENCODE_CONFIG_DIR,
-    path.join(home, '.opencode'),
-    path.join(home, '.claude', 'skills'),
-    path.join(home, '.agents', 'skills'),
-    process.env.OPENCODE_CONFIG_DIR ? path.resolve(process.env.OPENCODE_CONFIG_DIR) : null,
-  ].filter((value): value is string => Boolean(value));
-
-  if (userRoots.some((root) => isPathInside(resolvedPath, root))) {
-    return { scope: 'user', source };
-  }
-
   return { scope: 'user', source };
 };
 
@@ -175,7 +163,7 @@ export const loadSkillBody = async (
   if (skill.path !== BUILT_IN_SKILL_LOCATION || skill.content || !apiUrl) return skill;
   const route = `/api/experimental/skill/${encodeURIComponent(skill.id ?? skill.name)}/file/SKILL.md`;
   if (await checkOpenCodeDirectoryTrust(workingDirectory, { path: route, trust })) return skill;
-  const headers = new Headers(ctx?.manager?.getOpenCodeAuthHeaders());
+  const headers = new Headers(ctx?.manager?.getOpenCodeAuthHeaders(apiUrl));
   if (workingDirectory) headers.set('x-opencode-directory', encodeURIComponent(workingDirectory));
   try {
     const response = await fetch(new URL(route, apiUrl).toString(), { headers, signal: AbortSignal.timeout(8_000) });
@@ -240,8 +228,11 @@ export const fetchOpenCodeSkillsFromApi = async (
         if (!name || !location) {
           return null;
         }
+        const guidance = typeof item.description === 'string' && item.autoinvoke !== false
+          ? { modelSkillId: String(item.id || name) } : {};
         if (location === BUILT_IN_SKILL_LOCATION) {
           return {
+            ...guidance,
             id: String(item?.id || name),
             name,
             path: location,
@@ -253,6 +244,7 @@ export const fetchOpenCodeSkillsFromApi = async (
         }
         const inferred = inferSkillScopeAndSourceFromLocation(location, workingDirectory);
         return {
+          ...guidance,
           name,
           path: location,
           scope: inferred.scope,
@@ -348,9 +340,9 @@ const readSharedSettingsFromDisk = (ctx?: BridgeContext, recover = false) => {
   const settings = onDisk ?? (blankSettings ? instancePartOf(globalStateSettingsOf(ctx)) : {});
   const preferences = readPreferencesFromDisk(readText);
   const fields = preferences.status === 'ok' ? preferences.fields : seedPreferencesFrom(stripDerived(settings), Date.now());
-  const document = preferences.status === 'unreadable'
+  const { settings: document } = resetUnmarkedChangesView(preferences.status === 'unreadable'
     ? settings
-    : { ...instancePartOf(settings), ...flattenPreferences(fields, VSCODE_SETTINGS_SURFACE) };
+    : { ...instancePartOf(settings), ...flattenPreferences(fields, VSCODE_SETTINGS_SURFACE) });
   return { settings, preferences, fields, document, blankSettings, blankPreferences };
 };
 
@@ -390,9 +382,9 @@ const stripDerived = (source: SettingsDocument): SettingsDocument => {
 let initializingSettings: Promise<void> | null = null;
 let pendingMigrationContext: BridgeContext | undefined;
 
-const globalStateSettingsOf = (ctx?: BridgeContext) => stripDerived(
+const globalStateSettingsOf = (ctx?: BridgeContext) => resetUnmarkedChangesView(stripDerived(
   ctx?.context?.globalState.get<SettingsDocument>(SETTINGS_KEY) || {},
-);
+)).settings;
 
 const missingGlobalStateSettings = (snapshot: ReturnType<typeof readSharedSettingsFromDisk>, ctx?: BridgeContext) =>
   migratedGlobalState || snapshot.blankSettings
@@ -520,7 +512,7 @@ export const persistSettings = async (changes: SettingsDocument, ctx?: BridgeCon
 
   if ('sessionGoalDefaultBudget' in restChanges) {
     const budget = restChanges.sessionGoalDefaultBudget;
-    if (typeof budget !== 'number' || !Number.isFinite(budget) || budget <= 0) {
+    if (typeof budget !== 'number' || !Number.isFinite(budget) || budget < 1) {
       delete restChanges.sessionGoalDefaultBudget;
     }
   }

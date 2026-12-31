@@ -1,6 +1,6 @@
-import type { WorktreeMetadata } from '@/types/worktree';
 import type { NotificationPayload } from '@/lib/notifications/notificationShapes';
 import type { DesktopSettings } from '@/lib/settings/registry';
+import type { SettingsUpdatePayload } from './project-types';
 import type { GitIdentityProfile, GitIdentitySummary } from './git-identity';
 import type { GitPathUnavailableReason } from './git-path-diff';
 import type { GitWorktreeValidationResult } from './worktree-validation';
@@ -10,13 +10,15 @@ export type { GitWorktreeValidationResult };
 import type { PushAPI } from './push';
 import type { JsonValue } from '@openchamber/sdk';
 import type { FilesAPI } from './files-api';
+import type { HubAgentsAPI, RemoteClientRecord } from './remote-client-record';
+export type { RemoteClientRecord } from './remote-client-record';
 import type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
 import type { RepositoryReferenceDetail } from './repository-reference-detail';
 import type { SetAssigneesInput, SetIssueStateInput } from '../source-control/mutation-writes';
 import type { SourceControlBranchWrites } from './source-control-branch-writes';
 export { SourceControlInstanceAliasError, SourceControlInstanceOtherProviderError } from './source-control-errors';
 export type { RepositoryReferenceReviewer } from './repositoryReferenceTypes';
-export type { FilesAPI, FileTextEncoding, TextFileReadResult } from './files-api';
+export type { FileDownloadProgress, FileDownloadResult, FileDownloadTransfer, FileReadOptions, FilesAPI, FileTextEncoding, TextFileReadResult } from './files-api';
 import type {
   ChangeRequest,
   ChangeRequestContext,
@@ -246,7 +248,7 @@ export interface GitStatus {
   upstreamComparison?: GitRemoteComparison | null;
   files: GitStatusFile[];
   isClean: boolean;
-  unborn?: boolean;
+  unborn?: boolean; headCommit?: string | null;
   diffStats?: {
     staged: Record<string, { insertions: number; deletions: number }>;
     working: Record<string, { insertions: number; deletions: number }>;
@@ -374,22 +376,6 @@ export interface GitPushResult {
   }>;
   repo: string;
   ref: unknown;
-}
-
-export interface GitPullResult {
-  success: boolean;
-  summary: GitCommitSummary;
-  files: string[];
-  insertions: number;
-  deletions: number;
-  conflict?: boolean;
-  conflictFiles?: string[];
-}
-
-export interface GitPullOptions {
-  remote?: string;
-  branch?: string;
-  rebase?: boolean;
 }
 
 export type GitNetworkTransportMode = 'managed' | 'system' | 'anonymous';
@@ -977,6 +963,7 @@ export interface GitCheckoutTrustInspection {
 
 export interface RemoveGitWorktreePayload {
   directory: string;
+  discardChanges?: boolean;
   deleteLocalBranch?: boolean;
   teardownCommand?: string;
 }
@@ -1063,7 +1050,6 @@ interface GitWorktreeAPI {
   list(directory: string): Promise<GitWorktreeInfo[]>;
   validate?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeValidationResult>;
   bootstrapStatus?(directory: string): Promise<GitWorktreeBootstrapStatus>;
-  preview?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult>;
   create?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult>;
   remove?(directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }>;
   teardown?(directory: string, payload: TeardownGitWorktreePayload): Promise<{ success: boolean }>;
@@ -1099,34 +1085,25 @@ export interface GitAPI {
   getGitUnpushedBranchCounts(directory: string, branches: string[]): Promise<GitUnpushedBranchCounts>;
   deleteGitBranch(directory: string, payload: GitDeleteBranchPayload): Promise<{ success: boolean }>;
   removeRemote(directory: string, payload: GitRemoveRemotePayload): Promise<{ success: boolean }>;
-  generateCommitMessage?(directory: string, files: string[], options?: { zenModel?: string; providerId?: string; modelId?: string }): Promise<{ message: GeneratedCommitMessage }>;
-  generatePullRequestDescription?(
-    directory: string,
-    payload: { base: string; head: string; context?: string; zenModel?: string; providerId?: string; modelId?: string }
-  ): Promise<GeneratedPullRequestDescription>;
   listGitWorktrees(directory: string): Promise<GitWorktreeInfo[]>;
   validateGitWorktree?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeValidationResult>;
   getGitWorktreeBootstrapStatus?(directory: string): Promise<GitWorktreeBootstrapStatus>;
-  previewGitWorktree?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult>;
   createGitWorktree?(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult>;
   deleteGitWorktree?(directory: string, payload: RemoveGitWorktreePayload): Promise<{ success: boolean }>;
   createGitCommit?(directory: string, message: string, options?: CreateGitCommitOptions): Promise<GitCommitResult>;
-  gitPush?(directory: string, options?: { remote?: string; branch?: string; options?: string[] | { [key: string]: JsonValue } }): Promise<GitPushResult>;
-  gitPull?(directory: string, options?: GitPullOptions): Promise<GitPullResult>;
-  gitFetch?(directory: string, options?: { remote?: string; branch?: string }): Promise<{ success: boolean }>;
   planNetworkOperation(request: GitNetworkOperationRequest): Promise<GitNetworkOperationPlan>;
   issueContributorDestination(request: GitContributorDestinationRequest): Promise<GitContributorDestinationSelection>;
   listContributorDestinations(directory: string): Promise<GitContributorDestinationCandidates>;
   inspectCheckoutTrust(directory: string): Promise<GitCheckoutTrustInspection>;
   decideCheckoutTrust(directory: string, digest: string, decision: 'run' | 'skip'): Promise<{ state: string }>;
   executeNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
-  getNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
-  cancelNetworkOperation(operationId: string): Promise<GitNetworkOperation>;
+  getNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation>;
+  cancelNetworkOperation(operationId: string, directory?: string | null): Promise<GitNetworkOperation>;
   managedSshCredentials?(intent: GitManagedSshIntent): Promise<GitManagedSshResult>;
   configureTransportBinding?(intent: GitTransportBindingIntent): Promise<GitTransportBindingResult>;
   removeTransportBinding?(intent: GitTransportBindingRemovalIntent): Promise<GitTransportBindingRemovalResult>;
   configureAuxiliaryBinding?(intent: GitAuxiliaryBindingIntent): Promise<GitAuxiliaryBindingResult>;
-  listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[] }>;
+  listGitStashes(directory: string): Promise<{ stashes: GitStashEntry[]; hashActions?: import('./gitStash').GitStashHashActions }>;
   countGitStashFiles(directory: string, refs: string[]): Promise<{ counts: Record<string, number> }>;
   stashGitChanges(directory: string, options?: { message?: string }): Promise<{ success: boolean; created: boolean; message: string; output: string }>;
   applyGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }>;
@@ -1139,7 +1116,7 @@ export interface GitAPI {
   addChangeIdToHead?(directory: string, expectedHead: string): Promise<{ sha: string; changeId: string }>;
   getCommitFiles?(directory: string, hash: string): Promise<GitCommitFilesResponse>;
   getGitCommitDiff?(directory: string, options: GetGitCommitDiffOptions): Promise<GitDiffResponse>;
-  getCommitFileDiff?(directory: string, hash: string, filePath: string, isBinary: boolean): Promise<CommitFileDiffResponse>;
+  getCommitFileDiff?(directory: string, hash: string, filePath: string, isBinary: boolean, previousPath?: string): Promise<CommitFileDiffResponse>;
   getCurrentGitIdentity?(directory: string): Promise<GitIdentitySummary | null>;
   hasLocalIdentity?(directory: string): Promise<boolean>;
   setGitIdentity?(directory: string, profileId: string): Promise<{ success: boolean; profile: GitIdentityProfile | null }>;
@@ -1159,8 +1136,6 @@ export interface GitAPI {
   cherryPick?(directory: string, hash: string): Promise<CherryPickResponse>;
   revertCommit?(directory: string, hash: string): Promise<RevertCommitResponse>;
   resetToCommit?(directory: string, hash: string, mode: 'soft' | 'mixed' | 'hard', force?: boolean): Promise<ResetToCommitResponse>;
-  stash(directory: string, options?: { message?: string; includeUntracked?: boolean }): Promise<{ success: boolean }>;
-  stashPop(directory: string): Promise<{ success: boolean }>;
   getConflictDetails?(directory: string): Promise<MergeConflictDetails>;
   validateWorktreeDirectory?(directory: string, worktreeRoot: string): Promise<{
     valid: boolean;
@@ -1169,16 +1144,6 @@ export interface GitAPI {
     resolvedCwd: string | null;
   }>;
   resolveRepositoryPrefix?(directory: string): Promise<string>;
-  canonicalizeWorktreeState?(directory: string): Promise<{
-    worktreeRoot: string | null;
-    cwd: string | null;
-    branch: string | null;
-    headState: 'branch' | 'detached' | 'unborn';
-    worktreeStatus: 'pending' | 'ready' | 'missing' | 'invalid' | 'not-a-repo';
-    legacy: boolean;
-    degraded: boolean;
-    attentionReason?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect' | null;
-  }>;
   worktree?: GitWorktreeAPI;
 }
 
@@ -1271,30 +1236,7 @@ export type FileContentSearchOutcome =
   | { status: 'invalid-pattern'; message: string }
   | { status: 'unavailable' };
 
-export interface ProjectEntry {
-  id: string;
-  path: string;
-  label?: string;
-  labelSource?: 'auto' | 'manual';
-  icon?: string | null;
-  iconImage?: {
-    mime: string;
-    updatedAt: number;
-    source: 'custom' | 'auto';
-  } | null;
-  iconBackground?: string | null;
-  color?: string | null;
-  defaultAgent?: string;
-  defaultModel?: string;
-  defaultVariant?: string;
-  addedAt?: number;
-  lastOpenedAt?: number;
-  sidebarCollapsed?: boolean;
-  /** Keeps this project's sessions out of the In work zone. Absent means shown. */
-  hiddenFromWork?: boolean;
-  /** Keeps this project out of the List view's All sessions. Absent means shown. */
-  hiddenFromAllSessions?: boolean;
-}
+export type { ProjectEntry, SettingsUpdatePayload } from './project-types';
 
 export type SettingsPayload = DesktopSettings;
 
@@ -1305,30 +1247,8 @@ export interface SettingsLoadResult {
 
 export interface SettingsAPI {
   load(): Promise<SettingsLoadResult>;
-  save(changes: Partial<SettingsPayload>, options?: { keepalive?: boolean }): Promise<SettingsPayload>;
-
+  save(changes: SettingsUpdatePayload, options?: { keepalive?: boolean }): Promise<SettingsPayload>;
   restartOpenCode?: () => Promise<{ restarted: boolean }>;
-}
-
-export interface DirectoryPermissionRequest {
-  path: string;
-}
-
-interface DirectoryPermissionResult {
-  success: boolean;
-  path?: string;
-  error?: string;
-}
-
-export interface StartAccessingResult {
-  success: boolean;
-  error?: string;
-}
-
-export interface PermissionsAPI {
-  requestDirectoryAccess(request: DirectoryPermissionRequest): Promise<DirectoryPermissionResult>;
-  startAccessingDirectory(path: string): Promise<StartAccessingResult>;
-  stopAccessingDirectory(path: string): Promise<StartAccessingResult>;
 }
 
 export type { NotificationPayload };
@@ -1336,10 +1256,6 @@ export type { NotificationPayload };
 export interface NotificationsAPI {
   notifyAgentCompletion(payload?: NotificationPayload): Promise<boolean>;
   canNotify?: () => boolean | Promise<boolean>;
-}
-
-interface DiagnosticsAPI {
-  downloadLogs(): Promise<{ fileName: string; content: string }>;
 }
 
 export interface EditorAPI {
@@ -1450,7 +1366,7 @@ export type ChangeRequestLiveSummary = RepositoryItemRef & {
 
 export type IssueLiveSummary = RepositoryItemRef & {
   title: string;
-  state: 'open' | 'completed' | 'not_planned';
+  state: 'open' | 'completed' | 'not_planned' | 'duplicate';
 };
 
 export type DiscussionState = 'open' | DiscussionCloseReason;
@@ -1581,8 +1497,8 @@ export interface SourceControlAPI extends SourceControlBranchWrites, SourceContr
   resetRepositoryBinding(intent: SourceControlRepositoryBindingResetIntent): Promise<SourceControlBindingRead>;
   repositoryProviderBindingMutate(input: SourceControlProviderBindingMutation): Promise<SourceControlBindingRead>;
   authInstances(): Promise<SourceControlIdentity[]>;
-  capabilities(identity: SourceControlIdentity): Promise<SourceControlCapabilities>;
-  authStatus(identity: SourceControlIdentity): Promise<SourceControlAuthStatus>;
+  capabilities(identity: SourceControlIdentity, directory?: string, options?: { noDeviceGrant?: boolean }): Promise<SourceControlCapabilities>;
+  authStatus(identity: SourceControlIdentity, directory?: string): Promise<SourceControlAuthStatus>;
   authStart(identity: SourceControlIdentity): Promise<SourceControlDeviceFlowStart>;
   authComplete(identity: SourceControlIdentity, flowId: string): Promise<SourceControlDeviceFlowComplete>;
   /** GitLab: a token or a 1Password reference (op://…). GitHub: a 1Password reference only. */
@@ -1590,7 +1506,7 @@ export interface SourceControlAPI extends SourceControlBranchWrites, SourceContr
   authSetSshUrl(identity: SourceControlIdentity, sshUrl: string | null): Promise<{ sshUrl: string | null }>;
   setInstanceAliases(identity: SourceControlIdentity, aliases: string[]): Promise<{ aliases: string[] }>;
   authDisconnect(identity: SourceControlIdentity, accountId: string): Promise<{ removed: boolean }>;
-  authActivate(identity: SourceControlIdentity, accountId: string): Promise<SourceControlAuthStatus>;
+  authActivate(identity: SourceControlIdentity, accountId: string, directory?: string): Promise<SourceControlAuthStatus>;
   authSetCliDisabled(identity: SourceControlIdentity, disabled: boolean): Promise<{ disabled: boolean }>;
 
   changeRequestStatus(
@@ -1672,22 +1588,6 @@ export interface SourceControlAPI extends SourceControlBranchWrites, SourceContr
   changeRequestListStatuses(context: SourceControlReadContext, refs: RepositoryItemRef[]): Promise<ChangeRequestListStatusesResult>;
 }
 
-export interface RemoteClientRecord {
-  id: string;
-  label: string;
-  createdAt: string;
-  lastUsedAt: string | null;
-  revokedAt: string | null;
-  expiresAt?: string | null;
-  clientKind?: string | null;
-  authMethod?: string | null;
-  pairingId?: string | null;
-  deviceName?: string | null;
-  devicePlatform?: string | null;
-  usesRelay?: boolean;
-  lastTransport?: 'relay' | 'direct' | null;
-}
-
 export interface PendingPairingRecord {
   id: string;
   label?: string;
@@ -1696,18 +1596,9 @@ export interface PendingPairingRecord {
   usesRelay?: boolean;
 }
 
-export interface RemoteClientCreateResult {
-  client: RemoteClientRecord;
-  token: string;
-}
-
 export interface RemoteClientRevokeResult {
   revoked: boolean;
   client?: RemoteClientRecord;
-}
-
-export interface RemoteClientPurgeRevokedResult {
-  purged: number;
 }
 
 export interface PairingSessionCreateResult {
@@ -1718,23 +1609,19 @@ export interface PairingSessionCreateResult {
     expiresAt?: string;
     secret: string;
   };
-  server: {
-    label: string;
-    candidates: Array<Record<string, unknown>>;
-  };
+  server: { label: string; serverId?: string; candidates: Array<Record<string, unknown>> };
 }
 
-export interface ClientAuthAPI {
+export interface ClientAuthAPI extends HubAgentsAPI {
   listClients(): Promise<RemoteClientRecord[]>;
-  createClient(input?: { label?: string }): Promise<RemoteClientCreateResult>;
   createPairingSession(input?: {
     label?: string;
-    allowedClientKinds?: Array<'mobile' | 'desktop'>;
+    clientName?: string;
+    allowedClientKinds?: Array<'mobile' | 'desktop' | 'hub'>;
     serverUrl?: string;
     includeRelay?: boolean;
     includeDirect?: boolean;
   }): Promise<PairingSessionCreateResult>;
-  purgeRevokedClients(): Promise<RemoteClientPurgeRevokedResult>;
   revokeClient(id: string): Promise<RemoteClientRevokeResult>;
   listPendingPairings(): Promise<PendingPairingRecord[]>;
   cancelPairing(id: string): Promise<{ cancelled: boolean }>;
@@ -1756,7 +1643,7 @@ export interface ClipboardAPI {
 
 export interface RuntimeAPIs {
   themeFiles?: {
-    pick(): Promise<{ status: 'unsupported' } | { status: 'picked'; file: { name: string; size: number; text: string } | null }>;
+    pick(): Promise<{ status: 'unsupported' } | { status: 'picked'; file: { name: string; size: number; text?: string; bytes?: Uint8Array } | null }>;
   };
   clipboard?: ClipboardAPI;
   runtime: RuntimeDescriptor;
@@ -1764,118 +1651,18 @@ export interface RuntimeAPIs {
   git: GitAPI;
   files: FilesAPI;
   settings: SettingsAPI;
-  permissions: PermissionsAPI;
   notifications: NotificationsAPI;
   sourceControl: SourceControlAPI;
   trackers?: TrackerAPI;
   push?: PushAPI;
-  diagnostics?: DiagnosticsAPI;
   clientAuth?: ClientAuthAPI;
   editor?: EditorAPI;
   vscode?: VSCodeAPI;
-  worktrees?: WorktreeMetadata[];
 }
 
 export type RuntimeAPISelector<TValue> = (apis: RuntimeAPIs) => TValue;
 
-type SkillsCatalogSourceId = string;
-
-type SkillsCatalogSourceType = 'github';
-
-export interface SkillsCatalogSource {
-  id: SkillsCatalogSourceId;
-  label: string;
-  description?: string;
-  source: string;
-  defaultSubpath?: string;
-  sourceType?: SkillsCatalogSourceType;
-  stars?: number | null;
-  repoUpdatedAt?: string | null;
-}
-
-interface SkillsCatalogItemInstalledBadge {
-  isInstalled: boolean;
-  scope?: 'user' | 'project';
-  source?: 'opencode' | 'agents' | 'claude';
-}
-
-export interface SkillsCatalogItem {
-  sourceId: SkillsCatalogSourceId;
-  repoSource: string;
-  repoSubpath?: string;
-  gitIdentityId?: string;
-  skillDir: string;
-  skillName: string;
-  frontmatterName?: string;
-  description?: string;
-  installable: boolean;
-  warnings?: string[];
-  installed?: SkillsCatalogItemInstalledBadge;
-}
-
-export interface SkillsCatalogResponse {
-  ok: boolean;
-  sources?: SkillsCatalogSource[];
-  itemsBySource?: Record<SkillsCatalogSourceId, SkillsCatalogItem[]>;
-  error?: { kind: string; message: string };
-}
-
-export interface SkillsCatalogSourceResponse {
-  ok: boolean;
-  items?: SkillsCatalogItem[];
-  error?: { kind: string; message: string };
-}
-
-export interface SkillsRepoScanRequest {
-  source: string;
-  subpath?: string;
-  gitIdentityId?: string;
-}
-
-type SkillsRepoScanError =
-  | { kind: 'authRequired'; message: string; sshOnly: true; identities?: Array<{ id: string; name: string }> }
-  | { kind: 'invalidSource'; message: string }
-  | { kind: 'gitUnavailable'; message: string }
-  | { kind: 'networkError'; message: string }
-  | { kind: 'unknown'; message: string };
-
-export interface SkillsRepoScanResponse {
-  ok: boolean;
-  items?: SkillsCatalogItem[];
-  error?: SkillsRepoScanError;
-}
-
-interface SkillsInstallSelection {
-  skillDir: string;
-}
-
-export interface SkillsInstallRequest {
-  source: string;
-  subpath?: string;
-  sourceId?: string;
-  gitIdentityId?: string;
-  scope: 'user' | 'project';
-  targetSource?: 'opencode' | 'agents';
-  selections: SkillsInstallSelection[];
-  conflictPolicy?: 'prompt' | 'skipAll' | 'overwriteAll';
-  conflictDecisions?: Record<string, 'skip' | 'overwrite'>;
-}
-
-export type SkillsInstallError = SkillsRepoScanError | {
-  kind: 'conflicts';
-  message: string;
-  conflicts: Array<{ skillName: string; scope: 'user' | 'project'; source?: 'opencode' | 'agents' }>;
-};
-
-export interface SkillsInstallResponse {
-  ok: boolean;
-  installed?: Array<{ skillName: string; skillDir?: string; scope: 'user' | 'project'; source?: 'opencode' | 'agents' }>;
-  skipped?: Array<{ skillName: string; reason: string }>;
-  error?: SkillsInstallError;
-  requiresReload?: boolean;
-  requiresManualRestart?: boolean;
-  reloadFailed?: boolean;
-  warning?: string;
-  message?: string;
-  reloadDelayMs?: number;
-}
+export type {
+  SkillsCatalogSource, SkillsCatalogItem, SkillsCatalogResponse, SkillsCatalogSourceResponse,
+  SkillsRepoScanRequest, SkillsRepoScanResponse, SkillsInstallRequest, SkillsInstallError, SkillsInstallResponse,
+} from './skills-catalog';

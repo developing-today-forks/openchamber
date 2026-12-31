@@ -1,4 +1,6 @@
 import tls from 'node:tls';
+import { applyConnectAttemptTimeout } from '../server/lib/network-defaults.js';
+import { guardOpenCodeWatcher } from '../server/lib/inotify.js';
 import { applySystemCertificates } from '../server/lib/system-ca.js';
 import { parseArgs, usage } from './args.mjs';
 import { useHttp1ForFetch } from './http1-fetch.mjs';
@@ -63,13 +65,19 @@ const main = async () => {
   }
 
   applySystemCertificates();
+  applyConnectAttemptTimeout();
   await useHttp1ForFetch();
   fixWindowsFolderWatches();
   installChatMcpPoolCwd();
   const { configureAssets } = await import('./assets.mjs');
   configureAssets(new URL('./assets/', import.meta.url));
-  const { run } = await import('./server.mjs');
-  run({ ...options, version: OPENCODE_VERSION });
+  const { run, databasePath, watchesFiles } = await import('./server.mjs');
+  if (options.command === 'database-path') {
+    process.stdout.write(`${databasePath()}\n`);
+    return;
+  }
+  const releaseWatcher = guardOpenCodeWatcher(watchesFiles() ? process.env.OPENCODE_PARCEL_WATCHER_PATH : undefined);
+  run({ ...options, version: OPENCODE_VERSION, releaseWatcher });
 };
 
 await main();

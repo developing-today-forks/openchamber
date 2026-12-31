@@ -16,9 +16,11 @@ import {
 } from '@/lib/worktrees/worktreeBootstrap';
 import { invalidateResolvedProjectRootCache, resolveProjectRoot } from '@/lib/worktrees/worktreeStatus';
 import { clearWorktreeRemoval, markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
+import { WorktreeKeepStoppedError } from '@/lib/worktrees/worktreeRemovalFlow';
 import { addIntegrateCheckout, publishProjectIntegrateCheckouts } from '@/lib/worktrees/integrateTopology';
 import { toProjectWorktreeListing, type ProjectWorktreeListing } from '@/lib/worktrees/worktreeListing';
 import { checkoutHoldsSubfolder } from '@/lib/worktrees/worktreePaths';
+import { normalizeBranchName } from '@/lib/worktrees/branchSearch';
 import type {
   CreateGitWorktreePayload,
   GitWorktreeBootstrapStatus,
@@ -31,6 +33,7 @@ import type {
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSessionWorktreeStore } from '@/sync/session-worktree-store';
 import { generatedBranchPrefix } from '@/lib/git/branchNameGenerator';
+import { noteMachineWorktrees } from '@/lib/locations/nodes-store';
 
 export type ProjectRef = { id: string; path: string };
 
@@ -63,15 +66,6 @@ const slugifyWorktreeName = (value: string): string => {
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 80);
-};
-
-const normalizeBranchName = (value: string): string => {
-  return value
-    .trim()
-    .replace(/^refs\/heads\//, '')
-    .replace(/^heads\//, '')
-    .replace(/\s+/g, '-')
-    .replace(/^\/+|\/+$/g, '');
 };
 
 const setStoredWorktreeStatus = (directory: string, status: NonNullable<WorktreeMetadata['worktreeStatus']>): void => {
@@ -184,24 +178,7 @@ const joinWorktreeCommands = (args: {
   return joined.trim().length > 0 ? joined : undefined;
 };
 
-const toCreatePayload = (args: {
-  preferredName?: string;
-  setupCommands?: string[];
-  mode?: 'new' | 'existing';
-  worktreeName?: string;
-  branchName?: string;
-  existingBranch?: string;
-  startRef?: string;
-  setUpstream?: boolean;
-  upstreamRemote?: string;
-  upstreamBranch?: string;
-  ensureRemoteName?: string;
-  ensureRemoteUrl?: string;
-  expectedRevision?: string;
-  changeRequestSource?: GitChangeRequestSourceRequest;
-  returnAfterDirectoryCreated?: boolean;
-  taskTitle?: string;
-}, projectDirectory: string): CreateGitWorktreePayload => {
+const toCreatePayload = (args: CreateWorktreeArgs, projectDirectory: string): CreateGitWorktreePayload => {
   const mode = args.mode === 'existing' ? 'existing' : 'new';
 
   const worktreeNameSeed = (args.worktreeName ?? args.preferredName ?? '').trim();
@@ -451,17 +428,14 @@ const readProjectWorktrees = async (projectDirectory: string, isCurrent: () => b
   return toProjectWorktreeListing(await git.worktree.list(projectDirectory), projectDirectory, repositoryRoot);
 };
 
-const readStableProjectWorktrees = async (
-  projectDirectory: string,
-  minimumGeneration = getWorktreeListGeneration(projectDirectory),
-): Promise<WorktreeMetadata[]> => {
+const readStableProjectWorktrees = async (projectDirectory: string): Promise<WorktreeMetadata[]> => {
   const isCurrent = captureRuntimeInstance();
   for (let attempt = 0; attempt < WORKTREE_LIST_MAX_CONVERGENCE_ATTEMPTS; attempt += 1) {
     const generation = getWorktreeListGeneration(projectDirectory);
     const { repositoryRoot, worktrees, integrateCheckouts } = await readProjectWorktrees(projectDirectory, isCurrent);
     if (!isCurrent()) throw new Error('Runtime instance changed');
 
-    if (generation >= minimumGeneration && generation === getWorktreeListGeneration(projectDirectory)) {
+    if (generation === getWorktreeListGeneration(projectDirectory)) {
       _worktreeListCache.set(projectDirectory, { value: worktrees, at: Date.now() });
       publishProjectIntegrateCheckouts(projectDirectory, repositoryRoot, integrateCheckouts);
       return worktrees;
@@ -492,7 +466,7 @@ export async function listProjectWorktrees(project: ProjectRef, options?: { forc
   const inflight = _worktreeListInflight.get(projectDirectory);
   if (inflight && inflight.generation === generation) return inflight.promise;
 
-  const promise = readStableProjectWorktrees(projectDirectory, generation)
+  const promise = readStableProjectWorktrees(projectDirectory)
     .catch((error) => {
       if (
         previousCache
@@ -597,6 +571,7 @@ export async function createWorktree(project: ProjectRef, args: CreateWorktreeAr
     });
   }
 
+  noteMachineWorktrees(projectDirectory, [metadata.path], 'chosen');
   invalidateWorktreeList(projectDirectory);
   invalidateResolvedProjectRootCache();
 
@@ -615,11 +590,7 @@ export async function createWorktree(project: ProjectRef, args: CreateWorktreeAr
         updatedByProject.set(candidateProjectPath, remaining);
       }
     }
-    const existing = updatedByProject.get(ownerProjectPath) ?? [];
-    updatedByProject.set(ownerProjectPath, [
-      ...existing.filter((worktree) => normalizePath(worktree.path) !== createdWorktreePath),
-      metadata,
-    ]);
+    updatedByProject.set(ownerProjectPath, [...(updatedByProject.get(ownerProjectPath) ?? []), metadata]);
     return {
       availableWorktreesByProject: updatedByProject,
       availableWorktrees: [
@@ -707,6 +678,7 @@ export async function archiveProjectWorktree(
 }
 
 export async function removeProjectWorktree(project: ProjectRef, worktree: WorktreeMetadata, options?: {
+  discardChanges?: boolean;
   deleteRemoteBranch?: boolean;
   deleteLocalBranch?: boolean;
   remoteName?: string;
@@ -715,7 +687,7 @@ export async function removeProjectWorktree(project: ProjectRef, worktree: Workt
     git: Pick<GitAPI, 'planNetworkOperation' | 'executeNetworkOperation' | 'getNetworkOperation'>;
   };
   skipTeardown?: boolean;
-}): Promise<void> {
+}): Promise<boolean> {
   const projectDirectory = normalizePath(project.path);
 
   const deleteRemote = Boolean(options?.deleteRemoteBranch);
@@ -725,9 +697,10 @@ export async function removeProjectWorktree(project: ProjectRef, worktree: Workt
   if (deleteRemote && (!branchName || !remoteName || !options?.network)) {
     throw new Error('Remote branch deletion requires an exact tracked remote and runtime authority');
   }
-  markWorktreeRemoving(worktree.path);
+  const removal = markWorktreeRemoving(worktree.path);
   try {
     let teardownCommand = options?.skipTeardown === true ? undefined : await resolveWorktreeTeardownCommand(project, worktree);
+    if (!removal.isCurrent()) throw new WorktreeKeepStoppedError('switched');
     if (deleteRemote && branchName && remoteName && options?.network) {
       const teardownFirst = teardownCommand;
       await runBoundRemoteBranchDelete({
@@ -741,9 +714,11 @@ export async function removeProjectWorktree(project: ProjectRef, worktree: Workt
         git: options.network.git,
       });
       teardownCommand = undefined;
+      if (!removal.isCurrent()) throw new WorktreeKeepStoppedError('switched');
     }
     const raw = await git.worktree.remove(projectDirectory, {
       directory: worktree.path,
+      ...(options?.discardChanges && { discardChanges: true }),
       deleteLocalBranch,
       teardownCommand,
     });
@@ -751,9 +726,11 @@ export async function removeProjectWorktree(project: ProjectRef, worktree: Workt
       throw new Error('Worktree removal failed');
     }
   } catch (error) {
-    clearWorktreeRemoval(worktree.path);
+    removal.clear();
     throw error;
   }
 
+  if (!removal.isCurrent()) return false;
   forgetRemovedWorktree(project, worktree);
+  return true;
 }

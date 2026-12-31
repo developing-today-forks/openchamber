@@ -13,7 +13,6 @@ export const useProjectSettingsTabStore = create<{
 const SEARCH_TARGET_TABS = new Map<string, ProjectSettingsTab>([
   ['projects.default-agent', 'general'],
   ['projects.default-model', 'general'],
-  ['projects.default-thinking', 'general'],
   ['projects.sidebar.work', 'general'],
   ['projects.sidebar.all', 'general'],
   ['projects.notes-todos.repository', 'general'],

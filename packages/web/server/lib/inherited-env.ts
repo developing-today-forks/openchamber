@@ -2,9 +2,10 @@ import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { injectedEnvKeys } from './injected-env.js';
 export { sanitizeNonServerChildEnv, wrapNonServerChildLaunch, formatSandboxApplyFailure, shouldSandboxLaunchOrigin, type ChildLaunchOrigin } from './protected-paths.js';
+import { UI_PASSWORD_VARIABLES } from './ui-auth/password-env.js';
 
 const POSIX_ENV_BINARIES = ['/usr/bin/env', '/bin/env'];
-const PTY_HOST_PRIVATE_VARIABLES = Object.freeze(['ARGV0', 'NODE_CHANNEL_FD']);
+const PTY_HOST_PRIVATE_VARIABLES = Object.freeze(['ARGV0', 'NODE_CHANNEL_FD', ...UI_PASSWORD_VARIABLES]);
 
 const hasBun = (runtime: typeof globalThis): runtime is typeof globalThis & { Bun: unknown } =>
   'Bun' in runtime && typeof runtime.Bun !== 'undefined';

@@ -3,9 +3,13 @@ import {
   readDurableJsonFile,
   writeDurableJsonFile,
 } from '../shared/durable-json-store.js';
-import type { PairingClientKind, PairingDependencies, PairingInput, PairingSession, PairingStore, RedemptionInput, StoreDependencies, StoredPairingSession, StoreInput } from './contracts.js';
-import { hasChmod, isInputArray, isStoreInput, isStoredInput, isString } from './inputs.js';
+import type { PairingClientKind, PairingDependencies, PairingInput, PairingSession, PairingStore, RedemptionInput, StoredPairingSession, StoreInput } from './contracts.js';
+import { constantTimeEqual, hasChmod, isInputArray, isStoreInput, isStoredInput, isString, normalizeOptionalString, normalizeTimestamp } from './inputs.js';
 import { isClientRouteScopeList } from './scopes.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
+import { CLIENT_POLICY_REFUSAL, refusesClientKindByPolicy } from './client-policy.js';
+import type { RequestHandler } from '../shared/http-contracts.js';
+import { resolveClientDedupeKey } from './hub-clients.js';
 
 const STORE_VERSION = 1;
 const PAIRING_ID_PREFIX = 'pair_';
@@ -14,12 +18,6 @@ const FINGERPRINT_BYTES = 4;
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const MAX_LABEL_LENGTH = 80;
 const GENERIC_REDEEM_ERROR = 'Invalid or expired pairing session';
-
-const normalizeOptionalString = (value: string | null | undefined) => {
-  if (value == null) return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
 
 const PAIRING_LABEL_PLACEHOLDER = 'Pair new device';
 
@@ -39,16 +37,9 @@ const normalizeStoredLabel = (value: string | null | undefined) => {
   return clipPairSafe(normalized, MAX_LABEL_LENGTH);
 };
 
-const normalizeTimestamp = (value: string | null | undefined) => {
+export const normalizePairingClientKind = (value: string | null | undefined): PairingClientKind | null => {
   const normalized = normalizeOptionalString(value);
-  if (!normalized) return null;
-  const time = Date.parse(normalized);
-  return Number.isFinite(time) ? new Date(time).toISOString() : null;
-};
-
-const normalizeClientKind = (value: string | null | undefined): PairingClientKind | null => {
-  const normalized = normalizeOptionalString(value);
-  return normalized === 'mobile' || normalized === 'desktop' || normalized === 'programmatic' ? normalized : null;
+  return normalized === 'mobile' || normalized === 'desktop' || normalized === 'programmatic' || normalized === 'hub' ? normalized : null;
 };
 
 const normalizeAllowedClientKinds = (value: readonly string[] | null): PairingClientKind[] => {
@@ -57,15 +48,16 @@ const normalizeAllowedClientKinds = (value: readonly string[] | null): PairingCl
   // names the kind explicitly, so existing pairing links do not silently
   // gain a new redeemable kind.
   if (!value) return ['mobile', 'desktop'];
-  const kinds = value.map(normalizeClientKind).filter((kind) => kind !== null);
+  const kinds = value.map(normalizePairingClientKind).filter((kind) => kind !== null);
   return kinds.length > 0 ? Array.from(new Set(kinds)) : ['mobile', 'desktop'];
 };
 
-const constantTimeEqual = (left: string, right: string, crypto: StoreDependencies['crypto']) => {
-  const leftBuffer = Buffer.from(left, 'hex');
-  const rightBuffer = Buffer.from(right, 'hex');
-  if (leftBuffer.length !== rightBuffer.length) return false;
-  return crypto.timingSafeEqual(leftBuffer, rightBuffer);
+const permittedClientKinds = (allowedClientKinds: PairingInput['allowedClientKinds'], refusesClientKind: (kind: string) => boolean) =>
+  normalizeAllowedClientKinds(isInputArray(allowedClientKinds) ? allowedClientKinds.filter(isString) : null).filter((kind) => !refusesClientKind(kind));
+
+export const refusePairingByPolicy: RequestHandler<Pick<PairingInput, 'allowedClientKinds'> | undefined> = (req, res, next) => {
+  if (permittedClientKinds(req.body?.allowedClientKinds, refusesClientKindByPolicy).length > 0) return next();
+  res.status(403).json({ ...CLIENT_POLICY_REFUSAL });
 };
 
 const publicSession = (session: StoredPairingSession): PairingSession => ({
@@ -101,6 +93,7 @@ export const createClientPairingRuntime = ({
   storePath,
   remoteClientAuthRuntime,
   ttlMs = DEFAULT_TTL_MS,
+  refusesClientKind = () => false,
 }: PairingDependencies = {}) => {
   if (!fsPromises || !path || !crypto || !storePath || !remoteClientAuthRuntime) {
     throw new Error('createClientPairingRuntime requires fsPromises, path, crypto, storePath, and remoteClientAuthRuntime');
@@ -111,21 +104,8 @@ export const createClientPairingRuntime = ({
   const generateId = () => `${PAIRING_ID_PREFIX}${crypto.randomBytes(12).toString('hex')}`;
   const generateSecret = () => crypto.randomBytes(SECRET_BYTES).toString('base64url');
   const generateFingerprint = () => crypto.randomBytes(FINGERPRINT_BYTES).toString('hex').toUpperCase().replace(/^(.{4})(.{4})$/, '$1-$2');
-  let storeMutationQueue = Promise.resolve();
-
-  const withStoreMutation = async <T>(fn: () => Promise<T>): Promise<T> => {
-    const previous = storeMutationQueue;
-    let release: () => void = () => {};
-    storeMutationQueue = new Promise((resolve) => {
-      release = resolve;
-    });
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
-  };
+  const serialize = createKeyedSerializer();
+  const withStoreMutation = <T>(fn: () => Promise<T>) => serialize(storePath, fn);
 
   const normalizeStore = <Raw>(raw: Raw): PairingStore => normalizeStoreInput(isStoreInput(raw) ? raw : null);
   const normalizeStoreInput = (payload: StoreInput | null): PairingStore => ({
@@ -150,6 +130,7 @@ export const createClientPairingRuntime = ({
             cancelledAt: normalizeTimestamp(isString(session.cancelledAt) ? session.cancelledAt : null),
             clientId: normalizeOptionalString(isString(session.clientId) ? session.clientId : null),
             label: normalizeStoredLabel(isString(session.label) ? session.label : null),
+            clientName: normalizeStoredLabel(isString(session.clientName) ? session.clientName : null),
             fingerprint: normalizeOptionalString(isString(session.fingerprint) ? session.fingerprint : null) || generateFingerprint(),
             allowedClientKinds: normalizeAllowedClientKinds(isInputArray(session.allowedClientKinds) ? session.allowedClientKinds.filter(isString) : null),
             createdByClientId: normalizeOptionalString(isString(session.createdByClientId) ? session.createdByClientId : null),
@@ -234,7 +215,9 @@ export const createClientPairingRuntime = ({
     });
   };
 
-  const createPairingSession = async ({ label, allowedClientKinds, createdByClientId, usesRelay, localOnly, scopes }: PairingInput = {}) => {
+  const createPairingSession = async ({ label, clientName, allowedClientKinds, createdByClientId, usesRelay, localOnly, scopes }: PairingInput = {}) => {
+    const kinds = permittedClientKinds(allowedClientKinds, refusesClientKind);
+    if (kinds.length === 0) throw Object.assign(new Error(CLIENT_POLICY_REFUSAL.error), { statusCode: 403, code: CLIENT_POLICY_REFUSAL.code });
     const normalizedScopes = scopes == null ? null : Array.from(new Set(scopes));
     return withStoreMutation(async () => {
       const store = await readStore();
@@ -249,8 +232,9 @@ export const createClientPairingRuntime = ({
         cancelledAt: null,
         clientId: null,
         label: normalizeStoredLabel(isString(label) ? label : null),
+        clientName: normalizeStoredLabel(isString(clientName) ? clientName : null),
         fingerprint: generateFingerprint(),
-        allowedClientKinds: normalizeAllowedClientKinds(isInputArray(allowedClientKinds) ? allowedClientKinds.filter(isString) : null),
+        allowedClientKinds: kinds,
         createdByClientId: normalizeOptionalString(isString(createdByClientId) ? createdByClientId : null),
         usesRelay: usesRelay === true,
         localOnly: localOnly === true,
@@ -305,11 +289,18 @@ export const createClientPairingRuntime = ({
     deviceModel,
     appVersion,
     dedupeKey,
+    hubServerId,
   }: RedemptionInput = {}) => {
     const normalizedId = normalizeOptionalString(isString(pairingId) ? pairingId : null);
     const normalizedSecret = normalizeOptionalString(isString(secret) ? secret : null);
-    const normalizedKind = normalizeClientKind(isString(clientKind) ? clientKind : null) || 'mobile';
-    if (!normalizedId || !normalizedSecret) throw redeemError();
+    const normalizedKind = clientKind === undefined || clientKind === null ? 'mobile' : normalizePairingClientKind(isString(clientKind) ? clientKind : null);
+    if (!normalizedId || !normalizedSecret || normalizedKind === null || refusesClientKind(normalizedKind)) throw redeemError();
+    const dedupe = resolveClientDedupeKey({
+      clientKind: normalizedKind,
+      dedupeKey: normalizeOptionalString(isString(dedupeKey) ? dedupeKey : null),
+      hubServerId: normalizeOptionalString(isString(hubServerId) ? hubServerId : null),
+    });
+    if (!dedupe.ok) throw redeemError();
 
     return withStoreMutation(async () => {
       const store = await readStore();
@@ -322,12 +313,14 @@ export const createClientPairingRuntime = ({
       if (!constantTimeEqual(session.secretHash, hashSecret(normalizedSecret), crypto)) throw redeemError();
 
       const result = await remoteClientAuthRuntime.createClient({
-        label: normalizeOptionalString(session.label),
+        label: normalizedKind === 'hub'
+          ? session.clientName || normalizeOptionalString(isString(clientLabel) ? clientLabel : null)
+          : normalizeOptionalString(session.label),
         fallbackLabel: normalizeOptionalString(isString(clientLabel) ? clientLabel : null)
           || normalizeOptionalString(isString(deviceName) ? deviceName : null)
           || 'Remote client',
         clientKind: normalizedKind,
-        dedupeKey: normalizeOptionalString(isString(dedupeKey) ? dedupeKey : null) || `pairing:${session.id}`,
+        dedupeKey: dedupe.dedupeKey || `pairing:${session.id}`,
         authMethod: 'pairing',
         pairingId: session.id,
         deviceName,

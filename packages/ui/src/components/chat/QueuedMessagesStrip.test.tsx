@@ -19,7 +19,7 @@ const theme = getDefaultTheme(false);
 const themeContext: ThemeContextValue = {
   currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
   reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-  isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+  themeMode: 'light', setThemeMode: () => {},
   lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
 };
 
@@ -117,5 +117,18 @@ describe('QueuedMessagesStrip', () => {
     expect(rowText('First')).toContain('Build');
     expect(rowText('Second')).not.toContain('Plan');
     expect(rowText('Third')).toBe('Thirdeditsend');
+  });
+
+  test('queued audio with the note to its saved copy counts as one attachment and keeps the note for delivery', async () => {
+    const attachment = (id: string, mimeType: string) => ({
+      id, file: new File(['x'], 'beeps.wav', { type: mimeType }), dataUrl: `data:${mimeType};base64,eA==`,
+      mimeType, filename: 'beeps.wav', size: 1, source: 'local' as const,
+    });
+    const message = { ...queued('q1', 'Listen'), attachments: [attachment('a1', 'audio/wav'), attachment('a1-saved-copy', 'text/plain')] };
+    await setQueue(message);
+    expect(host.textContent).toContain('+1 file(s)');
+    expect(host.textContent).not.toContain('+2');
+    expect(useMessageQueueStore.getState().queuedMessages[getMessageQueueKey(target)]?.[0]?.attachments?.map((file) => file.id))
+      .toEqual(['a1', 'a1-saved-copy']);
   });
 });

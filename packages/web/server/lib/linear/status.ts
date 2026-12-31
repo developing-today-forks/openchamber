@@ -1,12 +1,11 @@
-import fs from 'fs';
 import path from 'path';
-import { renameSyncWithRetry, writeFileSyncExclusiveTemp } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { getLinearAuth, getLinearAuthFilePath, getLinearSessionCommentsEnabled } from './auth.js';
 import { createLinearIssueComment } from './issues.js';
 import { isPlainObject, isString, readTrimmedString } from './parse.js';
 import { buildSessionOpenUrl, buildSessionStatusComment, isPublicSessionOrigin, readSessionOrigin } from '../trackers/session-origin.js';
 import type { TrackerSessionStatusKind, TrackerSessionStatusResult } from '../trackers/tracker-contract.js';
+import { writeJsonFile } from './json-file.js';
 
 interface LinearSessionStatusInput {
   kind?: unknown;
@@ -61,31 +60,6 @@ const inflight = new Map<string, Promise<TrackerSessionStatusResult>>();
 
 function statusFile() {
   return path.join(path.dirname(getLinearAuthFilePath()), 'linear-session-status.json');
-}
-
-function writeJsonFile(filePath: string, payload: Record<string, LinearSessionStatusRecord | undefined>) {
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  const tmpFile = writeFileSyncExclusiveTemp(
-    (target, contents, options) => fs.writeFileSync(target, contents, options),
-    filePath,
-    JSON.stringify(payload, null, 2),
-  );
-  // Best-effort only: the temp file is already created 0600 above, so a
-  // chmod failure here cannot leave a world-readable status file.
-  try {
-    fs.chmodSync(tmpFile, 0o600);
-  } catch {
-    void 0;
-  }
-  renameSyncWithRetry((from, to) => fs.renameSync(from, to), tmpFile, filePath);
-  try {
-    fs.chmodSync(filePath, 0o600);
-  } catch {
-    void 0;
-  }
 }
 
 export {

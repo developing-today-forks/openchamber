@@ -2,6 +2,7 @@ import path from 'node:path';
 import { availableParallelism, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { configDefaults, defineConfig } from 'vitest/config';
+import WeightedShards from './test/weighted-shards.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const maxWorkers = Math.max(1, Math.min(4, availableParallelism() - 1));
@@ -10,6 +11,7 @@ export default defineConfig({
   resolve: {
     alias: [
       { find: 'bun:test', replacement: path.resolve(here, './test/bun-test-shim.ts') },
+      { find: '@openchamber/account-core', replacement: path.resolve(here, '../account-core/src/index.ts') },
       { find: '@openchamber/sdk/schemas', replacement: path.resolve(here, '../sdk/src/schemas.ts') },
       { find: '@openchamber/sdk/ui', replacement: path.resolve(here, '../sdk/src/ui/index.ts') },
       { find: '@openchamber/sdk', replacement: path.resolve(here, '../sdk/src/index.ts') },
@@ -20,12 +22,13 @@ export default defineConfig({
   },
   test: {
     maxWorkers,
+    sequence: { sequencer: WeightedShards },
     include: [...configDefaults.include, '../ui/src/**/*.vitest.tsx'],
     exclude: [...configDefaults.exclude, 'opencode-server/**/*.test.mjs'],
     testTimeout: 30_000,
     hookTimeout: 30_000,
     globalSetup: ['./test/temporary-directory.ts'],
-    setupFiles: ['./test/isolated-data-dir.ts', './test/isolated-git-config.ts', './test/loopback-supertest.js'],
+    setupFiles: ['./test/isolated-data-dir.ts', './test/isolated-git-config.ts'],
     env: {
       // React chooses its build from NODE_ENV; a production value from the shell drops act().
       NODE_ENV: 'test',
@@ -38,6 +41,10 @@ export default defineConfig({
       // point suites that never set it at the real global config, so it
       // starts blank here; tests that need a directory set their own.
       OPENCODE_CONFIG_DIR: '',
+      OPENCHAMBER_ACCOUNT_API_URL: 'http://127.0.0.1:9',
+      OPENCHAMBER_ACCOUNT_RELAY_URL: '',
+      OPENCHAMBER_AGENT_TOOL_URL: '',
+      OPENCHAMBER_AGENT_TOOL_TOKEN: '',
       OPENCHAMBER_JEV_URL: '',
       OPENCHAMBER_JEV_MODEL: '',
       OPENCHAMBER_JEV_API_KEY: '',
@@ -47,6 +54,7 @@ export default defineConfig({
       // 2147483646) into the developer's real registry, where a running
       // OpenChamber reads them. Tests that need a registry set their own.
       OPENCHAMBER_MANAGED_PROCESS_REGISTRY: path.join(tmpdir(), `openchamber-test-managed-registry-${process.pid}`),
+      OPENCHAMBER_JEV_FORMAT: '',
       OPENCODE_DISABLE_CLAUDE_CODE: '',
       OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: '',
     },

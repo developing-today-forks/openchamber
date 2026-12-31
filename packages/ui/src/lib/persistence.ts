@@ -1,3 +1,4 @@
+import type { SettingsUpdatePayload } from '@/lib/api/types';
 import type { DesktopSettings } from '@/lib/desktop';
 import { useUIStore } from '@/stores/useUIStore';
 import { loadAppearancePreferences, applyAppearancePreferences } from '@/lib/appearancePersistence';
@@ -5,20 +6,27 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { setStoredMobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { dispatchSettingsSynced } from '@/lib/settingsSynced';
+import { writeLastDirectory } from '@/lib/lastDirectory';
 import { isCapacitorApp } from '@/lib/platform';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import {
   applySettingsToStores,
   isDeviceSettingsKey,
-  isWritableSettingsKey,
+  isSameSettingValue,
   MIRRORED_KEYS,
   SETTINGS_KEYS,
 } from '@/lib/settings/registry';
-import { isReadFromLegacyValue, isSameSettingValue } from '@/lib/settings/settingValue';
-import { asSettingsJsonValue, type SettingsJsonValue } from '@/lib/settings/parsers';
+import { markHostSettingsApplied } from '@/lib/settings/appliedHostSettings';
+import {
+  extractWritableSettingsFields,
+  mergePendingSettingsUpdate,
+  normalizeRemovedProjectIds,
+  withoutTransientSettingsFields,
+} from '@/lib/settings/settingValue';
+import { asSettingsJsonValue } from '@/lib/settings/parsers';
 import { parseServerSettingsPayload } from '@/lib/settings/setAsideSettingsFiles';
-import { SETTINGS_SURFACE_QUERY, getSettingsSurface } from '@/lib/settings/surface';
+import { SETTINGS_CLIENT_QUERY, SETTINGS_SURFACE_QUERY, getSettingsSurface, settingsClientId } from '@/lib/settings/surface';
 
 export const applyPersistedHomeDirectoryToWindow = (homeDirectory: string): void => {
   if (typeof window === 'undefined') {
@@ -97,7 +105,7 @@ const persistToLocalStorage = (settings: DesktopSettings) => {
   }
 
   persistRuntimeSettingsMirror(settings, getRuntimeKey());
-  setOrRemoveLocalStorage('lastDirectory', settings.lastDirectory || null);
+  writeLastDirectory(localStorage, settings.lastDirectory || null);
   if (settings.homeDirectory) {
     localStorage.setItem('homeDirectory', settings.homeDirectory);
     applyPersistedHomeDirectoryToWindow(settings.homeDirectory);
@@ -114,11 +122,6 @@ const persistToLocalStorage = (settings: DesktopSettings) => {
   } else {
     localStorage.removeItem('activeProjectId');
   }
-  if (Array.isArray(settings.pinnedDirectories) && settings.pinnedDirectories.length > 0) {
-    localStorage.setItem('pinnedDirectories', JSON.stringify(settings.pinnedDirectories));
-  } else {
-    localStorage.removeItem('pinnedDirectories');
-  }
 
   if (Array.isArray(settings.projects) && settings.projects.length > 0) {
     const collapsed = settings.projects
@@ -132,11 +135,6 @@ const persistToLocalStorage = (settings: DesktopSettings) => {
     }
   } else {
     localStorage.removeItem('oc.sessions.projectCollapse');
-  }
-  if (typeof settings.gitmojiEnabled === 'boolean') {
-    localStorage.setItem('gitmojiEnabled', String(settings.gitmojiEnabled));
-  } else {
-    localStorage.removeItem('gitmojiEnabled');
   }
   if (typeof settings.directoryShowHidden === 'boolean') {
     localStorage.setItem('directoryTreeShowHidden', settings.directoryShowHidden ? 'true' : 'false');
@@ -176,11 +174,8 @@ const persistToLocalStorage = (settings: DesktopSettings) => {
     localStorage.removeItem('dictationEnabled');
   }
   setOrRemoveLocalStorage('dictationAutoSend', settings.dictationAutoSend === undefined ? null : String(settings.dictationAutoSend));
-  if (settings.sttProvider === 'local' || settings.sttProvider === 'openai-compatible') {
-    localStorage.setItem('sttProvider', settings.sttProvider);
-  } else {
-    localStorage.removeItem('sttProvider');
-  }
+  setOrRemoveLocalStorage('sttProvider', settings.sttProvider ?? null);
+  setOrRemoveLocalStorage('sttOpencodeModel', settings.sttOpencodeModel ?? null);
   setOrRemoveLocalStorage('sttServerUrl', typeof settings.sttServerUrl === 'string' ? settings.sttServerUrl : null);
   setOrRemoveLocalStorage('sttEndpointPath', settings.sttEndpointPath ?? null);
   setOrRemoveLocalStorage('sttKeyProvider', settings.sttKeyProvider ?? null);
@@ -242,23 +237,9 @@ type PersistApi = {
   onFinishHydration?: (callback: () => void) => (() => void) | undefined;
 };
 
-const getPersistApi = (): PersistApi | undefined => {
-  const candidate = useUIStore.persist;
-  if (candidate && typeof candidate === 'object') {
-    return candidate;
-  }
-  return undefined;
-};
-
 const getRuntimeSettingsAPI = () => getRegisteredRuntimeAPIs()?.settings ?? null;
 
-const settingsEndpointForSurface = (): string => `/api/config/settings?${SETTINGS_SURFACE_QUERY}=${getSettingsSurface()}`;
-
-const applyDesktopUiPreferences = (settings: DesktopSettings): void => {
-  applySettingsToStores(settings);
-};
-
-const sanitizeWebSettings = (payload: SettingsJsonValue): DesktopSettings | null => parseServerSettingsPayload(payload);
+const settingsEndpointForSurface = (): string => `/api/config/settings?${SETTINGS_SURFACE_QUERY}=${getSettingsSurface()}&${SETTINGS_CLIENT_QUERY}=${settingsClientId}`;
 
 type SettingsRuntimeContext = { runtimeKey: string; generation: number };
 type SettingsWrite = {
@@ -329,17 +310,18 @@ let _applyingServerSettings = false;
 
 export const isApplyingServerSettings = (): boolean => _applyingServerSettings;
 
-const applyServerSettings = (settings: DesktopSettings): void => {
+const applyServerSettings = (settings: DesktopSettings, source?: 'read'): void => {
   _applyingServerSettings = true;
   try {
-    applyDesktopUiPreferences(settings);
+    applySettingsToStores(settings, source);
+    markHostSettingsApplied();
   } finally {
     _applyingServerSettings = false;
   }
 };
 let _settingsInflight: { promise: Promise<DesktopSettings | null>; context: SettingsRuntimeContext } | null = null;
 let _settingsReadRevision = 0;
-let _pendingSettingsChanges: Partial<DesktopSettings> | null = null;
+let _pendingSettingsChanges: SettingsUpdatePayload | null = null;
 let _pendingSettingsContext: SettingsRuntimeContext | null = null;
 let _settingsFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let _settingsFlushWaiters: Array<(result: SettingsWriteResult) => void> = [];
@@ -357,7 +339,7 @@ const captureSettingsRuntimeContext = (): SettingsRuntimeContext => ({
 
 type SettingsKey = keyof DesktopSettings;
 // SAFETY: a Partial<DesktopSettings> here always comes from the typed stores or
-// from `sanitizeWebSettings`, both of which only ever set DesktopSettings keys.
+// from `parseServerSettingsPayload`, both of which only ever set DesktopSettings keys.
 const settingsKeysOf = (changes: Partial<DesktopSettings>): SettingsKey[] => Object.keys(changes) as SettingsKey[];
 
 const rememberServerSettings = (settings: Partial<DesktopSettings>): void => {
@@ -368,15 +350,6 @@ const forgetServerSettings = (keys: SettingsKey[]): void => {
   const next: Partial<DesktopSettings> = { ..._serverKnownSettings };
   for (const key of keys) delete next[key];
   _serverKnownSettings = next;
-};
-
-const withoutRedundantSettings = (changes: Partial<DesktopSettings>): Partial<DesktopSettings> => {
-  const next: Partial<DesktopSettings> = {};
-  for (const key of settingsKeysOf(changes)) {
-    if (!isReadFromLegacyValue(key) && isSameSettingValue(changes[key], _serverKnownSettings[key])) continue;
-    Object.assign(next, { [key]: changes[key] });
-  }
-  return next;
 };
 
 const isSameSettingsRuntimeContext = (left: SettingsRuntimeContext, right: SettingsRuntimeContext): boolean => (
@@ -393,7 +366,7 @@ const getSettingsWriteOverlay = (context: SettingsRuntimeContext): Partial<Deskt
   }
 
   if (_pendingSettingsChanges && _pendingSettingsContext && isSameSettingsRuntimeContext(_pendingSettingsContext, context)) {
-    overlay = { ...(overlay ?? {}), ..._pendingSettingsChanges };
+    overlay = { ...(overlay ?? {}), ...withoutTransientSettingsFields(_pendingSettingsChanges) };
   }
 
   return overlay;
@@ -441,6 +414,10 @@ const ensureSettingsRuntimeLifecycle = (): void => {
     // omitted key leaves the store alone, so the previous instance's `true` would
     // otherwise keep the Tools page's cache note on. The next settings read sets it.
     useUIStore.getState().setManagedToolsApplyLive(false);
+    const { showOtherMachines, showOtherMachinesOwner, setShowOtherMachines } = useSessionDisplayStore.getState();
+    if (!showOtherMachines && showOtherMachinesOwner !== detail.runtimeKey) {
+      setShowOtherMachines(true);
+    }
     dispatchSettingsSaveState('saved');
   });
 
@@ -465,9 +442,9 @@ const ensureSettingsRuntimeLifecycle = (): void => {
   }
 };
 
-const fetchWebSettings = async (context = captureSettingsRuntimeContext()): Promise<DesktopSettings | null> => {
+const fetchWebSettings = async (context = captureSettingsRuntimeContext(), fresh = false): Promise<DesktopSettings | null> => {
   ensureSettingsRuntimeLifecycle();
-  if (_settingsCache && isSameSettingsRuntimeContext(_settingsCache.context, context) && Date.now() - _settingsCache.at < SETTINGS_CACHE_TTL) {
+  if (!fresh && _settingsCache && isSameSettingsRuntimeContext(_settingsCache.context, context) && Date.now() - _settingsCache.at < SETTINGS_CACHE_TTL) {
     return reconcileSettingsRead(_settingsCache.value, context);
   }
 
@@ -501,7 +478,7 @@ const fetchWebSettings = async (context = captureSettingsRuntimeContext()): Prom
         try {
           const result = await runtimeSettings.load();
           if (!isSettingsRuntimeContextCurrent(context)) return null;
-          const settings = sanitizeWebSettings(asSettingsJsonValue(result.settings));
+          const settings = parseServerSettingsPayload(asSettingsJsonValue(result.settings));
           return commitRead(settings);
         } catch (error) {
           if (!isSettingsRuntimeContextCurrent(context)) return null;
@@ -521,7 +498,7 @@ const fetchWebSettings = async (context = captureSettingsRuntimeContext()): Prom
         }
         const data = await response.json().catch(() => null);
         if (!isSettingsRuntimeContextCurrent(context)) return null;
-        const settings = sanitizeWebSettings(data);
+        const settings = parseServerSettingsPayload(data);
         return commitRead(settings);
       } catch (error) {
         if (!isSettingsRuntimeContextCurrent(context)) return null;
@@ -555,7 +532,7 @@ export const syncDesktopSettings = async (options?: { bootstrap?: boolean; adopt
   const context = captureSettingsRuntimeContext();
   const operation = _settingsMutationTracker.begin();
   let readRevision = _settingsReadRevision;
-  const persistApis = [getPersistApi(), useSessionDisplayStore.persist];
+  const persistApis = [useUIStore.persist, useSessionDisplayStore.persist];
   const waitForPersistHydration = (persistApi: PersistApi | undefined): Promise<void> => {
     if (!persistApi?.hasHydrated || persistApi.hasHydrated()) return Promise.resolve();
     if (!persistApi.onFinishHydration) return Promise.resolve();
@@ -580,7 +557,7 @@ export const syncDesktopSettings = async (options?: { bootstrap?: boolean; adopt
   const overlayPendingChanges = (settings: DesktopSettings): DesktopSettings => {
     if (!_pendingSettingsChanges || !_pendingSettingsContext) return settings;
     if (!isSettingsRuntimeContextCurrent(_pendingSettingsContext)) return settings;
-    return { ...settings, ..._pendingSettingsChanges };
+    return { ...settings, ...withoutTransientSettingsFields(_pendingSettingsChanges) };
   };
 
   const applySettings = async (loadedSettings: DesktopSettings) => {
@@ -597,9 +574,9 @@ export const syncDesktopSettings = async (options?: { bootstrap?: boolean; adopt
       console.warn('persistToLocalStorage failed:', error);
     }
     try {
-      applyServerSettings(settings);
+      applyServerSettings(settings, 'read');
     } catch (error) {
-      console.warn('applyDesktopUiPreferences failed:', error);
+      console.warn('applyServerSettings failed:', error);
     }
 
     dispatchSettingsSynced(settings, bootstrap, adoptTheme);
@@ -641,16 +618,17 @@ async function _flushSettingsUpdate({ keepalive = false }: { keepalive?: boolean
       return;
     }
     const operation = _settingsMutationTracker.begin(revision);
-    const inFlightWrite: SettingsWrite = { context, changes: { ...changes } };
+    const persistedChanges = withoutTransientSettingsFields(changes);
+    const inFlightWrite: SettingsWrite = { context, changes: { ...persistedChanges } };
     _settingsWritesInFlight.push(inFlightWrite);
-    rememberServerSettings(changes);
-    const forgetSentSettings = () => forgetServerSettings(settingsKeysOf(changes));
+    rememberServerSettings(persistedChanges);
+    const forgetSentSettings = () => forgetServerSettings(settingsKeysOf(persistedChanges));
 
     try {
       const runtimeSettings = getRuntimeSettingsAPI();
       if (runtimeSettings) {
         try {
-          const updated = sanitizeWebSettings(asSettingsJsonValue(await runtimeSettings.save(changes, { keepalive })));
+          const updated = parseServerSettingsPayload(asSettingsJsonValue(await runtimeSettings.save(changes, { keepalive })));
           if (!isSettingsRuntimeContextCurrent(context)) return;
           if (updated) {
             rememberServerSettings(updated);
@@ -689,7 +667,7 @@ async function _flushSettingsUpdate({ keepalive = false }: { keepalive?: boolean
           return;
         }
 
-        const updated = sanitizeWebSettings(await response.json().catch(() => null));
+        const updated = parseServerSettingsPayload(await response.json().catch(() => null));
         if (!isSettingsRuntimeContextCurrent(context)) return;
         if (updated) {
           rememberServerSettings(updated);
@@ -719,9 +697,10 @@ async function _flushSettingsUpdate({ keepalive = false }: { keepalive?: boolean
   }
 }
 
-export const loadDesktopSettings = (): Promise<DesktopSettings | null> => fetchWebSettings();
+export const loadDesktopSettings = (options?: { fresh?: boolean }): Promise<DesktopSettings | null> =>
+  fetchWebSettings(undefined, options?.fresh);
 
-export const updateDesktopSettings = async (changes: Partial<DesktopSettings>): Promise<SettingsWriteResult> => {
+export const updateDesktopSettings = async (changes: SettingsUpdatePayload): Promise<SettingsWriteResult> => {
   if (typeof window === 'undefined') {
     return { ok: false };
   }
@@ -733,12 +712,10 @@ export const updateDesktopSettings = async (changes: Partial<DesktopSettings>): 
     void _flushSettingsUpdate();
   }
 
-  const writable: Partial<DesktopSettings> = {};
-  for (const key of settingsKeysOf(changes)) {
-    if (isWritableSettingsKey(key)) Object.assign(writable, { [key]: changes[key] });
-  }
+  const writable = extractWritableSettingsFields(changes);
+  const removedProjectIds = normalizeRemovedProjectIds(changes.removedProjectIds);
   const revision = _settingsMutationTracker.record(writable);
-  const pending = withoutRedundantSettings({ ...(_pendingSettingsChanges ?? {}), ...writable });
+  const pending = mergePendingSettingsUpdate(_pendingSettingsChanges, writable, removedProjectIds, _serverKnownSettings, changes);
   if (Object.keys(pending).length === 0) {
     _pendingSettingsChanges = null;
     _pendingSettingsContext = null;
@@ -772,7 +749,7 @@ export const initializeAppearancePreferences = async (): Promise<void> => {
     return;
   }
 
-  const persistApi = getPersistApi();
+  const persistApi: PersistApi | undefined = useUIStore.persist;
 
   try {
     const appearance = await loadAppearancePreferences();

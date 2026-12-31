@@ -1,6 +1,7 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
 import {
   fetchMagicPromptOverrides,
@@ -20,9 +21,12 @@ import {
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSettingsTarget } from '@/lib/settings/machine-target';
+import { useNodesStore } from '@/lib/locations/nodes-store';
+import { isVSCodeRuntime } from '@/lib/desktop';
 import { useMagicPromptsStore } from '@/stores/useMagicPromptsStore';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { ProjectLabel } from '@/components/chat/composer/ui/DraftTargetSelectors';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { cn } from '@/lib/utils';
@@ -36,12 +40,12 @@ import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint'
 
 type PromptBlock = {
   id: MagicPromptId;
-  titleKey: string;
+  titleKey: I18nKey;
 };
 
 type PromptPageConfig = {
-  titleKey: string;
-  descriptionKey: string;
+  titleKey: I18nKey;
+  descriptionKey: I18nKey;
   blocks: PromptBlock[];
 };
 
@@ -205,9 +209,9 @@ const isVisiblePromptId = (id: MagicPromptId): boolean => id.endsWith('.visible'
 type Scope = 'global' | 'project';
 type Overrides = ReadonlyMap<string, string>;
 
-type EditorContext =
+type EditorContext = { directory: string | null } & (
   | { key: string; runtimeKey: string; scope: 'global' }
-  | { key: string; runtimeKey: string; scope: 'project'; projectId: string };
+  | { key: string; runtimeKey: string; scope: 'project'; projectId: string });
 
 type ContextData =
   | { scope: 'global'; global: Overrides }
@@ -229,8 +233,6 @@ type ContextWrite =
   | { kind: 'resetAll' };
 
 type PerPrompt<V> = ReadonlyMap<string, ReadonlyMap<MagicPromptId, V>>;
-
-const toOverrides = (record: Record<string, string>): Overrides => new Map(Object.entries(record));
 
 const withEntry = <V,>(map: ReadonlyMap<string, V>, key: string, value: V): ReadonlyMap<string, V> => {
   const next = new Map(map);
@@ -265,30 +267,30 @@ const editableOf = (data: ContextData): Editable => {
 
 const readContext = async (context: EditorContext): Promise<ContextData> => (
   context.scope === 'project'
-    ? { scope: 'project', view: await fetchMagicPromptScopes(context.projectId) }
-    : { scope: 'global', global: toOverrides(await fetchMagicPromptOverrides()) }
+    ? { scope: 'project', view: await fetchMagicPromptScopes(context.projectId, context.directory) }
+    : { scope: 'global', global: await fetchMagicPromptOverrides(context.directory) }
 );
 
 const saveInContext = async (context: EditorContext, id: MagicPromptId, text: string): Promise<ContextData> => {
   if (context.scope === 'project') {
-    return { scope: 'project', view: await saveScopedMagicPromptOverride({ scope: 'project', projectId: context.projectId }, id, text, context.runtimeKey) };
+    return { scope: 'project', view: await saveScopedMagicPromptOverride(context, id, text, context.runtimeKey) };
   }
-  const payload = text === getDefaultMagicPromptTemplate(id)
-    ? await resetMagicPromptOverride(id, context.runtimeKey)
-    : await saveMagicPromptOverride(id, text, context.runtimeKey);
-  return { scope: 'global', global: toOverrides(payload.overrides) };
+  const global = text === getDefaultMagicPromptTemplate(id)
+    ? await resetMagicPromptOverride(id, context.runtimeKey, context.directory)
+    : await saveMagicPromptOverride(id, text, context.runtimeKey, context.directory);
+  return { scope: 'global', global };
 };
 
 const resetInContext = async (context: EditorContext, id: MagicPromptId): Promise<ContextData> => (
   context.scope === 'project'
-    ? { scope: 'project', view: await resetScopedMagicPromptOverride({ scope: 'project', projectId: context.projectId }, id, context.runtimeKey) }
-    : { scope: 'global', global: toOverrides((await resetMagicPromptOverride(id, context.runtimeKey)).overrides) }
+    ? { scope: 'project', view: await resetScopedMagicPromptOverride(context, id, context.runtimeKey) }
+    : { scope: 'global', global: await resetMagicPromptOverride(id, context.runtimeKey, context.directory) }
 );
 
 const resetAllInContext = async (context: EditorContext): Promise<ContextData> => (
   context.scope === 'project'
-    ? { scope: 'project', view: await resetAllScopedMagicPromptOverrides({ scope: 'project', projectId: context.projectId }, context.runtimeKey) }
-    : { scope: 'global', global: toOverrides((await resetAllMagicPromptOverrides(context.runtimeKey)).overrides) }
+    ? { scope: 'project', view: await resetAllScopedMagicPromptOverrides(context, context.runtimeKey) }
+    : { scope: 'global', global: await resetAllMagicPromptOverrides(context.runtimeKey, context.directory) }
 );
 
 const useRuntimeKey = (): string => React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
@@ -306,15 +308,21 @@ const MagicPromptsLoading: React.FC = () => {
 
 export const MagicPromptsPage: React.FC = () => {
   const { t } = useI18n();
-  const tUnsafe = React.useCallback((key: string) => t(key as Parameters<typeof t>[0]), [t]);
   const { currentTheme } = useThemeSystem();
   const selectedPromptId = useMagicPromptsStore((state) => state.selectedPromptId);
   const runtimeKey = useRuntimeKey();
-  const settingsDirectory = useSettingsDirectory();
+  const legacyDirectory = useSettingsDirectory();
+  const target = useSettingsTarget('library');
+  const directory = isVSCodeRuntime() ? null : target.routeDirectory;
+  const settingsDirectory = isVSCodeRuntime() ? legacyDirectory : target.directory;
+  const node = useNodesStore((state) => target.machine ? state.nodes.get(target.machine) : undefined);
   const projects = useProjectsStore((state) => state.projects);
   const project = React.useMemo(
-    () => projects.find((entry) => entry.path === settingsDirectory) ?? null,
-    [projects, settingsDirectory],
+    () => {
+      const owner = node?.projects.find((entry) => entry.directory === settingsDirectory || (settingsDirectory && entry.worktrees.includes(settingsDirectory)));
+      if (node) return owner?.projectId ? { id: owner.projectId, label: owner.name, path: owner.path } : null;
+      return projects.find((entry) => entry.path === settingsDirectory) ?? null;
+    }, [projects, settingsDirectory, node],
   );
   const projectId = project?.id ?? null;
   const [scope, setScope] = React.useState<Scope>('global');
@@ -342,11 +350,11 @@ export const MagicPromptsPage: React.FC = () => {
 
   const context = React.useMemo<EditorContext | null>(() => {
     if (scope === 'global') {
-      return { key: JSON.stringify([runtimeKey, 'global']), runtimeKey, scope: 'global' };
+      return { key: JSON.stringify([runtimeKey, directory, 'global']), directory, runtimeKey, scope: 'global' };
     }
     if (!projectId) return null;
-    return { key: JSON.stringify([runtimeKey, 'project', projectId]), runtimeKey, scope: 'project', projectId };
-  }, [projectId, runtimeKey, scope]);
+    return { key: JSON.stringify([runtimeKey, directory, 'project', projectId]), directory, runtimeKey, scope: 'project', projectId };
+  }, [directory, projectId, runtimeKey, scope]);
 
   const isLive = React.useCallback((target: EditorContext) => (
     mountedRef.current && getRuntimeKey() === target.runtimeKey
@@ -411,10 +419,6 @@ export const MagicPromptsPage: React.FC = () => {
   }, [applyMutation, countersOf, isLive, load, t]);
 
   const savePrompt = React.useCallback((target: EditorContext, id: MagicPromptId, value: string) => {
-    if (isVisiblePromptId(id) && value.trim().length === 0) {
-      toast.error(t('settings.magicPrompts.page.toast.visiblePromptRequired'));
-      return;
-    }
     void runWrite(target, { kind: 'save', id }, () => saveInContext(target, id, value), () => {
       clearDraftIf(target, id, value);
       toast.success(t('settings.magicPrompts.page.toast.saved'));
@@ -466,14 +470,18 @@ export const MagicPromptsPage: React.FC = () => {
       );
 
   const renderError = (target: EditorContext, message: string, path?: string) => (
-    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--status-error-background)] px-4 py-3">
-      <div className="min-w-0 flex-1 basis-64 space-y-1 typography-meta text-[var(--status-error)]">
+    <div role="alert">
+      <Banner
+        tone="error"
+        action={(
+          <Button variant="outline" size="sm" onClick={() => { void load(target); }}>
+            {t('settings.magicPrompts.page.actions.retry')}
+          </Button>
+        )}
+      >
         <p dir="auto">{message}</p>
         {path ? <p dir="ltr" className="break-all" data-magic-prompt-path>{path}</p> : null}
-      </div>
-      <Button variant="outline" size="sm" onClick={() => { void load(target); }}>
-        {t('settings.magicPrompts.page.actions.retry')}
-      </Button>
+      </Banner>
     </div>
   );
 
@@ -523,7 +531,7 @@ export const MagicPromptsPage: React.FC = () => {
       return (
         <SettingsSection
           key={block.id}
-          title={tUnsafe(block.titleKey)}
+          title={t(block.titleKey)}
           info={definition.description}
           description={
             definition.placeholders && definition.placeholders.length > 0
@@ -533,8 +541,8 @@ export const MagicPromptsPage: React.FC = () => {
           settingsItem={isVisiblePromptId(block.id) ? 'magic-prompts.visible-prompt' : 'magic-prompts.instructions'}
           contentClassName="space-y-3"
         >
-          <Textarea
-            aria-label={tUnsafe(block.titleKey)}
+          <ProseTextarea
+            aria-label={t(block.titleKey)}
             value={draft}
             onChange={(event) => setDraft(context, block.id, event.target.value)}
             className="min-h-[220px] font-mono text-sm"
@@ -551,19 +559,21 @@ export const MagicPromptsPage: React.FC = () => {
                 size="sm"
                 onClick={() => resetPrompt(context, block.id)}
                 disabled={!isOverridden || busy}
+                aria-busy={resetting}
               >
-                {resetting
-                  ? t('settings.magicPrompts.page.actions.resetting')
-                  : t(context.scope === 'project'
-                    ? 'settings.magicPrompts.page.actions.removeProjectOverride'
-                    : 'settings.magicPrompts.page.actions.resetToDefault')}
+                <ButtonFeedback state={resetting ? 'pending' : null}>
+                  {t(context.scope === 'project'
+                      ? 'settings.magicPrompts.page.actions.removeProjectOverride'
+                      : 'settings.magicPrompts.page.actions.resetToDefault')}
+                </ButtonFeedback>
               </Button>
               <Button
                 size="sm"
                 onClick={() => savePrompt(context, block.id, draft)}
                 disabled={!isDirty || busy || isInvalidEmptyVisiblePrompt}
+                aria-busy={saving}
               >
-                {saving ? t('settings.common.actions.saving') : t('settings.magicPrompts.page.actions.save')}
+                <ButtonFeedback state={saving ? 'pending' : null}>{t('settings.magicPrompts.page.actions.save')}</ButtonFeedback>
               </Button>
             </div>
           </div>
@@ -574,9 +584,9 @@ export const MagicPromptsPage: React.FC = () => {
 
   return (
     <SettingsPageLayout
-      title={tUnsafe(pageConfig.titleKey)}
+      title={t(pageConfig.titleKey)}
       titleAccessory={(
-        <SettingsInfoHint contentClassName="max-w-xs">{tUnsafe(pageConfig.descriptionKey)}</SettingsInfoHint>
+        <SettingsInfoHint contentClassName="max-w-xs">{t(pageConfig.descriptionKey)}</SettingsInfoHint>
       )}
       headerEnd={(
         <Button
@@ -587,12 +597,13 @@ export const MagicPromptsPage: React.FC = () => {
             if (context) resetAll(context);
           }}
           disabled={!canResetAll}
+          aria-busy={isResettingAll}
         >
-          {isResettingAll
-            ? t('settings.magicPrompts.page.actions.resetting')
-            : t(scope === 'project'
-              ? 'settings.magicPrompts.page.actions.resetAllProjectOverrides'
-              : 'settings.magicPrompts.page.actions.resetAllOverrides')}
+          <ButtonFeedback state={isResettingAll ? 'pending' : null}>
+            {t(scope === 'project'
+                ? 'settings.magicPrompts.page.actions.resetAllProjectOverrides'
+                : 'settings.magicPrompts.page.actions.resetAllOverrides')}
+          </ButtonFeedback>
         </Button>
       )}
       showSaveStatus={false}

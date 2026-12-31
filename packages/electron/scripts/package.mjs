@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canaryBuildConfig } from './canary-build-config.mjs';
+import { localMacSigningArgs } from './local-mac-signing.mjs';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
 
 const env = { ...process.env };
@@ -24,10 +25,16 @@ if (env.OPENCHAMBER_DESKTOP_CHANNEL === 'canary') {
 builderArgs.unshift('--config', configPath);
 const targetArchitecture = resolveTargetArchitecture({ environment: env, builderArgs });
 
+if (process.platform === 'darwin') {
+  builderArgs.push(...localMacSigningArgs(env, builderArgs));
+}
+
 if (process.platform === 'win32' && !env.CSC_LINK && !env.WINDOWS_CSC_LINK) {
   env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
   console.log('[electron] Windows code signing disabled; building unsigned installer.');
 }
+
+if (process.platform === 'linux' && !env.XZ_DEFAULTS) env.XZ_DEFAULTS = '--threads=0';
 
 const bunBinaryCandidates = [
   process.env.npm_execpath,
@@ -40,7 +47,7 @@ const bunBinary = bunBinaryCandidates.find((candidate) => {
     return candidate === 'bun' || candidate === 'bun.exe' || fs.existsSync(candidate);
   }
   return false;
-}) || (process.platform === 'win32' ? 'bun.exe' : 'bun');
+});
 
 // bun installs the optional node-llama-cpp platform packages for every Linux arch, and
 // electron-builder packs them. Drop the ones for the other architecture so the AppImage

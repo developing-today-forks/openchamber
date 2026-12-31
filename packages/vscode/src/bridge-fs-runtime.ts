@@ -2,8 +2,14 @@ import * as vscode from 'vscode';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
+import { z } from 'zod';
+import { GIT_CHECK_IGNORE_TIMEOUT_MS, MAX_FILE_ATTACH_SIZE_BYTES } from './bridge-fs-helpers-runtime';
+import type { OpenCodeManager } from './opencode';
 import type { BridgeResponse } from './bridge';
-import { MAX_FILE_ATTACH_SIZE_BYTES } from './bridge-fs-helpers-runtime';
+import { checkRevertRestorePaths, readUntrackedFolders, removeRevertedFolders, revertRestorePathsSchema, revertedFoldersBodySchema } from '../../web/server/lib/fs/reverted-folders.js';
+
+const revertRestorePathsPayloadSchema = revertRestorePathsSchema.extend({ directory: z.string().trim().min(1) });
+const revertedFoldersPayloadSchema = revertedFoldersBodySchema.extend({ directory: z.string().trim().min(1) });
 
 type BridgeMessageInput = {
   id: string;
@@ -23,10 +29,6 @@ type SkippedAttachment = {
   reason: string;
 };
 
-type DroppedReferenceParse =
-  | { uri: vscode.Uri }
-  | { skipped: SkippedAttachment };
-
 type ReadUriAsAttachmentResult =
   | { file: FsAttachment }
   | { skipped: SkippedAttachment };
@@ -35,28 +37,6 @@ type DirectoryEntry = {
   name: string;
   path: string;
   isDirectory: boolean;
-};
-
-// An env value is judged by its whole text, not by what `Number(...)` can
-// reinterpret: '' or ' ' must not read as 0, and '1e3', '0x10' or '5.9' must
-// not become a number the user never wrote. The web copies of these readers
-// judge the same variables this way (`packages/web/server/lib/fs/routes.js`).
-const parsePlainDecimalInt = (raw: string | undefined): number | null => {
-  const text = String(raw ?? '').trim();
-  if (!/^\d+$/.test(text)) {
-    return null;
-  }
-  const value = Number(text);
-  return Number.isSafeInteger(value) ? value : null;
-};
-
-const createGitCheckIgnoreTimeoutMs = () => {
-  const raw = parsePlainDecimalInt(process.env.OPENCHAMBER_GIT_CHECK_IGNORE_TIMEOUT_MS);
-  // A delay above Node's timer maximum (2^31 - 1 ms) fires after ~1 ms
-  // instead, so a larger configured timeout falls back to the default
-  // rather than killing every check-ignore child immediately.
-  if (raw !== null && raw >= 0 && raw <= 2_147_483_647) return raw;
-  return 2500;
 };
 
 // Byte cap for the api:fs:read handler, matching the web twin
@@ -77,15 +57,15 @@ const base64DecodedSize = (base64: string): number => {
   return Math.floor(coreLength / 4) * 3 + (remainder === 2 ? 1 : remainder === 3 ? 2 : 0);
 };
 
-const GIT_CHECK_IGNORE_TIMEOUT_MS = createGitCheckIgnoreTimeoutMs();
-
 const searchAbortControllers = new Map<string, AbortController>();
 
 type FsDeps = {
+  getOpenCodeConnection: () => Pick<ReturnType<OpenCodeManager['getDebugInfo']>, 'mode' | 'status'> | undefined;
   resolveUserPath: (value: string, baseDirectory: string) => string;
   listDirectoryEntries: (directoryPath: string) => Promise<DirectoryEntry[]>;
   normalizeFsPath: (value: string) => string;
   execGit: (args: string[], cwd: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  listGitIgnored: (cwd: string, paths: string[]) => Promise<Set<string>>;
   searchDirectory: (
     directory: string,
     query: string,
@@ -110,11 +90,10 @@ type FsDeps = {
     | { ok: true; resolvedPath: string }
     | { ok: false; status: number; error: string }
   >;
-  parseDroppedFileReference: (rawReference: string) => DroppedReferenceParse;
   readUriAsAttachment: (uri: vscode.Uri, name: string) => Promise<ReadUriAsAttachmentResult>;
 };
 
-const runGitCheckIgnore = async (
+const runGitWithinTimeout = async (
   execGit: FsDeps['execGit'],
   args: string[],
   cwd: string,
@@ -145,42 +124,6 @@ export async function handleFsBridgeMessage(
   const { id, type, payload } = message;
 
   switch (type) {
-    case 'files:list': {
-      const { path: dirPath } = payload as { path: string };
-      const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
-      const resolvedPath = deps.resolveUserPath(dirPath, workspaceRoot);
-      const uri = vscode.Uri.file(resolvedPath);
-      const entries = await vscode.workspace.fs.readDirectory(uri);
-      const result = entries.map(([name, fileType]) => ({
-        name,
-        path: vscode.Uri.joinPath(uri, name).fsPath,
-        isDirectory: fileType === vscode.FileType.Directory,
-      }));
-      return { id, type, success: true, data: { directory: deps.normalizeFsPath(resolvedPath), entries: result } };
-    }
-
-    case 'files:search': {
-      const { query, maxResults = 50 } = payload as { query: string; maxResults?: number };
-      const pattern = `**/*${query}*`;
-      const files = await vscode.workspace.findFiles(pattern, '**/node_modules/**', maxResults);
-      const results = files.map((file) => ({
-        path: file.fsPath,
-      }));
-      return { id, type, success: true, data: results };
-    }
-
-    case 'workspace:folder': {
-      const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
-      return { id, type, success: true, data: { folder } };
-    }
-
-    case 'config:get': {
-      const { key } = payload as { key: string };
-      const config = vscode.workspace.getConfiguration('openchamber');
-      const value = config.get(key);
-      return { id, type, success: true, data: { value } };
-    }
-
     case 'api:fs:list': {
       const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || os.homedir();
       const { path: targetPath, respectGitignore } = (payload || {}) as { path?: string; respectGitignore?: boolean };
@@ -199,28 +142,9 @@ export async function handleFsBridgeMessage(
         return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
       }
 
-      const pathsToCheck = entries.map((entry) => entry.name).filter(Boolean);
-      if (pathsToCheck.length === 0) {
-        return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-      }
-
-      try {
-        const result = await runGitCheckIgnore(deps.execGit, ['check-ignore', '--', ...pathsToCheck], normalized);
-        if (!result) {
-          return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-        }
-        const ignoredNames = new Set(
-          result.stdout
-            .split('\n')
-            .map((name) => name.trim())
-            .filter(Boolean)
-        );
-
-        const filteredEntries = entries.filter((entry) => !ignoredNames.has(entry.name));
-        return { id, type, success: true, data: { entries: filteredEntries, directory: normalized, path: normalized } };
-      } catch {
-        return { id, type, success: true, data: { entries, directory: normalized, path: normalized } };
-      }
+      const ignoredNames = await deps.listGitIgnored(resolvedPath, entries.map((entry) => entry.name).filter(Boolean));
+      const filteredEntries = entries.filter((entry) => !ignoredNames.has(entry.name));
+      return { id, type, success: true, data: { entries: filteredEntries, directory: normalized, path: normalized } };
     }
 
     case 'api:fs:search': {
@@ -410,38 +334,6 @@ export async function handleFsBridgeMessage(
       return { id, type, success: true, data: { files, skipped } };
     }
 
-    case 'api:files/drop': {
-      const references = (payload as { uris?: string[] })?.uris;
-      const sourceUris = Array.isArray(references) ? references.filter((entry) => typeof entry === 'string') : [];
-      if (sourceUris.length === 0) {
-        return { id, type, success: true, data: { files: [], skipped: [] } };
-      }
-
-      const files: FsAttachment[] = [];
-      const skipped: SkippedAttachment[] = [];
-      const dedupedUris = Array.from(new Set(sourceUris.map((entry) => entry.trim()).filter(Boolean)));
-
-      for (const rawUri of dedupedUris) {
-        const parsed = deps.parseDroppedFileReference(rawUri);
-        if ('skipped' in parsed) {
-          skipped.push(parsed.skipped);
-          continue;
-        }
-
-        const uri = parsed.uri;
-        const name = path.basename(uri.fsPath || uri.path || rawUri);
-
-        const result = await deps.readUriAsAttachment(uri, name);
-        if ('file' in result) {
-          files.push(result.file);
-        } else {
-          skipped.push(result.skipped);
-        }
-      }
-
-      return { id, type, success: true, data: { files, skipped } };
-    }
-
     case 'api:files/save-image': {
       const rawFileName = (payload as { fileName?: unknown })?.fileName;
       const rawDataUrl = (payload as { dataUrl?: unknown })?.dataUrl;
@@ -524,6 +416,37 @@ export async function handleFsBridgeMessage(
       await vscode.workspace.fs.writeFile(saveUri, Buffer.from(content, 'utf8'));
 
       return { id, type, success: true, data: { saved: true, path: saveUri.fsPath || saveUri.toString() } };
+    }
+
+    case 'api:fs:reverted-folders:check-restore': {
+      const input = revertRestorePathsPayloadSchema.safeParse(payload);
+      if (!input.success) return { id, type, success: false, error: 'directory and files are required' };
+      const connection = deps.getOpenCodeConnection();
+      if (connection?.status !== 'connected' || connection.mode === 'external') {
+        return { id, type, success: false, error: 'Cannot verify that OpenCode shares this filesystem' };
+      }
+      const directory = await fs.promises.realpath(input.data.directory);
+      const data = await checkRevertRestorePaths(directory, input.data.files, { fsPromises: fs.promises, path });
+      return { id, type, success: true, data };
+    }
+
+    case 'api:fs:reverted-folders:remove': {
+      const input = revertedFoldersPayloadSchema.safeParse(payload);
+      if (!input.success) {
+        return { id, type, success: false, error: 'directory, files and turns are required' };
+      }
+      const { directory, ...folders } = input.data;
+      const canonical = await fs.promises.realpath(directory).catch(() => null);
+      if (!canonical) {
+        return { id, type, success: false, error: 'Directory not found' };
+      }
+      const readGit = async (args: string[]) => {
+        const result = await runGitWithinTimeout(deps.execGit, args, canonical).catch(() => null);
+        return result?.exitCode === 0 ? result.stdout : null;
+      };
+      const listUntrackedFolders = () => readUntrackedFolders(readGit);
+      const removed = await removeRevertedFolders({ directory: canonical, ...folders }, { fsPromises: fs.promises, path, listUntrackedFolders });
+      return { id, type, success: true, data: { removed } };
     }
 
     case 'api:fs:reveal': {

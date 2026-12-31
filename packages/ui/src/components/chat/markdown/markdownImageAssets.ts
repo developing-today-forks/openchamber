@@ -15,7 +15,7 @@ const SUPPORTED_IMAGE_MIME_TYPES = new Set([
 ]);
 
 export type PreparedMarkdownImage =
-  | { status: 'ready'; path: string; outsideWorkspace?: boolean }
+  | { status: 'ready'; path: string; outsideWorkspace?: boolean; outsideFileGrant?: string; expiresAt?: number }
   | { status: 'missing' | 'error' };
 
 type PrepareCacheEntry = {
@@ -162,6 +162,8 @@ export const prepareLocalMarkdownImages = async ({
       source?: string;
       status?: string;
       path?: string;
+      outsideFileGrant?: string;
+      expiresAt?: number;
     }>;
   };
   const prepared = new Map<string, PreparedMarkdownImage>();
@@ -172,6 +174,8 @@ export const prepareLocalMarkdownImages = async ({
         status: 'ready',
         path: result.path,
         outsideWorkspace: !isFilePathWithinDirectory(result.path, directory),
+        outsideFileGrant: result.outsideFileGrant,
+        expiresAt: result.expiresAt,
       });
     } else if (result.status === 'missing') {
       prepared.set(result.source, { status: 'missing' });
@@ -184,9 +188,13 @@ export const prepareLocalMarkdownImages = async ({
   }
   while (cache.size >= MAX_PREPARE_CACHE_ENTRIES) cache.delete(cache.keys().next().value!);
   const allReady = [...prepared.values()].every((value) => value.status === 'ready');
+  // A cached answer must not outlive any grant it carries.
+  const grantExpiry = Math.min(...[...prepared.values()].map((value) => (
+    value.status === 'ready' ? value.expiresAt ?? Number.POSITIVE_INFINITY : Number.POSITIVE_INFINITY
+  )));
   cache.set(key, {
     result: prepared,
-    expiresAt: Date.now() + (allReady ? READY_CACHE_MS : NON_READY_CACHE_MS),
+    expiresAt: allReady ? Math.min(grantExpiry, Date.now() + READY_CACHE_MS) : Date.now() + NON_READY_CACHE_MS,
   });
   return prepared;
 };
@@ -206,7 +214,7 @@ export const resolveMarkdownImageSource = async (
 };
 
 const loadRawImageBlob = async (
-  query: { path: string; directory: string; allowOutsideWorkspace?: string },
+  query: { path: string; directory: string; allowOutsideWorkspace?: string; outsideFileGrant?: string },
   signal: AbortSignal,
 ): Promise<Blob> => {
   const response = await runtimeFetch('/api/fs/raw', { query, signal });
@@ -225,7 +233,7 @@ const loadRawImageBlob = async (
 };
 
 const loadRawImageAsDataUrl = async (
-  query: { path: string; directory: string; allowOutsideWorkspace?: string },
+  query: { path: string; directory: string; allowOutsideWorkspace?: string; outsideFileGrant?: string },
   signal: AbortSignal,
 ): Promise<string> => blobToDataUrl(await loadRawImageBlob(query, signal));
 
@@ -263,7 +271,8 @@ export const getPreparedMarkdownImageUrl = (
   {
     path: image.path,
     directory,
-    allowOutsideWorkspace: image.outsideWorkspace ? 'true' : undefined,
+    allowOutsideWorkspace: image.outsideWorkspace || image.outsideFileGrant ? 'true' : undefined,
+    outsideFileGrant: image.outsideFileGrant,
   },
   );
 
@@ -281,7 +290,8 @@ export const loadMessageImageBlob = async ({ source, directory, sessionId, messa
   return loadRawImageBlob({
     path: prepared.path,
     directory,
-    allowOutsideWorkspace: prepared.outsideWorkspace ? 'true' : undefined,
+    allowOutsideWorkspace: prepared.outsideWorkspace || prepared.outsideFileGrant ? 'true' : undefined,
+    outsideFileGrant: prepared.outsideFileGrant,
   }, signal);
 };
 
@@ -292,5 +302,6 @@ export const loadPreparedImageAsDataUrl = (
 ): Promise<string> => loadRawImageAsDataUrl({
   path: image.path,
   directory,
-  allowOutsideWorkspace: image.outsideWorkspace ? 'true' : undefined,
+  allowOutsideWorkspace: image.outsideWorkspace || image.outsideFileGrant ? 'true' : undefined,
+  outsideFileGrant: image.outsideFileGrant,
 }, signal);

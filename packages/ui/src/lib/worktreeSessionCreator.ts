@@ -30,6 +30,8 @@ import { resolveCreatedWorktreeStartDirectory } from '@/lib/worktrees/worktreeSt
 import { projectPathForCheckoutFolder } from '@/lib/worktrees/worktreePaths';
 import { normalizePath } from '@/lib/pathNormalization';
 import { resolveProjectForDirectory } from '@/lib/projectResolution';
+import { nodeIdOfLocation } from '@/lib/locations/location';
+import { createProjectIdFromPath } from '@/lib/projectId';
 
 const waitForWorktreeBootstrapIfEnabled = async (project: ProjectRef, directory: string): Promise<void> => {
   if (await getWorktreeSetupWaitEnabled(project)) {
@@ -79,15 +81,14 @@ export const resolveFolderProjectRef = async (directory: string): Promise<Projec
 };
 
 /**
- * A worktree named `preferredName` (random when absent). Its branch is that
- * name, or with `templated` the Settings branch template filled with it,
+ * A worktree with a random name. Its branch is that name, or with `templated` the Settings branch template filled with it,
  * suffixed when a local branch already has the result.
  */
 export const createQuickWorktree = async (
   project: ProjectRef,
-  options: { preferredName?: string; startRef?: string; templated?: boolean; cancelOnTrustDismiss?: boolean } = {},
+  options: { startRef?: string; templated?: boolean; cancelOnTrustDismiss?: boolean } = {},
 ) => {
-  const preferredName = options.preferredName ?? generateBranchName();
+  const preferredName = generateBranchName();
   const setupCommands = options.cancelOnTrustDismiss
     ? await resolveWorktreeSetupCommandsOrCancel(project)
     : await resolveWorktreeSetupCommands(project);
@@ -114,6 +115,14 @@ const templatedBranchName = async (projectDirectory: string, name: string): Prom
 
 let isCreatingWorktreeSession = false;
 
+const isGitRepository = async (directory: string): Promise<boolean> => {
+  if (await checkIsGitRepository(directory).catch(() => false)) return true;
+  toast.error('Not a Git repository', {
+    description: 'Worktrees can only be created in Git repositories.',
+  });
+  return false;
+};
+
 
 
 const initializeSessionForWorktree = (sessionId: string, startDirectory: string, metadata: {
@@ -126,7 +135,6 @@ const initializeSessionForWorktree = (sessionId: string, startDirectory: string,
   kind?: 'pr' | 'standard';
 }) => {
   const sessionStore = useSessionUIStore.getState();
-  sessionStore.initializeNewOpenChamberSession(sessionId, useConfigStore.getState().agents);
   sessionStore.setSessionDirectory(sessionId, startDirectory);
   sessionStore.setWorktreeMetadata(sessionId, metadata, startDirectory);
   useDirectoryStore.getState().setDirectory(startDirectory, { showOverlay: false });
@@ -156,10 +164,7 @@ const rollBackCancelledDraftWorktree = (
   });
 };
 
-const createInstantWorktreeDraft = async (options?: {
-  initialPrompt?: string;
-  title?: string;
-}): Promise<string | null> => {
+export const createWorktreeDraft = async (options?: { project?: ProjectRef }): Promise<string | null> => {
   const currentDraft = useSessionUIStore.getState().newSessionDraft;
   if (currentDraft.open && currentDraft.target === 'chat') {
     return null;
@@ -169,7 +174,7 @@ const createInstantWorktreeDraft = async (options?: {
     return null;
   }
 
-  const activeProject = useProjectsStore.getState().getActiveProject();
+  const activeProject = options?.project ?? useProjectsStore.getState().getActiveProject();
   if (!activeProject?.path) {
     toast.error('No active project', {
       description: 'Please select a project first.',
@@ -177,38 +182,26 @@ const createInstantWorktreeDraft = async (options?: {
     return null;
   }
 
-  const projectDirectory = activeProject.path;
-
-  let isGitRepo = false;
-  try {
-    isGitRepo = await checkIsGitRepository(projectDirectory);
-  } catch {
-    // Ignore errors, treat as not a git repo
-  }
-
-  if (!isGitRepo) {
-    toast.error('Not a Git repository', {
-      description: 'Worktrees can only be created in Git repositories.',
-    });
-    return null;
-  }
+  const onMachine = nodeIdOfLocation(activeProject.path) !== null;
+  if (!onMachine && !await isGitRepository(activeProject.path)) return null;
 
   isCreatingWorktreeSession = true;
 
   try {
-    const projectRef: ProjectRef = { id: activeProject.id, path: projectDirectory };
+    const projectRef: ProjectRef = { id: activeProject.id, path: activeProject.path };
     const previousDraft = useSessionUIStore.getState().newSessionDraft;
     const pendingRequestId = createPendingDraftWorktreeRequest();
+    const startDirectory = options?.project ? projectRef.path : previousDraft.directoryOverride ?? projectRef.path;
 
     const sessionStore = useSessionUIStore.getState();
     if (previousDraft.open) {
       sessionStore.overrideNewSessionDraftTarget({
         projectId: projectRef.id,
-        directoryOverride: previousDraft.directoryOverride ?? projectRef.path,
+        directoryOverride: startDirectory,
         pendingWorktreeRequestId: pendingRequestId,
         preserveDirectoryOverride: true,
-        title: options?.title,
-        initialPrompt: options?.initialPrompt,
+        title: undefined,
+        initialPrompt: undefined,
       });
     } else {
       sessionStore.openNewSessionDraft({
@@ -216,15 +209,16 @@ const createInstantWorktreeDraft = async (options?: {
         directoryOverride: projectRef.path,
         pendingWorktreeRequestId: pendingRequestId,
         preserveDirectoryOverride: true,
-        title: options?.title,
-        initialPrompt: options?.initialPrompt,
       });
     }
 
-    const preferredName = generateBranchName();
+    if (onMachine && !await isGitRepository(projectRef.path)) {
+      rollBackCancelledDraftWorktree(pendingRequestId, previousDraft);
+      return null;
+    }
     const startRef = await resolveDefaultWorktreeStartRef(projectRef.path, selectWorktreeStartFrom(useConfigStore.getState(), 'quick'));
 
-    const metadata = await createQuickWorktree(projectRef, { preferredName, startRef, templated: true, cancelOnTrustDismiss: true });
+    const metadata = await createQuickWorktree(projectRef, { startRef, templated: true, cancelOnTrustDismiss: true });
     if (!metadata) {
       rollBackCancelledDraftWorktree(pendingRequestId, previousDraft);
       return null;
@@ -237,8 +231,8 @@ const createInstantWorktreeDraft = async (options?: {
       pendingWorktreeRequestId: null,
       bootstrapPendingDirectory: metadata.path,
       preserveDirectoryOverride: true,
-      title: options?.title,
-      initialPrompt: options?.initialPrompt,
+      title: undefined,
+      initialPrompt: undefined,
     });
     useDirectoryStore.getState().setDirectory(metadata.path, { showOverlay: false });
 
@@ -260,12 +254,8 @@ const createInstantWorktreeDraft = async (options?: {
   }
 };
 
-export async function createWorktreeSession(): Promise<string | null> {
-  return createInstantWorktreeDraft();
-}
-
-export async function createWorktreeDraft(options?: { initialPrompt?: string; title?: string }): Promise<string | null> {
-  return createInstantWorktreeDraft(options);
+export async function createWorktreeSession(project: ProjectRef | null): Promise<string | null> {
+  return createWorktreeDraft(project ? { project } : undefined);
 }
 
 export async function createWorktreeSessionForNewBranch(
@@ -279,16 +269,7 @@ export async function createWorktreeSessionForNewBranch(
      * branch template.
      */
     place?: WorktreeStartPlace;
-    kind?: 'pr' | 'standard';
-    worktreeName?: string;
-    setUpstream?: boolean;
-    upstreamRemote?: string;
-    upstreamBranch?: string;
-    ensureRemoteName?: string;
-    ensureRemoteUrl?: string;
-    createdFromBranch?: string;
-    returnAfterDirectoryCreated?: boolean;
-  }
+  },
 ): Promise<{ id: string; branch: string; path: string; directory: string } | null> {
   if (isCreatingWorktreeSession) {
     return null;
@@ -297,31 +278,19 @@ export async function createWorktreeSessionForNewBranch(
   isCreatingWorktreeSession = true;
 
   try {
-    const base = preferredBranchName?.trim();
+    const base = preferredBranchName.trim();
     if (!base) {
       throw new Error('Branch name is required');
     }
 
-    const kind = options?.kind ?? 'standard';
-
-    const projectRef = resolveProjectRef(projectDirectory);
+    const projectRef = nodeIdOfLocation(projectDirectory)
+      ? { id: createProjectIdFromPath(projectDirectory), path: projectDirectory }
+      : resolveProjectRef(projectDirectory);
     if (!projectRef) {
       throw new Error('Project is not registered in OpenChamber');
     }
 
-    let isGitRepo = false;
-    try {
-      isGitRepo = await checkIsGitRepository(projectRef.path);
-    } catch {
-      // ignore
-    }
-
-    if (!isGitRepo) {
-      toast.error('Not a Git repository', {
-        description: 'Worktrees can only be created in Git repositories.',
-      });
-      return null;
-    }
+    if (!await isGitRepository(projectRef.path)) return null;
 
     const setupCommands = await resolveWorktreeSetupCommands(projectRef);
     const rootBranch = await getRootBranch(projectRef.path);
@@ -334,21 +303,15 @@ export async function createWorktreeSessionForNewBranch(
         preferredName: base,
         mode: 'new',
         branchName,
-        worktreeName: options?.worktreeName || base,
+        worktreeName: base,
         startRef: start,
-        setUpstream: options?.setUpstream,
-        upstreamRemote: options?.upstreamRemote,
-        upstreamBranch: options?.upstreamBranch,
-        ensureRemoteName: options?.ensureRemoteName,
-        ensureRemoteUrl: options?.ensureRemoteUrl,
         setupCommands,
-        returnAfterDirectoryCreated: options?.returnAfterDirectoryCreated,
       });
       const createdMetadata = {
         ...metadata,
         // Integrate commits moves work onto this local branch: `main` for `remotes/origin/main`.
-        createdFromBranch: options?.createdFromBranch || (start === 'HEAD' ? rootBranch || start : start.replace(/^remotes\/[^/]+\//, '')),
-        kind,
+        createdFromBranch: start === 'HEAD' ? rootBranch || start : start.replace(/^remotes\/[^/]+\//, ''),
+        kind: 'standard' as const,
       };
 
       await waitForWorktreeBootstrapIfEnabled(projectRef, metadata.path);

@@ -30,6 +30,7 @@ export interface WalkthroughEntry {
     message: string;
     code?: WalkthroughError['code'];
     model?: WalkthroughModel;
+    directory?: string;
     requiredChars?: number;
     availableChars?: number;
   } | null;
@@ -77,6 +78,7 @@ const toError = (cause: unknown): WalkthroughEntry['error'] => {
       message: cause.message,
       code: cause.code,
       model: cause.model,
+      directory: cause.directory,
       requiredChars: cause.requiredChars,
       availableChars: cause.availableChars,
     };

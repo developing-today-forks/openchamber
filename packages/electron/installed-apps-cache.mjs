@@ -28,10 +28,9 @@ export function getInstalledAppsCacheResponse({
     return { apps: [], hasCache: false, isCacheStale: false, supported: false };
   }
 
-  const cachedApps = Array.isArray(cache?.apps) ? cache.apps : [];
-  const hasCache = Boolean(cache);
-  const isCacheStale = !cache
-    || cache.version !== version
+  const hasCache = cache?.version === version;
+  const cachedApps = hasCache && Array.isArray(cache.apps) ? cache.apps : [];
+  const isCacheStale = !hasCache
     || (now - Number(cache.updatedAt || 0)) > ttlSecs;
 
   if (!hasCache || isCacheStale || force) {

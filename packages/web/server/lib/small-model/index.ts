@@ -1,7 +1,6 @@
 import fs from 'fs';
 import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import os from 'os';
 import path from 'path';
 import type { JsonValue, ModelInfo } from '@opencode/client';
 import type { SmallModelRef } from './client.js';
@@ -15,13 +14,18 @@ import {
   getDefaultModelInfo,
   getSmallModelClient,
   getTrustRefusal,
+  isModelMissingFromGlobalCatalog,
   listModelInfos,
   listProviderInfos,
 } from './client.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 
 export interface GenerationOptions {
+  selection?: 'configured-only' | 'explicit-only';
+  onConfiguredModel?: (key: string) => void;
+  onRequest?: () => void;
   prompt: unknown;
   system?: unknown;
   maxOutputTokens?: unknown;
@@ -34,7 +38,6 @@ export interface GenerationOptions {
   timeoutMs?: unknown;
   signal?: AbortSignal | undefined;
   onOverflow?: 'truncate' | 'error';
-  sessionID?: string | undefined;
 }
 
 export interface ModelLimits {
@@ -52,6 +55,7 @@ export interface DescribeOptions {
 }
 
 interface ResolutionOptions {
+  selection?: GenerationOptions['selection'];
   client: NonNullable<ReturnType<typeof getSmallModelClient>>;
   directory: string | undefined;
   model?: unknown;
@@ -73,6 +77,15 @@ export interface GeneratedTextResult {
   modelID: unknown;
   source: ResolvedModel['source'];
   inputTruncated?: true;
+}
+
+export class ConfiguredSmallModelError extends Error {
+  readonly reason: 'not-configured' | 'no-response';
+
+  constructor(reason: ConfiguredSmallModelError['reason'], cause?: unknown) {
+    super(reason === 'not-configured' ? 'No Small Model configured' : 'The selected Small Model did not respond', { cause });
+    this.reason = reason;
+  }
 }
 
 type TextModelCandidate = Partial<Omit<ModelInfo, 'id'>> & { id: unknown };
@@ -110,12 +123,7 @@ export const setUnavailableRetryDelaysForTest = (delays = UNAVAILABLE_RETRY_DELA
   unavailableRetryDelaysMs = delays;
 };
 
-const OPENCHAMBER_SETTINGS_FILE = path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'settings.json',
-);
+const OPENCHAMBER_SETTINGS_FILE = path.join(openChamberDataDir(), 'settings.json');
 
 const readSmallModelSettingsOverride = () => {
   const settings = readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });
@@ -237,11 +245,29 @@ const pickSmallModel = (models: ModelInfo[], accept: (model: ModelInfo) => boole
   return null;
 };
 
-const resolveSmallModel = async ({ client, directory, model, variant, preferredProviderID, preferredModelID }: ResolutionOptions): Promise<ResolvedModel | null> => {
+const configuredModel = async (client: ResolutionOptions['client']) => {
+  const settings = readSmallModelSettingsOverride();
+  const configured = settings ?? await getConfiguredSmallModelRef(client, 'configured-only');
+  if (!configured) return null;
+  return { ...configured, source: settings ? 'settings' : 'config' } satisfies ResolvedModel;
+};
+
+const choiceKey = (model: ResolvedModel | null) =>
+  JSON.stringify(model && [model.source, model.providerID, model.modelID, model.variant]);
+
+export async function configuredModelChanged(directory: string, previous: string, signal: AbortSignal) {
+  const client = getSmallModelClient(directory, { signal, timeoutMs: 45_000 });
+  if (!client) return false;
+  return choiceKey(await configuredModel(client)) !== previous;
+}
+
+const resolveSmallModel = async ({ client, directory, model, variant, preferredProviderID, preferredModelID, selection }: ResolutionOptions): Promise<ResolvedModel | null> => {
+  if (selection === 'configured-only') return configuredModel(client);
   const models = await listModelInfos(client, directory);
   const isCallable = ({ providerID, modelID }: { providerID: unknown; modelID: unknown }) => !isAnonymousZenModel(findModelInfo(models, providerID, modelID));
 
   const explicit = parseModelRef(isString(model) ? model : undefined);
+  if (selection === 'explicit-only' && (!explicit || !isCallable(explicit))) return null;
   if (explicit && isCallable(explicit)) {
     const explicitVariant = asNonEmptyString(variant);
     if (explicitVariant) explicit.variant = explicitVariant;
@@ -315,12 +341,10 @@ const extractJsonText = (raw: string) => {
   }
 };
 
-const requestOptions = ({ timeoutMs, promptChars, signal }: {
-  timeoutMs: unknown;
-  promptChars: number;
+const requestOptions = ({ budgetMs, signal }: {
+  budgetMs: number;
   signal: AbortSignal | undefined;
 }) => {
-  const budgetMs = Number(timeoutMs) > 0 ? Number(timeoutMs) : generationBudgetMs(promptChars);
   const deadline = AbortSignal.timeout(budgetMs);
   return {
     budgetMs,
@@ -330,25 +354,31 @@ const requestOptions = ({ timeoutMs, promptChars, signal }: {
 };
 
 
-export async function generateSmallModelText({ prompt, system, maxOutputTokens, model, variant: requestVariant, directory: rawDirectory, preferredProviderID, preferredModelID, responseSchema, timeoutMs, signal, onOverflow = 'truncate' }: GenerationOptions) {
+export async function generateSmallModelText({ prompt, system, maxOutputTokens, model, variant: requestVariant, directory: rawDirectory, preferredProviderID, preferredModelID, responseSchema, timeoutMs, signal, onOverflow = 'truncate', selection, onConfiguredModel, onRequest }: GenerationOptions) {
   if (!isString(prompt) || !prompt.trim()) {
     throw Object.assign(new Error('prompt is required'), { statusCode: 400 });
   }
 
   const directory = isString(rawDirectory) ? rawDirectory : undefined;
-  const client = getSmallModelClient(directory);
+  const explicitBudget = Number(timeoutMs) > 0 ? Number(timeoutMs) : undefined;
+  const client = getSmallModelClient(directory, { signal, timeoutMs: signal ? explicitBudget : undefined });
   if (!client) throw noClientError();
+  signal?.throwIfAborted();
 
   const resolved = await resolveSmallModel({
     client,
     directory,
     model,
     variant: requestVariant,
+    selection,
     preferredProviderID,
     preferredModelID,
   });
+  signal?.throwIfAborted();
 
+  if (selection === 'configured-only') onConfiguredModel?.(choiceKey(resolved));
   if (!resolved) {
+    if (selection === 'configured-only') throw new ConfiguredSmallModelError('not-configured');
     throw Object.assign(
       new Error(preferredProviderID
         ? 'No small model available within the session provider'
@@ -357,9 +387,14 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
     );
   }
 
-  const models = await listModelInfos(client, directory);
+  const models = await listModelInfos(client, directory, selection);
+  signal?.throwIfAborted();
   const modelInfo = findModelInfo(models, resolved.providerID, resolved.modelID);
   const variant = resolveModelVariant(modelInfo, resolved.variant);
+  if (selection && (!modelInfo || !isUsableTextModel(modelInfo) || variant !== resolved.variant)) {
+    if (selection === 'configured-only') throw new ConfiguredSmallModelError('no-response');
+    throw Object.assign(new Error('The selected model or variant is unavailable'), { statusCode: 404 });
+  }
 
   const outputTokens = resolveOutputTokens({ modelInfo, maxOutputTokens });
 
@@ -379,7 +414,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   const withInstructions = (text: string) => [systemText, text, schemaText].filter(Boolean).join('\n\n');
   let fullPrompt = withInstructions(clamped.prompt);
 
-  const generationOptions = requestOptions({ timeoutMs, promptChars: fullPrompt.length, signal });
+  const generationOptions = requestOptions({ budgetMs: explicitBudget ?? generationBudgetMs(fullPrompt.length), signal });
   const unavailableMessage = `Model unavailable: ${resolved.providerID}/${resolved.modelID}`;
 
   const deadlineError = (cause: unknown) => Object.assign(
@@ -388,12 +423,15 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
   );
 
   const send = async () => {
+    generationOptions.signal.throwIfAborted();
     const model: NonNullable<ForwardedGenerationInput['model']> = { id: resolved.modelID, providerID: resolved.providerID };
     if (variant) model.variant = variant;
+    onRequest?.();
     const result = await client.experimental.generate.text(
       { prompt: fullPrompt, model },
       generationOptions,
     );
+    generationOptions.signal.throwIfAborted();
     return isString(result?.text) ? result.text : '';
   };
 
@@ -403,6 +441,7 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
         return await send();
       } catch (error) {
         if (generationOptions.deadline.aborted) throw deadlineError(error);
+        signal?.throwIfAborted();
         const refusal = getTrustRefusal(error);
         if (refusal) throw refusal;
         if (isProviderFailure(error) && isInputOverflow(error)) {
@@ -412,6 +451,24 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
           );
         }
         if (!isCatalogNotReady(error, resolved)) throw error;
+        if (
+          attempt === 1
+          && directory
+          && modelInfo
+          && hasCatalogErrorFields(error)
+          && error._tag === 'ModelNotFoundError'
+          && await isModelMissingFromGlobalCatalog(directory, resolved.providerID, resolved.modelID, generationOptions.signal)
+        ) {
+          throw Object.assign(
+            new Error(
+              `Model unavailable: ${resolved.providerID}/${resolved.modelID} is only configured in this project. `
+              + `Move the "${resolved.providerID}" provider to your global OpenCode config (~/.config/opencode/opencode.json) `
+              + 'or switch to the bundled OpenCode server.',
+            ),
+            { statusCode: 503, code: 'small-model-unavailable' },
+          );
+        }
+        if (generationOptions.deadline.aborted) throw deadlineError(error);
         if (attempt < unavailableRetryDelaysMs.length) {
           await delay(unavailableRetryDelaysMs[attempt], undefined, { signal: generationOptions.signal })
             .catch((delayError) => {
@@ -441,7 +498,11 @@ export async function generateSmallModelText({ prompt, system, maxOutputTokens, 
     }
   };
 
-  let text = await sendClippingOnOverflow();
+  let text = await sendClippingOnOverflow().catch((cause: unknown) => {
+    if (selection !== 'configured-only' || signal?.aborted || getTrustRefusal(cause) || isInputTooLarge(cause)) throw cause;
+    throw new ConfiguredSmallModelError('no-response', cause);
+  });
+  if (selection === 'configured-only' && !text.trim()) throw new ConfiguredSmallModelError('no-response');
 
   if (responseSchema) {
     let json = extractJsonText(text);

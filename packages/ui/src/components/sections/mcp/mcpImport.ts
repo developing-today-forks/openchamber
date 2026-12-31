@@ -52,9 +52,7 @@ export interface ImportedMcpResult {
   readonly protocol: McpProtocol;
 }
 
-type ImportedMcpError =
-  | { readonly ok: false; readonly error: string }
-  | { readonly ok: false; readonly error: string; readonly parsed: JsonValue };
+type ImportedMcpError = { readonly ok: false; readonly error: string };
 
 export type ImportedMcpOutcome = ImportedMcpResult | ImportedMcpError;
 
@@ -66,10 +64,8 @@ function stringArray(value: JsonValue | undefined): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === 'string');
 }
 
-function buildError(message: string, parsed?: JsonValue): ImportedMcpError {
-  return parsed !== undefined
-    ? { ok: false, error: message, parsed }
-    : { ok: false, error: message };
+function buildError(message: string): ImportedMcpError {
+  return { ok: false, error: message };
 }
 
 function buildResult(
@@ -90,11 +86,9 @@ function buildResult(
   const oauthRedirectUri = readString(oauth, 'redirect_uri', 'redirectUri');
   const oauthCallbackPort = readNumeric(oauth, 'callback_port', 'callbackPort');
   const oauthAuthServerMetadataUrl = readString(oauth, 'auth_server_metadata_url', 'authServerMetadataUrl');
-  const oauthEnabled = raw.oauth === false || raw.oauth === null || raw.oauth === undefined
-    ? false
-    : Boolean(oauth) && Boolean(
-      oauthClientId || oauthClientSecret || oauthScope || oauthRedirectUri || oauthCallbackPort || oauthAuthServerMetadataUrl,
-    );
+  const oauthEnabled = Boolean(
+    oauthClientId || oauthClientSecret || oauthScope || oauthRedirectUri || oauthCallbackPort || oauthAuthServerMetadataUrl,
+  );
 
   const timeouts = buildTimeouts(raw);
 
@@ -219,25 +213,7 @@ function buildDisabled(raw: ImportedMcpJsonObject): boolean {
 function extractSingleServer(
   obj: ImportedMcpJsonObject,
 ): ImportedMcpServerEntry | null {
-  const mcpServers = obj.mcpServers;
-  if (isObject(mcpServers)) {
-    const keys = Object.keys(mcpServers);
-    if (keys.length === 1) {
-      const name = keys[0];
-      const entry = mcpServers[name];
-      if (isObject(entry)) {
-        return { name, entry };
-      }
-    }
-    if (keys.length > 1) {
-      return null;
-    }
-  }
-
-  const serverKeys = Object.keys(obj).filter((k) => {
-    const v = obj[k];
-    return k !== 'mcpServers' && isObject(v);
-  });
+  const serverKeys = Object.keys(obj).filter((k) => isObject(obj[k]));
 
   if (serverKeys.length === 1) {
     const name = serverKeys[0];
@@ -255,6 +231,7 @@ function isServerConfig(val: ImportedMcpJsonObject): boolean {
     val.type === 'local' ||
     val.type === 'remote' ||
     Array.isArray(val.command) ||
+    typeof val.command === 'string' ||
     typeof val.url === 'string' ||
     Array.isArray(val.args)
   );
@@ -287,20 +264,19 @@ export function parseImportedMcpSnippet(
   if (isObject(mcpServers)) {
     const keys = Object.keys(mcpServers);
     if (keys.length === 0) {
-      return buildError('mcpServers object is empty', parsed);
+      return buildError('mcpServers object is empty');
     }
     if (keys.length > 1) {
       return buildError(
         'Paste one server at a time. Found ' +
           keys.length +
           ' servers in mcpServers',
-        parsed,
       );
     }
     const serverName = keys[0];
     const entry = mcpServers[serverName];
     if (!isObject(entry)) {
-      return buildError('Server entry is not a valid object', parsed);
+      return buildError('Server entry is not a valid object');
     }
     return buildResult(serverName, inferType(entry), entry);
   }
@@ -312,20 +288,19 @@ export function parseImportedMcpSnippet(
   if (isObject(mcp)) {
     const keys = Object.keys(mcp);
     if (keys.length === 0) {
-      return buildError('mcp object is empty', parsed);
+      return buildError('mcp object is empty');
     }
     if (keys.length > 1) {
       return buildError(
         'Paste one server at a time. Found ' +
           keys.length +
           ' servers in mcp',
-        parsed,
       );
     }
     const serverName = keys[0];
     const entry = mcp[serverName];
     if (!isObject(entry)) {
-      return buildError('Server entry in mcp is not a valid object', parsed);
+      return buildError('Server entry in mcp is not a valid object');
     }
     return buildResult(serverName, inferType(entry), entry);
   }
@@ -347,18 +322,13 @@ export function parseImportedMcpSnippet(
     return buildResult(name, type, obj);
   }
 
-  return buildError(
-    'No recognizable MCP server configuration found in JSON',
-    parsed,
-  );
+  return buildError('No recognizable MCP server configuration found in JSON');
 }
 
 function inferType(entry: ImportedMcpJsonObject): ImportedMcpTransportType {
   if (entry.type === 'remote') return 'remote';
   if (entry.type === 'local') return 'local';
   if (typeof entry.url === 'string' && entry.url.trim()) return 'remote';
-  if (Array.isArray(entry.command) || typeof entry.command === 'string') return 'local';
-  if (Array.isArray(entry.args)) return 'local';
   return 'local';
 }
 

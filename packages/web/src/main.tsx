@@ -4,9 +4,8 @@ import { registerSW } from 'virtual:pwa-register';
 import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
 import type { JsonValue } from '../server/lib/shared/json-values.js';
 import { resolveHostedSurface, watchHostedSurfaceViewport, type HostedSurface } from '@openchamber/ui/lib/runtimeSurface';
-import { importWithChunkRecovery } from '@openchamber/ui/lib/chunkLoadRecovery';
+import { importAtStartup, startApp } from '@openchamber/ui/lib/chunkLoadRecovery';
 import '@openchamber/ui/index.css';
-import '@openchamber/ui/styles/fonts';
 import '@openchamber/ui/styles/katex-css';
 
 declare global {
@@ -91,7 +90,7 @@ const start = async (): Promise<void> => {
   watchHostedSurfaceViewport();
 
   if (hostedSurface === 'mobile') {
-    const { renderMobileApp } = await importWithChunkRecovery(() => import('@openchamber/ui/apps/renderMobileApp'));
+    const { renderMobileApp } = await importAtStartup(() => import('@openchamber/ui/apps/renderMobileApp'));
     renderMobileApp(window.__OPENCHAMBER_RUNTIME_APIS__);
     return;
   }
@@ -101,10 +100,10 @@ const start = async (): Promise<void> => {
 
 
 
-  await importWithChunkRecovery(() => import('@openchamber/ui/main'));
+  await importAtStartup(() => import('@openchamber/ui/main'));
 };
 
-void start();
+startApp(start);
 
 if (import.meta.hot) {
   import.meta.hot.on('openchamber:theme-updated', (theme: JsonValue) => {

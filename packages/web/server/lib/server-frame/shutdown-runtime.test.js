@@ -6,8 +6,11 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 
 import { createGracefulShutdownRuntime } from './shutdown-runtime.js';
+import { trackFinalWrite } from '../nodes/final-writes.js';
+import { linuxManagedProcessRecovery } from '../opencode/linux-managed-process.js';
 
 const isAlive = (pid) => {
+  if (process.platform === 'linux' && linuxManagedProcessRecovery.readIdentity(pid)?.exited) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -51,6 +54,7 @@ const createRuntime = (server, overrides = {}) => {
     getRealtimeProxyRuntime: () => null,
     getDictationRuntime: () => null,
     getRelayService: () => null,
+    getServerAccount: () => null,
     getRelayReconcileTimer: () => null,
     ...overrides,
   });
@@ -301,6 +305,73 @@ describe('graceful shutdown runtime', () => {
     await vi.waitFor(() => expect(isAlive(grandchild)).toBe(false));
   });
 
+  it('kills OpenCode and ends on time when cleanups wait for an OpenCode that never answers', async () => {
+    vi.useFakeTimers();
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const startedAt = Date.now();
+    let killedAfter = null;
+    const frozen = () => new Promise(() => {});
+    const exit = vi.fn();
+    const runtime = createRuntime({ close: vi.fn() }, {
+      process: { exit },
+      shutdownTimeoutMs: 10_000,
+      messageSearchRuntime: { stop: frozen },
+      chatDirectoryCleanupRuntime: { stop: frozen },
+      getServerAccount: () => ({ dispose: frozen }),
+      stopAllGuestServices: frozen,
+      getTerminalRuntime: () => ({ shutdown: frozen }),
+      getMessageStreamRuntime: () => ({ close: frozen }),
+      shouldSkipOpenCodeStop: () => false,
+      getOpenCodeProcess: () => ({ close: () => { killedAfter = Date.now() - startedAt; return frozen(); } }),
+    });
+    void runtime.gracefulShutdown({ exitProcess: true });
+    await vi.advanceTimersByTimeAsync(31_500);
+    expect(exit).toHaveBeenCalledWith(0);
+    expect(killedAfter).toBeLessThanOrEqual(5_000);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('[shutdown] server account did not stop within 5.0 s'));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves terminals time to kill their jobs after slow cleanups', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const shutdown = vi.fn();
+    const slow = () => { vi.setSystemTime(Date.now() + 4_000); };
+    const runtime = createRuntime({ close: vi.fn((callback) => callback()) }, {
+      workflowRuntime: { shutdown: slow },
+      messageSearchRuntime: { stop: slow },
+      getTerminalRuntime: () => ({ shutdown }),
+    });
+    await runtime.gracefulShutdown({ exitProcess: false });
+    expect(shutdown).toHaveBeenCalledWith(12_500);
+  });
+
+  it('detaches the account wake before the relay stops', async () => {
+    const order = [];
+    const server = { close: vi.fn((callback) => callback()) };
+    const runtime = createRuntime(server, {
+      getServerAccount: () => ({ dispose: () => order.push('account') }),
+      getRelayService: () => ({ stop: () => order.push('relay') }),
+    });
+    await runtime.gracefulShutdown({ exitProcess: false });
+    expect(order).toEqual(['account', 'relay']);
+  });
+
+  it('waits for the machines\' last claims write that closing them started', async () => {
+    const server = { close: vi.fn((callback) => { callback(); }) };
+    let finishWrite;
+    let written = false;
+    const write = new Promise((resolve) => { finishWrite = resolve; }).then(() => { written = true; });
+    const runtime = createRuntime(server, { setIsShuttingDown: (value) => { if (value) trackFinalWrite(write); } });
+    let done = false;
+    const shutdown = runtime.gracefulShutdown({ exitProcess: false }).then(() => { done = true; });
+    for (let tick = 0; tick < 20; tick += 1) await new Promise((resolve) => { setImmediate(resolve); });
+    expect(done).toBe(false);
+    finishWrite();
+    await shutdown;
+    expect(written).toBe(true);
+  });
+
   it('stops guest services during shutdown', async () => {
     const server = {
       close: vi.fn((callback) => {
@@ -351,6 +422,8 @@ describe('graceful shutdown runtime', () => {
     const timer = setInterval(reconcile, 100);
     const runtime = createRuntime(null, {
       beginGuestServiceShutdown: gate,
+      laterPagesRuntime: { stop: cleanup('later pages') },
+      sessionLead: { stop: cleanup('session lead') },
       stopAllGuestServices: guests,
       getGuestSurfaceRuntime: () => viewers,
       getRealtimeProxyRuntime: () => proxy,
@@ -359,11 +432,11 @@ describe('graceful shutdown runtime', () => {
       getRelayReconcileTimer: () => timer,
     });
     const first = runtime.gracefulShutdown();
-    expect(gate).toHaveBeenCalledTimes(1);
+    expect(order.slice(0, 3)).toEqual(['gate', 'later pages', 'session lead']);
     expect(runtime.gracefulShutdown()).toBe(first);
     await first;
     await runtime.gracefulShutdown();
-    expect(order).toEqual(['gate', 'viewers', 'proxy', 'relay', 'dictation', 'guests']);
+    expect(order).toEqual(['gate', 'later pages', 'session lead', 'viewers', 'proxy', 'relay', 'dictation', 'guests']);
     await vi.advanceTimersByTimeAsync(200);
     expect(reconcile).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);

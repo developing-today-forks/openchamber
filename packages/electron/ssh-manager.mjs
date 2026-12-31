@@ -7,33 +7,26 @@ import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 
 import { mutateDesktopSettings, parseJsonFileText } from './settings-writer.mjs';
+import { createDesktopMachines } from './desktop-machines.mjs';
+import { SshConnectAttempts, abortableDelay, reconnectAfterDrop, waitLocalForwardReady } from './ssh-connect-attempts.mjs';
+import { runBoundedSshOutput, sshSessionChildren, sshShutdownLimits } from './ssh-command-runner.mjs';
+import { createServerWatch, isLocalTunnelReachable } from './ssh-server-watch.mjs';
+import {
+  installRemoteOpenChamber,
+  listRemoteOpenChambers,
+  parseVersionToken,
+  remoteHasBundledOpenCode,
+  resolveRemoteTool,
+  shellQuote,
+  startRemoteOpenChamber,
+} from '@openchamber/web/server/lib/ssh/remote-openchamber.js';
 
 const asBuffer = (chunk) => (Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
 
 const LOCAL_HOST_ID = 'local';
 const DEFAULT_CONNECTION_TIMEOUT_SEC = 60;
 const DEFAULT_LOCAL_BIND_HOST = '127.0.0.1';
-const REMOTE_USER_PREFIX = '$HOME/.openchamber/npm-global';
-const REMOTE_BUN_CANDIDATE = '"${BUN_INSTALL:-$HOME/.bun}/bin/bun"';
-const REMOTE_NVM_BIN = '${NVM_DIR:-$HOME/.nvm}/versions/node/v$(ls -1 "${NVM_DIR:-$HOME/.nvm}/versions/node" 2>/dev/null | sed "s/^v//" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)/bin';
-const REMOTE_OPENCODE_CANDIDATES = [
-  '"${OPENCODE_BINARY:-}"',
-  '"$HOME/.opencode/bin/opencode"',
-  '"${BUN_INSTALL:-$HOME/.bun}/bin/opencode"',
-  '"${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin/opencode"',
-  '"$HOME/.local/bin/opencode"',
-  '"$HOME/.openchamber/npm-global/bin/opencode"',
-  `"${REMOTE_NVM_BIN}/opencode"`,
-];
-const REMOTE_PATH_PREFIX = `$HOME/.opencode/bin:\${BUN_INSTALL:-$HOME/.bun}/bin:\${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin:$HOME/.local/bin:$HOME/.openchamber/npm-global/bin:${REMOTE_NVM_BIN}`;
-const REMOTE_BIN_CANDIDATES = [
-  '"$HOME/.openchamber/npm-global/bin/openchamber"',
-  '"${BUN_INSTALL:-$HOME/.bun}/bin/openchamber"',
-  '"${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin/openchamber"',
-];
 const DEFAULT_CONTROL_PERSIST_SEC = 300;
-const DEFAULT_READY_TIMEOUT_SEC = 30;
-const DEFAULT_RECONNECT_MAX_ATTEMPTS = 5;
 const MAX_LOG_LINES_PER_INSTANCE = 1200;
 
 const MONITOR_INITIAL_POLL_MS = 2000;
@@ -49,14 +42,9 @@ const MAX_PROCESS_ERROR_CAPTURE_CHARS = MAX_PROCESS_ERROR_CHARS * 2;
 // this file was already tail-capped.
 export const MAX_SSH_OUTPUT_BYTES = 4 * 1024 * 1024;
 export const DEFAULT_SSH_OUTPUT_TIMEOUT_MS = 120 * 1000;
-// A remote install (bun add / npm install -g) legitimately runs for
-// minutes, so its call site passes this generous deadline explicitly.
-const REMOTE_INSTALL_TIMEOUT_MS = 600 * 1000;
 const childProcessDiagnostics = new WeakMap();
 
 const nowMillis = () => Date.now();
-
-const shellQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 
 const hasGlobWildcard = (value) => /[*?]/.test(value);
 
@@ -105,8 +93,6 @@ const readJsonRoot = (settingsFilePath) => {
     return {};
   }
 };
-
-const defaultTrue = () => true;
 
 const sanitizeBindHost = (raw) => {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
@@ -351,8 +337,8 @@ if ($null -ne $value) {
 }
 `;
 
-const windowsAskpassWrapperContent = () => `@echo off\r
-"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0askpass.ps1"\r
+const windowsAskpassWrapperContent = (scriptName) => `@echo off\r
+"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0${scriptName}"\r
 `;
 
 const sanitizeProcessDiagnostic = (value, secret = '') => {
@@ -399,47 +385,6 @@ const isLocalPortAvailable = async (bindHost, port) => {
   });
 };
 
-const isLocalTunnelReachable = async (localPort) => {
-  return await new Promise((resolve) => {
-    const socket = net.createConnection({ host: '127.0.0.1', port: localPort });
-    const finish = (value) => {
-      socket.destroy();
-      resolve(value);
-    };
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
-    socket.setTimeout(500, () => finish(false));
-  });
-};
-
-const waitLocalForwardReady = async (localPort) => {
-  const deadline = Date.now() + (DEFAULT_READY_TIMEOUT_SEC * 1000);
-  let pollMs = 250;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${localPort}/health`, { signal: AbortSignal.timeout(1000) });
-      if (response.ok || response.status === 401) {
-        return;
-      }
-    } catch {
-    }
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
-    pollMs = Math.min(pollMs * 2, 2000);
-  }
-  throw new Error('Timed out waiting for forwarded OpenChamber health');
-};
-
-const parseVersionToken = (raw) => {
-  for (const token of String(raw).split(/\s+/)) {
-    let candidate = token.trim().replace(/^v/, '');
-    candidate = candidate.replace(/[,)]+$/g, '');
-    if (/^\d+(\.\d+)+(-[0-9A-Za-z.]+)?$/.test(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
-};
-
 // The probe script only ever prints a curl `%{http_code}` (three digits, 000
 // when the connection failed) or the literal 0/200 fallbacks, so the value is
 // judged whole and in its canonical shape: parseInt alone would accept
@@ -457,29 +402,10 @@ const parseProbeStatusLine = (line, prefix) => {
   return value === 0 || (value >= 100 && value <= 599) ? value : null;
 };
 
-// `serve --quiet` reports its bound port as a line containing only the port
-// (plus a trailing `pass:<generated>` when it generated a UI password). The
-// remote command runs through a login shell, whose banner/profile output can
-// precede that line and contain arbitrary numbers, so the port must be read
-// from an anchored whole-line match — never the first number in the output —
-// and range-checked like any other port. The match also requires the
-// canonical spelling: serve prints the port with no leading zeros, so a
-// leading-zero line ('080', '04096') can only be banner output, the same
-// canonical-shape rule parseProbeStatusLine applies to probe statuses.
-const parseServedPortLine = (output) => {
-  for (const line of String(output ?? '').split('\n')) {
-    const match = line.trim().match(/^([1-9]\d{0,4})(?:\s+pass:\S+)?$/);
-    if (!match) continue;
-    const value = Number.parseInt(match[1], 10);
-    if (value >= 1 && value <= 65535) return value;
-  }
-  return null;
-};
-
 // Every remote command runs through a login shell (`sh -lc`), whose
 // banner/profile output can precede the script's own output, so no parser may
 // treat the whole stdout as the script's answer. `uname -s` prints exactly one
-// line; read it as a whole-line match, the way the served port is read.
+// line; read it as a whole-line match.
 const parseRemoteOs = (output) => {
   for (const line of String(output ?? '').split(/\r?\n/)) {
     const value = line.trim().toLowerCase();
@@ -487,15 +413,6 @@ const parseRemoteOs = (output) => {
   }
   return null;
 };
-
-// The resolved-tool and candidate scripts print remote paths the login shell
-// expanded from the probed candidates. A genuine path is absolute; a banner
-// line is not, so an absolute first field is what separates a script answer
-// from login-shell output. (Remote paths may contain spaces, so whitespace
-// alone proves nothing.) For the resolved tool that shape is not enough on
-// its own: a banner sentence can start with '/' and read as a path with
-// spaces, so resolveRemoteTool adds position and ending checks there.
-const isRemotePathLine = (value) => value.startsWith('/');
 
 // A stored port is only a port when it is an integer in 1-65535: a finite
 // number alone lets 99999, -1 or 8080.9 through the sanitizers and into an
@@ -509,17 +426,20 @@ const isLivenessHttpStatus = (status) => (status >= 200 && status <= 299) || isA
 export class ElectronSshManager {
   constructor(options) {
     this.settingsFilePath = options.settingsFilePath;
+    this.store = options.store || createDesktopMachines({ settingsFilePath: options.settingsFilePath, sanitizeSshInstance: (instance) => this.sanitizeInstance(instance) }).sshStore;
     this.appVersion = options.appVersion;
     this.emit = options.emit;
+    this.onForwardReady = options.onForwardReady || (() => {});
     this.platform = options.platform || process.platform;
     this.spawnProcess = options.spawn || spawn;
     this.logs = new Map();
     this.statuses = new Map();
     this.sessions = new Map();
+    this.disconnecting = new Set();
     this.monitorTimers = new Map();
     this.reconnectAttempts = new Map();
     this.connectAttempts = new Map();
-    this.connecting = new Map();
+    this.connecting = new SshConnectAttempts();
     this.sshAuth = new WeakMap();
   }
 
@@ -595,72 +515,22 @@ export class ElectronSshManager {
   }
 
   async runSshOutput(parsed, preDestinationArgs, remoteCommand = null, { timeoutMs = DEFAULT_SSH_OUTPUT_TIMEOUT_MS, maxStdoutBytes = MAX_SSH_OUTPUT_BYTES } = {}) {
-    return await new Promise((resolve, reject) => {
-      const child = this.trackSshProcess(this.spawnProcess('ssh', buildSshArgs(parsed, preDestinationArgs, remoteCommand), {
+    return runBoundedSshOutput({
+      spawnChild: () => this.trackSshProcess(this.spawnProcess('ssh', buildSshArgs(parsed, preDestinationArgs, remoteCommand), {
         stdio: ['ignore', 'pipe', 'pipe'],
         ...this.hiddenSpawnOptions(),
         env: this.authEnvironment(parsed),
-      }), parsed);
-
-      let stdout = '';
-      let stderr = '';
-      // Decode incrementally: a multi-byte character split across pipe
-      // chunks must round-trip exactly, because callers parse this output
-      // as data (ssh -G config, status --json, probe bodies) (#1577).
-      const stdoutDecoder = new StringDecoder('utf8');
-      const stderrDecoder = new StringDecoder('utf8');
-      let stdoutBytes = 0;
-      let settled = false;
-      const settle = (action, value) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        action(value);
-      };
-      const killChild = () => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // The process already exited.
-        }
-      };
-      const timer = timeoutMs > 0
-        ? setTimeout(() => {
-          killChild();
-          settle(reject, new Error(`SSH command timed out after ${timeoutMs}ms`));
-        }, timeoutMs)
-        : null;
-      child.stdout?.on('data', (chunk) => {
-        if (settled) return;
-        const buffer = asBuffer(chunk);
-        stdoutBytes += buffer.length;
-        if (stdoutBytes > maxStdoutBytes) {
-          killChild();
-          settle(reject, new Error(`SSH command output exceeded the ${maxStdoutBytes} byte limit (output-too-large)`));
-          return;
-        }
-        stdout += stdoutDecoder.write(buffer);
-      });
-      child.stderr?.on('data', (chunk) => {
-        stderr = `${stderr}${stderrDecoder.write(asBuffer(chunk))}`.slice(-MAX_PROCESS_ERROR_CAPTURE_CHARS);
-      });
-      child.on('error', () => {
-        settle(reject, new Error(this.processErrorDetail(child, 'Failed to start SSH process')));
-      });
-      child.on('close', (code) => {
-        stdout += stdoutDecoder.end();
-        stderr = `${stderr}${stderrDecoder.end()}`.slice(-MAX_PROCESS_ERROR_CAPTURE_CHARS);
-        const auth = this.sshAuth.get(parsed);
-        settle(resolve, {
-          code: typeof code === 'number' ? code : -1,
-          stdout,
-          stderr: sanitizeProcessDiagnostic(stderr, auth?.sshPassword),
-        });
-      });
+      }), parsed),
+      getErrorDetail: (child) => this.processErrorDetail(child, 'Failed to start SSH process'),
+      sanitizeStderr: (text) => sanitizeProcessDiagnostic(text, this.sshAuth.get(parsed)?.sshPassword),
+      maxCaptureChars: MAX_PROCESS_ERROR_CAPTURE_CHARS,
+      maxStdoutBytes,
+      timeoutMs,
+      onTimeout: (child) => this.sshAuth.get(parsed)?.children.delete(child),
     });
   }
 
-  async runRemoteCommand(parsed, controlPath, script, timeoutSec = DEFAULT_CONNECTION_TIMEOUT_SEC, { executionTimeoutMs = DEFAULT_SSH_OUTPUT_TIMEOUT_MS, maxStdoutBytes = MAX_SSH_OUTPUT_BYTES } = {}) {
+  async runRemoteCommand(parsed, controlPath, script, timeoutSec = DEFAULT_CONNECTION_TIMEOUT_SEC, { commandTimeoutMs, executionTimeoutMs = commandTimeoutMs, maxStdoutBytes } = {}) {
     const connectionArgs = this.usesControlMaster()
       ? ['-o', 'ControlMaster=no', '-o', `ControlPath=${controlPath}`]
       : this.independentConnectionArgs();
@@ -679,7 +549,14 @@ export class ElectronSshManager {
     return stdout;
   }
 
-  async controlMasterOperation(parsed, controlPath, op, opArgs = []) {
+  remoteRunner(parsed, controlPath, signal) {
+    return async (script, options) => {
+      signal?.throwIfAborted();
+      return this.runRemoteCommand(parsed, controlPath, script, undefined, options);
+    };
+  }
+
+  async controlMasterOperation(parsed, controlPath, op, opArgs = [], { timeoutMs } = {}) {
     return await this.runSshOutput(parsed, [
       '-o', 'ControlMaster=no',
       '-o', `ControlPath=${controlPath}`,
@@ -687,7 +564,7 @@ export class ElectronSshManager {
       '-o', 'ConnectTimeout=3',
       '-O', op,
       ...opArgs,
-    ]);
+    ], null, { timeoutMs });
   }
 
   async isControlMasterAlive(parsed, controlPath) {
@@ -695,34 +572,35 @@ export class ElectronSshManager {
     return code === 0;
   }
 
-  async stopControlMasterBestEffort(parsed, controlPath) {
+  async stopControlMasterBestEffort(parsed, controlPath, { timeoutMs } = {}) {
     if (!this.usesControlMaster()) return;
     try {
-      await this.controlMasterOperation(parsed, controlPath, 'exit');
+      await this.controlMasterOperation(parsed, controlPath, 'exit', [], { timeoutMs });
     } catch {
     }
   }
 
-  async writeAskpassFiles(sessionDir) {
+  async writeAskpassFiles(sessionDir, attempt) {
     if (this.platform === 'win32') {
-      const scriptPath = path.join(sessionDir, 'askpass.ps1');
-      const wrapperPath = path.join(sessionDir, 'askpass.cmd');
+      const scriptPath = path.join(sessionDir, `askpass-${attempt}.ps1`);
+      const wrapperPath = path.join(sessionDir, `askpass-${attempt}.cmd`);
       try {
         await fsp.writeFile(scriptPath, windowsAskpassScriptContent());
-        await fsp.writeFile(wrapperPath, windowsAskpassWrapperContent());
+        await fsp.writeFile(wrapperPath, windowsAskpassWrapperContent(path.basename(scriptPath)));
       } catch (error) {
-        await Promise.allSettled([
-          fsp.rm(scriptPath, { force: true }),
-          fsp.rm(wrapperPath, { force: true }),
-        ]);
+        await this.removeAskpassFiles([scriptPath, wrapperPath]);
         throw error;
       }
       return { askpassPath: wrapperPath, cleanupPaths: [wrapperPath, scriptPath] };
     }
 
-    const askpassPath = path.join(sessionDir, 'askpass.sh');
+    const askpassPath = path.join(sessionDir, `askpass-${attempt}.sh`);
     await writeAskpassScript(askpassPath);
     return { askpassPath, cleanupPaths: [askpassPath] };
+  }
+
+  async removeAskpassFiles(paths) {
+    await Promise.allSettled(paths.map((filePath) => fsp.rm(filePath, { force: true })));
   }
 
   appendLogWithLevel(id, level, message) {
@@ -752,7 +630,6 @@ export class ElectronSshManager {
       localUrl: null,
       localPort: null,
       remotePort: null,
-      remoteBinPath: null,
       startedByUs: false,
       retryAttempt: 0,
       requiresUserAction: false,
@@ -795,8 +672,10 @@ export class ElectronSshManager {
       requiresUserAction,
       updatedAtMs: nowMillis(),
     };
+    const wasReady = this.statuses.get(id)?.phase === 'ready';
     this.statuses.set(id, status);
     this.emit(SSH_STATUS_EVENT, status);
+    if (phase === 'ready' && !wasReady) this.onForwardReady(id);
   }
 
   clearRetryAttempt(id) {
@@ -902,46 +781,20 @@ export class ElectronSshManager {
   }
 
   readInstances() {
-    const root = readJsonRoot(this.settingsFilePath);
-    return { instances: Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [] };
+    return { instances: this.store.readInstances() };
   }
 
   async setInstances(config) {
-    await mutateDesktopSettings(this.settingsFilePath, (root) => {
-      const previousSshIds = new Set(
-        (Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [])
-          .map((entry) => String(entry?.id || '').trim())
-          .filter((id) => id && id !== LOCAL_HOST_ID)
-      );
-      const instances = Array.isArray(config?.instances) ? config.instances.map((instance) => this.sanitizeInstance(instance)) : [];
-      root.desktopSshInstances = instances;
-
-      const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts.filter(Boolean) : [];
-      const nextIds = new Set(instances.map((instance) => instance.id));
-
-      const filteredHosts = hosts.filter((entry) => {
-        const id = String(entry?.id || '').trim();
-        return id && id !== LOCAL_HOST_ID && !(previousSshIds.has(id) && !nextIds.has(id));
+    const instances = Array.isArray(config?.instances) ? config.instances.map((instance) => this.sanitizeInstance(instance)) : [];
+    const previousSshIds = new Set(this.store.readInstances().map((entry) => entry.id));
+    await this.store.setInstances(instances);
+    const nextIds = new Set(instances.map((instance) => instance.id));
+    const root = readJsonRoot(this.settingsFilePath);
+    if (typeof root.desktopDefaultHostId === 'string' && previousSshIds.has(root.desktopDefaultHostId) && !nextIds.has(root.desktopDefaultHostId)) {
+      await mutateDesktopSettings(this.settingsFilePath, (current) => {
+        current.desktopDefaultHostId = LOCAL_HOST_ID;
       });
-
-      for (const instance of instances) {
-        const label = instance.nickname?.trim() || instance.sshParsed?.destination || instance.id;
-        const existing = filteredHosts.find((entry) => entry?.id === instance.id);
-        if (existing) {
-          existing.label = label;
-          if (!existing.url || !String(existing.url).trim()) {
-            existing.url = 'http://127.0.0.1/';
-          }
-        } else {
-          filteredHosts.push({ id: instance.id, label, url: 'http://127.0.0.1/' });
-        }
-      }
-
-      root.desktopHosts = filteredHosts;
-      if (typeof root.desktopDefaultHostId === 'string' && previousSshIds.has(root.desktopDefaultHostId) && !nextIds.has(root.desktopDefaultHostId)) {
-        root.desktopDefaultHostId = LOCAL_HOST_ID;
-      }
-    });
+    }
   }
 
   sanitizeStoredSecret(secret) {
@@ -1023,32 +876,13 @@ export class ElectronSshManager {
     return sanitized;
   }
 
-  async updateHostUrl(instanceId, label, localUrl) {
-    return this.updateHostRuntime(instanceId, label, localUrl, '');
-  }
-
-  async updateHostRuntime(instanceId, label, localUrl, clientToken = '') {
-    await mutateDesktopSettings(this.settingsFilePath, (root) => {
-      const hosts = Array.isArray(root.desktopHosts) ? root.desktopHosts : [];
-      const existing = hosts.find((entry) => entry?.id === instanceId);
-      const token = typeof clientToken === 'string' ? clientToken.trim() : '';
-      if (existing) {
-        existing.label = label;
-        existing.url = localUrl;
-        existing.apiUrl = localUrl;
-        if (token) existing.clientToken = token;
-      } else {
-        const host = { id: instanceId, label, url: localUrl, apiUrl: localUrl };
-        if (token) host.clientToken = token;
-        hosts.push(host);
-      }
-      root.desktopHosts = hosts;
-    });
+  async updateHostRuntime(instanceId, label, localUrl, clientToken = '', serverId = '') {
+    await this.store.updateHostRuntime(instanceId, label, localUrl, typeof clientToken === 'string' ? clientToken : '', serverId);
   }
 
   async issueClientToken(localUrl, openchamberPassword) {
     const password = typeof openchamberPassword === 'string' ? openchamberPassword.trim() : '';
-    if (!password) return '';
+    if (!password) return { token: '' };
 
     const loginResponse = await fetch(new URL('/auth/session', `${localUrl}/`).toString(), {
       method: 'POST',
@@ -1070,10 +904,10 @@ export class ElectronSshManager {
 
     const payload = await loginResponse.json().catch(() => null);
     const token = typeof payload?.clientToken === 'string' ? payload.clientToken.trim() : '';
-    if (token) return token;
+    if (token) return { token, serverId: payload.serverId };
 
     const cookie = this.extractCookieHeader(loginResponse);
-    if (!cookie) return '';
+    if (!cookie) return { token: '' };
 
     const tokenResponse = await fetch(new URL('/api/client-auth/clients', `${localUrl}/`).toString(), {
       method: 'POST',
@@ -1085,9 +919,9 @@ export class ElectronSshManager {
       },
       body: JSON.stringify({ label: 'OpenChamber Desktop SSH' }),
     });
-    if (!tokenResponse.ok) return '';
+    if (!tokenResponse.ok) return { token: '' };
     const tokenPayload = await tokenResponse.json().catch(() => null);
-    return typeof tokenPayload?.token === 'string' ? tokenPayload.token.trim() : '';
+    return { token: typeof tokenPayload?.token === 'string' ? tokenPayload.token.trim() : '', serverId: tokenPayload?.serverId };
   }
 
   extractCookieHeader(response) {
@@ -1105,15 +939,7 @@ export class ElectronSshManager {
   }
 
   async persistLocalPort(instanceId, localPort) {
-    await mutateDesktopSettings(this.settingsFilePath, (root) => {
-      const instances = Array.isArray(root.desktopSshInstances) ? root.desktopSshInstances : [];
-      for (const instance of instances) {
-        if (instance?.id !== instanceId) continue;
-        instance.localForward = instance.localForward && typeof instance.localForward === 'object' ? instance.localForward : {};
-        instance.localForward.preferredLocalPort = localPort;
-      }
-      root.desktopSshInstances = instances;
-    });
+    await this.store.persistLocalPort(instanceId, localPort);
   }
 
   async dumpSshConfig(destination, args) {
@@ -1134,12 +960,12 @@ export class ElectronSshManager {
     return base;
   }
 
-  controlPathForInstance(id) {
+  controlPathForInstance(id, attempt) {
     let hash = 0;
     for (const char of id) {
       hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0;
     }
-    return path.join(os.tmpdir(), `ocssh-${Math.abs(hash).toString(16)}.sock`);
+    return path.join(os.tmpdir(), `ocssh-${Math.abs(hash).toString(16)}-${attempt}.sock`);
   }
 
   async spawnMasterProcess(parsed, controlPath) {
@@ -1153,10 +979,11 @@ export class ElectronSshManager {
     });
   }
 
-  async waitForMasterReady(parsed, controlPath, timeoutSec, master) {
+  async waitForMasterReady(parsed, controlPath, timeoutSec, master, signal) {
     const deadline = Date.now() + (timeoutSec * 1000);
     let pollMs = 250;
     while (Date.now() < deadline) {
+      signal?.throwIfAborted();
       const { code } = await this.runSshOutput(parsed, [
         '-o', 'ControlMaster=no',
         '-o', `ControlPath=${controlPath}`,
@@ -1170,7 +997,7 @@ export class ElectronSshManager {
       }
       const spawnError = childProcessDiagnostics.get(master)?.error;
       if (spawnError) throw new Error(this.processErrorDetail(master, 'Failed to start SSH master process'));
-      await new Promise((resolve) => setTimeout(resolve, pollMs));
+      await abortableDelay(pollMs, signal);
       pollMs = Math.min(pollMs * 2, 2000);
     }
     throw new Error('SSH ControlMaster connection timed out');
@@ -1181,113 +1008,28 @@ export class ElectronSshManager {
     return secret?.enabled && typeof secret.value === 'string' && secret.value.trim() ? secret.value.trim() : null;
   }
 
-  async resolveRemoteTool(parsed, controlPath, commandName, extraCandidates = []) {
-    const candidateList = [...extraCandidates, `"$(command -v ${commandName} 2>/dev/null)"`].join(' ');
-    const marker = '__OPENCHAMBER_TOOL__=';
-    const script = [
-      `for candidate in ${candidateList}; do`,
-      '  [ -f "$candidate" ] && [ -x "$candidate" ] || continue;',
-      `  printf '${marker}%s' "$candidate";`,
-      '  exit 0;',
-      'done',
-    ].join(' ');
-
-    try {
-      const output = await this.runRemoteCommand(parsed, controlPath, script);
-      // The script prints its one answer last, with no trailing newline, and
-      // login-shell banner output can only precede it. Banner lines are
-      // newline-terminated, so banner-only output is empty or ends with a
-      // newline and its final segment is empty. Tagged output carries the
-      // script's marker so an explicit OPENCODE_BINARY override with a custom
-      // basename (e.g. opencode-cli) is accepted without admitting banner lines;
-      // untagged output (used by stubbed callers) still requires ending in
-      // `/<commandName>`.
-      const lines = output.split(/\r?\n/);
-      const last = (lines[lines.length - 1] || '').trim();
-      if (last.startsWith(marker)) {
-        const tagged = last.slice(marker.length);
-        return isRemotePathLine(tagged) ? tagged : null;
-      }
-      return isRemotePathLine(last) && last.endsWith(`/${commandName}`) ? last : null;
-    } catch {
-      return null;
-    }
+  async resolveRemoteTool(parsed, controlPath, commandName, extraCandidates = [], signal) {
+    return resolveRemoteTool(this.remoteRunner(parsed, controlPath, signal), commandName, extraCandidates);
   }
 
-  async remoteOpenChamberCandidates(parsed, controlPath) {
-    const script = [
-      `for candidate in ${REMOTE_BIN_CANDIDATES.join(' ')} "$(command -v openchamber 2>/dev/null)"; do`,
-      '  [ -n "$candidate" ] || continue;',
-      '  [ -x "$candidate" ] || continue;',
-      `  printf '%s\t%s\n' "$candidate" "$("$candidate" --version 2>/dev/null | head -n 1)";`,
-      'done',
-    ].join(' ');
-
-    let output = '';
-    try {
-      output = await this.runRemoteCommand(parsed, controlPath, script);
-    } catch {
-      return [];
-    }
-
-    const candidates = [];
-    const seen = new Set();
-    for (const line of output.split(/\r?\n/)) {
-      // The script prints one `path<TAB>version` line per candidate; a line
-      // without the tab — login-shell banner output above all — is not a
-      // candidate, and neither is a first field that is not a remote path.
-      const tabIndex = line.indexOf('\t');
-      if (tabIndex < 0) continue;
-      const trimmed = line.slice(0, tabIndex).trim();
-      if (!isRemotePathLine(trimmed) || seen.has(trimmed)) continue;
-      seen.add(trimmed);
-      candidates.push({ binPath: trimmed, version: parseVersionToken(line.slice(tabIndex + 1)) });
-    }
-    return candidates;
+  async remoteOpenChamberCandidates(parsed, controlPath, signal) {
+    return listRemoteOpenChambers(this.remoteRunner(parsed, controlPath, signal));
   }
 
-  async installOpenChamberManaged(parsed, controlPath, version, preferred) {
-    const bunPath = await this.resolveRemoteTool(parsed, controlPath, 'bun', [
-      REMOTE_BUN_CANDIDATE,
-      '"${XDG_CACHE_HOME:-$HOME/.cache}/.bun/bin/bun"',
-    ]);
-    const npmPath = await this.resolveRemoteTool(parsed, controlPath, 'npm', [`"${REMOTE_NVM_BIN}/npm"`]);
-
-    const bunCommand = bunPath ? `${shellQuote(bunPath)} add -g @openchamber/web@${version}` : null;
-    const npmCommand = npmPath
-      ? `mkdir -p "${REMOTE_USER_PREFIX}" && PATH="$(dirname ${shellQuote(npmPath)}):$PATH" ${shellQuote(npmPath)} install -g --prefix "${REMOTE_USER_PREFIX}" @openchamber/web@${version}`
-      : null;
-
-    const commands = [];
-    if (preferred === 'npm') {
-      if (npmCommand) commands.push(npmCommand);
-      if (bunCommand) commands.push(bunCommand);
-    } else {
-      if (bunCommand) commands.push(bunCommand);
-      if (npmCommand) commands.push(npmCommand);
-    }
-
-    if (commands.length === 0) {
-      throw new Error('Remote host has neither bun nor npm available');
-    }
-
-    let lastError = null;
-    for (const command of commands) {
-      try {
-        await this.runRemoteCommand(parsed, controlPath, command, DEFAULT_CONNECTION_TIMEOUT_SEC, { executionTimeoutMs: REMOTE_INSTALL_TIMEOUT_MS });
-        return;
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    throw lastError || new Error('Failed to install OpenChamber on remote host');
+  async installOpenChamberManaged(parsed, controlPath, version, preferred, signal) {
+    await installRemoteOpenChamber(
+      this.remoteRunner(parsed, controlPath, signal),
+      `@openchamber/web@${version}`,
+      preferred,
+      (name, extra) => this.resolveRemoteTool(parsed, controlPath, name, extra, signal),
+    );
   }
 
-  async probeRemoteSystemInfo(parsed, controlPath, port, openchamberPassword) {
-    return (await this.probeRemoteServer(parsed, controlPath, port, openchamberPassword)).info;
+  async probeRemoteSystemInfo(parsed, controlPath, port, openchamberPassword, signal) {
+    return (await this.probeRemoteServer(parsed, controlPath, port, openchamberPassword, { signal })).info;
   }
 
-  async probeRemoteServer(parsed, controlPath, port, openchamberPassword, { environmentPassword = false } = {}) {
+  async probeRemoteServer(parsed, controlPath, port, openchamberPassword, { environmentPassword = false, signal } = {}) {
     const authRequest = `curl -sS --max-time 3 -o /dev/null --write-out '%{http_code}' -c "$COOKIE_FILE"`;
     let authCommand = null;
     if (openchamberPassword) {
@@ -1297,7 +1039,7 @@ export class ElectronSshManager {
     }
     const authEnabled = authCommand ? '1' : '0';
     const script = `AUTH_STATUS=0; INFO_STATUS=0; HEALTH_STATUS=0; BODY_FILE="$(mktemp)"; COOKIE_FILE="$(mktemp)"; cleanup(){ rm -f "$BODY_FILE" "$COOKIE_FILE"; }; trap cleanup EXIT; if command -v curl >/dev/null 2>&1; then if [ "${authEnabled}" = "1" ]; then AUTH_STATUS="$(${authCommand || 'true'} || true)"; if [ "$AUTH_STATUS" = "200" ]; then INFO_STATUS="$(curl -sS --max-time 3 -b "$COOKIE_FILE" -o "$BODY_FILE" --write-out '%{http_code}' http://127.0.0.1:${port}/api/system/info || true)"; else INFO_STATUS="$(curl -sS --max-time 3 -o "$BODY_FILE" --write-out '%{http_code}' http://127.0.0.1:${port}/api/system/info || true)"; fi; else INFO_STATUS="$(curl -sS --max-time 3 -o "$BODY_FILE" --write-out '%{http_code}' http://127.0.0.1:${port}/api/system/info || true)"; fi; HEALTH_STATUS="$(curl -sS --max-time 3 -o /dev/null --write-out '%{http_code}' http://127.0.0.1:${port}/health || true)"; elif command -v wget >/dev/null 2>&1; then wget -qO "$BODY_FILE" http://127.0.0.1:${port}/api/system/info >/dev/null 2>&1; if [ $? -eq 0 ]; then INFO_STATUS=200; fi; wget -qO- http://127.0.0.1:${port}/health >/dev/null 2>&1; if [ $? -eq 0 ]; then HEALTH_STATUS=200; fi; else exit 127; fi; printf 'INFO_STATUS=%s\\nAUTH_STATUS=%s\\nHEALTH_STATUS=%s\\n' "$INFO_STATUS" "$AUTH_STATUS" "$HEALTH_STATUS"; cat "$BODY_FILE" 2>/dev/null || true`;
-    const output = await this.runRemoteCommand(parsed, controlPath, script);
+    const output = await this.remoteRunner(parsed, controlPath, signal)(script);
     const lines = output.split(/\r?\n/);
     // The probe runs through a login shell, whose banner/profile output can
     // precede the status lines, so each status is found by its prefix — never
@@ -1333,71 +1075,35 @@ export class ElectronSshManager {
     }
   }
 
-  async remoteServerRunning(parsed, controlPath, port, openchamberPassword) {
+  async remoteServerRunning(parsed, controlPath, port, openchamberPassword, signal) {
     try {
-      await this.probeRemoteSystemInfo(parsed, controlPath, port, openchamberPassword);
+      await this.probeRemoteSystemInfo(parsed, controlPath, port, openchamberPassword, signal);
       return true;
     } catch {
       return false;
     }
   }
 
-  async remoteHasBundledOpenCode(parsed, controlPath, binPath) {
-    if (!binPath) return false;
-    const probeScript = [
-      `PATH="${REMOTE_PATH_PREFIX}:$PATH"`,
-      `node -e 'const fs=require("node:fs"),path=require("node:path");`,
-      `if(process.versions.bun)process.exit(1);`,
-      `const[maj,min]=(process.versions.node||"").split(".").map(Number);`,
-      `if(!(maj>=24||(maj===22&&min>=16)))process.exit(1);`,
-      `if(process.platform==="linux"&&!process.report?.getReport?.()?.header?.glibcVersionRuntime)process.exit(1);`,
-      `const real=fs.realpathSync(process.argv[1]);`,
-      `const dir=path.resolve(path.dirname(real),"..","opencode-server");`,
-      `if(!fs.existsSync(path.join(dir,"serve.mjs"))||!fs.existsSync(path.join(dir,"assets","manifest.json")))process.exit(1);`,
-      `process.stdout.write("bundled\\n");'`,
-      shellQuote(binPath),
-      '2>/dev/null || true',
-    ].join(' ');
-    try {
-      const output = await this.runRemoteCommand(parsed, controlPath, probeScript);
-      return output.trim() === 'bundled';
-    } catch {
-      return false;
-    }
+  async remoteHasBundledOpenCode(parsed, controlPath, binPath, signal) {
+    return remoteHasBundledOpenCode(this.remoteRunner(parsed, controlPath, signal), binPath);
   }
 
-  async startRemoteServerManaged(parsed, controlPath, instance, desiredPort, binPath) {
-    const hasBundledOpenCode = await this.remoteHasBundledOpenCode(parsed, controlPath, binPath);
-    const opencodePath = hasBundledOpenCode
-      ? null
-      : await this.resolveRemoteTool(parsed, controlPath, 'opencode', REMOTE_OPENCODE_CANDIDATES);
-    if (!hasBundledOpenCode && !opencodePath) {
-      throw new Error('The opencode CLI is not installed on the remote machine. Install it there, then connect again');
-    }
-
-    const secret = this.configuredOpenChamberPassword(instance);
-    const remoteBindHost = instance.remoteOpenchamber?.bindHost === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
-    if (remoteBindHost === '0.0.0.0' && !secret) {
-      throw new Error('Exposing the remote server to its network requires a UI password');
-    }
-
-    let envPrefix = `PATH="${REMOTE_PATH_PREFIX}:$PATH" OPENCHAMBER_RUNTIME=ssh-remote`;
-    if (opencodePath) {
-      envPrefix += ` OPENCODE_BINARY=${shellQuote(opencodePath)}`;
-    }
-    if (secret) {
-      envPrefix += ` OPENCHAMBER_UI_PASSWORD=${shellQuote(secret)}`;
-    }
-    // --quiet makes serve print exactly one machine-readable line (the bound
-    // port), instead of the human summary the port used to be scraped from.
-    const output = await this.runRemoteCommand(parsed, controlPath, `${envPrefix} ${shellQuote(binPath)} serve --quiet --hostname ${remoteBindHost} --port ${desiredPort}`);
-    return parseServedPortLine(output) || desiredPort;
+  async startRemoteServerManaged(parsed, controlPath, instance, desiredPort, binPath, signal) {
+    return startRemoteOpenChamber(this.remoteRunner(parsed, controlPath, signal), {
+      binPath,
+      port: desiredPort,
+      bindHost: instance.remoteOpenchamber?.bindHost === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1',
+      password: this.configuredOpenChamberPassword(instance),
+    }, {
+      resolveTool: (name, extra) => this.resolveRemoteTool(parsed, controlPath, name, extra, signal),
+      hasBundledOpenCode: (path) => this.remoteHasBundledOpenCode(parsed, controlPath, path, signal),
+    });
   }
 
-  async stopRemoteServerBestEffort(parsed, controlPath, remotePort, remoteBinPath) {
-    if (!remoteBinPath) return;
+  async stopRemoteServerBestEffort(parsed, controlPath, remotePort, remoteBinPath, { timeoutMs } = {}) {
+    if (!remoteBinPath || timeoutMs === 0) return;
     try {
-      await this.runRemoteCommand(parsed, controlPath, `${shellQuote(remoteBinPath)} stop --port ${remotePort}`);
+      await this.runRemoteCommand(parsed, controlPath, `${shellQuote(remoteBinPath)} stop --port ${remotePort}`, timeoutMs && Math.ceil(timeoutMs / 1000), { commandTimeoutMs: timeoutMs });
     } catch {
     }
   }
@@ -1479,7 +1185,7 @@ export class ElectronSshManager {
       }));
   }
 
-  async adoptRunningRemoteServer(instance, parsed, controlPath, binPath) {
+  async adoptRunningRemoteServer(instance, parsed, controlPath, binPath, signal) {
     const password = this.configuredOpenChamberPassword(instance);
     const preferredPort = instance.remoteOpenchamber.preferredPort || null;
     const wantsNetwork = instance.remoteOpenchamber.bindHost === '0.0.0.0';
@@ -1498,8 +1204,10 @@ export class ElectronSshManager {
       const checksPassword = Boolean(password) || server.passwordProtected === true;
       let probe;
       try {
-        probe = await this.probeRemoteServer(parsed, controlPath, server.port, password, { environmentPassword: !password && checksPassword });
+        probe = await this.probeRemoteServer(parsed, controlPath, server.port, password, { environmentPassword: !password && checksPassword, signal });
+        signal?.throwIfAborted();
       } catch (error) {
+        signal?.throwIfAborted();
         this.appendLogWithLevel(instance.id, 'INFO', `Not reusing the server on remote port ${server.port}: ${sanitizeProcessDiagnostic(error instanceof Error ? error.message : String(error), password)}`);
         continue;
       }
@@ -1523,7 +1231,7 @@ export class ElectronSshManager {
       }
       this.appendLogWithLevel(instance.id, 'INFO', `Replacing the managed server on remote port ${server.port}: ${otherVersion ? `it runs OpenChamber ${runningVersion}` : `it is bound to ${server.bindHost}`}`);
       await this.stopRemoteServerBestEffort(parsed, controlPath, server.port, binPath);
-      if (await this.remoteServerRunning(parsed, controlPath, server.port, password)) {
+      if (await this.remoteServerRunning(parsed, controlPath, server.port, password, signal)) {
         this.appendLogWithLevel(instance.id, 'WARN', `The managed server on remote port ${server.port} did not stop and keeps running`);
         if (server.port === preferredPort) return adopted;
       }
@@ -1531,7 +1239,7 @@ export class ElectronSshManager {
     return null;
   }
 
-  async ensureRemoteServer(instance, parsed, controlPath) {
+  async ensureRemoteServer(instance, parsed, controlPath, signal) {
     if (instance.remoteOpenchamber.mode === 'external') {
       if (!instance.remoteOpenchamber.preferredPort) {
         throw new Error('External mode requires a preferred remote OpenChamber port');
@@ -1543,8 +1251,9 @@ export class ElectronSshManager {
     }
 
     this.setStatus(instance.id, 'remote_probe', 'Checking remote OpenChamber installation');
-    const installed = await this.remoteOpenChamberCandidates(parsed, controlPath);
+    const installed = await this.remoteOpenChamberCandidates(parsed, controlPath, signal);
     let binary = installed.find((candidate) => candidate.version === this.appVersion) || null;
+    signal?.throwIfAborted();
 
     if (!binary) {
       const existing = installed[0] || null;
@@ -1553,9 +1262,10 @@ export class ElectronSshManager {
       } else {
         this.setStatus(instance.id, 'installing', 'Installing OpenChamber on remote host');
       }
-      await this.installOpenChamberManaged(parsed, controlPath, this.appVersion, instance.remoteOpenchamber.installMethod);
+      await this.installOpenChamberManaged(parsed, controlPath, this.appVersion, instance.remoteOpenchamber.installMethod, signal);
 
-      const afterInstall = await this.remoteOpenChamberCandidates(parsed, controlPath);
+      const afterInstall = await this.remoteOpenChamberCandidates(parsed, controlPath, signal);
+      signal?.throwIfAborted();
       binary = afterInstall.find((candidate) => candidate.version === this.appVersion) || afterInstall[0] || existing;
       if (!binary) {
         throw new Error('OpenChamber was installed on the remote host but no openchamber binary could be found');
@@ -1563,22 +1273,24 @@ export class ElectronSshManager {
     }
 
     this.setStatus(instance.id, 'server_detecting', 'Detecting managed OpenChamber server');
-    const adopted = await this.adoptRunningRemoteServer(instance, parsed, controlPath, binary.binPath);
+    const adopted = await this.adoptRunningRemoteServer(instance, parsed, controlPath, binary.binPath, signal);
+    signal?.throwIfAborted();
     let remotePort = adopted?.port || null;
     let startedByUs = false;
     if (!remotePort) {
       this.setStatus(instance.id, 'server_starting', 'Starting managed OpenChamber server');
       const desiredPort = instance.remoteOpenchamber.preferredPort || randomPortCandidate(instance.id);
-      remotePort = await this.startRemoteServerManaged(parsed, controlPath, instance, desiredPort, binary.binPath);
+      remotePort = await this.startRemoteServerManaged(parsed, controlPath, instance, desiredPort, binary.binPath, signal);
+      signal?.throwIfAborted();
       startedByUs = true;
     }
-    if (!(await this.remoteServerRunning(parsed, controlPath, remotePort, this.configuredOpenChamberPassword(instance)))) {
+    if (!(await this.remoteServerRunning(parsed, controlPath, remotePort, this.configuredOpenChamberPassword(instance), signal))) {
       throw new Error('Managed OpenChamber server failed to become reachable');
     }
     return { remotePort, startedByUs, ownsRemoteServer: startedByUs || adopted?.daemon === true, remoteBinPath: binary.binPath };
   }
 
-  async disconnectInternal(id, reportIdle) {
+  async disconnectInternal(id, reportIdle, { remoteStopDeadlineAt } = {}) {
     const timer = this.monitorTimers.get(id);
     if (timer) {
       clearTimeout(timer);
@@ -1589,18 +1301,13 @@ export class ElectronSshManager {
     this.sessions.delete(id);
 
     if (session) {
+      this.disconnecting.add(session);
+      const limits = sshShutdownLimits(remoteStopDeadlineAt);
       if (session.ownsRemoteServer && session.remotePort && session.instance.remoteOpenchamber.mode === 'managed' && !session.instance.remoteOpenchamber.keepRunning) {
-        await this.stopRemoteServerBestEffort(session.parsed, session.controlPath, session.remotePort, session.remoteBinPath);
+        await this.stopRemoteServerBestEffort(session.parsed, session.controlPath, session.remotePort, session.remoteBinPath, { timeoutMs: limits.remoteStop() });
       }
-      await this.stopControlMasterBestEffort(session.parsed, session.controlPath);
-      const auth = this.sshAuth.get(session.parsed);
-      const children = new Set([
-        session.mainForward,
-        session.master,
-        ...session.extraForwards.map((entry) => entry.child),
-        ...(auth?.children || []),
-      ].filter(Boolean));
-      for (const child of children) {
+      await this.stopControlMasterBestEffort(session.parsed, session.controlPath, { timeoutMs: limits.masterExit() });
+      for (const child of sshSessionChildren(session, this.sshAuth.get(session.parsed))) {
         try {
           child.kill('SIGTERM');
         } catch {
@@ -1610,17 +1317,13 @@ export class ElectronSshManager {
         await fsp.rm(session.controlPath, { force: true });
       } catch {
       }
-      for (const askpassFilePath of session.askpassCleanupPaths) {
-        try {
-          await fsp.rm(askpassFilePath, { force: true });
-        } catch {
-        }
-      }
+      await this.removeAskpassFiles(session.askpassCleanupPaths);
       this.sshAuth.delete(session.parsed);
+      this.disconnecting.delete(session);
     }
 
     this.clearRetryAttempt(id);
-    if (reportIdle) {
+    if (reportIdle && !this.connecting.has(id) && !this.sessions.has(id)) {
       this.setStatus(id, 'idle', null, null, null, null, false, 0, false);
     }
   }
@@ -1637,29 +1340,31 @@ export class ElectronSshManager {
     }
     return remoteOs;
   }
-
-  async connectBlocking(instance) {
+  async connectBlocking(instance, signal, attempt) {
     const id = instance.id;
+    await this.disconnectInternal(id, false);
+    signal.throwIfAborted();
     this.setStatus(id, 'config_resolved', 'Resolving SSH command');
-    const parsed = instance.sshParsed || parseSshCommand(instance.sshCommand);
+    const parsed = instance.sshParsed;
     await this.dumpSshConfig(parsed.destination, parsed.args);
+    signal.throwIfAborted();
 
     this.setStatus(id, 'auth_check', 'Checking SSH connectivity');
     const sessionDir = this.ensureSessionDir(id);
-    const controlPath = this.controlPathForInstance(id);
+    const controlPath = this.controlPathForInstance(id, attempt);
     try { await fsp.rm(controlPath, { force: true }); } catch {}
-    const { askpassPath, cleanupPaths: askpassCleanupPaths } = await this.writeAskpassFiles(sessionDir);
+    const { askpassPath, cleanupPaths: askpassCleanupPaths } = await this.writeAskpassFiles(sessionDir, attempt);
+    if (signal.aborted) await this.removeAskpassFiles(askpassCleanupPaths);
+    signal.throwIfAborted();
     const sshPassword = instance.auth?.sshPassword?.enabled ? instance.auth.sshPassword.value?.trim() : null;
     this.sshAuth.set(parsed, { askpassPath, sshPassword, children: new Set() });
     const session = {
       instance,
       parsed,
-      sessionDir,
       controlPath,
       askpassCleanupPaths,
       localPort: null,
       remotePort: null,
-      startedByUs: false,
       ownsRemoteServer: false,
       master: null,
       mainForward: null,
@@ -1670,15 +1375,17 @@ export class ElectronSshManager {
     this.setStatus(id, 'master_connecting', this.usesControlMaster() ? 'Establishing SSH ControlMaster' : 'Checking SSH connectivity');
     if (this.usesControlMaster()) {
       session.master = await this.spawnMasterProcess(parsed, controlPath);
-      await this.waitForMasterReady(parsed, controlPath, instance.connectionTimeoutSec || DEFAULT_CONNECTION_TIMEOUT_SEC, session.master);
+      await this.waitForMasterReady(parsed, controlPath, instance.connectionTimeoutSec, session.master, signal);
     }
+    signal.throwIfAborted();
 
     this.setStatus(id, 'remote_probe', 'Probing remote platform');
-    await this.probeRemoteOs(parsed, controlPath, instance.connectionTimeoutSec || DEFAULT_CONNECTION_TIMEOUT_SEC);
+    await this.probeRemoteOs(parsed, controlPath, instance.connectionTimeoutSec);
+    signal.throwIfAborted();
 
-    const { remotePort, startedByUs, ownsRemoteServer, remoteBinPath } = await this.ensureRemoteServer(instance, parsed, controlPath);
+    const { remotePort, startedByUs, ownsRemoteServer, remoteBinPath } = await this.ensureRemoteServer(instance, parsed, controlPath, signal);
+    signal.throwIfAborted();
     session.remotePort = remotePort;
-    session.startedByUs = startedByUs;
     session.ownsRemoteServer = ownsRemoteServer;
     session.remoteBinPath = remoteBinPath;
     this.setStatus(id, 'forwarding', 'Setting up port forwards', null, null, remotePort, startedByUs, 0, false);
@@ -1692,6 +1399,7 @@ export class ElectronSshManager {
       localPort = await pickUnusedLocalPort();
     }
 
+    signal.throwIfAborted();
     const mainForward = await this.spawnMainForward(parsed, controlPath, bindHost, localPort, remotePort);
     session.mainForward = mainForward;
     if (mainForward) {
@@ -1705,11 +1413,12 @@ export class ElectronSshManager {
 
     const extraErrors = [];
     for (const forward of instance.portForwards.filter((item) => item.enabled)) {
+      signal.throwIfAborted();
       try {
         const extraForward = await this.spawnExtraForward(parsed, controlPath, forward);
         if (extraForward) session.extraForwards.push({ id: forward.id, child: extraForward });
         if (forward.type === 'local' && forward.localPort) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
+          await abortableDelay(100, signal);
           if (!(await isLocalTunnelReachable(forward.localPort))) {
             extraErrors.push(`${forward.id}: local listener 127.0.0.1:${forward.localPort} is not reachable`);
           }
@@ -1719,15 +1428,19 @@ export class ElectronSshManager {
       }
     }
 
-    await waitLocalForwardReady(localPort);
+    await waitLocalForwardReady(localPort, signal);
+    signal.throwIfAborted();
 
     const localUrl = `http://127.0.0.1:${localPort}`;
     const label = instance.nickname?.trim() || parsed.destination || id;
-    const clientToken = await this.issueClientToken(localUrl, this.configuredOpenChamberPassword(instance));
-    await this.updateHostRuntime(id, label, localUrl, clientToken);
+    const issued = await this.issueClientToken(localUrl, this.configuredOpenChamberPassword(instance));
+    signal.throwIfAborted();
+    await this.updateHostRuntime(id, label, localUrl, issued.token, issued.serverId);
+    signal.throwIfAborted();
     if (instance.localForward?.preferredLocalPort !== localPort) {
       await this.persistLocalPort(id, localPort);
     }
+    signal.throwIfAborted();
 
     session.localPort = localPort;
 
@@ -1750,6 +1463,7 @@ export class ElectronSshManager {
     const existing = this.monitorTimers.get(id);
     if (existing) clearTimeout(existing);
     let healthyTicks = 0;
+    const serverStopped = createServerWatch((...args) => this.runRemoteCommand(...args));
     const tick = async () => {
       const session = this.sessions.get(id);
       if (!session) {
@@ -1792,6 +1506,11 @@ export class ElectronSshManager {
         }
       }
 
+      if (!droppedReason && await serverStopped(session)) {
+        droppedReason = 'Remote OpenChamber server stopped';
+      }
+
+      if (this.sessions.get(id) !== session) return;
       if (detachedNotice) {
         this.appendLogWithLevel(id, 'INFO', detachedNotice);
       }
@@ -1802,22 +1521,7 @@ export class ElectronSshManager {
         return;
       }
 
-      this.appendLogWithLevel(id, 'WARN', droppedReason);
-      await this.disconnectInternal(id, false);
-      const attempt = this.nextRetryAttempt(id);
-      if (attempt > DEFAULT_RECONNECT_MAX_ATTEMPTS) {
-        this.setStatus(id, 'error', `${droppedReason}. Retry limit reached`, null, null, null, false, attempt, true);
-        return;
-      }
-
-      this.setStatus(id, 'degraded', `${droppedReason}. Reconnecting`, null, null, null, false, attempt, false);
-      const delayMs = Math.min((2 ** Math.max(attempt - 1, 0)) * 1000 + (nowMillis() % 700) + 100, 30000);
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-      try {
-        await this.connect(id);
-      } catch (error) {
-        this.setStatus(id, 'error', error instanceof Error ? error.message : String(error), null, null, null, false, attempt, true);
-      }
+      await reconnectAfterDrop(this, id, droppedReason);
     };
     this.monitorTimers.set(id, setTimeout(tick, MONITOR_INITIAL_POLL_MS));
   }
@@ -1842,19 +1546,20 @@ export class ElectronSshManager {
     const connectAttempt = this.nextConnectAttempt(trimmed);
     this.appendAttemptSeparator(trimmed, connectAttempt, retryAttempt);
     this.appendLog(trimmed, 'Starting SSH connection');
-    await this.disconnectInternal(trimmed, false);
 
-    const task = this.connectBlocking(this.sanitizeInstance(instance))
-      .catch(async (error) => {
+    return this.connecting.start(
+      trimmed,
+      (signal) => this.connectBlocking(this.sanitizeInstance(instance), signal, connectAttempt),
+      async (error) => {
         this.setStatus(trimmed, 'error', error instanceof Error ? error.message : String(error), null, null, null, false, 0, true);
         await this.disconnectInternal(trimmed, false);
-        throw error;
-      })
-      .finally(() => {
-        this.connecting.delete(trimmed);
-      });
-    this.connecting.set(trimmed, task);
-    return task;
+      },
+    );
+  }
+
+  readyForwardPort(id) {
+    const status = this.statuses.get(id);
+    return status?.phase === 'ready' && Number.isFinite(status.localPort) ? status.localPort : null;
   }
 
   async disconnect(id) {
@@ -1862,6 +1567,7 @@ export class ElectronSshManager {
     if (!trimmed || trimmed === LOCAL_HOST_ID) {
       throw new Error('SSH instance id is required');
     }
+    this.connecting.cancel(trimmed);
     await this.disconnectInternal(trimmed, true);
   }
 
@@ -1874,10 +1580,13 @@ export class ElectronSshManager {
       .sort((left, right) => left.id.localeCompare(right.id));
   }
 
-  async shutdownAll() {
+  async shutdownAll({ remoteBudgetMs } = {}) {
+    const remoteStopDeadlineAt = remoteBudgetMs === undefined ? undefined : nowMillis() + remoteBudgetMs;
     const ids = [...new Set([...this.sessions.keys(), ...this.connecting.keys(), ...this.monitorTimers.keys()])];
+    for (const id of ids) this.connecting.cancel(id);
     for (const id of ids) {
-      await this.disconnectInternal(id, false);
+      this.connecting.cancel(id);
+      await this.disconnectInternal(id, false, { remoteStopDeadlineAt });
     }
   }
 }

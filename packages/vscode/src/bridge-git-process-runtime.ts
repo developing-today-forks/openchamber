@@ -4,6 +4,8 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { StringDecoder } from 'node:string_decoder';
+import { PATHSPEC_MODE_ENV_NAMES } from '../../web/server/lib/git/directory-entry.js';
+import type { StartGit } from '../../web/server/lib/git-process/index.js';
 import { spawnOwnedProcess } from './owned-process';
 import { sanitizeNonServerChildEnv, wrapNonServerChildLaunch } from '../../web/server/lib/protected-paths.js';
 
@@ -70,9 +72,15 @@ const resolveSshAuthSock = async (): Promise<string | undefined> => {
   return undefined;
 };
 
-const buildGitEnv = async (): Promise<NodeJS.ProcessEnv> => {
+export const baseGitEnv = (): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-  if (!env.SSH_AUTH_SOCK || !env.SSH_AUTH_SOCK.trim()) {
+  for (const name of Object.keys(env)) if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) delete env[name];
+  return env;
+};
+
+const buildGitEnv = async (withSshAgent = true): Promise<NodeJS.ProcessEnv> => {
+  const env = baseGitEnv();
+  if (withSshAgent && (!env.SSH_AUTH_SOCK || !env.SSH_AUTH_SOCK.trim())) {
     const resolved = await resolveSshAuthSock();
     if (resolved) {
       env.SSH_AUTH_SOCK = resolved;
@@ -125,18 +133,44 @@ export const createGitExecMaxOutputBytes = () => {
   return GIT_EXEC_DEFAULT_MAX_OUTPUT_BYTES;
 };
 
+export const startInteractiveGit = async (binary: string, args: string[], cwd: string) => {
+  const rawEnv = await buildGitEnv();
+  if (shutdown) throw new Error('Git runtime is shutting down');
+  const launch = wrapNonServerChildLaunch(binary, args, { env: rawEnv });
+  const process = spawnOwnedProcess(launch.command, launch.args, { cwd, env: sanitizeNonServerChildEnv(rawEnv), stdinLeaseGraceMs: 1000 });
+  activeProcesses.add(process);
+  void process.closed.then(() => activeProcesses.delete(process));
+  return process.child;
+};
+
+export const spawnGit: StartGit = (binary, args, { cwd } = {}) => {
+  if (shutdown) throw new Error('Git runtime is shutting down');
+  const rawEnv = baseGitEnv();
+  const launch = wrapNonServerChildLaunch(binary, [...args], { env: rawEnv });
+  const process = spawnOwnedProcess(launch.command, launch.args, { cwd, env: sanitizeNonServerChildEnv(rawEnv) });
+  activeProcesses.add(process);
+  void process.closed.then(() => activeProcesses.delete(process));
+  process.child.stderr.resume();
+  return process.child;
+};
+
 export const execGit = async (
-  args: string[], cwd: string, options: { binary?: string; timeoutMs?: number; maxOutputBytes?: number; env?: NodeJS.ProcessEnv; input?: string } = {},
-): Promise<{ stdout: string; stderr: string; exitCode: number }> => {
+  args: string[], cwd: string, options: { binary?: string; timeoutMs?: number; maxOutputBytes?: number; env?: NodeJS.ProcessEnv; input?: string; local?: boolean; signal?: AbortSignal } = {},
+): Promise<{ stdout: string; stderr: string; exitCode: number; failed?: true }> => {
   // A caller deadline wins over the default. A caller that passes 0 runs
-  // with no deadline, for a command that must stay timeless.
+  // with no deadline, for a command that must stay timeless. The deadline
+  // includes the SSH agent lookup.
   const timeoutMs = options.timeoutMs === undefined ? createGitExecTimeoutMs() : options.timeoutMs;
+  const readsEnd = Date.now() + timeoutMs;
   const maxOutputBytes = options.maxOutputBytes !== undefined && options.maxOutputBytes > 0
     ? options.maxOutputBytes
     : createGitExecMaxOutputBytes();
-  const rawEnv = { ...(await buildGitEnv()), ...options.env };
+  const rawEnv = { ...(await buildGitEnv(!options.local)), ...options.env };
   const env = sanitizeNonServerChildEnv(rawEnv);
-  if (shutdown) return { stdout: '', stderr: 'Git runtime is shutting down', exitCode: 1 };
+  if (shutdown) return { stdout: '', stderr: 'Git runtime is shutting down', exitCode: 1, failed: true };
+  const timeLeft = readsEnd - Date.now();
+  if (timeoutMs > 0 && timeLeft <= 0) return { stdout: '', stderr: `Git command timed out after ${timeoutMs}ms`, exitCode: 1, failed: true };
+  if (options.signal?.aborted) return { stdout: '', stderr: 'Git command was cancelled', exitCode: 1, failed: true };
   const launch = wrapNonServerChildLaunch(options.binary ?? 'git', args, { env: rawEnv });
   const process = spawnOwnedProcess(launch.command, launch.args, { cwd, env, input: options.input });
   activeProcesses.add(process);
@@ -146,11 +180,22 @@ export const execGit = async (
   const stderrDecoder = new StringDecoder('utf8');
   let stdoutBytes = 0;
   let stderrBytes = 0;
-  let timedOut = false;
   let outputTooLarge = false;
+  let stopped = '';
   let termination: Promise<void> | undefined;
   let rejectExit: ((error: Error) => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // The first reason to stop the child wins.
+  const stop = (reason: string) => {
+    if (stopped) return;
+    stopped = reason;
+    termination = process.terminate();
+    // Handle a termination failure as it happens: the promise can reject
+    // before the close await below reaches it, and an unhandled rejection
+    // can crash the host.
+    void termination.catch((error: Error) => rejectExit?.(error));
+  };
+  let cancel = () => {};
   // Append at most the bytes left under the per-stream cap and report
   // overflow, so a capped stream is truncated to the cap and never grows
   // past it. Overflow terminates the child: a verbose command otherwise
@@ -170,11 +215,7 @@ export const execGit = async (
         stdoutBytes = maxOutputBytes;
       }
       outputTooLarge = true;
-      termination = process.terminate();
-      // Handle a termination failure as it happens, like the timeout
-      // path: the promise can reject before the close await below
-      // reaches it, and an unhandled rejection can crash the host.
-      void termination.catch((error: Error) => rejectExit?.(error));
+      stop(`Git command output exceeded the ${maxOutputBytes} byte limit (output-too-large)`);
       return;
     }
     const decoded = decoder.write(chunk);
@@ -192,13 +233,9 @@ export const execGit = async (
     const exit = await new Promise<Awaited<typeof process.closed>>((resolve, reject) => {
       rejectExit = reject;
       void process.closed.then(resolve);
-      if (timeoutMs > 0) {
-        timer = setTimeout(() => {
-          timedOut = true;
-          termination = process.terminate();
-          void termination.catch(reject);
-        }, timeoutMs);
-      }
+      if (timeoutMs > 0) timer = setTimeout(() => stop(`Git command timed out after ${timeoutMs}ms`), timeLeft);
+      cancel = () => stop('Git command was cancelled');
+      options.signal?.addEventListener('abort', cancel, { once: true });
     });
     await termination;
     // Overflow can leave a decoder holding the partial character cut by the
@@ -207,12 +244,13 @@ export const execGit = async (
       stdout += stdoutDecoder.end();
       stderr += stderrDecoder.end();
     }
-    if (outputTooLarge) return { stdout, stderr: `Git command output exceeded the ${maxOutputBytes} byte limit (output-too-large)`, exitCode: 1 };
-    if (timedOut) return { stdout, stderr: `Git command timed out after ${timeoutMs}ms`, exitCode: 1 };
-    if (exit.error) return { stdout, stderr: exit.error.message, exitCode: 1 };
-    return { stdout, stderr: stderr || (exit.signal ? `Git terminated by ${exit.signal}` : ''), exitCode: exit.code ?? 1 };
+    if (stopped) return { stdout, stderr: stopped, exitCode: 1, failed: true };
+    if (exit.error) return { stdout, stderr: exit.error.message, exitCode: 1, failed: true };
+    if (exit.code === null) return { stdout, stderr: stderr || `Git terminated by ${exit.signal}`, exitCode: 1, failed: true };
+    return { stdout, stderr, exitCode: exit.code };
   } finally {
     clearTimeout(timer);
+    options.signal?.removeEventListener('abort', cancel);
     void process.closed.then(() => activeProcesses.delete(process));
   }
 };

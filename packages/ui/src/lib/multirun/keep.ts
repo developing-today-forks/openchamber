@@ -14,7 +14,7 @@ import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { getMultiRunIdentity } from './identity';
 import { locateRunMember, type RunMemberLocation } from './memberLocation';
-import type { MultiRunSummary } from './runs';
+import type { MultiRunSummary, SessionReader } from './runs';
 
 const listSessionPage: SessionPageLister = (options) => opencodeClient.listSessionsPage(options);
 
@@ -71,7 +71,7 @@ export function worktreeHasOtherActiveChat(sessions: readonly Session[], worktre
 export async function keepRunMember(
   run: MultiRunSummary,
   keptSessionId: string,
-  sessionById: ReadonlyMap<string, Session>,
+  sessionById: SessionReader,
 ): Promise<KeepRunResult> {
   const runtimeKey = getRuntimeKey();
   const assertCurrent = () => {

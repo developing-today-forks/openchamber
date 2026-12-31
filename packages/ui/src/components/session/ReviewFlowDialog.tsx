@@ -3,8 +3,9 @@ import React from 'react';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
 import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { ThinkingPill } from '@/components/session/ThinkingPill';
+import { Banner } from '@/components/ui/banner';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -15,7 +16,7 @@ import {
 } from '@/components/ui/dialog';
 import { isPrimaryMode } from '@/components/chat/mobileControlsUtils';
 import { useI18n } from '@/lib/i18n';
-import { useSpaceCatalogDirectory } from '@/lib/spaces/useSpaceCatalogDirectory';
+import { useRemoteCatalogDirectory } from '@/lib/locations/useRemoteCatalogDirectory';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useAgentsStore } from '@/stores/useAgentsStore';
 import { isAutoReviewAvailable } from '@/stores/useAutoReviewStore';
@@ -64,7 +65,7 @@ function ReviewFlowDialogView({
   const loadProviders = useConfigStore((state) => state.loadProviders);
   const loadConfigAgents = useConfigStore((state) => state.loadAgents);
   const loadAgentsStoreAgents = useAgentsStore((state) => state.loadAgents);
-  const spaceCatalog = useSpaceCatalogDirectory(projectDirectory);
+  const spaceCatalog = useRemoteCatalogDirectory(projectDirectory);
   const providers = useConfigStore((state) => selectProvidersForDirectory(state, spaceCatalog));
   const currentProviderID = useConfigStore((state) => state.currentProviderId);
   const currentModelID = useConfigStore((state) => state.currentModelId);
@@ -112,8 +113,6 @@ function ReviewFlowDialogView({
     const models = Array.isArray(provider?.models) ? provider.models : [];
     const hasModel = models.some((item) => item.id === execution.modelID);
     const fallbackModelID = models[0]?.id ?? '';
-
-    if (provider?.id === execution.providerID && hasModel) return;
 
     setExecution((prev) => ({
       ...prev,
@@ -168,9 +167,7 @@ function ReviewFlowDialogView({
         </DialogHeader>
 
         <div className="flex flex-col gap-4">
-          <div className="rounded-md border border-[color:color-mix(in_srgb,var(--status-info)_35%,var(--interactive-border))] bg-[color:color-mix(in_srgb,var(--status-info)_10%,var(--surface-background))] px-3 py-2 typography-meta text-foreground">
-            {t('diffView.reviewDialog.info')}
-          </div>
+          <Banner tone="info">{t('diffView.reviewDialog.info')}</Banner>
 
           <label className="flex items-center gap-2 typography-ui-label text-foreground">
             <Checkbox
@@ -233,8 +230,8 @@ function ReviewFlowDialogView({
           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('diffView.reviewDialog.actions.cancel')}
           </Button>
-          <Button size="sm" onClick={handleSubmit} disabled={!canConfirm || submitting}>
-            {submitting ? t('diffView.reviewDialog.actions.starting') : t('diffView.reviewDialog.actions.start')}
+          <Button size="sm" onClick={handleSubmit} disabled={!canConfirm || submitting} aria-busy={submitting}>
+            <ButtonFeedback state={submitting ? 'pending' : null}>{t('diffView.reviewDialog.actions.start')}</ButtonFeedback>
           </Button>
         </DialogFooter>
       </DialogContent>

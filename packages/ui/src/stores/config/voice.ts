@@ -1,4 +1,4 @@
-import { type ConfigSlice } from './types';
+import type { ConfigSlice, SttProvider, VoiceProvider } from './types';
 import { EMPTY_VOICE_API_KEYS, updateVoiceApiKeys, migrateLegacyVoiceApiKeys, fetchVoiceApiKeys } from '@/lib/voiceKeysApi';
 import { getSafeStorage } from '../utils/safeStorage';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -8,6 +8,10 @@ let voiceApiKeysLoad: { runtimeKey: string; promise: Promise<void> } | null = nu
 
 export const createVoiceSettings: ConfigSlice<
     | 'voiceProvider'
+    | 'opencodeTtsModel'
+    | 'opencodeTtsVoice'
+    | 'setOpencodeTtsModel'
+    | 'setOpencodeTtsVoice'
     | 'speechRate'
     | 'speechPitch'
     | 'speechVolume'
@@ -26,6 +30,8 @@ export const createVoiceSettings: ConfigSlice<
     | 'dictationEnabled'
     | 'dictationAutoSend'
     | 'sttProvider'
+    | 'sttOpencodeModel'
+    | 'setSttOpencodeModel'
     | 'sttServerUrl'
     | 'sttModel'
     | 'sttEndpointPath'
@@ -79,7 +85,7 @@ export const createVoiceSettings: ConfigSlice<
 > = (set) => ({
     voiceProvider: (() => {
         const saved = getSafeStorage().getItem('voiceProvider');
-        if (saved === 'openai' || saved === 'browser' || saved === 'local' || saved === 'say' || saved === 'openai-compatible') return saved;
+        if (saved === 'openai' || saved === 'browser' || saved === 'local' || saved === 'say' || saved === 'openai-compatible' || saved === 'opencode') return saved;
         return 'browser';
     })(),
     speechRate: (() => {
@@ -117,12 +123,13 @@ export const createVoiceSettings: ConfigSlice<
             const parsed = Number.parseInt(saved, 10);
             if (Number.isInteger(parsed) && parsed >= 0) return parsed;
         }
-        return 0;
+        const model = typeof window !== 'undefined' && localStorage.getItem('localTtsModelId');
+        return model && model !== 'kokoro-v1_0' ? 0 : 3;
     })(),
     localTtsModelId: (() => {
         const saved = getSafeStorage().getItem('localTtsModelId');
         if (saved) return saved;
-        return 'kokoro-en-v0_19';
+        return typeof window !== 'undefined' && localStorage.getItem('localTtsVoiceId') !== null ? 'kokoro-en-v0_19' : 'kokoro-v1_0';
     })(),
 
     ttsFollowTextLanguage: (() => {
@@ -156,6 +163,8 @@ export const createVoiceSettings: ConfigSlice<
         if (saved && saved !== 'speaches-ai/Kokoro-82M-v1.0-ONNX') return saved;
         return 'kokoro';
     })(),
+    opencodeTtsModel: getSafeStorage().getItem('opencodeTtsModel') ?? '',
+    opencodeTtsVoice: getSafeStorage().getItem('opencodeTtsVoice') ?? '',
     openaiCompatibleTtsEndpointPath: getSafeStorage().getItem('openaiCompatibleTtsEndpointPath') ?? '',
     openaiCompatibleKeyProvider: getSafeStorage().getItem('openaiCompatibleKeyProvider') ?? undefined,
     dictationEnabled: (() => {
@@ -166,7 +175,7 @@ export const createVoiceSettings: ConfigSlice<
     dictationAutoSend: getSafeStorage().getItem('dictationAutoSend') === 'true',
     sttProvider: (() => {
         const saved = getSafeStorage().getItem('sttProvider');
-        if (saved === 'local' || saved === 'openai-compatible') return saved;
+        if (saved === 'local' || saved === 'openai-compatible' || saved === 'opencode') return saved;
         if (saved === 'server') return 'openai-compatible' as const;
         return 'local' as const;
     })(),
@@ -180,6 +189,7 @@ export const createVoiceSettings: ConfigSlice<
         if (saved) return saved;
         return 'deepdml/faster-whisper-large-v3-turbo-ct2';
     })(),
+    sttOpencodeModel: getSafeStorage().getItem('sttOpencodeModel') ?? '',
     sttEndpointPath: getSafeStorage().getItem('sttEndpointPath') ?? '',
     sttKeyProvider: getSafeStorage().getItem('sttKeyProvider') ?? undefined,
     sttLocalModel: (() => {
@@ -240,7 +250,7 @@ export const createVoiceSettings: ConfigSlice<
         return 500;
     })(),
 
-    setVoiceProvider: (provider: 'browser' | 'local' | 'openai' | 'openai-compatible' | 'say') => {
+    setVoiceProvider: (provider: VoiceProvider) => {
         set({ voiceProvider: provider });
         getSafeStorage().setItem('voiceProvider', provider);
     },
@@ -338,6 +348,17 @@ export const createVoiceSettings: ConfigSlice<
         getSafeStorage().setItem('openaiCompatibleTtsModel', model);
     },
 
+    setOpencodeTtsModel: (model: string, voice: string) => {
+        set({ opencodeTtsModel: model, opencodeTtsVoice: voice });
+        getSafeStorage().setItem('opencodeTtsModel', model);
+        getSafeStorage().setItem('opencodeTtsVoice', voice);
+    },
+
+    setOpencodeTtsVoice: (voice: string) => {
+        set({ opencodeTtsVoice: voice });
+        getSafeStorage().setItem('opencodeTtsVoice', voice);
+    },
+
     setOpenaiCompatibleTtsEndpointPath: (path: string) => {
         set({ openaiCompatibleTtsEndpointPath: path });
         getSafeStorage().setItem('openaiCompatibleTtsEndpointPath', path);
@@ -366,7 +387,7 @@ export const createVoiceSettings: ConfigSlice<
         updateDesktopSettings({ dictationAutoSend: enabled }).catch(() => {});
     },
 
-    setSttProvider: (provider: 'local' | 'openai-compatible') => {
+    setSttProvider: (provider: SttProvider) => {
         set({ sttProvider: provider });
         getSafeStorage().setItem('sttProvider', provider);
         updateDesktopSettings({ sttProvider: provider }).catch(() => {});
@@ -383,6 +404,12 @@ export const createVoiceSettings: ConfigSlice<
         set({ sttModel: model });
         getSafeStorage().setItem('sttModel', model);
         updateDesktopSettings({ sttModel: model }).catch(() => {});
+    },
+
+    setSttOpencodeModel: (model: string) => {
+        set({ sttOpencodeModel: model });
+        getSafeStorage().setItem('sttOpencodeModel', model);
+        updateDesktopSettings({ sttOpencodeModel: model }).catch(() => {});
     },
 
     setSttEndpointPath: (path: string) => {

@@ -8,17 +8,21 @@ import React, {
 import { z } from 'zod';
 import type { Theme, ThemeMode } from '@/types/theme';
 import { isDesktopLocalOriginActive, isDesktopShell as detectDesktopShell, isVSCodeRuntime } from '@/lib/desktop';
+import { isDesktopTransparentWindow } from '@/lib/desktopRuntime';
+import { hasWindowSurfaceAlpha, opaqueWindowTheme } from '@/lib/theme/transparency';
 import { setDesktopWindowTheme } from '@/lib/desktopNative';
 import { CSSVariableGenerator } from '@/lib/theme/cssGenerator';
+import { applyThemeBackgroundImage } from '@/lib/theme/themeBackground';
+import { applyThemeLook } from '@/lib/theme/themeLook';
+import { applyThemeFonts } from '@/lib/theme/themeFonts';
+import { isThemePackageSource, sendThemePackage, themePackageError, type ThemePackageSource } from '@/lib/theme/themePackage';
 import { type SettingsSyncedDetail, getSettingsReadRevision, updateDesktopSettings } from '@/lib/persistence';
 import {
   themes,
-  getThemeById,
   getDefaultTheme,
   DEFAULT_LIGHT_THEME_ID,
   DEFAULT_DARK_THEME_ID,
 } from '@/lib/theme/themes';
-import { withPrColors } from '@/lib/theme/themes/prColors';
 import { ThemeSystemContext, type ThemeContextValue } from './theme-system-context';
 import type { VSCodeThemePayload } from '@/lib/theme/vscode/adapter';
 import { runtimeFetch } from '@/lib/runtime-fetch';
@@ -83,7 +87,7 @@ const suppressTransitionsForThemeSwitch = () => {
   };
 };
 
-const buildInitialPreferences = (defaultThemeId?: string): ThemePreferences => {
+const buildInitialPreferences = (): ThemePreferences => {
   let lightThemeId: string = DEFAULT_LIGHT_ID;
   let darkThemeId: string = DEFAULT_DARK_ID;
   let themeMode: ThemeMode = 'system';
@@ -95,17 +99,6 @@ const buildInitialPreferences = (defaultThemeId?: string): ThemePreferences => {
     darkThemeId = resolvedPreferences.darkThemeId;
   }
 
-  if (defaultThemeId) {
-    const defaultTheme = getThemeById(defaultThemeId);
-    if (defaultTheme) {
-      if (defaultTheme.metadata.variant === 'light') {
-        lightThemeId = defaultTheme.metadata.id;
-      } else {
-        darkThemeId = defaultTheme.metadata.id;
-      }
-    }
-  }
-
   return {
     themeMode,
     lightThemeId,
@@ -115,15 +108,15 @@ const buildInitialPreferences = (defaultThemeId?: string): ThemePreferences => {
 
 interface ThemeSystemProviderProps {
   children: React.ReactNode;
-  defaultThemeId?: string;
 }
 
-export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemProviderProps) {
+export function ThemeSystemProvider({ children }: ThemeSystemProviderProps) {
   const cssGenerator = useMemo(() => new CSSVariableGenerator(), []);
-  const [preferences, setPreferences] = useState<ThemePreferences>(() => buildInitialPreferences(defaultThemeId));
+  const [preferences, setPreferences] = useState<ThemePreferences>(() => buildInitialPreferences());
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getInitialSystemPreference());
   const [customThemes, setCustomThemes] = useState<Theme[]>(() => (isVSCodeRuntime() ? [] : readCachedCustomThemes(getRuntimeKey())));
   const [developmentThemes, setDevelopmentThemes] = useState<Theme[]>([]);
+  const [customThemesConfirmed, setCustomThemesConfirmed] = useState(false);
   const [customThemesLoading, setCustomThemesLoading] = useState(false);
   const [customThemesLoadError, setCustomThemesLoadError] = useState(false);
   const [vscodeTheme, setVSCodeTheme] = useState<Theme | null>(() => {
@@ -136,7 +129,6 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
   const isVSCode = useMemo(() => isVSCodeRuntime(), []);
   const isDesktopShell = useMemo(() => detectDesktopShell(), []);
   const customThemesRequestRef = useRef(0);
-  const customThemesConfirmedRef = useRef(false);
   const themeImportRequestRef = useRef(0);
   const themeRuntimeGenerationRef = useRef(0);
   const missingThemeReloadRef = useRef('');
@@ -169,9 +161,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     const handleThemeHmr = (event: Event) => {
       const parsedTheme = themeSchema.safeParse((event as CustomEvent<unknown>).detail);
       if (!parsedTheme.success) return;
-      const theme = parsedTheme.data;
-
-      const nextTheme = withPrColors(theme);
+      const nextTheme = parsedTheme.data;
       setDevelopmentThemes((previous) => {
         const index = previous.findIndex((candidate) => candidate.metadata.id === nextTheme.metadata.id);
         if (index < 0) return [...previous, nextTheme];
@@ -203,7 +193,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     [availableThemes, getThemeByIdFromAvailable],
   );
 
-  const currentTheme = useMemo(() => {
+  const selectedTheme = useMemo(() => {
     if (isVSCode && vscodeTheme) {
       return vscodeTheme;
     }
@@ -217,6 +207,11 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
       ? ensureThemeById(preferences.darkThemeId, 'dark')
       : ensureThemeById(preferences.lightThemeId, 'light');
   }, [ensureThemeById, isVSCode, preferences, systemPrefersDark, vscodeTheme]);
+
+  const translucentWindow = !isVSCode && isDesktopTransparentWindow() && hasWindowSurfaceAlpha(selectedTheme);
+  const currentTheme = useMemo(() => (
+    translucentWindow ? opaqueWindowTheme(selectedTheme) : selectedTheme
+  ), [translucentWindow, selectedTheme]);
 
   const reloadCustomThemes = useCallback(async () => {
     if (typeof window === 'undefined' || isVSCode) {
@@ -253,7 +248,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
       if (request !== customThemesRequestRef.current || runtimeKey !== getRuntimeKey()) return;
       const rawThemes = payload?.themes;
       const normalized = themeListSchema.parse(rawThemes);
-      customThemesConfirmedRef.current = true;
+      setCustomThemesConfirmed(true);
       setCustomThemes(normalized);
       setCustomThemesLoadError(Array.isArray(rawThemes) && normalized.length !== rawThemes.length);
     } catch {
@@ -298,7 +293,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     pendingSettingsThemeRef.current = null;
     customThemesRequestRef.current += 1;
     themeRuntimeGenerationRef.current += 1;
-    customThemesConfirmedRef.current = false;
+    setCustomThemesConfirmed(false);
     setCustomThemes(readCachedCustomThemes(detail.runtimeKey));
     setCustomThemesLoadError(false);
     setCustomThemesLoading(false);
@@ -311,20 +306,16 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
       return;
     }
 
-    const applyVSCodeTheme = (theme: Theme) => {
-      setVSCodeTheme(theme);
-    };
-
     const handleThemeEvent = (event: Event) => {
       const detail = (event as CustomEvent<VSCodeThemePayload>).detail;
       if (detail?.theme) {
-        applyVSCodeTheme(detail.theme);
+        setVSCodeTheme(detail.theme);
       }
     };
 
     const existing = window.__OPENCHAMBER_VSCODE_THEME__;
     if (existing) {
-      applyVSCodeTheme(existing);
+      setVSCodeTheme(existing);
     }
 
     window.addEventListener('openchamber:vscode-theme', handleThemeEvent as EventListener);
@@ -375,7 +366,10 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
       return;
     }
     const restoreTransitions = suppressTransitionsForThemeSwitch();
-    cssGenerator.apply(currentTheme);
+    cssGenerator.apply(currentTheme, translucentWindow);
+    applyThemeLook(currentTheme, (theme) => cssGenerator.generate(theme));
+    applyThemeBackgroundImage(currentTheme, getRuntimeKey());
+    applyThemeFonts(currentTheme, getRuntimeKey());
     applyVSCodeRuntimeClass(isVSCode);
     updateBrowserChrome(currentTheme);
 
@@ -385,7 +379,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     root.style.setProperty('color-scheme', currentTheme.metadata.variant);
 
     return restoreTransitions;
-  }, [applyVSCodeRuntimeClass, cssGenerator, currentTheme, isVSCode, updateBrowserChrome]);
+  }, [applyVSCodeRuntimeClass, translucentWindow, cssGenerator, currentTheme, isVSCode, updateBrowserChrome]);
 
   useEffect(() => {
     if (preferences.themeMode !== 'system' || typeof window === 'undefined') {
@@ -414,7 +408,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     });
     if (!isVSCode) {
       const confirmedThemes = customThemes.filter((theme) => !isUnconfirmedCustomTheme(theme));
-      writeCachedCustomThemes(getRuntimeKey(), confirmedThemes, [preferences.lightThemeId, preferences.darkThemeId], customThemesConfirmedRef.current);
+      writeCachedCustomThemes(getRuntimeKey(), confirmedThemes, [preferences.lightThemeId, preferences.darkThemeId], customThemesConfirmed);
     }
 
     const lightTheme = ensureThemeById(preferences.lightThemeId, 'light');
@@ -432,7 +426,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
       ['splashBgDark', darkTheme.colors.surface.background],
       ['splashFgDark', darkTheme.colors.surface.foreground],
     ] as const) storage.setItem(key, value);
-  }, [preferences, currentTheme, ensureThemeById, customThemes, isVSCode]);
+  }, [preferences, currentTheme, ensureThemeById, customThemes, customThemesConfirmed, isVSCode]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -592,39 +586,6 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     }));
   }, [preferences.themeMode]);
 
-  const setSystemPreferenceHandler = useCallback(
-    (use: boolean) => {
-      pendingSettingsThemeRef.current = null;
-      if (use) {
-        setPreferences((prev) => {
-          if (prev.themeMode === 'system') {
-            return prev;
-          }
-          themeWriteIntentRef.current = true;
-          return {
-            ...prev,
-            themeMode: 'system',
-          };
-        });
-        return;
-      }
-
-      const fallbackMode: ThemeMode =
-        currentTheme.metadata.variant === 'dark' ? 'dark' : 'light';
-      setPreferences((prev) => {
-        if (prev.themeMode === fallbackMode) {
-          return prev;
-        }
-        themeWriteIntentRef.current = true;
-        return {
-          ...prev,
-          themeMode: fallbackMode,
-        };
-      });
-    },
-    [currentTheme.metadata.variant],
-  );
-
   const setLightThemePreference = useCallback(
     (themeId: string) => {
       const theme = availableThemes.find(
@@ -675,7 +636,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     [availableThemes],
   );
 
-  const importTheme = useCallback(async (definition: ThemeDefinition, { activate = true }: { activate?: boolean } = {}): Promise<Theme> => {
+  const importTheme = useCallback(async (source: ThemeDefinition | ThemePackageSource, { activate = true }: { activate?: boolean } = {}): Promise<Theme> => {
     if (isVSCode) throw new ThemeImportError('unsupported');
     const runtimeKey = getRuntimeKey();
     const initialPreferences = preferences;
@@ -683,12 +644,14 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     const importRequest = ++themeImportRequestRef.current;
     let theme: Theme;
     try {
-      const response = await runtimeFetch('/api/config/themes', {
+      const isPackage = isThemePackageSource(source);
+      const response = isPackage ? await sendThemePackage(source) : await runtimeFetch('/api/config/themes', {
         method: 'POST',
         credentials: isDesktopLocalOriginActive() ? 'omit' : 'include',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ theme: definition }),
+        body: JSON.stringify({ theme: source }),
       });
+      if (!response.ok && isPackage) throw await themePackageError(response);
       if (!response.ok) throw new ThemeImportError(response.status === 409 ? 'conflict' : response.status === 413 ? 'size' : 'save');
       const payload = await response.json();
       theme = themeSchema.parse(payload?.theme);
@@ -742,13 +705,12 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
     availableThemes,
     customThemeIds: customThemes.map((theme) => theme.metadata.id),
     setTheme,
+    customThemesConfirmed,
     customThemesLoading,
     customThemesLoadError,
     reloadCustomThemes,
     importTheme,
     deleteImportedTheme,
-    isSystemPreference: preferences.themeMode === 'system',
-    setSystemPreference: setSystemPreferenceHandler,
     themeMode: preferences.themeMode,
     setThemeMode: setThemeModeHandler,
     lightThemeId: preferences.lightThemeId,

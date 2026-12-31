@@ -3,13 +3,17 @@ import { app, BrowserWindow, nativeTheme, protocol, screen } from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { createShellEnvironmentLoader } from './shell-environment.mjs';
-import { SW_VERS_SPAWN_TIMEOUT_MS } from './spawn-sync-timeouts.mjs';
 import { savedWindowBoundsAreNormal } from './window-state.mjs';
 import { isSplashColor } from './remote-page-policy.mjs';
+import { shouldUseLinuxTransparency } from './linux-window-transparency.mjs';
+import { NO_WINDOW_BLUR, connectWindowBlur, linuxTransparencyPreference, resolveWindowBlurHelper } from './linux-window-blur.mjs';
+import { clearWindowBlurStart, markWindowBlurStarted, reportWindowBlur, startWindowBlur } from './linux-window-blur-start.mjs';
+import { supportsAcrylic } from './windows-acrylic.mjs';
+import { macTrafficLightPosition, macosMajorVersion } from './macos-titlebar.mjs';
 import { clearAppImageArgv0FromProcessEnv } from '@openchamber/web/server/lib/inherited-env.js';
 import { WINDOWS_REGISTRY_PATH_KEYS, expandWindowsEnvReferences, parseWindowsRegistryPath, windowsRegistryPathQuery } from '@openchamber/web/server/lib/opencode/windows-registry-path.js';
 import { parseJsonFileText } from '@openchamber/web/server/lib/shared/json-values.js';
@@ -206,31 +210,7 @@ const clampWindowBoundsToVisibleWorkArea = (bounds, displayBounds = bounds) => {
   }
 };
 
-let cachedMacosMajorVersion = null;
-
-export const macosMajorVersion = () => {
-  if (process.platform !== 'darwin') return 0;
-  if (cachedMacosMajorVersion !== null) return cachedMacosMajorVersion;
-  const raw = typeof process.getSystemVersion === 'function'
-    ? process.getSystemVersion()
-    : ( spawnSync('/usr/bin/sw_vers', ['-productVersion'], { encoding: 'utf8', timeout: SW_VERS_SPAWN_TIMEOUT_MS }).stdout || '').trim();
-  const [majorRaw, minorRaw] = raw.split('.');
-  const major = Number.parseInt(majorRaw || '0', 10);
-  const minor = Number.parseInt(minorRaw || '0', 10);
-  cachedMacosMajorVersion = major === 10 ? minor : major;
-  return cachedMacosMajorVersion;
-};
-
-let cachedMacTrafficLightPosition = null;
-
-export const macTrafficLightPosition = () => {
-  if (!cachedMacTrafficLightPosition) {
-    cachedMacTrafficLightPosition = Object.freeze(macosMajorVersion() >= 26 ? { x: 14, y: 15 } : { x: 16, y: 17 });
-  }
-  return cachedMacTrafficLightPosition;
-};
-
-const SPLASH_DEFAULTS = { bgLight: '#FFFCF0', fgLight: '#100F0F', bgDark: '#151313', fgDark: '#CECDC3' };
+const SPLASH_DEFAULTS = { bgLight: '#FFFCF0', bgDark: '#151313' };
 
 const readSplashColor = (settings, key, fallback) => {
   const owned = settings.desktopSplashColors && typeof settings.desktopSplashColors === 'object'
@@ -244,9 +224,7 @@ const readSplashColor = (settings, key, fallback) => {
 const buildStartupSplashHtml = () => {
   const settings = readSettingsRoot();
   const splashBgLight = readSplashColor(settings, 'bgLight', SPLASH_DEFAULTS.bgLight);
-  const splashFgLight = readSplashColor(settings, 'fgLight', SPLASH_DEFAULTS.fgLight);
   const splashBgDark = readSplashColor(settings, 'bgDark', SPLASH_DEFAULTS.bgDark);
-  const splashFgDark = readSplashColor(settings, 'fgDark', SPLASH_DEFAULTS.fgDark);
 
   return `<!doctype html>
   <html>
@@ -257,32 +235,20 @@ const buildStartupSplashHtml = () => {
       :root { color-scheme: light dark; }
       :root {
         --splash-background: ${splashBgLight};
-        --splash-stroke: ${splashFgLight};
       }
       body {
         margin: 0;
-        font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-        display: grid;
-        place-items: center;
         height: 100vh;
         background: var(--splash-background);
-        color: var(--splash-stroke);
       }
       @media (prefers-color-scheme: dark) {
         :root {
           --splash-background: ${splashBgDark};
-          --splash-stroke: ${splashFgDark};
         }
-      }
-      .stack {
-        display: grid;
-        justify-items: center;
       }
     </style>
   </head>
-  <body>
-    <div class="stack"></div>
-  </body>
+  <body></body>
   </html>`;
 };
 
@@ -308,6 +274,7 @@ export const resolveMainWindowBounds = () => {
 };
 
 export const resolveSplashBackgroundColor = (themeSource = nativeTheme.themeSource) => {
+  if (usesTransparentWindow()) return '#00000000';
   const settings = readSettingsRoot();
   const dark = themeSource === 'dark' || (themeSource !== 'light' && nativeTheme.shouldUseDarkColors);
   return dark
@@ -333,18 +300,17 @@ const resolveDevUiOrigin = () => (
 
 export const buildRendererAdditionalArguments = ({
   localOrigin = '',
-  devUiOrigin = resolveDevUiOrigin(),
   apiBaseUrl = '',
   clientToken = '',
   requestHeaders = {},
   bootOutcome = null,
   relayHostId = '',
+  runtimeKey = '',
   explicitRuntime = false,
   trayEnabled = isMacMenuBarEnabled(),
-  nativeFrame = usesLinuxNativeFrame(),
 } = {}) => [
   `--openchamber-local-origin=${localOrigin}`,
-  `--openchamber-dev-ui-origin=${devUiOrigin}`,
+  `--openchamber-dev-ui-origin=${resolveDevUiOrigin()}`,
   `--openchamber-api-base-url=${apiBaseUrl}`,
   `--openchamber-client-token=${clientToken}`,
   `--openchamber-runtime-headers=${JSON.stringify(requestHeaders)}`,
@@ -353,20 +319,69 @@ export const buildRendererAdditionalArguments = ({
   `--openchamber-tray-enabled=${trayEnabled ? '1' : '0'}`,
   `--openchamber-boot-outcome=${JSON.stringify(bootOutcome)}`,
   `--openchamber-relay-host-id=${relayHostId}`,
+  `--openchamber-runtime-key=${runtimeKey}`,
   `--openchamber-explicit-runtime=${explicitRuntime ? '1' : '0'}`,
-  `--openchamber-native-frame=${nativeFrame ? '1' : '0'}`,
+  `--openchamber-native-frame=${usesLinuxNativeFrame() ? '1' : '0'}`,
+  `--openchamber-transparent-window=${usesTransparentWindow() ? '1' : '0'}`,
 ];
 
-export const usesLinuxNativeFrame = () => (
+const usesLinuxNativeFrame = () => (
   process.platform === 'linux' && readSettingsRoot().desktopLinuxNativeFrame === true
 );
 
-export const usesFramelessChrome = () => (
+const usesFramelessChrome = () => (
   process.platform === 'win32' || (process.platform === 'linux' && !usesLinuxNativeFrame())
 );
 
-export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArguments }) => {
+const usesTransparentWindow = () => shouldUseLinuxTransparency({
+  platform: process.platform,
+  frameless: usesFramelessChrome(),
+  requested: process.env.OPENCHAMBER_TRANSPARENT_WINDOW,
+});
+
+const prefersWindowTransparency = () => (process.platform === 'linux'
+  ? linuxTransparencyPreference(app.getPath('userData')).read()
+  : readSettingsRoot().desktopWindowTransparency !== false);
+
+export { reclaimQuitSignals, takeOverQuitSignal } from './linux-window-blur-start.mjs';
+
+let windowBlur = NO_WINDOW_BLUR;
+export const linuxWindowBlur = () => windowBlur;
+
+export const startLinuxWindowBlur = async (connect = connectWindowBlur) => {
+  if (process.platform !== 'linux' || usesLinuxNativeFrame() || app.commandLine.getSwitchValue('ozone-platform') === 'x11') return;
+  const { restore, ...state } = await startWindowBlur({
+    userData: app.getPath('userData'),
+    connect: (enabled) => connect({
+      helper: resolveWindowBlurHelper({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, mainDirectory: __dirname }),
+      enabled,
+      logFile: path.join(app.getPath('logs'), 'main.log'),
+      report: reportWindowBlur,
+    }),
+  });
+  windowBlur = state;
+  if (state.active) app.once('quit', clearWindowBlurStart);
+  void app.whenReady().then(() => {
+    restore();
+    if (shouldStartInBackground()) markWindowBlurStarted();
+  });
+};
+
+export const buildWindowChromeOptions = () => {
   const usesCustomTitleBar = process.platform === 'darwin' || usesFramelessChrome();
+  return {
+    transparent: usesTransparentWindow(),
+    frame: usesLinuxNativeFrame(),
+    autoHideMenuBar: process.platform !== 'darwin',
+    titleBarStyle: usesCustomTitleBar ? 'hidden' : 'default',
+  };
+};
+
+export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArguments }) => {
+  const acrylic = supportsAcrylic();
+  const { supported: supportsLinuxBlur, active: linuxBlur } = linuxWindowBlur();
+  const supportsGlass = process.platform === 'darwin' || acrylic || supportsLinuxBlur;
+  const glass = supportsGlass && (!supportsLinuxBlur || linuxBlur) && prefersWindowTransparency();
   const options = {
     title: 'OpenChamber',
     width: bounds?.width ?? DEFAULT_WINDOW_WIDTH,
@@ -375,15 +390,21 @@ export const buildMainWindowOptions = ({ bounds, backgroundColor, additionalArgu
     minHeight: MIN_WINDOW_HEIGHT,
     icon: getWindowIconPath(),
     show: false,
-    backgroundColor,
-    frame: usesLinuxNativeFrame(),
-    autoHideMenuBar: process.platform !== 'darwin',
-    titleBarStyle: usesCustomTitleBar ? 'hidden' : 'default',
+    ...(process.platform === 'darwin' && { visualEffectState: 'active' }),
+    ...(glass && process.platform === 'darwin' && { vibrancy: 'sidebar' }),
+    ...(glass && acrylic && { backgroundMaterial: 'acrylic' }),
+    backgroundColor: glass ? '#00000000' : backgroundColor,
+    ...buildWindowChromeOptions(),
+    ...(linuxBlur && { transparent: true }),
     titleBarOverlay: false,
     trafficLightPosition: process.platform === 'darwin' ? macTrafficLightPosition() : undefined,
     acceptFirstMouse: true,
     webPreferences: {
-      additionalArguments,
+      additionalArguments: [
+        ...additionalArguments,
+        ...(acrylic || linuxBlur ? ['--openchamber-acrylic=1'] : []),
+        ...(supportsGlass ? [`--openchamber-window-transparency=${glass ? '1' : '0'}`] : []),
+      ],
       preload: resolvePreloadPath(),
       backgroundThrottling: false,
       contextIsolation: true,
@@ -469,6 +490,7 @@ export const createEarlyWindow = () => {
   };
   browserWindow.once('ready-to-show', () => {
     recordEarlyStartupMark('electron.window.ready-to-show', { documentClass: 'splash' });
+    markWindowBlurStarted();
     markShown();
   });
   browserWindow.once('closed', () => {

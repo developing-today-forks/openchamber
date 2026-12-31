@@ -88,7 +88,7 @@ const isSseProxyPath = (requestPath: string): boolean => {
 };
 
 type ProxyRuntimeDeps = {
-  tryHandleLocalFsProxy: (method: string, requestPath: string) => Promise<ApiProxyResponsePayload | null>;
+  tryHandleLocalFsProxy: (method: string, requestPath: string, directory: string | null) => Promise<ApiProxyResponsePayload | null>;
   waitForWorktreeRemoval: (directory: string) => Promise<void>;
   sessionState?: Pick<SessionStateStore, 'readArchived' | 'readMetadata' | 'readUnreadBaseline'>;
   openCodeTrust?: OpenCodeTrust;
@@ -237,21 +237,23 @@ const RESOLVE_PROBE_BASE = 'http://opencode.invalid/';
 const WORKTREE_REMOVAL_HOLD_MS = 60_000;
 const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
 
+const directoryHeader = (headers: Record<string, string>): string | null => {
+  const header = headers['x-opencode-directory'];
+  if (!header) return null;
+  if (headers['x-opencode-directory-encoding'] !== 'uri' && !PERCENT_ESCAPE.test(header)) return header;
+  try {
+    return decodeURIComponent(header);
+  } catch {
+    // OpenCode rejects a malformed value; nothing to match.
+    return header;
+  }
+};
+
 const directoriesAsOpenCodeReadsThem = (resolvedPath: string, headers: Record<string, string>): string[] => {
   const url = new URL(resolvedPath, RESOLVE_PROBE_BASE);
   const directories = [...url.searchParams.getAll('directory'), ...url.searchParams.getAll('location[directory]')];
-  const header = headers['x-opencode-directory'];
-  if (header) {
-    let directory = header;
-    if (headers['x-opencode-directory-encoding'] === 'uri' || PERCENT_ESCAPE.test(header)) {
-      try {
-        directory = decodeURIComponent(header);
-      } catch {
-        // OpenCode rejects a malformed value; nothing to match.
-      }
-    }
-    directories.push(directory);
-  }
+  const header = directoryHeader(headers);
+  if (header) directories.push(header);
   return directories;
 };
 
@@ -300,7 +302,7 @@ const createSessionDirectoryResolver = (ctx: BridgeContext | undefined) => (
     const apiUrl = await waitForApiUrl(ctx?.manager);
     if (!apiUrl) throw new Error('OpenCode is not available');
     const response = await fetch(new URL(`api/session/${encodeURIComponent(sessionID)}`, `${apiUrl.replace(/\/+$/, '')}/`), {
-      headers: { Accept: 'application/json', ...ctx?.manager?.getOpenCodeAuthHeaders() },
+      headers: { Accept: 'application/json', ...ctx?.manager?.getOpenCodeAuthHeaders(apiUrl) },
       signal: AbortSignal.timeout(15_000),
     });
     if (response.status === 404) return null;
@@ -404,7 +406,7 @@ export async function handleProxyBridgeMessage(
         return { id, type, success: true, data: trustAnswerResponse(answer) };
       }
 
-      const localFsResponse = await deps.tryHandleLocalFsProxy(normalizedMethod, normalizedPath);
+      const localFsResponse = await deps.tryHandleLocalFsProxy(normalizedMethod, normalizedPath, directoryHeader(normalizeHeaderKeys(headers)));
       if (localFsResponse) {
         return { id, type, success: true, data: localFsResponse };
       }
@@ -444,7 +446,7 @@ export async function handleProxyBridgeMessage(
       const targetUrl = target.toString();
       const requestHeaders = {
         ...deps.sanitizeForwardHeaders(headers),
-        ...ctx?.manager?.getOpenCodeAuthHeaders(),
+        ...ctx?.manager?.getOpenCodeAuthHeaders(apiUrl),
       };
 
       const requestBody =
@@ -540,7 +542,7 @@ export async function handleProxyBridgeMessage(
       const targetUrl = new URL(normalizedPath.replace(/^\/+/, ''), base).toString();
       const requestHeaders = {
         ...deps.sanitizeForwardHeaders(headers),
-        ...ctx?.manager?.getOpenCodeAuthHeaders(),
+        ...ctx?.manager?.getOpenCodeAuthHeaders(apiUrl),
       };
       const timeoutSignal = AbortSignal.timeout(45000);
       const abortController = new AbortController();

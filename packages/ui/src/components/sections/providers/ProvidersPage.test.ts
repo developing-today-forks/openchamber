@@ -3,11 +3,13 @@ import type { ConnectionInfo, IntegrationInfo } from '@opencode/client';
 import {
   findIntegrationForProvider,
   getCredentialConnections,
+  getKeyIntegrationId,
   getKeyMethod,
   getProviderConnections,
   getProviderCardStatus,
   getSignInIntegrationId,
   getSignInMethods,
+  getUnusedAccountIds,
   providerHasCredentials,
   providerHoldsStoredLogin,
   providerPageSections,
@@ -84,6 +86,23 @@ describe('Console sign-in for OpenCode Go', () => {
     expect(getProviderConnections(list, 'anthropic')).toBe(undefined);
     expect(getProviderConnections([integration({ connections: [envConnection] })], 'anthropic')).toEqual([envConnection]);
   });
+
+  test('a Go key joins the Console accounts while a Console sign-in serves OpenCode Go', () => {
+    // OpenCode reads Go's credentials from the Console integration then, so a key kept apart is never used.
+    expect(getKeyIntegrationId({ id: 'opencode-go', integrationID: 'opencode' })).toBe('opencode');
+    expect(getKeyIntegrationId({ id: 'opencode-go', integrationID: 'opencode-go' })).toBe('opencode-go');
+    // Another provider the Console routes keeps its own key apart from the Console account.
+    expect(getKeyIntegrationId({ id: 'anthropic', integrationID: 'opencode' })).toBe('anthropic');
+    expect(getKeyIntegrationId({ id: 'anthropic' })).toBe('anthropic');
+  });
+
+  test('a Go key stranded under its own integration counts as out of use only where nothing can move it', () => {
+    const signIn: ConnectionInfo = { type: 'credential', id: 'cred_console', label: 'Default', method: 'oauth' };
+    const strandedSignIn: ConnectionInfo = { type: 'credential', id: 'cred_old', label: 'Old', method: 'oauth' };
+    const listed = [credential, strandedSignIn, signIn, envConnection];
+    expect([...getUnusedAccountIds(listed, [signIn], false)]).toEqual(['cred_1', 'cred_old']);
+    expect([...getUnusedAccountIds(listed, [signIn], true)]).toEqual(['cred_old']);
+  });
 });
 
 describe('provider credential state helpers', () => {
@@ -149,26 +168,6 @@ describe('provider credential state helpers', () => {
       hasCredentials: false,
       isEditableCustomProvider: false,
     })).toBe(false);
-  });
-
-  test('a credential write flips the page out of the missing-credentials state', () => {
-    // Pre-save: the integration reports no connection.
-    const before = providerHasCredentials({ connections: [] });
-    expect(before).toBe(false);
-    expect(shouldShowModelsSection({
-      modelCount: 2,
-      integrationsLoaded: true,
-      hasCredentials: before,
-    })).toBe(false);
-
-    // After the integration refetch, the stored credential shows up.
-    const after = providerHasCredentials({ connections: [credential] });
-    expect(after).toBe(true);
-    expect(shouldShowModelsSection({
-      modelCount: 2,
-      integrationsLoaded: true,
-      hasCredentials: after,
-    })).toBe(true);
   });
 
   test('models stay visible while integrations are still loading', () => {

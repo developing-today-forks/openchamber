@@ -18,7 +18,6 @@ type IntegrationCatalogCardProps = {
   name: string;
   description: string;
   keepDescriptionWhenNarrow?: boolean;
-  badges?: React.ReactNode;
   status: string;
   statusTone: IntegrationCatalogStatusTone;
   open: boolean;
@@ -32,7 +31,6 @@ export const IntegrationCatalogCard: React.FC<IntegrationCatalogCardProps> = ({
   name,
   description,
   keepDescriptionWhenNarrow = false,
-  badges,
   status,
   statusTone,
   open,
@@ -40,25 +38,24 @@ export const IntegrationCatalogCard: React.FC<IntegrationCatalogCardProps> = ({
   children,
 }) => (
   <Collapsible open={open} onOpenChange={onOpenChange}>
-    <div data-settings-item={settingsItem} className="oc-tile overflow-hidden rounded-xl">
+    <div data-settings-item={settingsItem} className="oc-tile overflow-hidden rounded-[var(--oc-radius-tile)]">
       <CollapsibleTrigger
-        className="oc-tile-hover flex w-full min-w-0 items-center gap-3 px-4 py-3 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--interactive-focus-ring)]"
+        className="oc-tile-hover flex w-full min-w-0 items-center gap-3 px-4 py-3 text-start oc-control-focus rounded-[var(--oc-radius-tile)] outline-none focus-visible:ring-0"
       >
         <div className="oc-tile-inset flex size-10 shrink-0 items-center justify-center rounded-[10px]">
           {logo}
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="truncate text-sm font-semibold text-foreground">{name}</div>
           <p
             className={cn(
-              'mt-0.5 truncate text-xs leading-snug text-muted-foreground',
+              'oc-truncate text-xs leading-snug text-muted-foreground',
               !keepDescriptionWhenNarrow && 'hidden @md:block',
             )}
           >
             {description}
           </p>
         </div>
-        {badges}
         <span
           aria-live="polite"
           className={cn('max-w-36 shrink-0 truncate rounded-full px-2 py-0.5 text-[0.625rem] font-medium', STATUS_TONE_CLASS[statusTone])}

@@ -36,10 +36,13 @@ import org.json.JSONObject;
  */
 public class SealedPushMessagingService extends MessagingService {
 
-    private static final String CHANNEL_ID = "openchamber_sealed_push";
+    static final String CHANNEL_ID = "openchamber_sealed_push";
     // A notification's tag is its collapse key, which the relay cuts to 64 characters.
     private static final int MAX_TAG_LENGTH = 64;
     static final String NOTIFICATION_ID_EXTRA = "openchamber.nid";
+    // An account enrolment push (kind "enrolment") asks to add another device; a tap opens this.
+    private static final String ACCOUNT_SETTINGS_URL = "openchamber://settings/account";
+    private static final String PAGES_URL = "openchamber://pages";
 
     @Override
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
@@ -56,8 +59,37 @@ public class SealedPushMessagingService extends MessagingService {
         String title = data.containsKey("title") ? data.get("title") : "OpenChamber";
         String body = "";
         String url = null;
-        String opened = PushSealKey.open(this, sealed);
-        if (opened != null) {
+        Map<String, String> shown = data;
+        boolean enrolment = "enrolment".equals(data.get("kind"));
+        boolean page = "page".equals(data.get("kind"));
+        boolean fromAccount = enrolment || page;
+        String opened = sealed.startsWith("v2.")
+            ? PushSealKeyV2.open(this, sealed, fromAccount ? "account" : data.get("instanceId"))
+            : fromAccount ? null : PushSealKey.open(this, sealed);
+        if (opened != null && page) {
+            try {
+                JSONObject content = new JSONObject(opened);
+                String fromName = content.optString("fromName", "").trim();
+                if ("page".equals(content.optString("kind", "")) && !fromName.isEmpty()) {
+                    title = getString(R.string.page_push_title);
+                    body = getString(R.string.page_push_body, fromName);
+                    url = PAGES_URL;
+                }
+            } catch (Exception ignored) {
+            }
+        } else if (opened != null && enrolment) {
+            try {
+                JSONObject content = new JSONObject(opened);
+                String deviceName = content.optString("deviceName", "").trim();
+                if ("enrolment".equals(content.optString("kind", "")) && !deviceName.isEmpty()) {
+                    title = getString(R.string.enrolment_push_title);
+                    body = getString(R.string.enrolment_push_body, deviceName);
+                    url = ACCOUNT_SETTINGS_URL;
+                }
+            } catch (Exception error) {
+                // Keep the generic title.
+            }
+        } else if (opened != null) {
             try {
                 JSONObject content = new JSONObject(opened);
                 title = content.optString("title", title);
@@ -66,11 +98,16 @@ public class SealedPushMessagingService extends MessagingService {
                 // names. It travels sealed because it names a repository.
                 String link = content.optString("url", "");
                 if (link.startsWith("openchamber://")) url = link;
+                String sessionId = content.optString("sessionId", "");
+                if (!sessionId.isEmpty() && !data.containsKey("sessionId")) {
+                    shown = new HashMap<>(data);
+                    shown.put("sessionId", sessionId);
+                }
             } catch (Exception error) {
                 // Keep the generic title.
             }
         }
-        show(remoteMessage, data, title, body, url);
+        show(remoteMessage, shown, title, body, url);
     }
 
     private void show(RemoteMessage remoteMessage, Map<String, String> data, String title, String body, String url) {
@@ -158,13 +195,16 @@ public class SealedPushMessagingService extends MessagingService {
         }
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null || covered.isEmpty()) return;
-        for (StatusBarNotification shown : manager.getActiveNotifications()) {
-            String tag = shown.getTag();
-            if (tag == null || !covered.containsKey(tag)) continue;
-            Long upTo = covered.get(tag);
-            Long shownId = parseId(shown.getNotification().extras.getString(NOTIFICATION_ID_EXTRA));
-            if (upTo == null || shownId == null || shownId <= upTo) {
-                manager.cancel(tag, shown.getId());
+        // The system can still list the push a newer one just replaced; see SeenBanners.
+        synchronized (SeenBanners.LOCK) {
+            for (StatusBarNotification shown : manager.getActiveNotifications()) {
+                String tag = shown.getTag();
+                if (tag == null || !covered.containsKey(tag)) continue;
+                Long upTo = covered.get(tag);
+                Long latestId = parseId(SeenBanners.latestNid(tag, shown.getId(), shown.getNotification().extras.getString(NOTIFICATION_ID_EXTRA)));
+                if (upTo == null || latestId == null || latestId <= upTo) {
+                    manager.cancel(tag, shown.getId());
+                }
             }
         }
     }

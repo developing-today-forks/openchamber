@@ -1,13 +1,13 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import fsp from 'fs/promises';
-import os from 'os';
 import path from 'path';
 import { renameSyncWithRetry } from '../shared/atomic-rename.js';
 import { readBoundedFile, readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { PROMPT_VERSION, WALKTHROUGH_VERSION } from './schema.js';
 import type { ModelJson, ModelJsonObject } from './schema.js';
 import type { ReadContext } from './contracts.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 interface CacheKeyInput {
   repoRoot: string;
@@ -39,9 +39,7 @@ const hasStoredChapters = (value: ModelJson | undefined): value is ModelJson & {
 const isStoredPointer = (value: ModelJson): value is ModelJsonObject & { cacheKey: string } => isStoreObject(value) && isStoreString(value.cacheKey);
 const hasRepositoryRoot = (value: ModelJson): value is ModelJson & { repoRoot: string } => Boolean(value) && typeof Object(value).repoRoot === 'string';
 
-const DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber');
+const DATA_DIR = openChamberDataDir();
 
 const WALKTHROUGH_DIR = path.join(DATA_DIR, 'walkthroughs');
 const ENTRIES_DIR = path.join(WALKTHROUGH_DIR, 'entries');

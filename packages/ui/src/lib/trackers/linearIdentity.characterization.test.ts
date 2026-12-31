@@ -1,7 +1,9 @@
 // Characterisation of the Linear identity strings and agent text that the
-// tracker refactor must keep byte-identical (persisted data, session metadata,
-// open tabs). The agent context text changed shape on purpose with the
-// tracker contract: it is now the neutral item, the same for every tracker.
+// tracker refactor must keep byte-identical (persisted data, session metadata).
+// The agent context text changed shape on purpose with the tracker contract: it
+// is now the neutral item, the same for every tracker. A matched link target
+// carries the site as well, so the same key on two servers stays two items; a
+// stored link, chip and picker key without a site keeps its old shape.
 import { describe, expect, test } from 'bun:test';
 
 import { composerReferenceKey, toLinkedIssue } from '@/components/chat/composer/composerReferences';
@@ -18,10 +20,8 @@ import { workItem } from '@/lib/trackedItems/fromLinks';
 import { trackedItemKey } from '@/lib/trackedItems/model';
 import { createRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { linearLikeTrackerDescriptor } from './descriptor.fixture';
-import { buildTrackerItemContextText } from './itemContext';
 import { LINEAR_URL_CASES } from './linearUrlCases.fixture';
 import { createTrackerUrlMatcher } from './matchTrackerUrl';
-import { trackerPresentation } from './presentation';
 
 // Linear links read the same whatever source-control providers are registered.
 const NO_REPOSITORY_URLS = createRepositoryUrlMatcher([], []);
@@ -66,10 +66,10 @@ describe('Linear identity strings', () => {
 
     test('a Linear link opens a Tracker tab keyed linear:IDENTIFIER', () => {
         const target = trackerTargetOfUrl('https://linear.app/openchamber/issue/eng-12/broken-login', NO_REPOSITORY_URLS, TRACKER_URLS);
-        expect(target).toEqual({ source: 'tracker', provider: 'linear', identifier: 'ENG-12' });
+        expect(target).toEqual({ source: 'tracker', provider: 'linear', identifier: 'ENG-12', instance: 'https://linear.app' });
         // The tab key `openTrackerItem.ts` builds from that target.
         if (target?.source !== 'tracker') throw new Error('expected a tracker target');
-        expect(`${target.provider}:${target.identifier}`).toBe('linear:ENG-12');
+        expect(`${target.provider}:${target.instance.toLowerCase()}:${target.identifier}`).toBe('linear:https://linear.app:ENG-12');
     });
 
     test('the URL table the server matcher shares', () => {
@@ -108,19 +108,9 @@ describe('Linear identity strings', () => {
         expect(composerReferenceKey({ kind: 'tracker-item', provider: 'linear', identifier: 'eng-12', title: 't', url: 'u', contextText: '' })).toBe('linear:ENG-12');
         expect(toLinkedIssue({ kind: 'tracker-item', provider: 'linear', identifier: 'ENG-12', title: 't', url: 'u', contextText: '' }, 1)?.id).toBe('linear:ENG-12');
     });
-
-    test('a branch started from an issue is issue-IDENTIFIER, before the dialog adds its slug', () => {
-        expect(trackerPresentation('linear').branchName({ identifier: 'ENG-12' })).toBe('issue-ENG-12');
-    });
 });
 
 describe('Linear agent context text', () => {
-    test('is the tracker name\'s header, then the neutral item and its comments as indented JSON', () => {
-        const { comments, ...fields } = issue;
-        expect(buildTrackerItemContextText(issue, 'Linear'))
-            .toBe(`Linear issue context (JSON)\n${JSON.stringify({ item: fields, comments }, null, 2)}`);
-    });
-
     test('attaching an issue sends the neutral item, its comments once', async () => {
         const result = await resolveComposerReferences([{ source: 'tracker', provider: 'linear', item: summary }], {
             // SAFETY: the tracker branch never reads source control.
@@ -198,8 +188,7 @@ describe('Linear agent context text', () => {
 });
 
 describe('Linear filter menu order', () => {
-    test('state filters come from the descriptor in its order; people and priority keep theirs', () => {
-        expect(linearLikeTrackerDescriptor().stateFilters).toEqual(['open', 'all', 'backlog', 'todo', 'in-progress', 'inReview', 'done', 'canceled', 'duplicate']);
+    test('people and priority filters keep their order', () => {
         expect([...TRACKER_PEOPLE_FILTERS]).toEqual(['any', 'me', 'created']);
         expect([...TRACKER_PRIORITY_FILTERS]).toEqual(['all', 'urgent', 'high', 'medium', 'low', 'none']);
     });

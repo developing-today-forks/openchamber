@@ -9,7 +9,6 @@ import {
   withoutRetiredSettings,
   isPerSurfaceSettingsKey,
   instancePartOf,
-  isDeviceSettingsKey,
   isProfileSettingsKey,
   parsePreferencesDocument,
   preferencesFilePathFor,
@@ -44,8 +43,16 @@ describe('parsePreferencesDocument', () => {
     assert.equal(parsePreferencesDocument(JSON.stringify({ version: 1 })).ok, false);
   });
 
-  test('rejects an entry without a value', () => {
-    const result = parsePreferencesDocument(JSON.stringify({ version: 1, fields: { themeId: { updatedAt: 5 } } }));
+  test('drops an entry that holds neither a value nor surfaces and keeps the rest', () => {
+    const result = parsePreferencesDocument(JSON.stringify({ version: 1, fields: {
+      defaultModel: { updatedAt: 5 },
+      themeId: { value: 'nord', updatedAt: 1 },
+    } }));
+    assert.deepEqual(result, { ok: true, fields: { themeId: { value: 'nord', updatedAt: 1 } } });
+  });
+
+  test('rejects an entry without a value whose surfaces are not an object', () => {
+    const result = parsePreferencesDocument(JSON.stringify({ version: 1, fields: { themeId: { updatedAt: 5, surfaces: 'web' } } }));
     assert.deepEqual(result, { ok: false, reason: 'field "themeId" is not a { value, updatedAt } entry' });
   });
 
@@ -99,8 +106,7 @@ describe('scope helpers', () => {
   test('classify keys by the checked-in registry snapshot', () => {
     assert.equal(isProfileSettingsKey('themeId'), true);
     assert.equal(isProfileSettingsKey('opencodeBinary'), false);
-    assert.equal(isDeviceSettingsKey(deviceKey), true);
-    assert.equal(isDeviceSettingsKey('themeId'), false);
+    assert.equal(isProfileSettingsKey(deviceKey), false);
     assert.equal(isProfileSettingsKey('constructor'), false);
     assert.equal(isProfileSettingsKey('nope'), false);
   });

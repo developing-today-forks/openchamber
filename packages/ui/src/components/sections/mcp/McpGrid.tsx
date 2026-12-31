@@ -1,6 +1,7 @@
 import React from 'react';
+import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import { useShallow } from 'zustand/react/shallow';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -12,7 +13,6 @@ import {
 import { toast } from '@/components/ui';
 import { Icon } from '@/components/icon/Icon';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
-import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
 import {
   SETTINGS_CARD_GRID_CLASS,
   SettingsAddCard,
@@ -27,11 +27,13 @@ import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useI18n } from '@/lib/i18n';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { cn } from '@/lib/utils';
-import { hasLoadedMcpConfigsForDirectory, selectMcpServersForDirectory, useMcpConfigStore, type McpDraft } from '@/stores/useMcpConfigStore';
+import { hasLoadedMcpConfigsForDirectory, selectMcpServersForDirectory, useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { useMcpStore } from '@/stores/useMcpStore';
 import type { McpServerStatus } from '@/lib/opencode/model';
 import { useIntegrationPolicyBlock } from '@/components/sections/shared/useIntegrationPolicyBlock';
-import { MCP_DRAFT_OAUTH_UNSET } from './mcpDraft';
+import { emptyMcpDraft } from './mcpDraft';
+import { McpAppsCheckbox } from './McpAppsCheckbox';
+import { McpSwitchRuntimeOnlyCheckbox } from './McpSwitchRuntimeOnlyCheckbox';
 import { McpxDashboard } from './McpxDashboard';
 
 const nextServerName = (existing: readonly { name: string }[]): string => {
@@ -83,10 +85,13 @@ export const McpGrid: React.FC = () => {
   const refreshStatus = useMcpStore((state) => state.refresh);
   const getErrorForDirectory = useMcpStore((state) => state.getErrorForDirectory);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const [configFailed, setConfigFailed] = React.useState(false);
   const [query, setQuery] = React.useState('');
 
   React.useEffect(() => {
-    void loadMcpConfigs({ directory: settingsDirectory });
+    let current = true;
+    void loadMcpConfigs({ directory: settingsDirectory }).then((ok) => { if (current) setConfigFailed(!ok); });
+    return () => { current = false; };
   }, [loadMcpConfigs, settingsDirectory]);
 
   const handleRefresh = () => {
@@ -103,24 +108,7 @@ export const McpGrid: React.FC = () => {
 
   const handleCreate = () => {
     const name = nextServerName(servers);
-    const draft: McpDraft = {
-      name,
-      scope: 'user',
-      type: 'local',
-      command: [],
-      url: '',
-      environment: [],
-      headers: [],
-      ...MCP_DRAFT_OAUTH_UNSET,
-      oauthAuthServerMetadataUrl: '',
-      protocol: 'auto',
-      timeoutStartup: '',
-      timeoutCatalog: '',
-      timeoutExecution: '',
-      codemode: 'default',
-      disabled: false,
-    };
-    setMcpDraft(draft);
+    setMcpDraft(emptyMcpDraft(name));
     setSelectedMcp(name);
   };
 
@@ -146,7 +134,7 @@ export const McpGrid: React.FC = () => {
 
   // external: #5935 OpenCode reports Console MCP servers with no editable config entry.
   const configNames = new Set(servers.map((server) => server.name));
-  const runtimeServers = configsLoaded
+  const runtimeServers = configsLoaded || configFailed
     ? Object.values(mcpStatus).filter((server) => !configNames.has(server.name))
     : [];
   const rows = [
@@ -172,8 +160,8 @@ export const McpGrid: React.FC = () => {
           <>
             <Button
               variant="ghost"
-              size="sm"
-              className="w-7 shrink-0 px-0 text-muted-foreground"
+              size="icon"
+              className="size-7 shrink-0"
               disabled={isRefreshing}
               onClick={handleRefresh}
               aria-label={t('settings.mcp.sidebar.actions.refreshStatusAria')}
@@ -190,14 +178,14 @@ export const McpGrid: React.FC = () => {
         <McpxDashboard />
       </div>
 
-      {rows.length === 0 ? (
+      {configFailed ? <p role="status">{t('common.unavailable')}</p> : rows.length === 0 ? (
         <p className="py-6 typography-meta text-muted-foreground">{t('settings.mcp.grid.empty')}</p>
       ) : filtered.length === 0 ? (
         <p className="py-6 typography-meta text-muted-foreground">{t('settings.mcp.grid.noMatches', { query: query.trim() })}</p>
       ) : null}
 
       <div className={SETTINGS_CARD_GRID_CLASS}>
-        {hasQuery ? null : (
+        {hasQuery || configFailed ? null : (
           <SettingsAddCard
             label={t('settings.mcp.sidebar.actions.addServerTitle')}
             hint={t('settings.mcp.grid.addHint')}
@@ -265,6 +253,11 @@ export const McpGrid: React.FC = () => {
         })}
       </div>
 
+      <div className="mt-6">
+        <McpSwitchRuntimeOnlyCheckbox />
+        <McpAppsCheckbox />
+      </div>
+
       <Dialog open={deleteTarget !== null} onOpenChange={(open) => { if (!open && !isDeleting) setDeleteTarget(null); }}>
         <DialogContent className="max-w-md">
           <DialogHeader>
@@ -277,11 +270,11 @@ export const McpGrid: React.FC = () => {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setDeleteTarget(null)} disabled={isDeleting}>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)} disabled={isDeleting}>
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button variant="destructive" size="sm" onClick={() => void handleDelete()} disabled={isDeleting}>
-              {isDeleting ? t('settings.mcp.page.actions.deleting') : t('settings.common.actions.delete')}
+            <Button variant="destructive-confirm" onClick={() => void handleDelete()} disabled={isDeleting} aria-busy={isDeleting}>
+              <ButtonFeedback state={isDeleting ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>

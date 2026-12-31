@@ -7,7 +7,7 @@ import {
   writeDurableJsonFile,
 } from '../shared/durable-json-store.js';
 import fsDefault from 'node:fs';
-import pathDefault from 'node:path';
+import path from 'node:path';
 import { hasMessage, isTimestamp } from './contracts.js';
 import type { FileStoreOptions } from './contracts.js';
 import type { JsonValue } from '@opencode/client';
@@ -35,7 +35,6 @@ const asIdList = (ids: JsonValue | undefined) => {
 export const createArchiveStore = ({
   dataDir,
   fsPromises = fsDefault.promises,
-  path = pathDefault,
 }: FileStoreOptions) => {
   const filePath = path.join(dataDir, ARCHIVE_FILE_NAME);
 

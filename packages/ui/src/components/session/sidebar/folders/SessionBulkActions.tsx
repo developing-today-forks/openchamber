@@ -54,6 +54,7 @@ export function SessionBulkActions({ getFolderScopesForProject, isInlineEditing,
       onRemoveFromFolder={bulk.handleBulkRemoveFromFolder}
       canRemoveFromFolder={bulk.bulkCanRemoveFromFolder}
       onRestore={bulk.handleBulkRestore}
+      unavailable={bulk.unavailable}
       onArchive={bulk.handleBulkArchive}
       onDelete={bulk.handleBulkHardDelete}
       onDone={bulk.handleExitSelectionMode}

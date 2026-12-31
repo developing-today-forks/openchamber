@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { OPENCODE_INFO_MAX_BYTES, OPENCODE_LATEST_VERSION_MAX_BYTES, registerOpenCodeRoutes, setOpenCodeInfoDeadlineForTest } from './routes.js';
+import { shortenAbortTimeout } from '../../../test/short-deadlines.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -56,6 +57,8 @@ describe('OpenCode upgrade routes', () => {
     ['/api/opencode/upgrade-status', 'available'],
     ['/api/opencode/version', 'version'],
   ])('answers %s when OpenCode accepts the request but never responds', async (route, field) => {
+    const deadline = shortenAbortTimeout(3_000, 100);
+    onTestFinished(() => deadline.mockRestore());
     globalThis.fetch = vi.fn((url, init) => {
       if (!String(url).endsWith('/api/info')) return Promise.resolve(jsonResponse({ version: '2.0.22' }));
       return new Promise((_resolve, reject) => {
@@ -143,6 +146,14 @@ describe('OpenCode upgrade routes', () => {
     // The reader may pull ahead of the cancelling read by a chunk or two;
     // what matters is that consumption stops near the cap, not at 32 MiB.
     expect(pulledBytes).toBeLessThanOrEqual(OPENCODE_LATEST_VERSION_MAX_BYTES + 2 * chunk.byteLength);
+  });
+
+  it('offers the next prerelease of the same version', async () => {
+    globalThis.fetch = vi.fn(async (input) => jsonResponse({ version: String(input).endsWith('/api/info') ? '2.6.0-beta.1' : '2.6.0-beta.2' }));
+    const { app } = createApp({ getOpenCodeUpgradeCapability: () => supportedCapability });
+
+    const response = await request(app).get('/api/opencode/upgrade-status').expect(200);
+    expect(response.body).toMatchObject({ available: true, currentVersion: '2.6.0-beta.1', latestVersion: '2.6.0-beta.2' });
   });
 
   it('fails closed without contacting the bundled OpenCode updater', async () => {

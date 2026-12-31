@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionGroup, SessionNode } from './types';
 import type { ProjectSection } from './projects/sessionProjectRender';
-import { buildSessionSidebarRowModel, countSessionSearchMatches, resolveSessionSidebarStickyHeader, runExpansionKey, sectionDragId, timelineProjectContainerKey, type SessionSidebarActivityItem, type SessionSidebarRow, type SessionSidebarRowModelArgs } from './sessionSidebarRowModel';
+import { buildSessionSidebarRowModel, countSessionSearchMatches, resolveSessionSidebarStickyHeader, runExpansionKey, sectionDragId, timelineProjectContainerKey, type SessionSidebarActivityItem, type SessionSidebarGroupStatus, type SessionSidebarRow, type SessionSidebarRowModelArgs } from './sessionSidebarRowModel';
 import { DEFAULT_SIDEBAR_LAYOUT, normalizeSectionOrder } from '@/stores/sidebarLayout';
 import { countSessionTreeQueryMatches } from './recent/activitySections';
 import { buildMultiRunIndex } from '@/lib/multirun/runs';
@@ -1025,6 +1025,81 @@ describe('buildSessionSidebarRowModel', () => {
       expect(buildSessionSidebarRowModel(input).navigationEntries.map((entry) => `${entry.containerKey}>${entry.sessionId}`))
         .toEqual(['activity:work>parent', 'project-a:main>parent', 'project-a:main>plain']);
     });
+  });
+});
+
+describe('upstream behaviour kept in the fork row model', () => {
+  const machine = '/nodes/f0f00f5875a1/srv/app';
+  const statusesOf = (input: SessionSidebarRowModelArgs): string[] => buildSessionSidebarRowModel(input).rows
+    .flatMap((row) => (row.kind === 'status' ? [`${row.status.state}:${row.status.directory}`] : []));
+
+  test('an expanded session reveals its children a batch at a time, before the rows after it', () => {
+    const children = Array.from({ length: 16 }, (_, index) => node(`child-${index}`));
+    const input = args([project([group([node('parent', children), node('next')])])]);
+    input.expandedParents = new Set(['project:active:parent']);
+    input.sessionOrderIndex = new Map([['parent', 0], ['next', 1]]);
+    const containerKey = 'children:project:active:parent';
+    const layout = () => buildSessionSidebarRowModel(input).rows.flatMap((row) => (
+      row.kind === 'session' ? [row.node.session.id]
+        : row.kind === 'show-control' && row.containerKey === containerKey ? [`show:${row.control}:${row.depth}`]
+          : []
+    ));
+    const batch = (from: number, to: number) => children.slice(from, to).map((child) => child.session.id);
+
+    expect(layout()).toEqual(['parent', ...batch(0, 7), 'show:more:1', 'next']);
+    input.visibleCountByContainer = new Map([[containerKey, 21]]);
+    expect(layout()).toEqual(['parent', ...batch(0, 16), 'show:fewer:1', 'next']);
+    // The open child past the limit stays listed, as does one holding it deeper down.
+    input.visibleCountByContainer = new Map();
+    input.openNestedSessionId = 'child-11';
+    expect(layout()).toEqual(['parent', ...batch(0, 7), 'child-11', 'show:more:1', 'next']);
+    children[12]!.children = [node('grandchild')];
+    input.openNestedSessionId = 'grandchild';
+    expect(layout()).toEqual(['parent', ...batch(0, 7), 'child-12', 'show:more:1', 'next']);
+  });
+
+  test('each failed folder of a project gets its own status row, in the project and in the list by time', () => {
+    const failed: SessionSidebarGroupStatus = { state: 'load-failed', directory: '/repo', canGrantAccess: false, others: [{ state: 'initialization-failed', directory: machine, canGrantAccess: false }] };
+    const expected = ['load-failed:/repo', `initialization-failed:${machine}`];
+    for (const retained of [false, true]) {
+      const input = args([project([group(retained ? [node('retained')] : [])])]);
+      input.groupStatusByKey = new Map([['project-a:main', failed]]);
+      expect(statusesOf(input)).toEqual(expected);
+      expect(statusesOf({ ...input, viewMode: 'timeline', listGrouping: 'time' })).toEqual(expected);
+    }
+  });
+
+  test("a folder's status row keeps its key when another folder's failure clears", () => {
+    const machineFailure: SessionSidebarGroupStatus = { state: 'initialization-failed', directory: machine, canGrantAccess: false };
+    const input = args([project([group([node('retained')])])]);
+    const keyOf = (status: SessionSidebarGroupStatus) => buildSessionSidebarRowModel({ ...input, groupStatusByKey: new Map([['project-a:main', status]]) })
+      .rows.find((row) => row.kind === 'status' && row.status.directory === machine)?.key;
+    expect(keyOf({ state: 'load-failed', directory: '/repo', canGrantAccess: false, others: [machineFailure] })).toBe(keyOf(machineFailure));
+  });
+
+  test('the list by time keeps a listed project\'s folder failures and drops only its loading row', () => {
+    const input = args([project([group([node('listed')])])]);
+    input.viewMode = 'timeline';
+    input.listGrouping = 'time';
+    input.timelineItems = [timelineItem('listed')];
+    const statuses = (status: SessionSidebarGroupStatus) => statusesOf({ ...input, groupStatusByKey: new Map([['project-a:main', status]]) });
+    expect(statuses({ state: 'loading', directory: null, canGrantAccess: false })).toEqual([]);
+    expect(statuses({ state: 'load-failed', directory: machine, canGrantAccess: false })).toEqual([`load-failed:${machine}`]);
+  });
+
+  test('draws sessions filed or pinned on another machine as remote rows', () => {
+    const input = args([project([group([node('local')])])]);
+    input.foldersMap = { '/repo': [{ id: 'folder-a', name: 'Folder', sessionIds: ['local', 'elsewhere'], createdAt: 1 }] };
+    const ref = (id: string, pinned: boolean) => ({ id, title: id, machineName: 'laptop', serverId: null, pin: pinned ? { at: 1, list: null } : null });
+    input.remoteSessions = new Map([['/repo', new Map([['elsewhere', ref('elsewhere', false)], ['pinned-elsewhere', ref('pinned-elsewhere', true)]])]]);
+
+    const layout = buildSessionSidebarRowModel(input).rows.flatMap((row) => (
+      row.kind === 'session' ? [row.node.session.id]
+        : row.kind === 'remote-session' ? [`remote:${row.remote.id}:${row.depth}`]
+          : row.kind === 'activity-header' ? [row.activityKey] : []
+    ));
+
+    expect(layout).toEqual(['pinned', 'remote:pinned-elsewhere:0', 'local', 'remote:elsewhere:1']);
   });
 });
 

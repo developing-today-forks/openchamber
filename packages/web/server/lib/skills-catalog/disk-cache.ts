@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { renameSyncWithRetry } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 // Generous cap for the bounded read below (#1627): a persisted scan cache
 // holds at most MAX_CACHED_SCANS scan values (~57 KB each, cache.js) and
@@ -22,10 +22,6 @@ export const isPersistedCacheEntry = (value: unknown): value is PersistedCacheEn
   value !== null && typeof value === 'object'
     && 'expiresAt' in value && typeof value.expiresAt === 'number'
     && 'value' in value && value.value !== null && typeof value.value === 'object';
-
-const resolveDataDir = () => (process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber'));
 
 const isDiskCache = (value: JsonValue): value is Record<string, JsonValue> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -48,14 +44,14 @@ const readJsonFile = (filePath: string) => {
 
 export const readDiskCache = (fileName: string) => {
   try {
-    return readJsonFile(path.join(resolveDataDir(), fileName));
+    return readJsonFile(path.join(openChamberDataDir(), fileName));
   } catch {
     return null;
   }
 };
 
 export const writeDiskCache = (fileName: string, data: Record<string, PersistedCacheEntry>) => {
-  const filePath = path.join(resolveDataDir(), fileName);
+  const filePath = path.join(openChamberDataDir(), fileName);
   // Create the temp file exclusively ('wx') under an unpredictable name,
   // then rename it over the cache file. A symlink or file planted at the
   // old predictable <file>.<pid>.<timestamp>.tmp path is never followed,
@@ -93,4 +89,32 @@ export const writeDiskCache = (fileName: string, data: Record<string, PersistedC
     }
   }
   return false;
+};
+
+export const createDiskBackedEntries = (fileName: string) => {
+  const entries = new Map<string, PersistedCacheEntry>();
+  let loaded = false;
+  let writeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  return {
+    entries,
+    load: () => {
+      if (loaded) return;
+      loaded = true;
+      const now = Date.now();
+      for (const [key, entry] of Object.entries(readDiskCache(fileName) ?? {})) {
+        if (isPersistedCacheEntry(entry) && entry.expiresAt > now) entries.set(key, entry);
+      }
+    },
+    ignoreDisk: () => { loaded = true; },
+    scheduleWrite: () => {
+      if (writeTimer) return;
+      writeTimer = setTimeout(() => {
+        writeTimer = null;
+        const now = Date.now();
+        writeDiskCache(fileName, Object.fromEntries(Array.from(entries).filter(([, entry]) => entry.expiresAt > now)));
+      }, 1000);
+      writeTimer.unref();
+    },
+  };
 };

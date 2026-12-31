@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { JsonValue } from './opencode/model';
 import { createProjectIdFromPath } from './projectId';
+import { locationOf } from './locations/location';
 import { runtimeFetch } from './runtime-fetch';
 
 export interface ProjectTodoItem {
@@ -70,6 +71,10 @@ const planMetricsSchema = z.object({
   costSource: z.enum(['opencode', 'catalog']).nullable(),
   tokens: planTokenTotalsSchema.nullable(),
 }).refine((value) => (value.costUsd === null) === (value.costSource === null));
+const machinePlansSchema = z.object({
+  plans: z.array(z.object({ session: planSessionSchema.optional() })),
+  sharedPlansError: z.null().optional(),
+});
 
 const toPlanLink = (plan: ProjectPlanLink): ProjectPlanLink => {
   const { progress, session, metrics, ...link } = plan;
@@ -167,17 +172,31 @@ const requireProjectId = (project: ProjectRef): string => {
   return projectId;
 };
 
-const readErrorMessage = async (response: Response, fallback: string): Promise<string> => {
-  try {
-    const payload = await response.json() as { error?: unknown } | null;
-    if (payload && typeof payload.error === 'string' && payload.error.trim()) {
-      return payload.error;
-    }
-  } catch {
-    // Fall through to the generic message.
+const PLAN_FILE_TOO_LARGE = 'plan_file_too_large';
+
+export class ProjectPlanTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ProjectPlanTooLargeError';
   }
-  return `${fallback} (${response.status})`;
+}
+
+const readError = async (response: Response, fallback: string): Promise<{ message: string; code: string | null }> => {
+  try {
+    const payload = await response.json() as { error?: unknown; code?: unknown } | null;
+    const code = payload && typeof payload.code === 'string' ? payload.code : null;
+    if (payload && typeof payload.error === 'string' && payload.error.trim()) {
+      return { message: payload.error, code };
+    }
+    return { message: `${fallback} (${response.status})`, code };
+  } catch {
+    return { message: `${fallback} (${response.status})`, code: null };
+  }
 };
+
+const readErrorMessage = async (response: Response, fallback: string): Promise<string> => (
+  (await readError(response, fallback)).message
+);
 
 const parseContext = (payload: JsonValue | undefined): ProjectContextData => {
   const record = payload as Partial<ProjectContextData> | null;
@@ -195,18 +214,29 @@ const parseContext = (payload: JsonValue | undefined): ProjectContextData => {
   };
 };
 
-export const fetchProjectContext = async (
-  project: ProjectRef,
-  options: { signal?: AbortSignal } = {},
-): Promise<ProjectContextData> => {
-  const response = await runtimeFetch(basePath(requireProjectId(project)), {
-    cache: 'no-store',
-    signal: options.signal,
-  });
+export const fetchProjectContext = async (project: ProjectRef): Promise<ProjectContextData> => {
+  const response = await runtimeFetch(basePath(requireProjectId(project)), { cache: 'no-store' });
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to load project context'));
   }
   return parseContext(await response.json());
+};
+
+export const fetchMachineProjectPlanSessions = async (
+  project: ProjectRef,
+  signal: AbortSignal,
+): Promise<ReadonlySet<string>> => {
+  const location = locationOf(project.path);
+  if (location.kind !== 'node') throw new Error('Expected a machine project');
+  const projectId = requireProjectId({ id: project.id, path: location.path });
+  const response = await runtimeFetch(basePath(projectId), {
+    query: { directory: location.directory },
+    cache: 'no-store',
+    signal,
+  });
+  if (!response.ok) throw new Error('Failed to load machine project plans');
+  const { plans } = machinePlansSchema.parse(await response.json());
+  return new Set(plans.flatMap((plan) => plan.session ? [plan.session.sessionId] : []));
 };
 
 export const saveProjectTodos = async (
@@ -355,11 +385,7 @@ export const createProjectPlan = async (
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to create plan'));
   }
-  const payload = await response.json() as { plan?: ProjectPlanLink; context?: JsonValue };
-  if (!payload?.plan) {
-    throw new Error('Malformed plan create response');
-  }
-  return { plan: toPlanLink(payload.plan), context: parseContext(payload.context) };
+  return readPlanWithContext(response, 'Malformed plan create response');
 };
 
 export const fetchProjectPlan = async (
@@ -375,7 +401,9 @@ export const fetchProjectPlan = async (
     return null;
   }
   if (!response.ok) {
-    throw new Error(await readErrorMessage(response, 'Failed to read plan'));
+    const { message, code } = await readError(response, 'Failed to read plan');
+    if (response.status === 413 && code === PLAN_FILE_TOO_LARGE) throw new ProjectPlanTooLargeError(message);
+    throw new Error(message);
   }
   return await response.json() as ProjectPlanContent;
 };

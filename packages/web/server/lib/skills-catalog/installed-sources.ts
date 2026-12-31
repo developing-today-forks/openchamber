@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { renameSyncWithRetry } from '../shared/atomic-rename.js';
 import { readBoundedFileSync } from '../shared/bounded-file-read.js';
 import { z } from 'zod';
 import type { JsonValue } from '../shared/json-values.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 const VERSION = 1;
 const FILE_NAME = 'skills-installed-sources.json';
@@ -23,6 +23,10 @@ export interface InstalledSourceEntry {
   scope?: unknown;
   source?: unknown;
   sourceRef?: unknown;
+  commit?: string;
+  installationId?: string;
+  directory?: string | undefined;
+  contentDigest?: string;
 }
 
 const isInstalledSourceEntry = (value: unknown): value is InstalledSourceEntry =>
@@ -32,24 +36,64 @@ const isInstalledSourceEntry = (value: unknown): value is InstalledSourceEntry =
     && 'skillDir' in value && typeof value.skillDir === 'string' && Boolean(value.skillDir.trim());
 
 
-const installedSourcesPath = () => path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  FILE_NAME,
-);
+const installedSourcesPath = () => path.join(openChamberDataDir(), FILE_NAME);
 
-const entryKey = (entry: InstalledSourceEntry) => [entry.sourceId, entry.skillDir, entry.scope].join(' ');
+const entryKey = (entry: InstalledSourceEntry) => JSON.stringify([entry.sourceId, entry.skillDir, entry.scope, entry.source, entry.directory]);
 
 // The provenance file: this format's version and a list; entries are judged one by one below.
 const installedSourcesFileSchema = z.object({ version: z.literal(VERSION), entries: z.array(z.unknown()) });
 
-const entriesByName = (payload: JsonValue) => {
-  const file = installedSourcesFileSchema.safeParse(payload);
-  if (!file.success) return null;
+const malformedFileError = (target: string) => {
+  // No parse error is attached: the refusal is about the file's state, and
+  // callers log this message as-is.
+  return Object.assign(new Error(
+    `${target} is malformed. Fix or move it before saving; refusing to overwrite it.`,
+  ), { code: 'MALFORMED' });
+};
+
+/**
+ * All recorded installs keyed by skill name.
+ *
+ * Without `strict`, a missing or malformed file is "no provenance", never an
+ * error: the badge falls back to name matching rather than losing its state
+ * because one write was interrupted.
+ *
+ * Write paths read `strict` (#936, following the #907 Linear pattern): only a
+ * missing file reads as empty. A malformed, over-cap or non-regular file, or an
+ * entry without its identity, throws MALFORMED, and any other read failure
+ * propagates, so a writer never seeds its merge from contents it could not see
+ * and the file is preserved byte-identical for the user to fix or move.
+ */
+export const readInstalledSources = (target = installedSourcesPath(), strict = false) => {
   const byName = new Map<string, InstalledSourceEntry[]>();
+  const refuse = () => {
+    if (strict) throw malformedFileError(target);
+    return new Map<string, InstalledSourceEntry[]>();
+  };
+  // Bounded read (#1627): an oversized file is refused after at most cap + 1
+  // bytes, and a FIFO is refused from the opened handle instead of freezing
+  // this synchronous read (and the server event loop with it).
+  let result;
+  try {
+    result = readBoundedFileSync(target, INSTALLED_SOURCES_MAX_BYTES);
+  } catch (error) {
+    if (strict) throw error;
+    return byName;
+  }
+  if (!result.ok) return result.reason === 'missing' ? byName : refuse();
+  let payload: JsonValue;
+  try {
+    payload = JSON.parse(result.buffer.toString('utf8'));
+  } catch {
+    return refuse();
+  }
+  const file = installedSourcesFileSchema.safeParse(payload);
+  if (!file.success) return refuse();
   for (const entry of file.data.entries) {
-    if (!isInstalledSourceEntry(entry)) continue;
+    if (!isInstalledSourceEntry(entry)) {
+      if (strict) throw malformedFileError(target);
+      continue;
+    }
     const skillName = entry.skillName.trim();
     const list = byName.get(skillName) ?? [];
     list.push(entry);
@@ -59,114 +103,57 @@ const entriesByName = (payload: JsonValue) => {
 };
 
 /**
- * All recorded installs keyed by skill name. A missing or malformed file is
- * "no provenance", never an error: the badge falls back to name matching
- * rather than losing its state because one write was interrupted.
- */
-export const readInstalledSources = () => {
-  // Bounded read (#1627): missing, malformed, over-cap and non-regular
-  // files are all "no provenance", exactly as an unreadable file was
-  // before — but an oversized file is refused after at most cap + 1
-  // bytes, and a FIFO is refused from the opened handle instead of
-  // freezing this synchronous read (and the server event loop with it).
-  let result;
-  try {
-    result = readBoundedFileSync(installedSourcesPath(), INSTALLED_SOURCES_MAX_BYTES);
-  } catch {
-    return new Map();
-  }
-  if (!result.ok) return new Map();
-  let payload;
-  try {
-    payload = JSON.parse(result.buffer.toString('utf8'));
-  } catch {
-    return new Map();
-  }
-  return entriesByName(payload) ?? new Map();
-};
-
-const malformedFileError = () => {
-  // No parse error is attached: the refusal is about the file's state, and
-  // callers log this message as-is.
-  return Object.assign(new Error(
-    `${installedSourcesPath()} is malformed. Fix or move it before saving; refusing to overwrite it.`,
-  ), { code: 'MALFORMED' });
-};
-
-// Strict read for write paths (#936, following the #907 Linear pattern):
-// three states — missing reads as an empty map, valid reads as its entries,
-// and malformed throws MALFORMED instead of reading as empty. The lenient
-// reader above conflates missing with malformed, so a writer seeding its
-// merge from it would overwrite a corrupt file with an empty-seeded
-// replacement and permanently destroy every recorded install's provenance.
-// Any other read failure (permissions, I/O) also propagates: a writer that
-// cannot see the current contents must not replace them. The malformed file
-// is preserved in place, byte-identical, for the user to fix or move.
-const readInstalledSourcesForUpdate = () => {
-  // Bounded read (#1627) with the strict semantics the plain read had:
-  // missing is an empty map, an over-cap or non-regular file is
-  // MALFORMED (refused, and the file is left in place, never
-  // overwritten), and any other I/O failure from the reader propagates
-  // so a writer never seeds its merge from contents it could not see.
-  const result = readBoundedFileSync(installedSourcesPath(), INSTALLED_SOURCES_MAX_BYTES);
-  if (!result.ok) {
-    if (result.reason === 'missing') return new Map();
-    throw malformedFileError();
-  }
-  const raw = result.buffer.toString('utf8');
-  let payload;
-  try {
-    payload = JSON.parse(raw);
-  } catch {
-    throw malformedFileError();
-  }
-  const byName = entriesByName(payload);
-  if (byName === null) throw malformedFileError();
-  return byName;
-};
-
-/**
  * Records provenance for freshly installed skills. Dedupes on source, repo
  * subpath and scope so a reinstall refreshes nothing and a second source for
  * the same name adds its own entry. Refuses (throws MALFORMED) rather than
  * overwrite a malformed provenance file.
  */
-export const appendInstalledSources = <Entries>(entries: Entries) => {
+export const appendInstalledSources = (entries: InstalledSourceEntry[], target = installedSourcesPath()) => {
   const valid = (Array.isArray(entries) ? entries : []).filter(isInstalledSourceEntry);
   if (valid.length === 0) return;
 
-  const existing = readInstalledSourcesForUpdate();
+  const existing = readInstalledSources(target, true);
   const byName = new Map<string, InstalledSourceEntry[]>();
   for (const [name, list] of existing) byName.set(name, [...list]);
 
   for (const entry of valid) {
     const list = byName.get(entry.skillName) ?? [];
-    if (!list.some((held) => entryKey(held) === entryKey(entry))) list.push(entry);
+    const index = list.findIndex((held) => entryKey(held) === entryKey(entry)
+      || (entry.commit && held.scope === entry.scope && held.source === entry.source
+        && (entry.scope === 'user' || (entry.directory && held.directory === entry.directory))));
+    if (index < 0) list.push(entry);
+    else if (entry.commit) list[index] = entry;
     byName.set(entry.skillName, list);
   }
 
-  writeEntries([...byName.values()].flat());
+  writeEntries(target, [...byName.values()].flat());
 };
 
 /**
- * Forgets every recorded install of a deleted skill, so a later install from
+ * Forgets the recorded installs of a deleted skill, so a later install from
  * another source is not narrowed by a stale entry. Without entries the name
  * falls back to the plain name match. Refuses (throws MALFORMED) rather than
  * silently no-op or overwrite when the provenance file is malformed.
  */
-export const removeInstalledSources = (skillName: string) => {
-  const existing = readInstalledSourcesForUpdate();
-  if (!existing.has(skillName)) return;
-  existing.delete(skillName);
-  writeEntries([...existing.values()].flat());
+export const removeInstalledSources = (skillName: string, target = installedSourcesPath(), keep?: (entry: InstalledSourceEntry) => boolean) => {
+  const existing = readInstalledSources(target, true);
+  const entries = existing.get(skillName);
+  if (!entries) return;
+  const kept = keep ? entries.filter(keep) : [];
+  if (kept.length) existing.set(skillName, kept);
+  else existing.delete(skillName);
+  writeEntries(target, [...existing.values()].flat());
 };
 
-const writeEntries = (entries: InstalledSourceEntry[]) => {
-  const target = installedSourcesPath();
+const writeEntries = (target: string, entries: InstalledSourceEntry[]) => {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const tmp = `${target}.${process.pid}.${randomUUID()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ version: VERSION, entries }, null, 2), { mode: 0o600 });
-  renameSyncWithRetry((from, to) => fs.renameSync(from, to), tmp, target);
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ version: VERSION, entries }, null, 2), { mode: 0o600 });
+    renameSyncWithRetry((from, to) => fs.renameSync(from, to), tmp, target);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
 };
 
 export const isInstalledFromSource = <Directory>(provenanceByName: Map<string, InstalledSourceEntry[]>, skillName: string, sourceId: string, skillDir: Directory) => {

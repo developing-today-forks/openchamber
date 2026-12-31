@@ -109,7 +109,7 @@ async function parseMdFileAsync(filePath: string) {
   return parseMdContent(await readMdFileAsync(filePath), filePath);
 }
 
-function parseMdContent(rawContent: string, filePath: string): MarkdownDocument {
+export function parseMdContent(rawContent: string, filePath: string): MarkdownDocument {
   const content = rawContent.charCodeAt(0) === 0xfeff ? rawContent.slice(1) : rawContent;
   const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/);
 

@@ -1,7 +1,13 @@
+import { createUpstreamReadSignal } from './upstream-read-signal.js';
+import { decodeDirectoryHeader } from '../shared/directory-header.js';
+export { createUpstreamReadSignal, type UpstreamReadOptions } from './upstream-read-signal.js';
+import { createSseBoundaryTracker, createSseOutput, takeDeltaHold } from '../event-stream/sse-output.js';
+export { createSseBoundaryTracker } from '../event-stream/sse-output.js';
 import http from 'node:http';
 import https from 'node:https';
 
 import express from 'express';
+import { applySettingsSdkScope } from './settings-sdk-scope.js';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { canonicalizeMoveBodyDirectory, createDirectoryQueryCanonicalizer, readCanonicalCreateBody, type SessionDirectoryCanonicalizer } from './directory-canonicalization.js';
 
@@ -15,24 +21,26 @@ import { DEFAULT_UPSTREAM_STALL_TIMEOUT_MS } from '../event-stream/upstream-read
 import { createSseCursor } from '../event-stream/sse-cursor.js';
 import { beginUpstreamRequest } from './upstream-requests.js';
 import { getWorktreeBootstrapStatus, waitForWorktreeRemoval } from '../git/service.js';
-import { PART_SHELLS_HEADER, parsePartShellsHeader, readMessageShellPage, shellMessagePage } from './message-shells.js';
+import { registerMessageRoutes, type ChatReplies } from './message-routes.js';
 import { markRefusedPrompt } from './prompt-delivery.js';
 import { createReadinessHold } from './readiness-hold.js';
 import { diagnosticApiRoute, diagnosticErrorMessage } from '../diagnostics/vocabulary.js';
 import { readBoundedResponseText } from '../shared/response-body.js';
 import { withUnreadBaseline } from '../openchamber-sessions/unread-baseline.js';
-import { rootsOnlyWhenAsked, sessionListRecords } from './session-list-records.js';
+import { planSessionPage, rootsOnlyWhenAsked, sessionListRecords, withoutCursorPastTheEnd } from './session-list-records.js';
 import { OPENCODE_TRUST_ROUTE, isGlobalRead, readMoveDestination, sessionMoveOf } from '../opencode-trust/index.js';
 import { createSessionDirectoryResolver } from '../opencode-trust/session-directory.js';
+import { withoutBodyTimeout } from '../shared/request-timeout.js';
 import type { Application, Request, Response, NextFunction, RequestHandler } from '../shared/http-contracts.js';
 import type { OpenCodeLifecycleState } from './lifecycle.js';
 import type { OpenCodeTrust, OpenCodeTrustAnswer } from '../opencode-trust/index.js';
 import type { createHiddenSessionRegistry } from './hidden-sessions.js';
 import type { createMcpOAuthSignIn } from './mcp-oauth.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
-import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
+import { readStoredSessionState, withoutRetiredMetadataKeys, withStoredSessionState, type StoredSessionState } from './stored-session-state.js';
 import type { UnreadBaselineOverlay } from '../openchamber-sessions/unread-baseline.js';
-import type { mergeSessionLists } from '../spaces/space-sessions.js';
+import type { MergedSessionList } from '../upstreams/session-index.js';
+import { isOwnOriginRequest, withoutOwnOriginQuery } from '../upstreams/own-origin.js';
 import type { Socket } from 'node:net';
 
 export interface OpenCodeProxyDependencies {
@@ -44,7 +52,6 @@ export interface OpenCodeProxyDependencies {
   getRuntime: () => Pick<OpenCodeLifecycleState, 'openCodePort' | 'openCodeBaseUrl' | 'isOpenCodeReady' | 'openCodeNotReadySince' | 'isRestartingOpenCode'>;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   buildOpenCodeUrl: (route: string, prefix: string) => string;
-  ensureOpenCodeApiPrefix: () => void;
   SSE_HEARTBEAT_INTERVAL_MS?: number;
   SSE_UPSTREAM_STALL_TIMEOUT_MS?: number;
   SESSION_UPSTREAM_TIMEOUT_MS?: number;
@@ -54,9 +61,11 @@ export interface OpenCodeProxyDependencies {
   waitForWorktreeRemovalToSettle?: typeof waitForWorktreeRemoval;
   WORKTREE_REMOVAL_HOLD_MS?: number;
   getArchivedSessions?: (() => Promise<Record<string, number | null>>) | null;
-  getStoredSessionMetadata?: (() => Promise<Record<string, SessionMetadata>>) | null;
+  getStoredSessionState?: (() => Promise<StoredSessionState | null>) | null;
+  chatReplies?: ChatReplies;
   getUnreadBaseline?: (() => Promise<number | null>) | null;
-  mergeSpaceSessionList?: (<Payload>(payload: Payload) => Promise<ReturnType<typeof mergeSessionLists<Payload>>>) | null;
+  mergeSpaceSessionList?: (<Payload>(payload: Payload, limit?: number, machineId?: string) => Promise<Payload | unknown[] | MergedSessionList>) | null;
+  machineAwareHostLimit?: (limit: number) => number;
   spaceEventHub?: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'subscribeEvent'> | null;
   hiddenSessions?: ReturnType<typeof createHiddenSessionRegistry> | null;
   openCodeTrust?: OpenCodeTrust | null;
@@ -107,33 +116,12 @@ const isFunction = (value: unknown): value is (...args: never[]) => void => type
 const hasResponseFields = (value: unknown): value is { status?: unknown } => value != null;
 const isProxyResponse = (value: Response | Socket): value is Response => Boolean(value && hasResponseFields(value) && isFunction(value.status));
 
-export interface UpstreamReadOptions {
-  res?: Pick<Response, 'writableEnded' | 'destroyed' | 'once' | 'off'> | null;
-  timeoutMs: number;
-}
-
-export const createUpstreamReadSignal = ({ res = null, timeoutMs }: UpstreamReadOptions) => {
-  const timeout = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null;
-  const client = new AbortController();
-  const abort = () => {
-    if (res?.writableEnded) return;
-    client.abort();
-  };
-  if (res?.destroyed) {
-    abort();
-  } else {
-    res?.once?.('close', abort);
-  }
-  const signal = timeout ? AbortSignal.any([timeout, client.signal]) : client.signal;
-  signal.addEventListener('abort', () => res?.off?.('close', abort), { once: true });
-  return signal;
-};
-
 const DEFAULT_SSE_HEARTBEAT_INTERVAL_MS = 20_000;
 // How long a browser's SSE stream waits, with no block forwarded, for OpenCode to take it back.
 const DEFAULT_SSE_RESUME_WINDOW_MS = 30_000;
 const DEFAULT_SSE_RECONNECT_DELAY_MS = 250;
 const DEFAULT_SSE_RECONNECT_MAX_DELAY_MS = 2_000;
+const SSE_REFUSAL_HELD_MAX_BYTES = 1024 * 1024;
 
 const OPENCODE_AGENT_KEEP_ALIVE_MS = 30_000;
 const OPENCODE_AGENT_MAX_FREE_SOCKETS = 256;
@@ -228,22 +216,11 @@ const createOpenCodeProxyAgentResolver = (resolveTarget: () => string) => {
   };
 };
 
-const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
 
 const directoriesAsOpenCodeReadsThem = (req: Request, url: URL) => {
   const directories = [...url.searchParams.getAll('directory'), ...url.searchParams.getAll('location[directory]')];
   const header = req.get('x-opencode-directory');
-  if (header) {
-    let directory = header;
-    if (req.get('x-opencode-directory-encoding') === 'uri' || PERCENT_ESCAPE.test(header)) {
-      try {
-        directory = decodeURIComponent(header);
-      } catch {
-        void 0;
-      }
-    }
-    directories.push(directory);
-  }
+  if (header) directories.push(decodeDirectoryHeader(header, req.get('x-opencode-directory-encoding')));
   return directories;
 };
 
@@ -310,31 +287,6 @@ export const writeSseChunkWithBackpressure = async (res: Response, value: string
   return !signal?.aborted && !res.writableEnded && !res.destroyed;
 };
 
-export const createSseBoundaryTracker = () => {
-  const decoder = new TextDecoder();
-  let tail = '';
-
-  const normalize = (value: string) => value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-
-  return {
-    observe(value: string | Uint8Array) {
-      const text = isString(value)
-        ? value
-        : decoder.decode(value, { stream: true });
-      if (text.length > 0) {
-        tail = `${tail}${normalize(text)}`;
-        if (tail.length > 4096) {
-          tail = tail.slice(-4096);
-        }
-      }
-      return this.isAtBoundary();
-    },
-    isAtBoundary() {
-      return tail.length === 0 || tail.endsWith('\n\n');
-    },
-  };
-};
-
 const SESSION_LIST_ALLOWED_FIELDS = [
   'id',
   'parentID',
@@ -351,18 +303,6 @@ const SESSION_LIST_ALLOWED_FIELDS = [
   'metadata',
   'fork',
 ] as const;
-
-const RETIRED_SESSION_METADATA_KEYS = ['knowledge_context_delivered'];
-
-const withoutRetiredMetadataKeys = <Metadata>(metadata: Metadata) => {
-  const openchamber = hasMetadataFields(metadata) ? metadata.openchamber : undefined;
-  if (!isObject(openchamber) || !RETIRED_SESSION_METADATA_KEYS.some((key) => key in openchamber)) return metadata;
-  const kept = { ...openchamber };
-  for (const key of RETIRED_SESSION_METADATA_KEYS) delete kept[key];
-  return { ...metadata, openchamber: kept };
-};
-
-const hasMetadataFields = (value: unknown): value is { openchamber?: unknown } => value != null;
 
 export const sanitizeSessionListItem = <Session>(session: Session) => {
   if (!isObject(session) || Array.isArray(session)) {
@@ -395,7 +335,7 @@ export const sanitizeSessionListItem = <Session>(session: Session) => {
   return sanitized;
 };
 
-const sanitizeSessionListPayload = <Payload>(payload: Payload) => {
+export const sanitizeSessionListPayload = <Payload>(payload: Payload) => {
   if (Array.isArray(payload)) {
     return payload.map((session) => sanitizeSessionListItem(session));
   }
@@ -415,7 +355,6 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     getRuntime,
     getOpenCodeAuthHeaders,
     buildOpenCodeUrl,
-    ensureOpenCodeApiPrefix,
     SSE_HEARTBEAT_INTERVAL_MS = DEFAULT_SSE_HEARTBEAT_INTERVAL_MS,
     SSE_UPSTREAM_STALL_TIMEOUT_MS = DEFAULT_UPSTREAM_STALL_TIMEOUT_MS,
     SESSION_UPSTREAM_TIMEOUT_MS: sessionUpstreamTimeoutOverrideMs,
@@ -428,9 +367,11 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     waitForWorktreeRemovalToSettle = waitForWorktreeRemoval,
     WORKTREE_REMOVAL_HOLD_MS = 60 * 1000,
     getArchivedSessions = null,
-    getStoredSessionMetadata = null,
+    getStoredSessionState = null,
+    chatReplies,
     getUnreadBaseline = null,
     mergeSpaceSessionList = null,
+    machineAwareHostLimit = (limit) => limit,
     spaceEventHub = null,
     createProxyMiddleware: createProxyMiddlewareImpl = createProxyMiddleware,
     hiddenSessions = null,
@@ -450,17 +391,6 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   };
 
-  const readStoredSessionMetadata = async () => {
-    if (!getStoredSessionMetadata) return null;
-    try {
-      const stored = await getStoredSessionMetadata();
-      return isObject(stored) && Object.keys(stored).length > 0 ? stored : null;
-    } catch (error) {
-      console.warn('[proxy] session metadata unavailable:', optionalErrorFields(error)?.message ?? error);
-      return null;
-    }
-  };
-
   const readUnreadBaseline = async () => {
     if (!getUnreadBaseline) return null;
     try {
@@ -472,18 +402,11 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   };
 
-  const withStoredMetadata = <Session>(session: Session, stored: Record<string, SessionMetadata>) => {
-    if (!isObject(session) || !isString(session.id)) return session;
-    const ours = stored[session.id];
-    if (!isObject(ours) || Array.isArray(ours)) return session;
-    return { ...session, metadata: withoutRetiredMetadataKeys(ours) };
-  };
-
   type OwnedState = Awaited<ReturnType<typeof readOwnedState>>;
   const overlaySession = <Session>(session: Session, { archived, stored, unreadSince }: OwnedState) => {
     let result: Session | UnreadBaselineOverlay = session;
     if (archived) result = applyOwnedArchiveState(result, archived);
-    if (stored) result = withStoredMetadata(result, stored);
+    if (stored) result = withStoredSessionState(result, stored);
     if (unreadSince !== null) result = withUnreadBaseline(result, unreadSince);
     return result;
   };
@@ -491,7 +414,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   const readOwnedState = async () => {
     const [archived, stored, unreadSince] = await Promise.all([
       readArchivedSessions(),
-      readStoredSessionMetadata(),
+      readStoredSessionState(getStoredSessionState),
       readUnreadBaseline(),
     ]);
     return { archived, stored, unreadSince };
@@ -547,6 +470,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   });
 
   const consumedBodies = new WeakSet<Request>();
+  const clientEncodings = new WeakMap<Request, string | string[]>();
   const hasParsedBodyValue = <Body>(body: Body) => {
     if (body === undefined || body === null) return false;
     if (Buffer.isBuffer(body)) return body.length > 0;
@@ -710,7 +634,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     let didUpstreamStall = false;
     let unsubscribeSpaceEvents: (() => void) | null = null;
     let writeQueue = Promise.resolve(true);
-    let sseBoundary = createSseBoundaryTracker();
+    let output: ReturnType<typeof createSseOutput> | null = null;
 
     req.on('close', closeUpstream);
 
@@ -718,20 +642,21 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       const requestUrl = req.originalUrl.length > 0
         ? req.originalUrl
         : req.url;
-      const upstreamPath = requestUrl;
+      const upstreamPath = withoutOwnOriginQuery(requestUrl);
       const headers = normalizeForwardedDirectoryHeaders(
         collectForwardProxyHeaders(req.headers, getOpenCodeAuthHeaders())
       );
+      const holdsDeltas = takeDeltaHold(headers);
       headers.accept ??= 'text/event-stream';
       headers['cache-control'] ??= 'no-cache';
       // The cursor starts at the id the browser already holds, so a reconnect here resumes from it.
       const cursor = createSseCursor(String(req.headers['last-event-id'] ?? '').trim());
 
-      upstream = await fetch(buildOpenCodeUrl(upstreamPath, ''), {
+      upstream = await fetch(buildOpenCodeUrl(upstreamPath, ''), withoutBodyTimeout({
         method: 'GET',
         headers,
         signal: abortController.signal,
-      });
+      }));
 
       res.status(upstream.status);
       applyForwardProxyResponseHeaders(upstream.headers, res);
@@ -739,50 +664,62 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       const contentType = upstream.headers.get('content-type') || 'text/event-stream';
       const isEventStream = contentType.toLowerCase().includes('text/event-stream');
 
+      const clearUpstreamStallTimer = () => {
+        clearTimeout(upstreamStallTimer ?? undefined);
+        upstreamStallTimer = null;
+      };
+
+      const resetUpstreamStallTimer = () => {
+        clearUpstreamStallTimer();
+        upstreamStallTimer = setTimeout(() => {
+          didUpstreamStall = true;
+          abortController.abort();
+        }, getSseUpstreamStallTimeoutMs());
+        upstreamStallTimer.unref?.();
+      };
+
       if (!upstream.body) {
         res.end(await upstream.text().catch(() => ''));
         return;
       }
 
       if (!isEventStream) {
-        // The upstream answered the event route with a non-SSE body (a JSON
-        // error payload, a misconfigured server's page). Stream it through
-        // with backpressure: the old `await upstream.text()` buffered the
-        // whole body before sending anything, so a large or never-ending
-        // body pinned the request, held the status and headers back, and
-        // grew memory without bound (#759). The SSE stall window bounds
-        // silence on this branch too: a body that goes quiet for that long
-        // aborts the upstream, and the response ends with the bytes that
-        // already streamed, so the client sees the truncation.
-        res.flushHeaders?.();
         const nonSseReader = upstream.body.getReader();
-        let nonSseStallTimer: ReturnType<typeof setTimeout> | undefined;
-        const armNonSseStallTimer = () => {
-          clearTimeout(nonSseStallTimer);
-          nonSseStallTimer = setTimeout(() => {
-            abortController.abort();
-          }, getSseUpstreamStallTimeoutMs());
-          nonSseStallTimer.unref?.();
-        };
+        // The upstream answered the event route with a non-SSE body (a JSON
+        // error payload, a misconfigured server's page). A success streams
+        // through with backpressure instead of being buffered whole (#759). A
+        // refusal is held until its body completes, so one that never does
+        // answers 503 rather than its status with half a body; past the cap it
+        // streams like a success. The SSE stall window bounds silence.
+        let refusal: Uint8Array[] | null = upstream.ok ? null : [];
+        let refusalBytes = 0;
+        if (!refusal) res.flushHeaders?.();
         try {
-          armNonSseStallTimer();
+          resetUpstreamStallTimer();
           for (;;) {
             const { done, value } = await nonSseReader.read();
             if (done) {
               break;
             }
-            if (value && value.length > 0) {
-              armNonSseStallTimer();
-              if (!await writeSseChunkWithBackpressure(res, value, abortController.signal)) {
-                break;
-              }
+            if (!value || value.length === 0) continue;
+            resetUpstreamStallTimer();
+            let chunk = value;
+            if (refusal) {
+              refusal.push(chunk);
+              refusalBytes += chunk.length;
+              if (refusalBytes <= SSE_REFUSAL_HELD_MAX_BYTES) continue;
+              chunk = Buffer.concat(refusal);
+              refusal = null;
+            }
+            if (!await writeSseChunkWithBackpressure(res, chunk, abortController.signal)) {
+              break;
             }
           }
-        } catch {
-          // A stall abort or a reset upstream ends the response here with
-          // the bytes already streamed.
+        } catch (error) {
+          // A started body ends here with the bytes already streamed, so the
+          // client sees the truncation. A held refusal has sent nothing yet.
+          if (refusal) throw error;
         } finally {
-          clearTimeout(nonSseStallTimer);
           try {
             nonSseReader.releaseLock();
           } catch {
@@ -790,7 +727,8 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
           }
         }
         if (!res.writableEnded && !res.destroyed) {
-          res.end();
+          if (refusal) res.end(Buffer.concat(refusal));
+          else res.end();
         }
         return;
       }
@@ -810,7 +748,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
           if (abortController.signal.aborted || res.writableEnded || res.destroyed) {
             return;
           }
-          if (!sseBoundary.isAtBoundary()) {
+          if (!sse.isAtBoundary()) {
             scheduleHeartbeat();
             return;
           }
@@ -819,20 +757,6 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
             scheduleHeartbeat();
           }
         }, SSE_HEARTBEAT_INTERVAL_MS);
-      };
-
-      const clearUpstreamStallTimer = () => {
-        clearTimeout(upstreamStallTimer ?? undefined);
-        upstreamStallTimer = null;
-      };
-
-      const resetUpstreamStallTimer = () => {
-        clearUpstreamStallTimer();
-        upstreamStallTimer = setTimeout(() => {
-          didUpstreamStall = true;
-          abortController.abort();
-        }, getSseUpstreamStallTimeoutMs());
-        upstreamStallTimer.unref?.();
       };
 
       const enqueueSseWrite = (value: string | Uint8Array | undefined) => {
@@ -847,21 +771,23 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         return writeQueue;
       };
 
+      const sse = createSseOutput(enqueueSseWrite, holdsDeltas);
+      output = sse;
       const isGlobalStream = !new URL(requestUrl, 'http://localhost').searchParams.get('directory') && !req.get('x-opencode-directory');
       const pendingSpaceBlocks: string[] = [];
       const flushSpaceBlocks = async () => {
-        while (pendingSpaceBlocks.length > 0 && sseBoundary.isAtBoundary() && !abortController.signal.aborted) {
-          const canContinue = await enqueueSseWrite(pendingSpaceBlocks.shift());
+        while (pendingSpaceBlocks.length > 0 && sse.isAtBoundary() && !abortController.signal.aborted) {
+          const canContinue = await sse.pushBlock(pendingSpaceBlocks.shift() ?? '');
           if (!canContinue) return false;
         }
         return true;
       };
-      if (spaceEventHub && isGlobalStream) {
+      if (spaceEventHub && isGlobalStream && !isOwnOriginRequest(req)) {
         unsubscribeSpaceEvents = spaceEventHub.subscribeEvent((event) => {
-          if (event.spaceId === null) return;
+          if (event.spaceId === null && event.nodeId === null) return;
           pendingSpaceBlocks.push(`data: ${JSON.stringify(event.payload)}\n\n`);
           void flushSpaceBlocks();
-        }, { spaces: true });
+        }, { remotes: true });
       }
 
       scheduleHeartbeat();
@@ -874,7 +800,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       // bytes of that block already went out, so the browser stream has to end here), or 'closed'
       // when the browser is gone or the stream was aborted.
       const pumpUpstream = async (response: globalThis.Response) => {
-        sseBoundary = createSseBoundaryTracker();
+        const upstreamBoundary = createSseBoundaryTracker();
         const decoder = new TextDecoder();
         if (!response.body) throw new Error('OpenCode event stream has no body');
         const streamReader = response.body.getReader();
@@ -889,20 +815,20 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
               // A reset socket reads as an error. Only an abort (the browser left, or the stall
               // timer gave up) is not a reason to reconnect.
               if (abortController.signal.aborted) throw error;
-              return sseBoundary.isAtBoundary() ? 'ended' : 'cut';
+              return upstreamBoundary.isAtBoundary() ? 'ended' : 'cut';
             }
             const { done, value } = read;
             if (done) {
-              return sseBoundary.isAtBoundary() ? 'ended' : 'cut';
+              return upstreamBoundary.isAtBoundary() ? 'ended' : 'cut';
             }
             if (value && value.length > 0) {
               resetUpstreamStallTimer();
-              sseBoundary.observe(value);
+              upstreamBoundary.observe(value);
               if (cursor.observe(decoder.decode(value, { stream: true })).length > 0) {
                 progressAt = Date.now();
                 resumeFailures = 0;
               }
-              const canContinue = await enqueueSseWrite(value);
+              const canContinue = await sse.push(value);
               if (!canContinue) {
                 return 'closed';
               }
@@ -927,11 +853,11 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
           delete resumeHeaders['last-event-id'];
         }
         try {
-          const response = await fetch(buildOpenCodeUrl(upstreamPath, ''), {
+          const response = await fetch(buildOpenCodeUrl(upstreamPath, ''), withoutBodyTimeout({
             method: 'GET',
             headers: resumeHeaders,
             signal: abortController.signal,
-          });
+          }));
           if (response.ok && response.body) {
             return response;
           }
@@ -973,21 +899,19 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         upstream = response;
       }
 
+      await sse.end();
       res.end();
     } catch (error) {
+      void output?.end();
       if (isAbortError(error)) {
         if (didUpstreamStall && !res.writableEnded && !res.destroyed) {
           await writeQueue.catch(() => false);
-          res.end();
+          if (!sendProxyErrorResponse(res, 503)) res.end();
         }
         return;
       }
       console.error(`[proxy] OpenCode proxy error: ${formatProxyFailure(req, 'forwardSseRequest', error)}`);
-      if (!res.headersSent) {
-        res.status(503).json({ error: 'OpenCode service unavailable' });
-      } else {
-        res.end();
-      }
+      if (!sendProxyErrorResponse(res, 503)) res.end();
     } finally {
       unsubscribeSpaceEvents?.();
       if (heartbeatTimer) {
@@ -1014,22 +938,16 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   };
 
-  const fetchSessionListPayload = async (upstreamPath: string, { req = null, signal = null, timeoutMs = SESSION_UPSTREAM_TIMEOUT_MS }: { req?: Request | null; signal?: AbortSignal | null; timeoutMs?: number } = {}) => {
-    const headers = req
-      ? {
-          ...normalizeForwardedDirectoryHeaders(collectForwardProxyHeaders(req.headers, getOpenCodeAuthHeaders())),
-          accept: 'application/json',
-          'accept-encoding': 'identity',
-        }
-      : {
-          Accept: 'application/json',
-          ...getOpenCodeAuthHeaders(),
-          'accept-encoding': 'identity',
-        };
+  const fetchSessionListPayload = async (upstreamPath: string, { req, signal = null }: { req: Request; signal?: AbortSignal | null }) => {
+    const headers = {
+      ...normalizeForwardedDirectoryHeaders(collectForwardProxyHeaders(req.headers, getOpenCodeAuthHeaders())),
+      accept: 'application/json',
+      'accept-encoding': 'identity',
+    };
     const upstream = await fetch(buildOpenCodeUrl(upstreamPath, ''), {
       method: 'GET',
       headers,
-      signal: signal ?? createUpstreamReadSignal({ timeoutMs }),
+      signal: signal ?? createUpstreamReadSignal({ timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS }),
     });
     const contentType = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
     const bounded = await readBoundedResponseText(upstream, SESSION_LIST_PAYLOAD_MAX_BYTES);
@@ -1058,17 +976,16 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   };
 
   const getRequestUpstreamPath = async (req: Request) => {
-    const requestUrl = req.originalUrl.length > 0
-      ? req.originalUrl
-      : req.url;
-    return canonicalizeDirectoryQuery(requestUrl);
+    const requestUrl = req.originalUrl.length > 0 ? req.originalUrl : req.url;
+    return canonicalizeDirectoryQuery(withoutOwnOriginQuery(requestUrl));
   };
 
   const forwardSanitizedSessionListRequest: RequestHandler = async (req, res, next) => {
     try {
       const signal = createUpstreamReadSignal({ res, timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS });
       const upstreamPath = await getRequestUpstreamPath(req);
-      const result = await fetchSessionListPayload(upstreamPath, { req, signal });
+      const page = planSessionPage(req, upstreamPath, !!mergeSpaceSessionList, machineAwareHostLimit);
+      const result = await fetchSessionListPayload(page.path, { req, signal });
 
       res.status(result.upstream.status);
       applyForwardProxyResponseHeaders(result.upstream.headers, res);
@@ -1086,12 +1003,10 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       }
 
       res.setHeader('content-type', result.contentType);
-      const visible = rootsOnlyWhenAsked(req.get('x-openchamber-roots-only'), hiddenSessions ? hiddenSessions.filterSessionList(result.payload) : result.payload);
-      const hostList = await overlayOwnedStateOnList(sanitizeSessionListPayload(visible));
-      const listQuery = new URL(upstreamPath, 'http://localhost').searchParams;
-      const scopedToDirectory = Boolean(listQuery.get('directory') || req.get('x-opencode-directory'));
-      const wantsSpaces = mergeSpaceSessionList && !listQuery.get('cursor') && !scopedToDirectory;
-      res.json(wantsSpaces ? await mergeSpaceSessionList(hostList) : hostList);
+      const ended = withoutCursorPastTheEnd(result.payload, page.path);
+      const visible = hiddenSessions ? hiddenSessions.filterSessionList(ended) : ended;
+      const hostList = rootsOnlyWhenAsked(req.get('x-openchamber-roots-only'), await overlayOwnedStateOnList(sanitizeSessionListPayload(visible)));
+      res.json(page.merge && mergeSpaceSessionList ? await mergeSpaceSessionList(hostList, page.limit, page.machineId) : hostList);
     } catch (error) {
       const status = sessionRouteErrorStatus(error);
       if (status === null) {
@@ -1114,10 +1029,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   };
 
-  app.use('/api', (_req, _res, next) => {
-    ensureOpenCodeApiPrefix();
-    next();
-  });
+  app.use(applySettingsSdkScope);
 
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
   app.use('/api', createReadinessHold({ getRuntime, readyGraceMs: OPEN_CODE_READY_GRACE_MS }));
@@ -1227,9 +1139,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     });
   }
 
-  app.get('/api/session', (req, res, next) => {
-    return forwardSanitizedSessionListRequest(req, res, next);
-  });
+  app.get('/api/session', forwardSanitizedSessionListRequest);
 
   app.get('/api/session/active', async (req, res, next) => {
     if (!hiddenSessions) return next();
@@ -1249,10 +1159,23 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     }
   });
 
+  const sessionReadFailed = <Failure,>(req: Request, res: Response, next: NextFunction, operation: string, error: Failure) => {
+    if (isResponseTooLargeError(error)) {
+      if (res.headersSent) next(error);
+      else res.status(502).json({ error: 'OpenCode response too large' });
+      return;
+    }
+    const status = sessionRouteErrorStatus(error);
+    if (status === null) return;
+    console.error(`[proxy] OpenCode proxy error: ${formatProxyFailure(req, operation, error, status === 504)}`);
+    if (res.headersSent) next(error);
+    else res.status(status).json({ error: status === 504 ? 'OpenCode upstream timed out' : 'OpenCode service unavailable' });
+  };
+
   app.get('/api/session/:sessionID', async function forwardSessionGetRequest(req, res, next) {
     if (
       !getArchivedSessions
-      && !getStoredSessionMetadata
+      && !getStoredSessionState
       && !getUnreadBaseline
     ) return next();
     try {
@@ -1282,58 +1205,16 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       const overlaid = overlaySession(session, owned);
       res.json(isObject(record) && isObject(record.data) ? { ...record, data: overlaid } : overlaid);
     } catch (error) {
-      if (isResponseTooLargeError(error)) {
-        if (!res.headersSent) {
-          res.status(502).json({ error: 'OpenCode response too large' });
-          return;
-        }
-        next(error);
-        return;
-      }
-      const status = sessionRouteErrorStatus(error);
-      if (status === null) return;
-      console.error(`[proxy] OpenCode proxy error: ${formatProxyFailure(req, 'forwardSessionGetRequest', error, status === 504)}`);
-      if (!res.headersSent) {
-        res.status(status).json({ error: status === 504 ? 'OpenCode upstream timed out' : 'OpenCode service unavailable' });
-        return;
-      }
-      next(error);
+      sessionReadFailed(req, res, next, 'forwardSessionGetRequest', error);
     }
   });
 
-  app.get('/api/session/:sessionID/message', async function forwardMessageListRequest(req, res, next) {
-    const keepWhole = parsePartShellsHeader(req.get(PART_SHELLS_HEADER));
-    if (!keepWhole) return next();
-    try {
-      const signal = createUpstreamReadSignal({ res, timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS });
-      const upstreamPath = await getRequestUpstreamPath(req);
-      const result = await readMessageShellPage(upstreamPath, keepWhole, req.query, (path) => fetchSessionListPayload(path, { req, signal }));
-      res.status(result.upstream.status);
-      applyForwardProxyResponseHeaders(result.upstream.headers, res);
-      res.setHeader('content-type', result.contentType);
-      if (!result.isJson || result.parseError || !result.upstream.ok) {
-        res.end(result.bodyText);
-        return;
-      }
-      res.json(shellMessagePage(result.payload, keepWhole, req.query));
-    } catch (error) {
-      if (isResponseTooLargeError(error)) {
-        if (!res.headersSent) {
-          res.status(502).json({ error: 'OpenCode response too large' });
-          return;
-        }
-        next(error);
-        return;
-      }
-      const status = sessionRouteErrorStatus(error);
-      if (status === null) return;
-      console.error(`[proxy] OpenCode proxy error: ${formatProxyFailure(req, 'forwardMessageListRequest', error, status === 504)}`);
-      if (!res.headersSent) {
-        res.status(status).json({ error: status === 504 ? 'OpenCode upstream timed out' : 'OpenCode service unavailable' });
-        return;
-      }
-      next(error);
-    }
+  registerMessageRoutes(app, {
+    chatReplies,
+    timeoutMs: SESSION_UPSTREAM_TIMEOUT_MS,
+    getRequestUpstreamPath,
+    fetchSessionListPayload,
+    sessionReadFailed,
   });
 
   app.get('/api/global/event', (req, res) => {
@@ -1367,6 +1248,8 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         proxyReq.once('close', () => res.off('close', onClientClose));
         if (res.destroyed) onClientClose();
 
+        const clientEncoding = clientEncodings.get(req);
+        if (clientEncoding !== undefined) req.headers['accept-encoding'] = String(clientEncoding);
         replayParsedBody(proxyReq, req);
       },
       proxyRes: (proxyRes) => {
@@ -1416,6 +1299,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     for (const name of PROXY_REQUEST_HEADERS_TO_STRIP) delete req.headers[name];
     const { Authorization } = getOpenCodeAuthHeaders();
     if (Authorization) req.headers.authorization = Authorization;
+    if (req.headers['accept-encoding'] !== undefined) clientEncodings.set(req, req.headers['accept-encoding']);
     req.headers['accept-encoding'] = 'identity';
     next();
   });

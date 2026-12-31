@@ -13,7 +13,7 @@ const COMPOSER_SLOT = path.join(UI_SRC, 'components/chat/column/ComposerSlot.tsx
 const CURRENT_MODEL_INDICATOR = path.join(UI_SRC, 'components/chat/CurrentModelIndicator.tsx');
 // What ComposerSlot and CurrentModelIndicator may load for real: the two
 // components' own markup and classes are what this measures.
-const REAL_IMPORTS = new Set(['react', '@/lib/utils', '@/lib/i18n', '../CurrentModelIndicator', '@/components/ui', '@/components/ui/button', '@/components/icon/Icon', '@/components/ui/dropdown-menu', '@/lib/opencode/modelRef']);
+const REAL_IMPORTS = new Set(['react', '@/lib/utils', '@/lib/i18n', '../CurrentModelIndicator', '@/components/ui', '@/components/ui/button', '@/components/icon/Icon', '@/components/ui/dropdown-menu', '@/lib/opencode/modelRef', '@/hooks/useActivityRow', '../composer/state/activityRow', './usePhoneLayout']);
 
 /**
  * On desktop the composer slot drew the line naming the current model beside
@@ -80,6 +80,16 @@ async function createComposerSlotFixture() {
         </form>
       );
     };
+    export { nothing as ConnectionNoticeHost, nothing as BackgroundConversation, nothing as VoiceDestination, nothing as SessionDocks, nothing as ReadOnlySessionRows, nothing as FolderGoneMoveButton, nothing as PauseClock };
+    export const useChatActionUnavailable = () => false;
+    export const useFolderGone = () => false;
+    export const useSessionAwaitsDelete = () => false;
+    export const useChatColumnActions = () => ({ pinned: false });
+    export const ShownSessionProvider = ({ children }) => children;
+    export const SessionActivity = ({ children }) => children;
+    export const ZoneClosingContext = React.createContext(false);
+    export const ConversationContext = React.createContext({ detached: false, instance: null });
+    export { nothing as composerRadius, nothing as nodeIdOfLocation, nothing as useNodeMark, nothing as usePromptSession, nothing as readShownSessionId };
     export default nothing;
   `);
   writeFileSync(path.join(fixture, 'fixture.tsx'), `

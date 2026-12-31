@@ -50,3 +50,9 @@ export const isObjectLike = (value: unknown): value is object => value !== null 
 
 /** The `status` of a thrown value (an HTTP error's status), or undefined. */
 export const errorStatusOf = (error: unknown): string | number | null | undefined => (error != null && typeof error === 'object' && 'status' in error ? errorFieldValue(error.status) : undefined);
+
+export const hasExactKeys = <Value extends object>(value: Value, required: string[], optional: string[] = []) => {
+  const keys = Object.keys(value);
+  return required.every((key) => keys.includes(key))
+    && keys.every((key) => required.includes(key) || optional.includes(key));
+};

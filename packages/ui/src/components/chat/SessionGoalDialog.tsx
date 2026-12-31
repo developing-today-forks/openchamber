@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -12,13 +12,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Icon } from '@/components/icon/Icon';
 import { useGoalCheckAvailable, useGoalObjectiveContent, useSessionGoal } from '@/hooks/useSessionGoal';
-import { formatGoalTokens } from '@/lib/sessionGoalMetadata';
+import { formatGoalTokens, type SessionGoalPayload } from '@/lib/sessionGoalMetadata';
 import { sessionGoalStatusColor, sessionGoalStatusLabelKey } from '@/lib/sessionGoalPresentation';
 import { clearSessionGoal } from '@/lib/sessionGoalActions';
 import { startGoalEdit } from '@/lib/goalEdit';
@@ -81,6 +81,32 @@ const writerLabelOf = (choice: GoalWriterChoice | null): string | null => (
 function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory, initialDraft }: SessionGoalDialogBodyProps) {
   const { t } = useI18n();
   const { goal } = useSessionGoal(sessionId, directory);
+  // A draft belongs to the goal shown on open: the form that starts over for a
+  // replaced goal must not carry that text onto it.
+  const [openedGoalId] = React.useState(goal?.id);
+  const title = goal ? t('chat.goal.dialog.titleManage') : t('chat.goal.dialog.titleCreate');
+  const body = <SessionGoalForm key={goal?.id} goal={goal} mobile={mobile} onOpenChange={onOpenChange} sessionId={sessionId} directory={directory} initialDraft={goal?.id === openedGoalId ? initialDraft : undefined} />;
+
+  if (mobile) {
+    return (
+      <MobileOverlayPanel open title={title} onClose={() => onOpenChange(false)}>
+        {body}
+      </MobileOverlayPanel>
+    );
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+      </DialogHeader>
+      {body}
+    </>
+  );
+}
+
+function SessionGoalForm({ goal, mobile, onOpenChange, sessionId, directory, initialDraft }: SessionGoalDialogBodyProps & { goal: SessionGoalPayload | null }) {
+  const { t } = useI18n();
   const objectiveContent = useGoalObjectiveContent(sessionId, goal);
   const cannotCheck = !useGoalCheckAvailable(directory, true) && !goal;
   const rewriteAll = useUIStore((state) => state.sessionGoalRewriteAll);
@@ -103,7 +129,7 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory, ini
   const [writer, setWriter] = React.useState<GoalWriterChoice | null>(() => seed?.writer ?? null);
   const [message, setMessage] = React.useState(() => seed?.message ?? '');
   const [delivery, setDelivery] = React.useState<GoalEditDelivery>(() => seed?.delivery ?? followUpBehavior);
-  const [busyAction, setBusyAction] = React.useState(false);
+  const [clearing, setClearing] = React.useState(false);
   // Prior spec versions (#1830): shown in place of the objective field, so the
   // dialog keeps its size and the list mounts only while it is open.
   const [showVersions, setShowVersions] = React.useState(false);
@@ -154,7 +180,8 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory, ini
     setShowVersions(false);
   };
 
-  const handleClear = async () => {    setBusyAction(true);
+  const handleClear = async () => {
+    setClearing(true);
     try {
       await clearSessionGoal(sessionId, directory);
       onOpenChange(false);
@@ -162,22 +189,21 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory, ini
       console.warn('[session-goal] action failed:', error);
       toast.error(t('chat.goal.toast.actionFailed'));
     } finally {
-      setBusyAction(false);
+      setClearing(false);
     }
   };
 
-  const title = goal ? t('chat.goal.dialog.titleManage') : t('chat.goal.dialog.titleCreate');
   const saveLabel = trimmedMessage
     ? t('chat.goal.action.saveAndSend')
     : (goal ? t('chat.goal.action.save') : t('chat.goal.action.start'));
 
-  const body = (
+  return (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
           {goal && (
             <div className="space-y-1 p-2 rounded-lg" style={{ backgroundColor: 'var(--surface-elevated)' }}>
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full flex-shrink-0" style={{ backgroundColor: sessionGoalStatusColor[goal.status] }} aria-hidden="true" />
-                <span className="typography-ui-label text-foreground">{t(sessionGoalStatusLabelKey[goal.status] as never)}</span>
+                <span className="typography-ui-label text-foreground">{t(sessionGoalStatusLabelKey[goal.status])}</span>
                 <span className="typography-meta text-muted-foreground tabular-nums">
                   {goal.tokenBudget
                     ? t('chat.goal.usage.tokensWithBudget', {
@@ -249,12 +275,11 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory, ini
                     </DropdownMenu>
                   </div>
                 </div>
-                <Textarea
+                <ProseTextarea
                   value={objective}
                   onChange={(event) => setObjective(event.target.value)}
                   placeholder={t('chat.goal.dialog.objectivePlaceholder')}
                   rows={mobile ? 4 : 6}
-                  fillContainer={!mobile}
                   outerClassName={mobile ? undefined : 'min-h-0 flex-1'}
                 />
                 {/* One line kept for it, so the field does not jump as the text crosses the limit. */}
@@ -272,26 +297,14 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory, ini
               ) : null}
 
               <div className="flex items-center gap-8">
-                <div
-                  className="flex cursor-pointer items-center gap-2"
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={budgetEnabled}
-                  onClick={() => setBudgetEnabled((value) => !value)}
-                  onKeyDown={(event) => {
-                    if (event.key === ' ' || event.key === 'Enter') {
-                      event.preventDefault();
-                      setBudgetEnabled((value) => !value);
-                    }
-                  }}
-                >
+                <label className="flex cursor-pointer items-center gap-2">
                   <Checkbox
                     checked={budgetEnabled}
                     onChange={setBudgetEnabled}
                     ariaLabel={t('chat.goal.dialog.budgetLabel')}
                   />
                   <span className="typography-ui-label text-foreground">{t('chat.goal.dialog.budgetLabel')}</span>
-                </div>
+                </label>
                 {budgetEnabled && (
                   <NumberInput
                     value={tokenBudget}
@@ -327,7 +340,7 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory, ini
                     </div>
                   ) : null}
                 </div>
-                <Textarea
+                <ProseTextarea
                   value={message}
                   onChange={(event) => setMessage(event.target.value)}
                   placeholder={t('chat.goal.dialog.messagePlaceholder')}
@@ -344,38 +357,21 @@ function SessionGoalDialogBody({ mobile, onOpenChange, sessionId, directory, ini
 
           <div className="flex items-center gap-2 pt-1">
             {goal && (
-              <Button variant="destructive" size="sm" disabled={busyAction} onClick={() => void handleClear()}>
-                {t('chat.goal.action.clear')}
+              <Button variant="destructive" size="sm" disabled={clearing} aria-busy={clearing} onClick={() => void handleClear()}>
+                <ButtonFeedback state={clearing ? 'pending' : null}>{t('chat.goal.action.clear')}</ButtonFeedback>
               </Button>
             )}
             <div className="flex flex-1 items-center justify-end gap-2">
-              <Button variant="ghost" size="sm" disabled={busyAction} onClick={() => onOpenChange(false)}>
+              <Button variant="ghost" size="sm" disabled={clearing} onClick={() => onOpenChange(false)}>
                 {t('chat.goal.action.cancel')}
               </Button>
               {!isCompleted && (
-                <Button size="sm" disabled={busyAction || !canSave} onClick={handleSave}>
+                <Button size="sm" disabled={clearing || !canSave} onClick={handleSave}>
                   {saveLabel}
                 </Button>
               )}
             </div>
           </div>
         </div>
-  );
-
-  if (mobile) {
-    return (
-      <MobileOverlayPanel open title={title} onClose={() => onOpenChange(false)}>
-        {body}
-      </MobileOverlayPanel>
-    );
-  }
-
-  return (
-    <>
-      <DialogHeader>
-        <DialogTitle>{title}</DialogTitle>
-      </DialogHeader>
-      {body}
-    </>
   );
 }

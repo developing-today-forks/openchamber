@@ -4,7 +4,7 @@ import {
   activateGiftReset,
   type QuotaGiftResetType,
 } from "@/lib/quota/fetchQuota";
-import { useQuotaStore } from "@/stores/useQuotaStore";
+import { useQuotaStore, type QuotaMachine } from "@/stores/useQuotaStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useI18n } from "@/lib/i18n";
 import { formatDateTimeForPreference } from "@/lib/timeFormat";
@@ -41,7 +41,8 @@ const GIFT_RESET_FRESH_REMAINING_PERCENT = 95;
 export const UsageGiftResetButton: React.FC<{
   window: UsageWindow;
   providerId: QuotaProviderId;
-}> = ({ window, providerId }) => {
+  machine: QuotaMachine;
+}> = ({ window, providerId, machine }) => {
   const { t } = useI18n();
   const timeFormatPreference = useUIStore(
     (state) => state.timeFormatPreference,
@@ -73,9 +74,9 @@ export const UsageGiftResetButton: React.FC<{
   const handleActivate = async () => {
     setPending(true);
     try {
-      await activateGiftReset(providerId, giftReset.recordId, resetType, giftReset.grantType);
+      await activateGiftReset(providerId, giftReset.recordId, resetType, giftReset.grantType, { machine });
       toast.success(t("settings.usage.page.window.giftResetActivated"));
-      void fetchProviderQuota(providerId);
+      void fetchProviderQuota(providerId, false, machine);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       toast.error(t("settings.usage.page.window.giftResetActivateFailed"), {
@@ -99,8 +100,8 @@ export const UsageGiftResetButton: React.FC<{
             className={cn(
               "size-6 shrink-0 p-0",
               urgent
-                ? "bg-(--status-warning)/15 text-status-warning hover:bg-(--status-warning)/25 hover:text-status-warning"
-                : "bg-(--status-success)/15 text-status-success hover:bg-(--status-success)/25 hover:text-status-success",
+                ? "text-status-warning hover:text-status-warning"
+                : "text-status-success hover:text-status-success",
             )}
             onClick={() => void handleActivate()}
             disabled={pending || noResetNeeded}
@@ -108,7 +109,7 @@ export const UsageGiftResetButton: React.FC<{
           >
             <Icon
               name={pending ? "loader-4" : "gift"}
-              className={pending ? "size-3.5 animate-spin" : "size-3.5"}
+              className={pending ? "size-3.5 motion-safe:animate-spin" : "size-3.5"}
             />
           </Button>
         </span>

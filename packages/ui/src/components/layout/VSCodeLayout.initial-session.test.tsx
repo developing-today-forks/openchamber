@@ -54,7 +54,7 @@ const display = create(() => ({ showArchivedSessions: false, toggleArchivedSessi
 const runtime = { vscode: { executeCommand: async () => {} } };
 mock.module('@/stores/useProjectsStore', () => ({ useProjectsStore: projects }));
 const sessionDisplayModule = await import('@/stores/useSessionDisplayStore');
-mock.module('@/stores/useSessionDisplayStore', () => ({ ...sessionDisplayModule, useSessionDisplayStore: display }));
+mock.module('@/stores/useSessionDisplayStore', () => ({ ...sessionDisplayModule, useSessionDisplayStore: display, isSplitByComputer: () => false }));
 mock.module('@/stores/useUIStore', () => ({ useUIStore: ui }));
 const { useConfigStore } = await import('@/stores/useConfigStore');
 useConfigStore.setState({ isInitialized: true });
@@ -104,7 +104,7 @@ mock.module('@/components/views/ChatView', () => ({ ChatView: Transcript }));
 mock.module('@/components/session/SessionSidebar', () => ({ SessionSidebar: empty }));
 mock.module('@/components/session/SessionDialogs', () => ({ SessionDialogs: empty }));
 mock.module('@/components/multirun/RunOverview', () => ({ RunOverview: empty }));
-mock.module('@/components/chat/work-status/useWorkStatusVisibility', () => ({ WORK_STATUS_COLUMN_WIDTH: 324 }));
+mock.module('@/components/chat/work-status/useWorkStatusVisibility', () => ({ WORK_STATUS_COLUMN_WIDTH: 324, useWorkStatusWidths: () => ({ column: 324 }) }));
 mock.module('@/lib/multirun/autoFusion', () => ({ RunAutoFusion: empty }));
 mock.module('@/components/session/SessionSwitcherDropdown', () => ({ SessionSwitcherDropdown: empty }));
 mock.module('@/components/ui/ContextUsageDisplay', () => ({ ContextUsageDisplay: empty }));
@@ -140,14 +140,29 @@ test('a fresh editor selects the second Chat from the global index while the roo
 
     const workStatusButton = host.querySelector<HTMLButtonElement>('button[data-work-status-toggle]');
     expect(workStatusButton).not.toBeNull();
+    const { ShortcutDispatcher, shortcutRegistry, getEffectiveShortcutCombo } = await import('@/lib/shortcuts');
+    const dispatcher = new ShortcutDispatcher({ registry: shortcutRegistry, getBinding: getEffectiveShortcutCombo });
+    const toggle = () => act(async () => {
+      expect(dispatcher.dispatch(new window.KeyboardEvent('keydown', {
+        key: 'b', code: 'KeyB', ctrlKey: true, altKey: true,
+      }))).toBe(true);
+    });
     // Too narrow for the inline card: the button opens the overlay.
     await act(async () => workStatusButton?.click());
     expect(ui.getState().workStatusOverlayOpen).toBe(true);
+    await toggle();
+    expect(workStatusButton?.getAttribute('aria-pressed')).toBe('false');
     // Room for the card: the button switches the card itself off.
     await act(async () => ui.setState({ workStatusPanelFits: true, workStatusOverlayOpen: false }));
     await act(async () => workStatusButton?.click());
     expect(ui.getState().workStatusPanelEnabled).toBe(false);
     expect(ui.getState().workStatusOverlayOpen).toBe(false);
+    await toggle();
+    expect(workStatusButton?.getAttribute('aria-pressed')).toBe('true');
+    await toggle();
+    await act(async () => ui.setState({ workStatusPanelFits: false }));
+    await toggle();
+    expect(ui.getState().workStatusOverlayOpen).toBe(true);
   } finally {
     await act(async () => root.unmount());
   }

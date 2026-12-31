@@ -94,6 +94,7 @@ export type ScheduledTaskSchedule =
 export type ScheduledTaskExecution = {
   prompt: string;
   check?: string;
+  checkOnChange?: boolean;
   providerID?: string;
   modelID?: string;
   variant?: string;
@@ -113,6 +114,9 @@ export type ScheduledTaskState = {
   nextRunAt?: number | undefined;
   lastScheduledFor?: number | undefined;
   waitingForFolder?: number | undefined;
+  sendRetry?: { due: number; attempts: number } | undefined;
+  lastCheckDigest?: string | undefined;
+  runningOwner?: { pid: number; instance?: string | undefined } | undefined;
   lastSessionId?: string | undefined;
   lastError?: string | undefined;
   lastRunIsolated?: boolean | undefined;
@@ -134,6 +138,9 @@ export type ScheduledTask = {
   targetSessionId?: string;
   // Per-task run limit in milliseconds (#765); absent inherits the server's.
   maxRunDurationMs?: number;
+  runsOn?: string;
+  syncEnabled?: boolean;
+  takenOver?: true;
 };
 
 export interface ScheduledTaskStateResult {
@@ -144,8 +151,11 @@ export interface ScheduledTaskStateResult {
 
 export interface ScheduledTaskConfig {
   listScheduledTasks: (projectID: string) => Promise<ScheduledTask[]>;
-  updateScheduledTaskState: (projectID: string, taskID: string, patch: ScheduledTaskStatePatch) => Promise<ScheduledTaskStateResult>;
-  updateScheduledTaskStateIf: (projectID: string, taskID: string, predicate: (task: ScheduledTask) => boolean, patch: ScheduledTaskStatePatch) => Promise<ScheduledTaskStateResult>;
+  updateScheduledTaskState: (projectID: string, taskID: string, patch: ScheduledTaskStatePatch, resolvePatch?: (task: ScheduledTask) => ScheduledTaskStatePatch) => Promise<ScheduledTaskStateResult>;
+  updateScheduledTaskStateIf: (projectID: string, taskID: string, predicate: (task: ScheduledTask) => boolean, patch: ScheduledTaskStatePatch, options?: {
+    consumeOnce?: (task: ScheduledTask) => boolean;
+    resolvePatch?: (task: ScheduledTask) => ScheduledTaskStatePatch;
+  }) => Promise<ScheduledTaskStateResult>;
 }
 
 export interface ScheduledWorktreeCleanup {
@@ -176,8 +186,15 @@ export interface ScheduledTaskInput {
   maxRunDurationMs?: unknown;
 }
 
+export type ScheduledTaskWriteOptions = {
+  origin?: 'user';
+  localRunState?: boolean;
+  consumedOnce?: boolean;
+  guard?: (existing: ScheduledTask | null) => void | Promise<void>;
+};
+
 export interface ScheduledTaskStore extends ScheduledTaskConfig {
-  upsertScheduledTask: (projectID: string, input: ScheduledTaskInput) => Promise<{ task: ScheduledTask; tasks: ScheduledTask[]; created: boolean }>;
+  upsertScheduledTask: (projectID: string, input: ScheduledTaskInput, options?: ScheduledTaskWriteOptions) => Promise<{ task: ScheduledTask; tasks: ScheduledTask[]; created: boolean }>;
   reconcileLoopTasks: (projectID: string, loops: Awaited<ReturnType<typeof discoverLoops>>) => Promise<ScheduledTask[]>;
   isLoopCheckApproved?: (projectID: string, loopFile: string, check: string) => Promise<boolean>;
   listScheduledWorktreeCleanups: () => Promise<ScheduledWorktreeCleanup[]>;
@@ -194,6 +211,9 @@ export interface ScheduledTaskStatePatch {
   nextRunAt?: unknown;
   lastScheduledFor?: unknown;
   waitingForFolder?: unknown;
+  sendRetry?: unknown;
+  lastCheckDigest?: unknown;
+  runningOwner?: unknown;
   lastSessionId?: unknown;
   lastError?: unknown;
   lastRunIsolated?: unknown;
@@ -202,7 +222,7 @@ export interface ScheduledTaskStatePatch {
 
 export type DirectoryValidation =
   | { ok: true; directory: string }
-  | { ok: false; error: string; directory?: never };
+  | { ok: false; error: string; reason?: 'not-found'; requestedDirectory?: string; directory?: never };
 
 export interface SessionProjectDependencies {
   validateDirectoryPath: (directory: string) => Promise<DirectoryValidation>;

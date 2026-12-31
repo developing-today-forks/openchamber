@@ -1,82 +1,71 @@
-import { describe, expect, it, mock } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, mock, spyOn } from 'bun:test';
+import { execFileSync } from 'node:child_process';
+import * as fs from 'fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
-const existingFiles = new Set();
-const fileSizes = new Map();
-const handleSizes = new Map();
-const nonRegularFiles = new Set();
-let readFileCalls = 0;
-const fsPromises = {
-  realpath: mock(async (filePath) => {
-    if (existingFiles.has(filePath)) return filePath;
-    const error = new Error('missing');
-    error.code = 'ENOENT';
-    throw error;
-  }),
-  stat: mock(async (filePath) => {
-    if (existingFiles.has(filePath)) return { isFile: () => true, size: fileSizes.get(filePath) ?? 4, mtimeMs: 1 };
-    const error = new Error('missing');
-    error.code = 'ENOENT';
-    throw error;
-  }),
-  readFile: mock(async () => { readFileCalls += 1; return Buffer.from('test'); }),
-  open: mock(async (filePath) => {
-    if (!existingFiles.has(filePath)) {
-      const error = new Error('missing');
-      error.code = 'ENOENT';
-      throw error;
-    }
-    const bytes = Buffer.from('test');
-    return {
-      stat: async () => ({
-        isFile: () => !nonRegularFiles.has(filePath),
-        size: handleSizes.get(filePath) ?? fileSizes.get(filePath) ?? bytes.length,
-      }),
-      read: async (buffer, offset, length, position) => {
-        const chunk = bytes.subarray(position, position + length);
-        chunk.copy(buffer, offset);
-        return { bytesRead: chunk.length, buffer };
-      },
-      close: async () => {},
-    };
-  }),
-};
-
-mock.module('fs', () => ({
-  promises: fsPromises,
-  constants: { O_RDONLY: 0, O_NONBLOCK: 0 },
-  default: { promises: fsPromises },
-}));
+const readRoutes = ['/api/fs/read', '/api/fs/raw'];
+const workspace = { workspaceFolders: [] };
+let gitExtension;
+let fixtureRoot;
+let workspaceRoot;
+let secondRoot;
 
 mock.module('vscode', () => ({
   Uri: {
     file: (fsPath) => ({ fsPath }),
   },
-  workspace: {
-    workspaceFolders: [
-      { uri: { fsPath: '/workspace' } },
-      { uri: { fsPath: '/workspace-two' } },
-    ],
-  },
+  workspace,
+  extensions: { getExtension: () => gitExtension },
 }));
 
 const { tryHandleLocalFsProxy, LOCAL_FS_READ_MAX_BYTES, LOCAL_FS_RAW_MAX_BYTES } = await import('./bridge-localfs-proxy-runtime');
 
+const limitFor = (route) => (route === '/api/fs/read' ? LOCAL_FS_READ_MAX_BYTES : LOCAL_FS_RAW_MAX_BYTES);
+
+const requestFile = (route, filePath) =>
+  tryHandleLocalFsProxy('GET', `${route}?path=${encodeURIComponent(filePath)}`);
+
+const responseText = (response) => Buffer.from(response?.bodyBase64 ?? '', 'base64').toString('utf8');
+
+const expectTooLarge = (response, route) => {
+  expect(response?.status).toBe(413);
+  expect(response?.headers['content-type']).toBe('application/json');
+  expect(JSON.parse(responseText(response))).toEqual({ error: `File exceeds maximum size of ${limitFor(route)} bytes` });
+};
+
 describe('bridge local fs proxy', () => {
+  beforeAll(async () => {
+    fixtureRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'oc-vscode-fs-proxy-'));
+    workspaceRoot = path.join(fixtureRoot, 'workspace');
+    secondRoot = path.join(fixtureRoot, 'workspace-two');
+    await fs.promises.mkdir(workspaceRoot);
+    await fs.promises.mkdir(secondRoot);
+    workspace.workspaceFolders = [{ uri: { fsPath: workspaceRoot } }, { uri: { fsPath: secondRoot } }];
+  });
+
+  afterAll(async () => {
+    await fs.promises.rm(fixtureRoot, { recursive: true, force: true });
+  });
+
   it.skipIf(process.platform !== 'win32')('accepts an existing workspace file with different drive-letter casing', async () => {
-    const filePath = path.resolve('/workspace/package.json').replace(/^[A-Z]/, (drive) => drive.toLowerCase());
-    existingFiles.add(filePath);
-    const response = await tryHandleLocalFsProxy('GET', `/api/fs/stat?path=${encodeURIComponent(filePath)}&optional=true`);
+    const filePath = path.join(workspaceRoot, 'package.json');
+    await fs.promises.writeFile(filePath, '{}');
+    const drive = filePath[0];
+    const otherCase = drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase();
+    const response = await requestFile('/api/fs/stat', otherCase + filePath.slice(1));
 
     expect(response?.status).toBe(200);
-    expect(JSON.parse(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString('utf8')).isFile).toBe(true);
+    expect(JSON.parse(responseText(response)).isFile).toBe(true);
   });
 
   it('rejects existing files outside the workspace, including a sibling with the same prefix', async () => {
-    for (const outside of ['/workspace-other/package.json', '/outside/package.json']) {
-      const filePath = path.resolve(outside);
-      existingFiles.add(filePath);
-      const response = await tryHandleLocalFsProxy('GET', `/api/fs/stat?path=${encodeURIComponent(filePath)}&optional=true`);
+    for (const name of ['workspace-other', 'outside']) {
+      const directory = path.join(fixtureRoot, name);
+      await fs.promises.mkdir(directory);
+      const filePath = path.join(directory, 'package.json');
+      await fs.promises.writeFile(filePath, '{}');
+      const response = await requestFile('/api/fs/stat', filePath);
       expect(response?.status).toBe(403);
     }
   });
@@ -85,22 +74,19 @@ describe('bridge local fs proxy', () => {
     const response = await tryHandleLocalFsProxy('POST', '/api/openchamber/sessions/ses_1/markdown-image-grants');
 
     expect(response?.status).toBe(501);
-    expect(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString('utf8'))
-      .toContain('not supported in the VS Code runtime');
+    expect(responseText(response)).toContain('not supported in the VS Code runtime');
   });
 
   it('returns a quiet optional stat miss for missing files', async () => {
-    const response = await tryHandleLocalFsProxy('GET', '/api/fs/stat?path=%2Fmissing.ts&optional=true');
+    const filePath = path.join(workspaceRoot, 'missing.ts');
+    const response = await tryHandleLocalFsProxy('GET', `/api/fs/stat?path=${encodeURIComponent(filePath)}&optional=true`);
 
     expect(response?.status).toBe(200);
-    expect(JSON.parse(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString('utf8'))).toEqual({
-      path: '/missing.ts',
-      exists: false,
-    });
+    expect(JSON.parse(responseText(response))).toEqual({ path: filePath, exists: false });
   });
 
   it('keeps regular stat miss behavior without optional flag', async () => {
-    const response = await tryHandleLocalFsProxy('GET', '/api/fs/stat?path=%2Fmissing.ts');
+    const response = await requestFile('/api/fs/stat', path.join(workspaceRoot, 'missing.ts'));
 
     expect(response?.status).toBe(404);
   });
@@ -110,75 +96,127 @@ describe('bridge local fs proxy', () => {
     expect(response?.status).toBe(501);
   });
 
+  it('finds file names in the session directory and refuses one outside the workspace', async () => {
+    const project = path.join(workspaceRoot, 'named');
+    await fs.promises.mkdir(path.join(project, 'docs'), { recursive: true });
+    await fs.promises.writeFile(path.join(project, 'docs/setup.md'), '# test\n');
+    execFileSync('git', ['init', '-q', project]);
+    const find = (name, directory = project) => tryHandleLocalFsProxy('GET', `/api/fs/find-by-name?name=${encodeURIComponent(name)}`, directory);
+
+    expect(JSON.parse(responseText(await find('setup.md')))).toEqual({ paths: [path.join(project, 'docs/setup.md')] });
+    expect(JSON.parse(responseText(await find('gone.md')))).toEqual({ paths: [] });
+    await fs.promises.writeFile(path.join(project, 'docs/later.md'), '# test\n');
+    expect(JSON.parse(responseText(await find('later.md')))).toEqual({ paths: [] });
+    const live = await tryHandleLocalFsProxy('GET', '/api/fs/find-by-name?name=later.md&live=true', project);
+    expect(JSON.parse(responseText(live))).toEqual({ paths: [path.join(project, 'docs/later.md')] });
+    expect((await find('../setup.md'))?.status).toBe(400);
+    expect((await find('setup.md', fixtureRoot))?.status).toBe(403);
+    expect((await find('setup.md', '.'))?.status).toBe(400);
+    expect((await tryHandleLocalFsProxy('POST', '/api/fs/find-by-name?name=setup.md', project))?.status).toBe(405);
+  });
+
+  it('lists file names with the git VS Code found, and reports a listing that cannot run', async () => {
+    const find = (folder) => tryHandleLocalFsProxy('GET', '/api/fs/find-by-name?name=setup.md', path.join(workspaceRoot, folder));
+    for (const folder of ['git-off-path', 'vscode-git']) {
+      await fs.promises.mkdir(path.join(workspaceRoot, folder));
+      await fs.promises.writeFile(path.join(workspaceRoot, folder, 'setup.md'), '# test\n');
+      execFileSync('git', ['init', '-q', path.join(workspaceRoot, folder)]);
+    }
+    const gitPath = Bun.which('git');
+    const pathEnv = process.env.PATH;
+    process.env.PATH = path.join(fixtureRoot, 'bin-without-git');
+    try {
+      expect((await find('git-off-path'))?.status).toBe(500);
+      gitExtension = { isActive: true, exports: { enabled: true, getAPI: () => ({ git: { path: gitPath } }), onDidChangeEnablement: () => {} } };
+      expect(JSON.parse(responseText(await find('vscode-git')))).toEqual({ paths: [path.join(workspaceRoot, 'vscode-git/setup.md')] });
+    } finally {
+      process.env.PATH = pathEnv;
+    }
+  });
+
   it('reads from the active directory when it is the second workspace root', async () => {
-    existingFiles.add('/workspace-two/image.png');
+    await fs.promises.writeFile(path.join(secondRoot, 'image.png'), 'test');
     const response = await tryHandleLocalFsProxy(
       'GET',
-      '/api/fs/raw?path=%2Fworkspace-two%2Fimage.png&directory=%2Fworkspace-two',
+      `/api/fs/raw?path=image.png&directory=${encodeURIComponent(secondRoot)}`,
     );
 
     expect(response?.status).toBe(200);
-    expect(Buffer.from(response?.bodyBase64 ?? '', 'base64').toString()).toBe('test');
+    expect(response?.headers['content-type']).toBe('image/png');
+    expect(responseText(response)).toBe('test');
   });
 
-  it('rejects over-cap files with 413 before reading, on both read routes (#1027)', async () => {
-    existingFiles.add('/workspace/big.log');
-    fileSizes.set('/workspace/big.log', LOCAL_FS_READ_MAX_BYTES + 1);
-    readFileCalls = 0;
-    const read = await tryHandleLocalFsProxy('GET', '/api/fs/read?path=%2Fworkspace%2Fbig.log');
-    expect(read?.status).toBe(413);
-    expect(Buffer.from(read?.bodyBase64 ?? '', 'base64').toString('utf8'))
-      .toContain(`File exceeds maximum size of ${LOCAL_FS_READ_MAX_BYTES} bytes`);
-    expect(readFileCalls).toBe(0);
+  it('refuses oversized reads before opening the file and reports the full size from stat (#1027)', async () => {
+    const filePath = path.join(workspaceRoot, 'oversized.bin');
+    await fs.promises.writeFile(filePath, '');
+    const open = spyOn(fs.promises, 'open');
 
-    existingFiles.add('/workspace/big.bin');
-    fileSizes.set('/workspace/big.bin', LOCAL_FS_RAW_MAX_BYTES + 1);
-    const raw = await tryHandleLocalFsProxy('GET', '/api/fs/raw?path=%2Fworkspace%2Fbig.bin');
-    expect(raw?.status).toBe(413);
-    expect(Buffer.from(raw?.bodyBase64 ?? '', 'base64').toString('utf8'))
-      .toContain(`File exceeds maximum size of ${LOCAL_FS_RAW_MAX_BYTES} bytes`);
-    expect(readFileCalls).toBe(0);
+    try {
+      for (const route of readRoutes) {
+        await fs.promises.truncate(filePath, limitFor(route) + 1);
+        expectTooLarge(await requestFile(route, filePath), route);
+      }
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
+
+    const stat = await requestFile('/api/fs/stat', filePath);
+    expect(stat?.status).toBe(200);
+    expect(JSON.parse(responseText(stat)).size).toBe(LOCAL_FS_RAW_MAX_BYTES + 1);
   });
 
-  it('serves files at exactly the cap on both read routes (#1027)', async () => {
-    existingFiles.add('/workspace/at-cap.txt');
-    fileSizes.set('/workspace/at-cap.txt', LOCAL_FS_READ_MAX_BYTES);
-    const read = await tryHandleLocalFsProxy('GET', '/api/fs/read?path=%2Fworkspace%2Fat-cap.txt');
-    expect(read?.status).toBe(200);
-    expect(read?.headers['content-type']).toBe('text/plain; charset=utf-8');
-    expect(Buffer.from(read?.bodyBase64 ?? '', 'base64').toString('utf8')).toBe('test');
+  it.each(readRoutes)('returns the complete file at the limit on %s', async (route) => {
+    const filePath = path.join(workspaceRoot, 'at-limit.bin');
+    await fs.promises.writeFile(filePath, '');
+    await fs.promises.truncate(filePath, limitFor(route) - 3);
+    await fs.promises.appendFile(filePath, 'end');
 
-    existingFiles.add('/workspace/at-cap.bin');
-    fileSizes.set('/workspace/at-cap.bin', LOCAL_FS_RAW_MAX_BYTES);
-    const raw = await tryHandleLocalFsProxy('GET', '/api/fs/raw?path=%2Fworkspace%2Fat-cap.bin');
-    expect(raw?.status).toBe(200);
-    expect(Buffer.from(raw?.bodyBase64 ?? '', 'base64').toString()).toBe('test');
+    const response = await requestFile(route, filePath);
+    expect(response?.status).toBe(200);
+    const body = response?.bodyBase64 ?? '';
+    expect(Buffer.byteLength(body, 'base64')).toBe(limitFor(route));
+    expect(Buffer.from(body.slice(-8), 'base64').toString('utf8').endsWith('end')).toBe(true);
   });
 
-  it('rejects a file that grows past the cap after the stat, judged by the read itself (#1605)', async () => {
-    existingFiles.add('/workspace/grown.log');
-    fileSizes.set('/workspace/grown.log', 4);
-    handleSizes.set('/workspace/grown.log', LOCAL_FS_READ_MAX_BYTES + 1);
-    const read = await tryHandleLocalFsProxy('GET', '/api/fs/read?path=%2Fworkspace%2Fgrown.log');
-    expect(read?.status).toBe(413);
-    expect(Buffer.from(read?.bodyBase64 ?? '', 'base64').toString('utf8'))
-      .toContain('File exceeds maximum size of ' + LOCAL_FS_READ_MAX_BYTES + ' bytes');
-
-    existingFiles.add('/workspace/grown.bin');
-    fileSizes.set('/workspace/grown.bin', 4);
-    handleSizes.set('/workspace/grown.bin', LOCAL_FS_RAW_MAX_BYTES + 1);
-    const raw = await tryHandleLocalFsProxy('GET', '/api/fs/raw?path=%2Fworkspace%2Fgrown.bin');
-    expect(raw?.status).toBe(413);
-    expect(Buffer.from(raw?.bodyBase64 ?? '', 'base64').toString('utf8'))
-      .toContain('File exceeds maximum size of ' + LOCAL_FS_RAW_MAX_BYTES + ' bytes');
+  it.each(readRoutes)('refuses a file that grows past the limit after stat on %s (#1605)', async (route) => {
+    const filePath = path.join(workspaceRoot, 'growing.bin');
+    await fs.promises.writeFile(filePath, 'test');
+    const canonicalPath = await fs.promises.realpath(filePath);
+    const stat = fs.promises.stat;
+    const growAfterStat = spyOn(fs.promises, 'stat').mockImplementation(async (target, ...args) => {
+      const stats = await stat(target, ...args);
+      if (target === canonicalPath) {
+        await fs.promises.truncate(target, limitFor(route) + 1);
+      }
+      return stats;
+    });
+    try {
+      expectTooLarge(await requestFile(route, filePath), route);
+    } finally {
+      growAfterStat.mockRestore();
+    }
   });
 
-  it('rejects a file swapped for a non-regular file after the stat (#1605)', async () => {
-    existingFiles.add('/workspace/swapped.txt');
-    fileSizes.set('/workspace/swapped.txt', 4);
-    nonRegularFiles.add('/workspace/swapped.txt');
-    const read = await tryHandleLocalFsProxy('GET', '/api/fs/read?path=%2Fworkspace%2Fswapped.txt');
-    expect(read?.status).toBe(400);
-    expect(Buffer.from(read?.bodyBase64 ?? '', 'base64').toString('utf8')).toContain('Specified path is not a file');
+  it.skipIf(process.platform === 'win32')('rejects a file swapped for a non-regular file after the stat (#1605)', async () => {
+    const filePath = path.join(workspaceRoot, 'swapped.txt');
+    await fs.promises.writeFile(filePath, 'test');
+    const canonicalPath = await fs.promises.realpath(filePath);
+    const stat = fs.promises.stat;
+    const swapAfterStat = spyOn(fs.promises, 'stat').mockImplementation(async (target, ...args) => {
+      const stats = await stat(target, ...args);
+      if (target === canonicalPath) {
+        await fs.promises.rm(target);
+        await fs.promises.mkdir(target);
+      }
+      return stats;
+    });
+    try {
+      const response = await requestFile('/api/fs/read', filePath);
+      expect(response?.status).toBe(400);
+      expect(responseText(response)).toContain('Specified path is not a file');
+    } finally {
+      swapAfterStat.mockRestore();
+    }
   });
 });

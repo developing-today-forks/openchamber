@@ -1,6 +1,8 @@
 import React from 'react';
+import type { Session } from '@/lib/opencode/model';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { Icon } from '@/components/icon/Icon';
 import { FusionIcon } from '@/components/icons/FusionIcon';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
@@ -8,18 +10,18 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { normalizePath } from '@/lib/pathNormalization';
-import type { Session } from '@/lib/opencode/model';
 import { refuseSpaceModel } from '@/components/chat/composer/input/refuseSpaceModel';
 import { modelForSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
-import { useSpaceCatalogDirectory } from '@/lib/spaces/useSpaceCatalogDirectory';
+import { traitsOf } from '@/lib/locations/traits';
+import { useRemoteCatalogDirectory } from '@/lib/locations/useRemoteCatalogDirectory';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
+import { useAllLiveSessions } from '@/sync/sync-context';
 import { useMultiRun } from '@/lib/multirun/useMultiRuns';
-import { multiRunVariantLabel, type MultiRunMember, type MultiRunSummary } from '@/lib/multirun/runs';
+import { multiRunVariantLabel, type MultiRunMember, type MultiRunSummary, type SessionReader } from '@/lib/multirun/runs';
 import { useLaneSummaries, type LaneSummaryInput } from '@/lib/multirun/useLaneSummaries';
 import { loadLaneFirstPrompt } from '@/lib/multirun/laneData';
 import { keepRunMember } from '@/lib/multirun/keep';
@@ -54,7 +56,7 @@ const modelLabelFor = (member: MultiRunMember, providers: ReturnType<typeof useC
   return member.identity.index && member.identity.index > 1 ? `${name} #${member.identity.index}` : name;
 };
 
-function useVariantPrompts(run: MultiRunSummary | null, sessionById: ReadonlyMap<string, Session>): ReadonlyMap<string, string> {
+function useVariantPrompts(run: MultiRunSummary | null, sessionById: SessionReader): ReadonlyMap<string, string> {
   const [prompts, setPrompts] = React.useState<ReadonlyMap<string, string>>(new Map());
   const firstLaneByVariant = React.useMemo(() => {
     const map = new Map<string, string>();
@@ -108,7 +110,7 @@ function PromptCaption({ prompt, expanded, onToggle }: { prompt: string; expande
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 typography-meta text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-sm px-1 typography-meta text-muted-foreground outline-none hover:text-foreground oc-control-focus"
         >
           {expanded ? t('multirun.overview.prompt.collapse') : t('multirun.overview.prompt.expand')}
           <Icon name={expanded ? 'arrow-up-s' : 'arrow-down-s'} className="size-3.5" />
@@ -132,6 +134,8 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
   const isMobile = useUIStore((state) => state.isMobile);
   const [bar, setBar] = React.useState<BarMode>({ kind: 'idle' });
   const [busyAction, setBusyAction] = React.useState<'keep' | 'fuse' | 'ask' | 'archive' | 'member' | 'parent' | null>(null);
+  const [busyMember, setBusyMember] = React.useState<{ sessionId: string; action: 'detach' | 'archive' } | null>(null);
+  const [askingGroup, setAskingGroup] = React.useState<string | undefined>(undefined);
   const [judge, setJudge] = React.useState<ModelSelectionWithId[]>([]);
   const [judgeAgent, setJudgeAgent] = React.useState(currentAgentName ?? '');
   const [renaming, setRenaming] = React.useState<string | null>(null);
@@ -140,6 +144,8 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
   const [attachOpen, setAttachOpen] = React.useState(false);
   const [generationHistoryOpen, setGenerationHistoryOpen] = React.useState(false);
   const [fusionGuidance, setFusionGuidance] = React.useState('');
+  const activeSessions = useGlobalSessionsStore((state) => state.activeSessions);
+  const liveSessions = useAllLiveSessions();
   const availableWorktrees = useSessionUIStore((state) => state.availableWorktreesByProject);
 
   const projectRoots = React.useMemo(
@@ -149,12 +155,12 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
   const members = React.useMemo<LaneSummaryInput[]>(() => (run?.memberIds ?? []).map((sessionId) => {
     const session = sessionById.get(sessionId);
     const directory = normalizePath(session?.directory);
-    return { sessionId, session, worktreePath: directory && !projectRoots.has(directory) && !isSpaceDirectory(directory) ? directory : null };
+    return { sessionId, session, worktreePath: directory && !projectRoots.has(directory) && !traitsOf(directory).isolated ? directory : null };
   }), [projectRoots, run?.memberIds, sessionById]);
   const runDirectory = members.find((member) => member.session?.directory)?.session?.directory ?? null;
   const spaceTarget = React.useMemo(() => ({ requestId: null, directory: runDirectory }), [runDirectory]);
   const offer = useSpaceModelOffer(spaceTarget);
-  const spaceCatalog = useSpaceCatalogDirectory(runDirectory);
+  const spaceCatalog = useRemoteCatalogDirectory(runDirectory);
   const spaceProviders = useConfigStore((state) => selectProvidersForDirectory(state, spaceCatalog));
   const summaries = useLaneSummaries(members, activeSessionIds);
   const variantPrompts = useVariantPrompts(run, sessionById);
@@ -325,6 +331,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
 
   const handleAddModel = async (model: ModelSelectionWithId, runGroup: string | undefined) => {
     setBusyAction('ask');
+    setAskingGroup(runGroup);
     try {
       await addLaneToRun({
         run,
@@ -351,6 +358,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
     const session = sessionById.get(sessionId);
     if (!session) return;
     setBusyAction('member');
+    setBusyMember({ sessionId, action: 'detach' });
     try {
       const group = memberById.get(sessionId)?.identity.group;
       await detachSessionFromRun({ session, runKey: run.key, confirmed: true, legacyDirectory: group?.kind === 'legacy' ? group.scope : undefined });
@@ -359,6 +367,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
       console.error('[MultiRun] Could not detach a session', error);
       toast.error(t('multirun.overview.card.detachFailed'));
     } finally {
+      setBusyMember(null);
       setBusyAction(null);
     }
   };
@@ -369,7 +378,12 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
     useSessionUIStore.getState().getWorktreeMetadata(session.id)?.projectDirectory ?? session.directory)
     ?? resolveProjectForSessionDirectory(projects, availableWorktrees, session.directory);
   const anchorProject = anchor ? projectOf(anchor) : null;
-  const eligibleSessions = attachOpen && anchorProject ? [...sessionById.values()].filter((session) => canAttachSession(session) && projectOf(session)?.id === anchorProject.id) : [];
+  const eligibleSessions = attachOpen && anchorProject
+    ? [...new Set([...activeSessions, ...liveSessions].map((session) => session.id))].flatMap((id) => {
+      const session = sessionById.get(id);
+      return session && canAttachSession(session) && projectOf(session)?.id === anchorProject.id ? [session] : [];
+    })
+    : [];
   const handleAttach = async (session: Session) => {
     if (!anchor || busyAction) return;
     setBusyAction('member');
@@ -392,10 +406,12 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
 
   const handleArchiveMember = async (sessionId: string) => {
     setBusyAction('member');
+    setBusyMember({ sessionId, action: 'archive' });
     try {
       const result = await useSessionUIStore.getState().archiveSessions([sessionId]);
       if (result.failedIds.length > 0) toast.error(t('multirun.overview.archive.failed'));
     } finally {
+      setBusyMember(null);
       setBusyAction(null);
     }
   };
@@ -439,6 +455,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
         onDetach={() => void handleDetach(member.sessionId)}
         onArchive={() => void handleArchiveMember(member.sessionId)}
         actionsDisabled={busyAction !== null || bar.kind !== 'idle'}
+        pendingAction={busyMember?.sessionId === member.sessionId ? busyMember.action : null}
         onOpenChat={() => openChat(member.sessionId)}
         onOpenDiff={() => openDiff(member.sessionId)}
         guidance={finished ? {
@@ -455,7 +472,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
     if (pending) {
       return (
         <span className="inline-flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-border px-2.5 typography-meta text-foreground">
+          <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] px-2.5 typography-meta text-foreground">
             <ProviderLogo providerId={pending.providerID} className="size-3.5" />
             {pending.displayName || pending.modelID}
           </span>
@@ -467,7 +484,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
             onChange={(variant) => setPendingModel({ runGroup, model: { ...pending, variant } })}
           />
           <Button
-            size="sm"
+            variant="outline"
             disabled={busyAction !== null}
             onClick={() => {
               setPendingModel(null);
@@ -482,6 +499,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
         </span>
       );
     }
+    const asking = busyAction === 'ask' && askingGroup === runGroup;
     return (
       <span title={t('multirun.overview.addModel.hint')}>
         <ModelMultiSelect
@@ -494,8 +512,10 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
           dropdownSide="bottom"
           portal
           addButtonClassName="h-8 min-h-8 px-2.5 typography-meta"
-          addButtonLabel={busyAction === 'ask' ? t('multirun.overview.ask.working') : t('multirun.overview.addModel.action')}
+          addButtonLabel={t('multirun.overview.addModel.action')}
+          triggerIcon={asking ? <Spinner className="size-3.5" aria-hidden /> : undefined}
         />
+        <span role="status" className="sr-only">{asking ? t('multirun.overview.ask.working') : ''}</span>
       </span>
     );
   };
@@ -532,7 +552,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
                     onBlur={() => void handleRename(renaming)}
                     onKeyDown={(event) => { if (event.key === 'Escape') setRenaming(null); }}
                     aria-label={t('multirun.overview.rename.aria')}
-                    className="w-full rounded-md border border-border bg-transparent px-1.5 py-0.5 typography-heading-lg text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="oc-field -mx-1.5 block w-[calc(100%+0.75rem)] rounded-md bg-transparent px-1.5 py-0 typography-heading-lg text-foreground outline-none"
                   />
                 </form>
               ) : (
@@ -540,7 +560,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
                   type="button"
                   onClick={() => setRenaming(run.title)}
                   dir="auto"
-                  className="max-w-full truncate oc-ui-start-align typography-heading-lg text-foreground hover:underline decoration-dotted underline-offset-4"
+                  className="oc-control-focus block max-w-full truncate rounded-sm oc-ui-start-align typography-heading-lg text-foreground outline-none hover:underline decoration-dotted underline-offset-4"
                   title={t('multirun.overview.rename.aria')}
                 >
                   {run.title}
@@ -589,9 +609,10 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
               className="shrink-0"
               disabled={busyAction !== null}
               aria-label={t('multirun.overview.archive.action')}
+              aria-busy={busyAction === 'archive'}
               onClick={() => void handleArchive()}
             >
-              <Icon name="inbox-archive" className="size-4" />
+              {busyAction === 'archive' ? <Spinner className="size-4" aria-hidden /> : <Icon name="inbox-archive" className="size-4" />}
               {isMobile ? null : t('multirun.overview.archive.action')}
             </Button>
           </div>
@@ -603,7 +624,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
           </section> : null}
           {run.fusions.length > 0 ? (
             <section className="mt-6">
-              <h2 className="mb-2 inline-flex items-center gap-1.5 typography-ui-label font-semibold text-foreground">
+              <h2 className="mb-2 inline-flex items-center gap-1.5 typography-ui-label font-medium text-[var(--oc-text-intermediate)]">
                 <FusionIcon className="size-4 text-[var(--primary-base)]" />
                 {t('multirun.overview.fusedResult')}
               </h2>
@@ -624,7 +645,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
               <section key={label} className="mt-6">
                 <div className="mb-2 flex min-w-0 items-start gap-2">
                   {run.variants.length > 1 ? (
-                    <span className="shrink-0 rounded border border-border px-1.5 typography-meta font-semibold text-foreground">{label}</span>
+                    <span className="oc-tile shrink-0 rounded-[calc(5px*var(--oc-corners,1))] px-1.5 typography-meta font-medium text-foreground">{label}</span>
                   ) : null}
                   {prompt ? (
                     <PromptCaption
@@ -651,7 +672,10 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
       <PromptGenerationHistoryDialog open={generationHistoryOpen} onOpenChange={setGenerationHistoryOpen} sources={run.generationSessions} />
 
       <div className={cn('pointer-events-none absolute inset-x-0 bottom-4 flex justify-center', isMobile ? 'px-3' : 'px-6')}>
-        <div className="pointer-events-auto flex w-full max-w-4xl flex-wrap items-center gap-2 rounded-xl border border-[var(--interactive-border-hover)] bg-[var(--surface-elevated)] px-3 py-2 shadow-lg">
+        <div className="pointer-events-auto flex w-full max-w-4xl flex-wrap items-center gap-2 rounded-xl oc-glass-popover oc-glass-floating px-3 py-2">
+          <span role="status" className="sr-only">
+            {busyAction === 'keep' ? t('multirun.overview.keep.working') : busyAction === 'fuse' ? t('multirun.fusion.actions.starting') : ''}
+          </span>
           {keepTarget ? (
             <>
               <Icon name="git-branch" className="size-4 text-muted-foreground" />
@@ -664,8 +688,8 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
               <Button variant="ghost" size="sm" disabled={busyAction !== null} onClick={() => setBar({ kind: 'idle' })}>
                 {t('multirun.overview.cancel')}
               </Button>
-              <Button size="sm" disabled={busyAction !== null} onClick={() => void handleKeep(keepTarget)}>
-                {busyAction === 'keep' ? t('multirun.overview.keep.working') : t('multirun.overview.keep.confirm')}
+              <Button size="sm" disabled={busyAction !== null} aria-busy={busyAction === 'keep'} onClick={() => void handleKeep(keepTarget)}>
+                <ButtonFeedback state={busyAction === 'keep' ? 'pending' : null}>{t('multirun.overview.keep.confirm')}</ButtonFeedback>
               </Button>
             </>
           ) : bar.kind === 'fuse' ? (
@@ -682,7 +706,7 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
                 spaceTarget={spaceTarget}
                 dropdownSide="top"
                 addButtonLabel={judge[0] ? (judge[0].displayName || judge[0].modelID) : t('multirun.fusion.model.placeholder')}
-                triggerIcon={judge[0] ? <ProviderLogo providerId={judge[0].providerID} className="me-1 size-3.5" /> : undefined}
+                triggerIcon={judge[0] ? <ProviderLogo providerId={judge[0].providerID} className="size-3.5" /> : undefined}
               />
               {judge[0] ? (
                 <ModelEffortMenu
@@ -704,8 +728,8 @@ function RunOverviewContent({ runKey }: { runKey: string }): React.ReactNode {
               <Button variant="ghost" size="sm" disabled={busyAction !== null} onClick={() => setBar({ kind: 'idle' })}>
                 {t('multirun.overview.cancel')}
               </Button>
-              <Button size="sm" disabled={busyAction !== null || fuseSources.length < 2 || judge.length === 0} onClick={() => void handleFuse()}>
-                {busyAction === 'fuse' ? t('multirun.fusion.actions.starting') : t('multirun.fusion.actions.start')}
+              <Button size="sm" disabled={busyAction !== null || fuseSources.length < 2 || judge.length === 0} aria-busy={busyAction === 'fuse'} onClick={() => void handleFuse()}>
+                <ButtonFeedback state={busyAction === 'fuse' ? 'pending' : null}>{t('multirun.fusion.actions.start')}</ButtonFeedback>
               </Button>
             </>
           ) : (

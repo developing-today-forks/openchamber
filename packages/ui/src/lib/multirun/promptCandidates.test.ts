@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
 import { generatePromptCandidates, parsePromptCandidates, selectPromptCandidates } from './promptCandidates';
-import { OpencodeApiError, opencodeClient } from '@/lib/opencode/client';
+import { OpencodeApiError } from '@/lib/opencode/client';
 import type { ModelSelection, Session } from '@/lib/opencode/model';
 
-function generationIO(generate: typeof opencodeClient.generateText): NonNullable<Parameters<typeof generatePromptCandidates>[1]> {
+type Generate = (prompt: string, options?: { model: ModelSelection; directory?: string }) => Promise<string>;
+
+function generationIO(generate: Generate): NonNullable<Parameters<typeof generatePromptCandidates>[1]> {
   const models = new Map<string, ModelSelection>();
   const requests = new Map<string, string>();
   const directories = new Map<string, string>();

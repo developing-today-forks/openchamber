@@ -16,6 +16,7 @@ for (const [name, descriptor] of previousRendererGlobals) {
 }
 rendererWindow.close();
 
+type ReferencePickerSelectionForTest = import('@/components/references/referencePickerItems').ReferencePickerSelection;
 type ReferenceConfirm = (selections: import('@/components/references/referencePickerItems').ReferencePickerSelection[]) => Promise<import('@/components/references/ReferencePickerDialog').ReferencePickerConfirmFailure | null>;
 
 const project = { id: 'project-a', path: '/workspace/project-a' };
@@ -32,6 +33,7 @@ let validatedNames: Array<{ branchName?: string; worktreeName?: string }> = [];
 let referenceProvider = 'github';
 let readContext: import('@/lib/api/types').SourceControlReadContext | null = null;
 let createdPath: string | null = null;
+let checkNames: () => Promise<import('@/lib/api/types').GitWorktreeValidationResult> = async () => ({ ok: true, errors: [] });
 let readIssue: () => Promise<import('@/lib/api/types').Issue | null> = async () => null;
 let readChangeRequest: () => Promise<import('@/lib/source-control/types').ChangeRequest | null> = async () => null;
 
@@ -49,6 +51,7 @@ const actualSessionUIStore = await import('@/sync/session-ui-store');
 const actualSessionActions = await import('@/sync/session-actions');
 const actualWorktreeManager = await import('@/lib/worktrees/worktreeManager');
 const actualBranchNameGenerator = await import('@/lib/git/branchNameGenerator');
+const actualWorktreeCreate = await import('@/lib/worktrees/worktreeCreate');
 
 mock.module('@/components/ui/dialog', () => ({
   ...actualDialog,
@@ -66,6 +69,7 @@ mock.module('@/components/ui/input', () => ({
 }));
 
 mock.module('@/components/ui/button', () => ({
+  ButtonFeedback: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button {...props}>{children}</button>
   ),
@@ -109,7 +113,7 @@ mock.module('@/components/ui/MobileOverlayPanel', () => ({
 }));
 mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 mock.module('@/components/ui/dropdown-trigger', () => ({ dropdownTriggerVariants: () => '' }));
-mock.module('@/lib/utils', () => ({ cn: (...values: Array<string | false | null | undefined>) => values.filter(Boolean).join(' ') }));
+mock.module('@/lib/utils', () => ({ isRecord: (value: unknown) => typeof value === 'object' && value !== null, cn: (...values: Array<string | false | null | undefined>) => values.filter(Boolean).join(' ') }));
 
 const actualProjectsStore = await import('@/stores/useProjectsStore');
 const actualSourceControlAuthStore = await import('@/stores/useSourceControlAuthStore');
@@ -152,10 +156,11 @@ mock.module('@/lib/worktrees/worktreeManager', () => ({
   ...actualWorktreeManager,
   validateWorktreeCreate: async (_project: import('@/lib/worktrees/worktreeManager').ProjectRef, args: { branchName?: string; worktreeName?: string }) => {
     validatedNames.push({ branchName: args.branchName, worktreeName: args.worktreeName });
-    return { ok: true, errors: [] };
+    return checkNames();
   },
 }));
 mock.module('@/lib/worktrees/worktreeCreate', () => ({
+  ...actualWorktreeCreate,
   resolveDefaultWorktreeStartRef: async () => undefined,
   createWorktreeWithDefaults: async (_project: { id: string; path: string }, args: { setupCommands?: string[]; branchName?: string; worktreeName?: string }) => {
   worktreeCreations += 1;
@@ -168,7 +173,6 @@ mock.module('@/lib/worktrees/worktreeBootstrap', () => ({ waitForWorktreeBootstr
 mock.module('@/lib/openchamberConfig', () => ({
   getWorktreeCreateCommand: async () => '',
   getProjectSetup: async () => ({ setupWorktree: ['bun install'] }),
-  getWorktreeSetupCommands: async () => [],
   getWorktreeSetupWaitEnabled: async () => false,
 }))
 mock.module('@/lib/sharedTrustConfirmation', () => ({
@@ -321,6 +325,62 @@ describe('NewWorktreeDialog behavior', () => {
     }
   });
 
+  test('a linked issue waits for its own draft while opening that draft is held back', async () => {
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    const { useSessionUIStore } = actualSessionUIStore;
+    const previousSession = useSessionUIStore.getState();
+    const { usePendingComposerReferences } = await import('@/components/chat/composer/pendingComposerReferences');
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+    const showDraft = (draftId: number, workDraftId: string) => useSessionUIStore.setState({
+      currentSessionId: null,
+      newSessionDraft: { ...useSessionUIStore.getState().newSessionDraft, open: true, draftId, workDraftId },
+    });
+    let proceed: (() => void) | undefined;
+    createdPath = '/workspace/worktree';
+    readIssue = async () => ({
+      provider: 'github', instance: 'github.com', id: '7', number: 7, title: 'Worktree issue', url: 'https://github.com/acme/app/issues/7',
+      project: { id: 'repo', owner: 'acme', name: 'app', provider: 'github', instance: 'github.com', url: 'https://github.com/acme/app' }, state: 'open',
+    });
+    readContext = {
+      provider: 'github', instance: 'github.com', directory: project.path, repositoryId: 'repo',
+      accountId: 'account', bindingRevision: 1, primaryRemote: 'origin',
+    };
+    usePendingComposerReferences.setState({ pending: [] });
+    showDraft(699, 'work-old');
+    try {
+      await act(async () => root.render(
+        <I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined}
+          guardDraftOpen={(openDraft) => { proceed = openDraft; }}
+          onWorktreeCreated={() => showDraft(700, 'work-new')}
+          initialSelection={{
+            source: 'repository', includeDiff: false,
+            reference: {
+              kind: 'issue', provider: 'github', number: 7, title: 'Worktree issue', url: 'https://github.com/acme/app/issues/7',
+              body: '', bodyTruncated: false, createdAt: null, updatedAt: null, author: null, labels: [], commentCount: 0,
+              sourceRepo: { owner: 'acme', repo: 'app', source: 'origin' }, state: 'open',
+            },
+          }}
+        /></I18nProvider>,
+      ));
+      await clickButton(dom.container, (button) => button.textContent === 'Create worktree', 'create button');
+      expect(usePendingComposerReferences.getState().pending).toHaveLength(0);
+      await act(async () => proceed?.());
+      expect(usePendingComposerReferences.getState().consume({ kind: 'draft', workDraftId: 'work-old', runtimeKey: getRuntimeKey() })).toEqual([]);
+      expect(usePendingComposerReferences.getState().consume({ kind: 'draft', workDraftId: 'work-new', runtimeKey: getRuntimeKey() })).toMatchObject([
+        { kind: 'repository-issue', number: 7 },
+      ]);
+    } finally {
+      await act(async () => root.unmount());
+      useSessionUIStore.setState(previousSession);
+      usePendingComposerReferences.setState({ pending: [] });
+      createdPath = null;
+      readIssue = async () => null;
+      readContext = null;
+      dom.restore();
+    }
+  });
+
   for (const isMobile of [false, true]) {
     test(`${isMobile ? 'mobile' : 'desktop'} Enter in branch search does not create a worktree`, async () => {
       const dom = installDom();
@@ -434,6 +494,42 @@ describe('NewWorktreeDialog behavior', () => {
     }
   });
 
+  test('a Linear issue names the branch issue-IDENTIFIER-slug and shows the identifier', async () => {
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    try {
+      await act(async () => root.render(
+        <I18nProvider>
+          <NewWorktreeDialog
+            open
+            onOpenChange={() => undefined}
+            initialSelection={{
+              source: 'tracker',
+              provider: 'linear',
+              item: {
+                provider: 'linear',
+                id: '11111111-2222-3333-4444-555555555555',
+                identifier: 'ENG-12',
+                title: 'Broken login',
+                url: 'https://linear.app/openchamber/issue/ENG-12/broken-login',
+                state: { id: 'state-started', name: 'In Progress', category: 'in-progress' },
+              },
+            }}
+          />
+        </I18nProvider>,
+      ));
+      const branchInput = dom.container.querySelector<HTMLInputElement>('input[placeholder="feature/my-awesome-feature"]');
+      const worktreeInput = dom.container.querySelector<HTMLInputElement>('input[placeholder="my-worktree-directory"]');
+      expect(branchInput?.value).toBe('issue-ENG-12-draft-name');
+      expect(worktreeInput?.value).toBe('issue-ENG-12-draft-name');
+      expect(dom.container.textContent).toContain('ENG-12');
+      expect(dom.container.textContent).toContain('Broken login');
+    } finally {
+      await act(async () => root.unmount());
+      dom.restore();
+    }
+  });
+
   test('a change from a review host gets a branch named after the change, not its patchset ref', async () => {
     const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
     const { githubLikeDescriptor, changeHostDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
@@ -498,7 +594,7 @@ describe('NewWorktreeDialog behavior', () => {
           <NewWorktreeDialog open onOpenChange={() => undefined} />
         </I18nProvider>,
       ));
-      await clickButton(dom.container, (button) => button.getAttribute('role') === 'button' && Boolean(button.textContent?.startsWith('PR or issue')), 'PR or issue option');
+      await clickButton(dom.container, (button) => button.getAttribute('role') === 'radio' && Boolean(dom.container.querySelector(`[id="${button.getAttribute('aria-labelledby')}"]`)?.textContent?.startsWith('PR or issue')), 'PR or issue option');
       // The registry is empty here, so the provider reads by its id.
       const startFromGitHub = dom.container.querySelector<HTMLButtonElement>('button[aria-label="A github issue or pull request"]');
       if (!startFromGitHub) throw new Error('Missing start-from-GitHub button');
@@ -634,6 +730,97 @@ describe('NewWorktreeDialog behavior', () => {
       await act(async () => root.unmount());
       dom.restore();
       jest.useRealTimers();
+    }
+  });
+
+  test('a name check still running when the start option changes does not block Create', async () => {
+    jest.useFakeTimers();
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    let finishCheck!: (result: import('@/lib/api/types').GitWorktreeValidationResult) => void;
+    checkNames = () => new Promise((resolve) => { finishCheck = resolve; });
+    validatedNames = [];
+    const chooseStart = (label: string) => clickButton(
+      dom.container,
+      (button) => button.getAttribute('role') === 'radio' && Boolean(dom.container.querySelector(`[id="${button.getAttribute('aria-labelledby')}"]`)?.textContent?.startsWith(label)),
+      `${label} option`,
+    );
+    try {
+      await act(async () => root.render(
+        <I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined}
+          initialSelection={{
+            source: 'repository', includeDiff: false,
+            reference: {
+              kind: 'issue', provider: 'github', number: 7, title: 'Worktree issue', url: 'https://github.com/acme/app/issues/7',
+              body: '', bodyTruncated: false, createdAt: null, updatedAt: null, author: null, labels: [], commentCount: 0,
+              sourceRepo: { owner: 'acme', repo: 'app', source: 'origin' }, state: 'open',
+            },
+          }}
+        /></I18nProvider>,
+      ));
+      await chooseStart('New branch');
+      const branchInput = dom.container.querySelector<HTMLInputElement>('input[placeholder="feature/my-awesome-feature"]');
+      if (!branchInput) throw new Error('Missing branch field');
+      await act(async () => { branchInput.dispatchEvent(new Event('focusout', { bubbles: true })); });
+      await act(async () => { jest.advanceTimersByTime(350); });
+      expect(validatedNames).toEqual([{ branchName: 'draft-name', worktreeName: 'draft-name' }]);
+
+      await chooseStart('PR or issue');
+      await act(async () => finishCheck({ ok: false, errors: [{ code: 'branch_exists', message: 'Branch already exists' }] }));
+      const createButton = [...dom.container.querySelectorAll('button')].find((button) => button.textContent === 'Create worktree');
+      expect(createButton?.disabled).toBe(false);
+    } finally {
+      await act(async () => root.unmount());
+      checkNames = async () => ({ ok: true, errors: [] });
+      dom.restore();
+      jest.useRealTimers();
+    }
+  });
+
+  test('an app link on the linked item asks before it opens, while a web link stays a plain link', async () => {
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    const { getAppLinkConfirmationSnapshot, settleAppLinkConfirmation } = await import('@/components/chat/appLinkConfirmation');
+    const opened: string[] = [];
+    window.open = (url?: string | URL) => { opened.push(String(url)); return null; };
+    const issue = (url: string): ReferencePickerSelectionForTest => ({
+      source: 'repository', includeDiff: false,
+      reference: {
+        kind: 'issue', provider: 'github', number: 7, title: 'Linked note', url,
+        body: '', bodyTruncated: false, createdAt: null, updatedAt: null, author: null, labels: [], commentCount: 0,
+        sourceRepo: { owner: 'acme', repo: 'app', source: 'origin' }, state: 'open',
+      },
+    });
+    const openControl = () => {
+      const title = [...dom.container.querySelectorAll('span')].find((span) => span.textContent === 'Linked note');
+      if (!title?.parentElement) throw new Error('Missing linked item row');
+      return title.parentElement;
+    };
+    const appLink = 'obsidian://open?vault=V&file=P';
+    try {
+      await act(async () => root.render(<I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined} initialSelection={issue(appLink)} /></I18nProvider>));
+      const row = openControl();
+      expect(row.querySelector('a')).toBeNull();
+      const button = row.querySelector<HTMLButtonElement>('button:not([aria-label])');
+      if (!button) throw new Error('Missing app link button');
+      await act(async () => button.click());
+      expect(getAppLinkConfirmationSnapshot()?.url).toBe(appLink);
+      expect(opened).toEqual([]);
+      await act(async () => settleAppLinkConfirmation('cancel'));
+      expect(getAppLinkConfirmationSnapshot()).toBeNull();
+      expect(opened).toEqual([]);
+
+      await act(async () => root.unmount());
+      const webRoot = createRoot(dom.container);
+      const webLink = 'https://github.com/acme/app/issues/7';
+      await act(async () => webRoot.render(<I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined} initialSelection={issue(webLink)} /></I18nProvider>));
+      const anchor = openControl().querySelector('a');
+      expect(anchor?.getAttribute('href')).toBe(webLink);
+      expect(anchor?.getAttribute('target')).toBe('_blank');
+      await act(async () => webRoot.unmount());
+    } finally {
+      settleAppLinkConfirmation('cancel');
+      dom.restore();
     }
   });
 

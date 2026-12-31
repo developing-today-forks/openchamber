@@ -129,37 +129,11 @@ export const startModelPrefsAutoSave = () => {
   });
 
   const unsubscribe = useUIStore.subscribe((state, prevState) => {
-    const next = {
-      favoriteModels: state.favoriteModels,
-      hiddenModels: state.hiddenModels,
-      collapsedModelProviders: state.collapsedModelProviders,
-      recentModels: state.recentModels,
-      recentAgents: state.recentAgents,
-      favoriteAgents: state.favoriteAgents,
-      recentEfforts: state.recentEfforts,
-      modelDefaultVariants: state.modelDefaultVariants,
-      lastUsedEfforts: state.lastUsedEfforts,
-      modelDefaultVariantLocks: state.modelDefaultVariantLocks,
-      customProviderIcons: state.customProviderIcons,
-    };
-    const prev = {
-      favoriteModels: prevState.favoriteModels,
-      hiddenModels: prevState.hiddenModels,
-      collapsedModelProviders: prevState.collapsedModelProviders,
-      recentModels: prevState.recentModels,
-      recentAgents: prevState.recentAgents,
-      favoriteAgents: prevState.favoriteAgents,
-      recentEfforts: prevState.recentEfforts,
-      modelDefaultVariants: prevState.modelDefaultVariants,
-      lastUsedEfforts: prevState.lastUsedEfforts,
-      modelDefaultVariantLocks: prevState.modelDefaultVariantLocks,
-      customProviderIcons: prevState.customProviderIcons,
-    };
-    if (modelPrefsEqual(next, prev)) {
+    if (modelPrefsEqual(state, prevState)) {
       return;
     }
     if (isApplyingServerSettings()) {
-      lastSent = cloneModelPrefs(next);
+      lastSent = cloneModelPrefs(state);
       return;
     }
     flush();

@@ -115,9 +115,9 @@ test('a page over the chat takes the selection from the open session, and closin
     expect(row()?.getAttribute('aria-current')).toBe('page');
     await act(async () => openPage());
     expect(row()?.getAttribute('aria-current')).toBeNull();
-    expect(row()?.className).not.toContain('bg-interactive-selection');
+    expect(row()?.className).not.toContain('oc-selected');
     await act(async () => useUIStore.getState().closeMainSurfaces());
   }
   expect(row()?.getAttribute('aria-current')).toBe('page');
-  expect(row()?.className).toContain('bg-interactive-selection');
+  expect(row()?.className).toContain('oc-selected');
 });

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { JsonValue } from '@openchamber/sdk';
 import { updateBrowserURL } from './serializeRoute';
 import type { AppRouteState } from './serializeRoute';
@@ -41,25 +41,11 @@ const installWindow = (href: string): HistoryStub => {
   return history;
 };
 
-type WindowHistoryDouble = { history: HistoryStub };
-
-const historyOf = (): HistoryStub => {
-  const win: unknown = globalThis.window;
-  return (win as WindowHistoryDouble).history;
-};
-
 beforeEach(() => {
   installWindow('http://127.0.0.1:5173/app');
 });
 
 afterEach(() => {
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: originalWindow,
-  });
-});
-
-afterAll(() => {
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: originalWindow,
@@ -74,11 +60,11 @@ const sessionState = (sessionId: string): AppRouteState => ({
 
 describe('updateBrowserURL', () => {
   test('rewrites the URL with the selected session', () => {
-    installWindow('http://127.0.0.1:5173/app');
+    const history = installWindow('http://127.0.0.1:5173/app');
 
     updateBrowserURL(sessionState('ses_main'), { replace: true, force: true });
 
-    const writtenURL = historyOf().lastURL ?? '';
+    const writtenURL = history.lastURL ?? '';
     expect(writtenURL).toContain('session=ses_main');
   });
 });

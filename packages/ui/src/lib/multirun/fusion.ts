@@ -18,7 +18,7 @@ import { getMultiRunIdentity, type MultiRunIdentity } from './identity';
 import { resolveRunMemberLocation, runSnapshotRef } from './keep';
 import type { RunMemberLocation } from './memberLocation';
 import { loadLaneConversation, loadLaneDiffStat, loadLaneFirstPrompt, loadLaneLastReply, type LaneDiffStat } from './laneData';
-import { multiRunVariantLabel, type MultiRunSummary } from './runs';
+import { multiRunVariantLabel, type MultiRunSummary, type SessionReader } from './runs';
 import { generateUuid } from '@/lib/uuid';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { normalizePath } from '@/lib/pathNormalization';
@@ -112,7 +112,7 @@ const laneLabel = (identity: MultiRunIdentity, variantCount: number): string => 
 async function loadFusionSources(
   run: MultiRunSummary,
   sourceIds: readonly string[],
-  sessionById: ReadonlyMap<string, Session>,
+  sessionById: SessionReader,
   assertCurrent: () => void,
   io: FusionEffects,
 ): Promise<FusionSource[]> {
@@ -172,7 +172,7 @@ export async function startRunFusion(input: {
   run: MultiRunSummary;
   sourceIds: readonly string[];
   judge: FusionJudge;
-  sessionById: ReadonlyMap<string, Session>;
+  sessionById: SessionReader;
   /** User-written instructions for this pass, independent of source material. */
   guidance?: string;
 }, io: FusionEffects = fusionEffects): Promise<{ sessionId: string; directory: string; mode: FusionMode }> {
@@ -182,9 +182,6 @@ export async function startRunFusion(input: {
   const assertCurrent = () => {
     if (getRuntimeKey() !== runtimeKey || opencodeClient.getSdkClient() !== client) throw new Error('Runtime changed');
   };
-  const responseStyleInstruction = await fetchResponseStyleInstruction().catch(() => undefined);
-  assertCurrent();
-
   const sources = await loadFusionSources(run, input.sourceIds, input.sessionById, assertCurrent, io);
   if (sources.length === 0) throw new NoFusionOutputsError();
   const diffs = await Promise.all(sources.map(async (source) => (
@@ -207,6 +204,8 @@ export async function startRunFusion(input: {
   const scope = scopeOf(first);
   if (sources.some((source) => scopeOf(source) !== scope)) throw new Error('Fusion sources resolve to different projects');
   const projectDirectory = project?.path ?? first.session.directory;
+  const responseStyleInstruction = await fetchResponseStyleInstruction(projectDirectory).catch(() => undefined);
+  assertCurrent();
   const magicPrompts = await io.loadPrompts(projectDirectory);
   assertCurrent();
 

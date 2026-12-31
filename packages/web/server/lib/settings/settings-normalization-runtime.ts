@@ -24,6 +24,7 @@ export interface SettingsNormalizationDependencies {
 export interface SettingsProject {
   id: string;
   path: string;
+  membershipVersion?: number;
   label?: string;
   labelSource?: 'manual' | 'auto';
   icon?: string;
@@ -53,8 +54,6 @@ export interface SettingsSkillCatalog {
   subpath?: string;
   gitIdentityId?: string;
 }
-
-type TypographyKey = 'markdown' | 'code' | 'uiHeader' | 'uiLabel' | 'meta' | 'micro';
 
 export const createSettingsNormalizationRuntime = (dependencies: SettingsNormalizationDependencies) => {
   const {
@@ -142,10 +141,7 @@ export const createSettingsNormalizationRuntime = (dependencies: SettingsNormali
     return processLike.platform === 'win32' ? finalResolved.replace(/\//g, '\\') : finalResolved;
   }
 
-  const areStringArraysEqual = (a: SettingsDocument[string], b: SettingsDocument[string]) => {
-    if (!Array.isArray(a) || !Array.isArray(b)) {
-      return false;
-    }
+  const areStringArraysEqual = (a: readonly unknown[], b: readonly unknown[]) => {
     if (a.length !== b.length) {
       return false;
     }
@@ -443,31 +439,6 @@ export const createSettingsNormalizationRuntime = (dependencies: SettingsNormali
     return normalized.split('/').some((segment) => segment === '..');
   };
 
-  const sanitizeTypographySizesPartial = (input: SettingsDocument[string]) => {
-    if (!hasFields(input)) {
-      return undefined;
-    }
-    const candidate = input;
-    const result: Partial<Record<TypographyKey, string>> = {};
-    let populated = false;
-
-    const assign = (key: TypographyKey) => {
-      if (isString(candidate[key]) && candidate[key].length > 0) {
-        result[key] = candidate[key];
-        populated = true;
-      }
-    };
-
-    assign('markdown');
-    assign('code');
-    assign('uiHeader');
-    assign('uiLabel');
-    assign('meta');
-    assign('micro');
-
-    return populated ? result : undefined;
-  };
-
   const sanitizeModelRefs = (input: SettingsDocument[string], limit: number) => {
     if (!Array.isArray(input)) {
       return undefined;
@@ -505,7 +476,7 @@ export const createSettingsNormalizationRuntime = (dependencies: SettingsNormali
       const id = isString(entry.id) ? entry.id.trim() : '';
       const label = isString(entry.label) ? entry.label.trim() : '';
       const source = isString(entry.source) ? entry.source.trim() : '';
-      const subpath = isString(entry.subpath) ? entry.subpath.trim() : '';
+      const subpath = isString(entry.subpath) ? entry.subpath : '';
       const gitIdentityId = isString(entry.gitIdentityId) ? entry.gitIdentityId.trim() : '';
 
       if (!id || !label || !source) continue;
@@ -537,7 +508,6 @@ export const createSettingsNormalizationRuntime = (dependencies: SettingsNormali
     normalizeManagedRemoteTunnelPresets,
     normalizeManagedRemoteTunnelPresetTokens,
     isUnsafeSkillRelativePath,
-    sanitizeTypographySizesPartial,
     normalizeStringArray,
     sanitizeModelRefs,
     sanitizeSkillCatalogs,

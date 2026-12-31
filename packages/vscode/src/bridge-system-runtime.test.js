@@ -76,6 +76,7 @@ mock.module('vscode', () => ({
 mock.module('./opencodeConfig', () => ({
   readConfig: mock(() => ({})),
   readConfigLayers: mock(() => ({ userConfig: {}, projectConfig: {}, customConfig: {}, mergedConfig: {}, paths: {} })),
+  readConfigSources: mock(() => []),
   removeProviderConfig: mock(),
   getProviderSources: mock(),
   getStoredProviderConfig: mock(),
@@ -83,6 +84,7 @@ mock.module('./opencodeConfig', () => ({
 }));
 mock.module('./opencodeAuth', () => ({
   getProviderAuth: mock(),
+  readOpenCodeCredentials: mock(async () => ({})),
   removeProviderAuth: mock(),
 }));
 mock.module('./quotaProviders', () => ({
@@ -90,6 +92,7 @@ mock.module('./quotaProviders', () => ({
   fetchQuotaForProvider: mock(),
   listConfiguredQuotaProviders: mock(),
 }));
+
 mock.module('./opencodeGoQuota', () => ({ fetchOpenCodeGoUsage: mock() }));
 mock.module('./quotaCredentials', () => ({
   MANAGED_PROVIDERS: ['exe-dev', 'cursor', 'zenmux', 'opendesign'],
@@ -484,7 +487,7 @@ describe('VS Code system bridge api:openchamber:update-check response bound (#10
   });
 
   test('returns a valid at-cap update-check response unchanged', async () => {
-    const prefix = '{"latestVersion":"9.9.9","pad":"';
+    const prefix = '{"updateAvailable":true,"nextSuggestedCheckInSec":3600,"pad":"';
     const suffix = '"}';
     const body = prefix + 'x'.repeat(CAP - prefix.length - suffix.length) + suffix;
     expect(body.length).toBe(CAP);
@@ -492,8 +495,7 @@ describe('VS Code system bridge api:openchamber:update-check response bound (#10
     try {
       const response = await callUpdateCheck();
       expect(response.success).toBe(true);
-      expect(response.data.latestVersion).toBe('9.9.9');
-      expect(response.data.pad.length).toBe(CAP - prefix.length - suffix.length);
+      expect(response.data).toEqual({ available: true, nextSuggestedCheckInSec: 3600 });
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -827,6 +829,9 @@ describe('VS Code system bridge vscode:openExternalUrl', () => {
       'vscode-file://vscode-app/etc/passwd',
       'ms-msdt:id%20PCWDiagnostic',
       'search-ms:query=report',
+      'smb://files.example.test/share',
+      'cifs://files.example.test/share',
+      'ms-officecmd:x',
       'shell:AppsFolder',
       'openchamber://connect?host=x',
       'mailto:support@example.test',
@@ -890,5 +895,76 @@ describe('VS Code system bridge api:provider:remove', () => {
     }
     expect(removeProviderConfig).not.toHaveBeenCalled();
     expect(restart).not.toHaveBeenCalled();
+  });
+});
+
+describe('VS Code system bridge api:provider:renew-account', () => {
+  test('rejects an empty credential ID and refuses renewal in enterprise mode', async () => {
+    const missing = await handleSystemBridgeMessage({
+      id: 'renew-missing',
+      type: 'api:provider:renew-account',
+      payload: { credentialId: '   ' },
+    }, undefined, deps);
+    expect(missing).toEqual({
+      id: 'renew-missing',
+      type: 'api:provider:renew-account',
+      success: false,
+      error: 'Credential ID is required',
+    });
+
+    const previous = process.env.OPENCHAMBER_ENTERPRISE_MODE;
+    process.env.OPENCHAMBER_ENTERPRISE_MODE = '1';
+    try {
+      const enterprise = await handleSystemBridgeMessage({
+        id: 'renew-enterprise',
+        type: 'api:provider:renew-account',
+        payload: { credentialId: 'cred_1' },
+      }, undefined, deps);
+      expect(enterprise.success).toBe(false);
+      expect(enterprise.error).toContain('enterprise mode');
+    } finally {
+      if (previous === undefined) delete process.env.OPENCHAMBER_ENTERPRISE_MODE;
+      else process.env.OPENCHAMBER_ENTERPRISE_MODE = previous;
+    }
+  });
+});
+
+describe('VS Code system bridge api:openchamber:update-check', () => {
+  test.each([
+    [
+      'maps the update service answer',
+      {
+        ok: true,
+        appType: 'vscode',
+        latestVersion: '2.11.2',
+        updateAvailable: true,
+        required: false,
+        nextSuggestedCheckInSec: 3600,
+      },
+      { success: true, data: { available: true, nextSuggestedCheckInSec: 3600 } },
+    ],
+    [
+      'rejects an answer without updateAvailable',
+      { ok: true, appType: 'vscode', latestVersion: '2.11.2', nextSuggestedCheckInSec: 3600 },
+      { success: false, error: 'The update service returned an invalid answer' },
+    ],
+    [
+      'keeps an answer with a null interval',
+      { ok: true, appType: 'vscode', latestVersion: '2.11.2', updateAvailable: false, nextSuggestedCheckInSec: null },
+      { success: true, data: { available: false } },
+    ],
+  ])('%s for the webview update check', async (_case, answer, expected) => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = mock(async () => Response.json(answer));
+    try {
+      const response = await handleSystemBridgeMessage({
+        id: 'update',
+        type: 'api:openchamber:update-check',
+        payload: { currentVersion: '2.11.0', reportUsage: false },
+      }, undefined, deps);
+      expect(response).toEqual({ id: 'update', type: 'api:openchamber:update-check', ...expected });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });

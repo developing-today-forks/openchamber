@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isDeepStrictEqual } from 'node:util';
-import { GUEST_ATTACH_URL_MAX } from '@openchamber/sdk';
+import { GUEST_ATTACH_URL_MAX, isAppUrlScheme } from '@openchamber/sdk';
 import type { JsonValue } from '@opencode/client';
 import type { SessionPayload } from './routes.js';
 import type { SessionMetadata } from './session-metadata-store.js';
@@ -60,27 +60,39 @@ const linkedEntrySchema = z.looseObject({
 
 const extensionOwnerSchema = z.object({ sessionId: z.string(), storageId: z.string() });
 type ExtensionLinkOwner = z.infer<typeof extensionOwnerSchema>;
-const httpUrl = z.url({ protocol: /^https?$/ }).trim().max(GUEST_ATTACH_URL_MAX);
+const linkAddress = (value: string) => {
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  const scheme = url.protocol.slice(0, -1);
+  return scheme === 'https' || scheme === 'http' || isAppUrlScheme(scheme) ? url.href : null;
+};
+const linkUrl = z.string().trim().max(GUEST_ATTACH_URL_MAX).refine((value) => linkAddress(value) !== null, 'expected an http(s) or app link');
 const extensionLinkScope = z.object({
   id: z.string().min(1),
   storageId: z.string().min(1),
   frameDirectory: z.string().trim().min(1).optional(),
 });
+const guestLinkEntrySchema = linkedEntrySchema.extend({
+  kind: z.literal('guest'),
+  identifier: z.string().min(1),
+  url: linkUrl,
+  providerId: z.string().min(1).optional(),
+});
 const extensionLinkOperationSchema = z.discriminatedUnion('operation', [
   z.object({
     operation: z.literal('link'),
     extension: extensionLinkScope,
-    entry: linkedEntrySchema.extend({ kind: z.literal('guest'), identifier: z.string().min(1), url: httpUrl }),
+    entry: guestLinkEntrySchema,
   }),
   z.object({
     operation: z.literal('unlink'),
     extension: extensionLinkScope,
-    url: httpUrl,
+    url: linkUrl,
   }),
 ]);
 type ExtensionLinkOperation = z.infer<typeof extensionLinkOperationSchema>;
 
-export const parseExtensionLinkOperation = (payload: SessionPayload) => extensionLinkOperationSchema.safeParse(payload);
+export const parseExtensionLinkOperation = (payload: SessionPayload | z.input<typeof extensionLinkOperationSchema>) => extensionLinkOperationSchema.safeParse(payload);
 
 export const withoutExtensionLinkOwner = ({ extensionLinkOwner: _owner, ...entry }: SessionMetadata) => entry;
 
@@ -142,6 +154,12 @@ export const preserveUnchangedLinkOwners = (current: SessionMetadata | undefined
   };
 };
 
+const guestProviderId = (extensionId: string, requested: string | undefined): string => {
+  if (!requested || requested === extensionId) return extensionId;
+  const escaped = extensionId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^node:[0-9a-f]{12}:${escaped}$`).test(requested) ? requested : extensionId;
+};
+
 /**
  * The identity keys under which an entry can name a thread: its id, and —
  * for a repository entry stored before ids carried the host — its kind,
@@ -181,6 +199,19 @@ const identityKeysOfIncoming = (raw: LinkedEntryIdentity) => {
   return keys;
 };
 
+const assertWithinLinkBounds = (next: readonly unknown[], serializedNext = JSON.stringify(next)) => {
+  if (next.length > MAX_LINKED_ISSUES) {
+    throw new LinkedIssuesLimitError(
+      `too many linked issues: a session can link at most ${MAX_LINKED_ISSUES} entries`,
+    );
+  }
+  if (serializedNext.length > MAX_LINKED_ISSUES_SERIALIZED_LENGTH) {
+    throw new LinkedIssuesLimitError(
+      `linked issues are too large: the stored list can serialize to at most ${MAX_LINKED_ISSUES_SERIALIZED_LENGTH} characters`,
+    );
+  }
+};
+
 export const buildLinkedIssuesPatch = (metadata: SessionMetadata | JsonValue | undefined, entries: readonly LinkedEntryIdentity[], linked: boolean): LinkedIssuesPatch | null => {
   const current = linkList(metadata);
 
@@ -210,28 +241,11 @@ export const buildLinkedIssuesPatch = (metadata: SessionMetadata | JsonValue | u
 
   const serializedNext = JSON.stringify(next);
   if (serializedNext === JSON.stringify(current)) return null;
-  if (linked) {
-    // The throw happens inside the metadata decide step, before any write:
-    // a rejected link changes nothing. Unlinks skip these checks entirely,
-    // so an oversized legacy list can always shrink (see Bounds, above).
-    if (next.length > MAX_LINKED_ISSUES) {
-      throw new LinkedIssuesLimitError(
-        `too many linked issues: a session can link at most ${MAX_LINKED_ISSUES} entries`,
-      );
-    }
-    if (serializedNext.length > MAX_LINKED_ISSUES_SERIALIZED_LENGTH) {
-      throw new LinkedIssuesLimitError(
-        `linked issues are too large: the stored list can serialize to at most ${MAX_LINKED_ISSUES_SERIALIZED_LENGTH} characters`,
-      );
-    }
-  }
+  // The throw happens inside the metadata decide step, before any write:
+  // a rejected link changes nothing. Unlinks skip these checks entirely,
+  // so an oversized legacy list can always shrink (see Bounds, above).
+  if (linked) assertWithinLinkBounds(next, serializedNext);
   return { openchamber: { linked_issues: next } };
-};
-
-const linkAddress = (value: string) => {
-  if (!URL.canParse(value)) return null;
-  const url = new URL(value);
-  return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
 };
 
 export const buildExtensionLinksPatch = (
@@ -255,25 +269,35 @@ export const buildExtensionLinksPatch = (
   }
 
   const { entry, extension } = request;
-  const id = `guest:${extension.id}:${entry.identifier}`;
+  const providerId = guestProviderId(extension.id, entry.providerId);
+  const id = `guest:${providerId}:${entry.identifier}`;
+  const legacyId = `guest:${extension.id}:${entry.identifier}`;
   const address = linkAddress(entry.url);
   const matches = current.filter((item) => {
     const parsed = storedEntrySchema.safeParse(item);
     return parsed.success && (parsed.data.id === id || linkAddress(parsed.data.url) === address);
   });
   if (matches.length === 0) {
-    const added = { ...entry, id, providerId: extension.id, extensionLinkOwner: owner };
-    return { openchamber: { linked_issues: [...current, added] } };
+    const added = { ...entry, id, providerId, extensionLinkOwner: owner };
+    const next = [...current, added];
+    assertWithinLinkBounds(next);
+    return { openchamber: { linked_issues: next } };
   }
   const [existing] = matches;
   const same = storedEntrySchema.safeParse(existing);
-  if (matches.length !== 1 || !same.success || same.data.id !== id) return null;
+  if (matches.length !== 1 || !same.success) return null;
+  if (same.data.id === legacyId && id !== legacyId && ownedByExtension(same.data)) {
+    const refreshed = { ...entry, id, providerId, linkedAt: same.data.linkedAt ?? entry.linkedAt, extensionLinkOwner: owner };
+    if (isDeepStrictEqual(existing, refreshed)) return null;
+    return { openchamber: { linked_issues: current.map((item) => item === existing ? refreshed : item) } };
+  }
+  if (same.data.id !== id) return null;
   if (same.data.extensionLinkOwner === undefined) {
-    const refreshed = { ...entry, id, providerId: extension.id };
+    const refreshed = { ...entry, id, providerId };
     return buildLinkedIssuesPatch(metadata, [refreshed], true);
   }
   if (!ownedByExtension(same.data)) return null;
-  const refreshed = { ...entry, id, providerId: extension.id, linkedAt: same.data.linkedAt ?? entry.linkedAt, extensionLinkOwner: owner };
+  const refreshed = { ...entry, id, providerId, linkedAt: same.data.linkedAt ?? entry.linkedAt, extensionLinkOwner: owner };
   if (isDeepStrictEqual(existing, refreshed)) return null;
   return { openchamber: { linked_issues: current.map((item) => item === existing ? refreshed : item) } };
 };

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useRouter } from '@openchamber/ui/hooks/useRouter';
 import { navigateFromNotification } from '@openchamber/ui/lib/router/notificationNavigation';
 import type { Session } from '@openchamber/ui/lib/opencode/model';
@@ -10,6 +10,12 @@ import { useProjectsStore } from '@openchamber/ui/stores/useProjectsStore';
 import { useUIStore } from '@openchamber/ui/stores/useUIStore';
 import { useDirectoryStore } from '@openchamber/ui/stores/useDirectoryStore';
 import { useSessionUIStore } from '@openchamber/ui/sync/session-ui-store';
+
+vi.hoisted(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('localStorage', new Storage());
+  vi.stubGlobal('fetch', async () => Response.json({ home: '/project' }));
+});
 
 const session = (id: string, directory: string): Session => ({
   id, projectID: 'project', directory, title: id,
@@ -45,7 +51,6 @@ function Router() {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   window.history.replaceState({}, '', '/?session=ses_A');
   loadImpl = () => Promise.resolve(knownSessions);
   useProjectsStore.setState({
@@ -67,6 +72,9 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+});
+
+afterAll(() => {
   vi.unstubAllGlobals();
 });
 

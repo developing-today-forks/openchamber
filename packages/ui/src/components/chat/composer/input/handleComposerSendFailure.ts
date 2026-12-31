@@ -26,13 +26,13 @@ type SendFailureContext = Pick<ReturnType<typeof useComposerDraftText>, 'current
     & {
     allAttachments: AttachedFile[];
     submitRuntimeKey: string;
-    restoreConsumedDrafts: () => void;
+    restoreConsumedContext: (owner: ChatDraftIdentity | null) => void;
     restoreComposerText: (target?: ChatDraftIdentity | null) => void;
 };
 
 export function handleComposerSendFailure(cause: unknown, {
     currentChatDraftIdentityRef, handoffDraft, chatDraftIdentity, composerText, restoreDraft, t,
-    sessionFolder, isBtwActive, allAttachments, submitRuntimeKey, restoreConsumedDrafts, restoreComposerText,
+    sessionFolder, isBtwActive, allAttachments, submitRuntimeKey, restoreConsumedContext, restoreComposerText,
 }: SendFailureContext) {
         const rawMessage =
             cause instanceof Error
@@ -43,7 +43,6 @@ export function handleComposerSendFailure(cause: unknown, {
         const normalized = rawMessage.toLowerCase();
 
         console.error('Message send failed:', rawMessage || cause);
-        restoreConsumedDrafts();
         const failedDraftSend = cause instanceof DraftSendError ? cause : null;
         const failedSessionIdentity = failedDraftSend
             ? createChatDraftIdentity(submitRuntimeKey, failedDraftSend.directory, failedDraftSend.sessionId)
@@ -62,6 +61,7 @@ export function handleComposerSendFailure(cause: unknown, {
         if (failedDraftSend?.sessionCreated) {
             useLinkedReferenceDrafts.getState().move(chatDraftIdentity, restoreTarget);
         }
+        restoreConsumedContext(restoreTarget);
         restoreComposerText(restoreTarget);
 
         const isSoftNetworkError =
@@ -134,7 +134,7 @@ export function handleComposerSendFailure(cause: unknown, {
             : cause instanceof Error && cause.cause instanceof AttachmentPathSaveError ? cause.cause
                 : null;
         if (unsavedAttachments) {
-            toast.error(t('chat.chatInput.toast.textModelImageSaveFailed', { files: unsavedAttachments.filenames.join(', ') }));
+            toast.error(t(unsavedAttachments.toastKey, { files: unsavedAttachments.filenames.join(', ') }));
             return;
         }
 

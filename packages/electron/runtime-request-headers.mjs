@@ -1,9 +1,5 @@
 import { z } from 'zod';
 
-const isReservedRuntimeRequestHeaderName = (name) => {
-  return String(name || '').trim().toLowerCase() === 'authorization';
-};
-
 export const sanitizeRuntimeRequestHeaders = (headers) => {
   const parsedHeaders = z.record(z.string(), z.unknown()).safeParse(headers);
   if (!parsedHeaders.success) return {};
@@ -14,7 +10,7 @@ export const sanitizeRuntimeRequestHeaders = (headers) => {
     const parsedValue = z.string().safeParse(rawValue);
     const value = parsedValue.success ? parsedValue.data.trim() : '';
     if (!name || !value || /[\r\n:]/.test(name) || /[\r\n]/.test(value)) continue;
-    if (isReservedRuntimeRequestHeaderName(name)) continue;
+    if (name.toLowerCase() === 'authorization') continue;
     next[name] = value;
   }
   return next;

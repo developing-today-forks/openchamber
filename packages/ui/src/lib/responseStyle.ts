@@ -1,5 +1,8 @@
 import type { JsonValue } from '@/lib/opencode/model';
 import { loadDesktopSettings } from './persistence';
+import { nodeIdOfLocation, remoteDirectoryHeaders } from './locations/location';
+import { runtimeFetch } from './runtime-fetch';
+import { z } from 'zod';
 
 export const RESPONSE_STYLE_PRESETS = ['concise', 'detailed', 'mentor', 'pushback', 'noFiller', 'matchEnergy', 'warmPeer'] as const;
 export type ResponseStylePreset = typeof RESPONSE_STYLE_PRESETS[number];
@@ -45,8 +48,16 @@ const buildResponseStyleInstruction = ({
   return getResponseStylePresetInstructions(preset);
 };
 
-export const fetchResponseStyleInstruction = async (): Promise<string | null | undefined> => {
-  const settings = await loadDesktopSettings();
+export const loadResponseStyleSettings = async (directory?: string | null, signal?: AbortSignal) => {
+  if (!nodeIdOfLocation(directory)) return loadDesktopSettings();
+  const response = await runtimeFetch('/api/behavior/settings', { headers: remoteDirectoryHeaders(directory) ?? {}, signal });
+  if (!response.ok) throw new Error('Could not read behavior settings.');
+  return z.object({ responseStyleEnabled: z.boolean().optional(), responseStylePreset: z.string().optional(),
+    responseStyleCustomInstructions: z.string().optional(), globalBehaviorPrompt: z.string().optional() }).parse(await response.json());
+};
+
+export const fetchResponseStyleInstruction = async (directory?: string | null): Promise<string | null | undefined> => {
+  const settings = await loadResponseStyleSettings(directory);
   if (!settings) return undefined;
   return buildResponseStyleInstruction({
     enabled: settings.responseStyleEnabled === true,

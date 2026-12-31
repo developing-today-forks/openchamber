@@ -1,4 +1,5 @@
 import { trustDesktopLocalClientToken } from '../client-auth/desktop-local-token.js';
+import { mintOutsideFileGrant } from '../fs/outside-file-grants.js';
 import type { createNotificationEmitterRuntime } from '../notifications/emitter-runtime.js';
 import type { createNotificationTriggerRuntime } from '../notifications/runtime.js';
 import type { attachRealtimeProxy } from '../realtime-proxy.js';
@@ -15,6 +16,7 @@ export interface DesktopHostOptions {
   getIsWindowFocused?: Parameters<NotificationTrigger['setGetIsWindowFocused']>[0] | undefined;
   getDesktopRuntimeConfig?: Parameters<typeof attachRealtimeProxy>[0]['getDesktopRuntimeConfig'] | undefined;
   desktopUpdater?: DesktopUpdater | undefined;
+  desktopSshForward?: ((hostId: string) => Promise<number | null>) | undefined;
 }
 
 const isCallback = <Callback extends (...args: never[]) => void>(value: Callback | null | undefined): value is Callback => typeof value === 'function';
@@ -30,6 +32,7 @@ export const applyDesktopHostOptions = (
   return {
     getDesktopRuntimeConfig: isCallback(options.getDesktopRuntimeConfig) ? options.getDesktopRuntimeConfig : null,
     desktopUpdater: updater && isCallback(updater.check) && isCallback(updater.install) && isCallback(updater.restart) ? updater : null,
+    desktopSshForward: isCallback(options.desktopSshForward) ? options.desktopSshForward : null,
   };
 };
 
@@ -43,4 +46,5 @@ export const createDesktopHostControls = <ScheduledTasksStatus>({ isTunnelActive
   getUpdateIdleStatus: collectUpdateIdle,
   getWorkingSessions: countWorkingSessions,
   trustDesktopClientToken: (token: string) => trustDesktopLocalClientToken(token),
+  mintOutsideFileGrant: (filePath: string) => mintOutsideFileGrant(filePath),
 });

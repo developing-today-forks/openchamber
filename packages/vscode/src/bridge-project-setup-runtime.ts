@@ -134,24 +134,55 @@ const writeJsonAtomic = async (filePath: string, text: string): Promise<void> =>
   }
 };
 
+const PERSONAL_SETUP_KEYS = [
+  'setup-worktree', 'setup-worktree-wait', 'setupWorktreeMode', 'teardownWorktree', 'createWorktreeCommand',
+  'projectActions', 'projectActionsPrimaryId', 'draftStarters', 'hiddenSharedActionIds', 'sharedTrust',
+  'projectPath',
+];
+const IDENTITY_ID = /^(?:git_[0-9a-f]{32}|path_[A-Za-z0-9_-]+)$/;
+
+type StoredDocument = NonNullable<Awaited<ReturnType<typeof readJsonDocumentIfPresent>>>;
+
+const pickSetupKeys = (document: StoredDocument, keep: boolean) => (
+  Object.fromEntries(Object.entries(document).filter(([key]) => PERSONAL_SETUP_KEYS.includes(key) === keep))
+);
+
 export const createProjectSetupStore = (
   projectsDir: string = path.join(os.homedir(), '.config', 'openchamber', 'projects'),
 ): ProjectSetupStore => {
   const filePathFor = (projectId: string): string => path.join(projectsDir, `${projectConfigFileStemOf(sanitizeProjectId(projectId))}.json`);
+  const storageIdOf = async (projectId: string): Promise<string> => {
+    const registry = await readJsonDocumentIfPresent(path.join(path.dirname(projectsDir), 'project-identities.json'), ['ENOENT']).catch(() => null);
+    const projects = isJsonObject(registry?.projects) ? registry.projects : {};
+    const record = projects[projectId];
+    const identity = isJsonObject(record) && isJsonObject(record.identity) ? record.identity.id : undefined;
+    const candidate = String(identity ?? '');
+    return IDENTITY_ID.test(candidate) ? candidate : projectId;
+  };
+  const setupPathFor = async (projectId: string): Promise<string> => (
+    path.join(projectsDir, projectConfigFileStemOf(await storageIdOf(sanitizeProjectId(projectId))), 'setup.json')
+  );
   const legacyFilePathFor = (projectId: string): string | null => {
     const safeProjectId = sanitizeProjectId(projectId);
     if (projectConfigFileStemOf(safeProjectId) === safeProjectId) return null;
     return path.join(projectsDir, `${safeProjectId}.json`);
   };
-  const readPersonalDocument = async (projectId: string): Promise<JsonObject> => {
+  const readCheckoutDocument = async (projectId: string): Promise<JsonObject> => {
     const current = await readJsonDocumentIfPresent(filePathFor(projectId), ['ENOENT']);
     if (current) return current;
     const legacyPath = legacyFilePathFor(projectId);
     const legacy = legacyPath ? await readJsonDocumentIfPresent(legacyPath, ['ENOENT', 'ENAMETOOLONG']) : null;
     return legacy ?? {};
   };
-  const writePersonalDocument = async (projectId: string, document: JsonObject): Promise<void> => {
-    await writeJsonAtomic(filePathFor(projectId), JSON.stringify(document, null, 2));
+  const readPersonalDocument = async (projectId: string, setupPath?: string): Promise<StoredDocument> => (
+    await readJsonDocumentIfPresent(setupPath ?? await setupPathFor(projectId), ['ENOENT'])
+      ?? pickSetupKeys(await readCheckoutDocument(projectId), true)
+  );
+  const writePersonalDocument = async (projectId: string, setupPath: string, document: StoredDocument): Promise<void> => {
+    await writeJsonAtomic(setupPath, JSON.stringify(pickSetupKeys(document, true), null, 2));
+    const checkout = await readCheckoutDocument(projectId);
+    if (!PERSONAL_SETUP_KEYS.some((key) => Object.hasOwn(checkout, key))) return;
+    await writeJsonAtomic(filePathFor(projectId), JSON.stringify(pickSetupKeys(checkout, false), null, 2));
     const legacyPath = legacyFilePathFor(projectId);
     if (legacyPath) await fs.promises.rm(legacyPath, { force: true }).catch(() => {});
   };
@@ -279,23 +310,23 @@ export const createProjectSetupStore = (
   const read = async (projectId: string): Promise<ProjectSetupView> => mergedViewOf(projectId, await readPersonalDocument(projectId));
 
   const update = async (projectId: string, patch: ProjectSetupPatch | undefined): Promise<ProjectSetupView> => {
-    const filePath = filePathFor(projectId);
+    const setupPath = await setupPathFor(projectId);
     const stored = projectSetupPatchToStored(patch);
-    return serialized(filePath, async () => {
-      const existing = await readPersonalDocument(projectId);
+    return serialized(setupPath, async () => {
+      const existing = await readPersonalDocument(projectId, setupPath);
       const merged: JsonObject = { ...existing, ...stored };
       for (const [key, value] of Object.entries(stored)) {
         if (value === undefined) delete merged[key];
       }
-      await writePersonalDocument(projectId, merged);
+      await writePersonalDocument(projectId, setupPath, merged);
       return mergedViewOf(projectId, merged);
     });
   };
 
   const updateShared = async (projectId: string, patch: ProjectSetupPatch | undefined): Promise<ProjectSetupView> => {
-    const filePath = filePathFor(projectId);
-    return serialized(filePath, async () => {
-      const personalRaw = await readPersonalDocument(projectId);
+    const setupPath = await setupPathFor(projectId);
+    return serialized(setupPath, async () => {
+      const personalRaw = await readPersonalDocument(projectId, setupPath);
       const projectPath = projectPathOf(projectId, personalRaw);
       if (!projectPath || !(await isDirectory(projectPath))) throw new ProjectSetupValidationError('project checkout not found');
       const nextShared = await serialized(await sharedChainKeyOf(projectPath), async () => {
@@ -328,7 +359,7 @@ export const createProjectSetupStore = (
       const personalNext: JsonObject = { ...personalRaw };
       if (hash) personalNext.sharedTrust = { hash, trustedAt: Date.now() };
       else delete personalNext.sharedTrust;
-      await writePersonalDocument(projectId, personalNext);
+      await writePersonalDocument(projectId, setupPath, personalNext);
       return mergedViewOf(projectId, personalNext);
     });
   };
