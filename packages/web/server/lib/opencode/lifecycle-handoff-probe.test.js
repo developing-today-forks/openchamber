@@ -186,6 +186,33 @@ describe('handoff probe lifecycle surface', () => {
     }
   }, 30_000);
 
+  // A server restart that changes the binary takes over from an OpenCode its
+  // exited predecessor process still owns. The registry has to name the new
+  // server while that OpenCode drains: outside tools accept an adopted
+  // process only on that record.
+  it('names itself owner of the OpenCode it drains after a handoff at startup', async () => {
+    const fixture = await createFixture();
+    useFixtureRegistry(fixture);
+    const predecessor = fixture.createRuntime();
+    try {
+      const first = await predecessor.startOpenCode();
+      const exitedServer = await deadPid();
+      await registerManagedProcess({ pid: first.pid, ownerPid: exitedServer, port: Number(new URL(first.url).port), binary: fixture.binary.current, runtime: 'web' });
+      const nextBinary = path.join(fixture.root, 'opencode-next');
+      fs.copyFileSync(process.execPath, nextBinary);
+      fs.chmodSync(nextBinary, 0o755);
+      fixture.binary.current = nextBinary;
+
+      const second = await fixture.createRuntime().startOpenCode();
+
+      expect(second.pid).not.toBe(first.pid);
+      expect(alive(first.pid)).toBe(true);
+      await expect.poll(() => readManagedProcessOwner(first.pid)).toBe(process.pid);
+    } finally {
+      await fixture.cleanup();
+    }
+  }, 30_000);
+
   it('leaves an OpenCode another live server owns alone on re-claim', async () => {
     const fixture = await createFixture();
     useFixtureRegistry(fixture);
