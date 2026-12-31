@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 
+import { runOpenCodeOnCopy } from './v1-migration-import.js';
 import { topUpV1Migration } from './v1-migration-topup.js';
 
 const sqlite = (() => {
@@ -338,5 +339,25 @@ describe.skipIf(!sqlite)('topUpV1Migration', () => {
     expect(await run()).toEqual({ status: 'unsafe', missing: 0, imported: 0, reason: 'db_invalid_header' });
     expect(fs.statSync(dbPath).ino).toBe(statBefore.ino);
     expect(fs.readFileSync(dbPath, 'utf8')).toBe('NOT-SQLITE-SENTINEL');
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('runOpenCodeOnCopy', () => {
+  it.each([
+    ['refuses to serve through a launcher that forces its own database', 'echo /live/opencode.db', ['debug']],
+    ['serves a launcher that opens the copy', 'echo "$OPENCODE_DB"', ['debug', 'serve']],
+  ])('%s', async (_name, printDatabase, expected) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-v1-copy-'));
+    const calls = path.join(home, 'calls');
+    const binary = path.join(home, 'opencode');
+    fs.writeFileSync(binary, `#!/bin/sh\necho "$1" >> "${calls}"\n[ "$1" = debug ] && ${printDatabase}\nexit 0\n`, { mode: 0o755 });
+    try {
+      const run = runOpenCodeOnCopy({ binary }, { PATH: process.env.PATH })({ dataHome: home, dbPath: path.join(home, 'copy.db') });
+      if (expected.length === 1) await expect(run).rejects.toThrow('not the copy');
+      else await run;
+      expect(fs.readFileSync(calls, 'utf8').trim().split('\n')).toEqual(expected);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });

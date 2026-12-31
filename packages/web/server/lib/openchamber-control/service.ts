@@ -27,6 +27,7 @@ import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 import { CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
 import { readWorkSettings } from '../session-work/settings.js';
 import { createWorkMembership } from '../session-work/membership.js';
+import { readProjectRemovalVersions } from '../settings/settings-projects.js';
 import { createSessionListing, positiveInteger } from './session-listing.js';
 import { listedSession } from './listed-session.js';
 import { isPinnedMetadata, userStatePatch } from '../session-work/state.js';
@@ -70,6 +71,7 @@ import { buildScheduledTask, patchScheduledTask, scheduleProject, type ControlTa
 
 interface ControlSettings {
   projects?: unknown;
+  projectRemovalVersions?: SettingsDocument[string];
   defaultModel?: unknown;
   defaultVariant?: unknown;
   defaultAgent?: unknown;
@@ -481,11 +483,17 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       }
       const chosen: ControlProject | undefined = existing ?? nextProjects[nextProjects.length - 1];
       entry = chosen ?? null;
-      return {
+      const changes: SettingsDocument = {
         projects: nextProjects,
         activeProjectId: chosen?.id,
         lastDirectory: resolvedPath,
       };
+      // The settings writer keeps a once-removed path out unless the addition is declared.
+      if (!existing) {
+        const revision = Math.max(0, ...Object.values(readProjectRemovalVersions(settings?.projectRemovalVersions)));
+        changes.projectAdditions = { [createProjectIdFromPath(resolvedPath)]: revision };
+      }
+      return changes;
     });
 
     // SAFETY: modifySettings ran the compute above, which assigned entry or threw. TypeScript's
@@ -522,7 +530,15 @@ export const createOpenChamberControlService = (dependencies: ControlDependencie
       if (!target) {
         throw new OpenChamberControlError(`Unknown project: ${projectID}`, 404);
       }
-      return { projects: existingProjects.filter((project) => project.id !== projectID) };
+      // The settings writer restores a project that is only missing from the list.
+      const versions = readProjectRemovalVersions(settings?.projectRemovalVersions);
+      const key = createProjectIdFromPath?.(target.path) || projectID;
+      const removedProjectIds = [...new Set([projectID, key])];
+      return {
+        projects: existingProjects.filter((project) => project.id !== projectID),
+        removedProjectIds,
+        projectRemovals: Object.fromEntries(removedProjectIds.map((id) => [id, versions[key] ?? 0])),
+      };
     });
 
     // modifySettings ran the compute above, which set target or threw.

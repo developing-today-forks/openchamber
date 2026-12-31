@@ -251,7 +251,7 @@ export function createUsageHistoryRuntime({
     const sessions: SessionInfo[] = [];
     let cursor: string | undefined;
     do {
-      const page = await opencode.session.list(cursor ? { cursor } : { project: projectID, limit: SESSION_PAGE_SIZE }, { signal });
+      const page = await opencode.session.list(cursor ? { cursor, limit: SESSION_PAGE_SIZE } : { project: projectID, limit: SESSION_PAGE_SIZE }, { signal });
       sessions.push(...page.data);
       cursor = page.data.length === SESSION_PAGE_SIZE ? page.cursor.next ?? undefined : undefined;
     } while (cursor);

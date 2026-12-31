@@ -5,6 +5,8 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 
 import { createOpenChamberControlService } from './service.js';
+import { createProjectIdFromPath } from '../projects/project-id.js';
+import { mergePersistedProjects, readProjectMembershipChanges } from '../settings/settings-projects.js';
 import { OpenChamberControlError } from './error.js';
 import { createScheduledTaskService } from '../scheduled-tasks/service.js';
 import { createChatsScope } from '../scheduled-tasks/chats-scope.js';
@@ -958,7 +960,11 @@ describe('OpenChamber control service', () => {
     await expect(service.execute('projects.remove', { projectId: 'project-2' })).resolves.toEqual({
       removed: { id: 'project-2', path: '/repo2', label: 'Repo Two' },
     });
-    expect(persistSettings).toHaveBeenCalledWith({ projects: [{ id: 'project-1', path: '/repo', label: 'Repo' }] });
+    expect(persistSettings).toHaveBeenCalledWith({
+      projects: [{ id: 'project-1', path: '/repo', label: 'Repo' }],
+      removedProjectIds: ['project-2', '/repo2'],
+      projectRemovals: { 'project-2': 0, '/repo2': 0 },
+    });
     expect(persistSettings.mock.calls[0][0]).not.toHaveProperty('activeProjectId');
 
     await expect(service.execute('projects.remove', { projectId: 'does-not-exist' })).rejects.toMatchObject({
@@ -969,6 +975,34 @@ describe('OpenChamber control service', () => {
       statusCode: 400,
       message: 'projectId is required',
     });
+  });
+
+  it('removes and re-adds a project through the settings membership merge', async () => {
+    const [keep, gone] = ['/tmp/merge/keep', '/tmp/merge/gone'].map((directory) => ({ id: createProjectIdFromPath(directory), path: directory }));
+    let stored = { projects: [keep, gone] };
+    const persistSettings = vi.fn(async (changes) => {
+      const { removedProjectIds, projectAdditions, projectRemovals, ...rest } = changes;
+      const next = { ...stored, ...rest };
+      mergePersistedProjects(stored, next, rest, (entries) => entries, readProjectMembershipChanges(changes));
+      stored = next;
+      return stored;
+    });
+    const { service } = createService({
+      readSettingsFromDiskMigrated: vi.fn(async () => structuredClone(stored)),
+      sanitizeProjects: (entries) => entries,
+      fsPromises: {},
+      validateDirectoryPath: vi.fn(async (directory) => ({ ok: true, directory })),
+      persistSettings,
+      createProjectIdFromPath,
+    });
+    const storedPaths = () => stored.projects.map((project) => project.path);
+
+    for (let round = 0; round < 2; round += 1) {
+      await service.execute('projects.remove', { projectId: gone.id });
+      expect(storedPaths()).toEqual([keep.path]);
+      await service.execute('projects.add', { directory: gone.path });
+      expect(storedPaths()).toEqual([keep.path, gone.path]);
+    }
   });
 
   it('searches the model catalog the way the picker shows it', async () => {

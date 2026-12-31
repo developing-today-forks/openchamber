@@ -180,19 +180,23 @@ const fakeOpenCode = ({ steps, projects = PROJECTS, failProject = null, hangProj
     // The project list is served bare; stats come in a `data` envelope.
     if (url.pathname === '/api/project') body = projects;
     else if (url.pathname === '/api/session') {
-      if (url.searchParams.get('project') === hangListProject) return hang();
+      // As OpenCode: a cursor carries the filter but not the limit, which defaults to 50.
+      const [project, offset] = url.searchParams.get('cursor')?.split(':') ?? [url.searchParams.get('project'), '0'];
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      if (project === hangListProject) return hang();
       const created = new Map();
-      for (const row of steps.filter((entry) => entry.project === url.searchParams.get('project') && !hideFromList.includes(entry.session))) {
+      for (const row of steps.filter((entry) => entry.project === project && !hideFromList.includes(entry.session))) {
         created.set(row.session, Math.min(created.get(row.session) ?? Infinity, row.time));
       }
+      const page = [...created].slice(Number(offset), Number(offset) + limit);
       body = {
-        data: [...created].map(([id, time]) => {
+        data: page.map(([id, time]) => {
           const entry = { id, time: { created: sessionCreated[id] ?? time } };
           if (sessionMeta[id]?.parentID) entry.parentID = sessionMeta[id].parentID;
           if (sessionMeta[id]?.fork) entry.fork = sessionMeta[id].fork;
           return entry;
         }),
-        cursor: {},
+        cursor: page.length ? { next: `${project}:${Number(offset) + page.length}` } : {},
       };
     }
     else if (messageMatch) {
@@ -278,6 +282,15 @@ describe('usage history', () => {
     expect(chatsView.projects.map((project) => project.key)).toEqual(['chats', 'global']);
     expect(summary(makeRuntime(dataDir, now).read({ from: '2026-11-04', to: '2026-11-05' })).map((day) => day.date))
       .toEqual(['2026-11-05', '2026-11-05']);
+  });
+
+  it('dates the backfill by the oldest session, past the first pages of the session list', async () => {
+    const recent = Array.from({ length: 260 }, (_, index) => step('prj_app', at(5, 9), { session: `ses_${index}` }));
+    const requests = fakeOpenCode({ steps: [...recent, step('prj_app', at(2, 10), { session: 'ses_old' })] });
+    await makeRuntime(makeDataDir(), { value: at(5, 18) }).sync();
+
+    const firstRead = requests.find((url) => url.pathname === '/api/experimental/session/stats' && url.searchParams.get('project') === 'prj_app');
+    expect(Number(firstRead.searchParams.get('to'))).toBe(at(2, 0));
   });
 
   it('counts two checkouts of one repository as one project, days already stored included', async () => {

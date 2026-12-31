@@ -1,8 +1,9 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { z } from 'zod';
 
 import { hasChildProcessExited, stopOpenCodeByClosingStdin } from './managed-process-stop.js';
@@ -156,20 +157,33 @@ const readMigrationStatus = async (url: string, password: string) => {
   }
 };
 
+// A launcher that forces OPENCODE_DB would start a second server on the live database.
+const assertOpensCopy = async (launch: V1ImportLaunch, env: NodeJS.ProcessEnv, dbPath: string) => {
+  const { stdout } = await promisify(execFile)(launch.binary, [...(launch.args ?? []), 'debug', 'paths', 'db'], {
+    env,
+    timeout: 30_000,
+    windowsHide: true,
+  });
+  const opened = stdout.trim();
+  if (opened !== dbPath) throw new Error(`OpenCode would open ${opened || 'an unknown database'}, not the copy`);
+};
+
 export const runOpenCodeOnCopy =
   (launch: V1ImportLaunch, env: NodeJS.ProcessEnv): RunV1Import =>
   async ({ dataHome, dbPath }) => {
     const password = crypto.randomBytes(24).toString('base64url');
+    const copyEnv = {
+      ...env,
+      ...launch.env,
+      XDG_DATA_HOME: dataHome,
+      OPENCODE_DB: dbPath,
+      OPENCODE_PASSWORD: password,
+      OPENCODE_SERVER_PASSWORD: password,
+    };
+    await assertOpensCopy(launch, copyEnv, dbPath);
     const child = spawn(launch.binary, [...(launch.args ?? []), 'serve', '--stdio', '--hostname', '127.0.0.1', '--port', '0'], {
       cwd: dataHome,
-      env: {
-        ...env,
-        ...launch.env,
-        XDG_DATA_HOME: dataHome,
-        OPENCODE_DB: dbPath,
-        OPENCODE_PASSWORD: password,
-        OPENCODE_SERVER_PASSWORD: password,
-      },
+      env: copyEnv,
       stdio: ['pipe', 'pipe', 'ignore'],
       windowsHide: true,
     });
